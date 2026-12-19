@@ -22,6 +22,14 @@
   },
   "inProgress": [
     {
+      "id": "RM-005B",
+      "title": "Solana 同 slot 即時報價驗證與 3 小時連續唯讀觀測",
+      "owner": "鏈上套利研究員",
+      "status": "in_progress",
+      "startedAt": "2026-12-20T00:30:00+08:00",
+      "notes": "並行驗證 Jupiter 雙腿報價與 slot 差距，連續 3 小時唯讀記錄淨利與誤報，維持 liveTradingEnabled: false。"
+    },
+    {
       "id": "RM-004",
       "title": "接入第一個獨立小額測試錢包並進行真錢小額實測",
       "owner": "套利錢包執行官",

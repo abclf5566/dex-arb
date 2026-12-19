@@ -9,6 +9,7 @@
   },
   "scripts": {
     "scan:solana": "node src/scanners/solana/cli.ts",
+    "watch:solana": "node scripts/watch-solana-loop.ts",
     "scan:sui": "node src/scanners/sui/cli.ts",
     "watch:sui": "node scripts/watch-sui-loop.ts",
     "typecheck": "tsc --noEmit",
