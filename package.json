@@ -10,7 +10,8 @@
   "scripts": {
     "scan:sui": "node src/scanners/sui/cli.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.ts",
+    "test": "node --test tests/*.test.ts tests/*.test.mjs",
+    "check": "node scripts/verify-hard-gates.mjs && npm test",
     "researcher": "node src/bots/researcher/index.ts",
     "executor": "node src/bots/executor/index.ts",
     "coordinator": "node src/bots/coordinator/index.ts",
