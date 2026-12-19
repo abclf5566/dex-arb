@@ -1,0 +1,46 @@
+{
+  "_comment": "TEMPLATE ONLY. No real keys or secrets. Signing keys (private keys / mnemonics / keypairs) must stay OUT of this repo and OUT of logs; the executor loads them at runtime from a secure location configured by the user, never from project files.",
+  "wallets": [
+    {
+      "walletId": "kaspa-main-01",
+      "chain": "kaspa",
+      "label": "Kaspa dedicated arb wallet #1",
+      "publicAddress": "PLACEHOLDER_PUBLIC_ADDRESS_KASPA",
+      "strategies": [
+        "kaspa-cross-dex-nacho"
+      ],
+      "enabled": false
+    },
+    {
+      "walletId": "solana-main-01",
+      "chain": "solana",
+      "label": "Solana dedicated arb wallet #1",
+      "publicAddress": "PLACEHOLDER_PUBLIC_ADDRESS_SOLANA",
+      "strategies": [],
+      "enabled": false
+    },
+    {
+      "walletId": "sui-main-01",
+      "chain": "sui",
+      "label": "Sui dedicated arb wallet #1",
+      "publicAddress": "PLACEHOLDER_PUBLIC_ADDRESS_SUI",
+      "strategies": [],
+      "enabled": false
+    }
+  ],
+  "strategies": [
+    {
+      "strategyId": "kaspa-cross-dex-nacho",
+      "chain": "kaspa",
+      "type": "cross_dex_spread",
+      "route": [
+        "kron",
+        "zealswap"
+      ],
+      "baseAsset": "KAS",
+      "status": "reference_only"
+    }
+  ],
+  "approvedExternalAddresses": [],
+  "verifiedContracts": []
+}

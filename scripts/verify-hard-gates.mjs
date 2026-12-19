@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { validateStrategyModule } from '../src/strategies/contract.mjs'
@@ -66,15 +66,26 @@ function chains() {
 }
 
 async function strategies() {
+  const plugins = readdirSync('src/strategies', { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+
   let ok = true
-  for (const entry of readdirSync('src/strategies', { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    try {
-      const mod = await import(pathToFileURL(join('src/strategies', entry.name, 'index.mjs')))
-      if (!validateStrategyModule(mod, entry.name).ok) ok = false
-    } catch {
+  for (const entry of plugins) {
+    const folder = join('src/strategies', entry.name)
+    const file = join(folder, 'index.mjs')
+    if (!existsSync(file)) {
+      console.error(`${folder}: missing index.mjs`)
       ok = false
+      continue
     }
+    try {
+      const mod = await import(pathToFileURL(file))
+      if (validateStrategyModule(mod, entry.name).ok) continue
+    } catch {
+      // Keep import and validation errors private.
+    }
+    console.error(`${folder}: invalid strategy module`)
+    ok = false
   }
   return ok
 }
