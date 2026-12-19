@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { validateStrategyModule } from '../src/strategies/contract.ts'
 import { scanTextForSecrets } from '../scripts/verify-hard-gates.ts'
 
-const valid = { baseAsset: { symbol: 'A', decimals: 0 }, status: 'active', pairs: [{}], tradeSizes: [1], ptbFundingSource: 'coin_object', evaluate() {}, buildPtbSpec() {}, id: 'test-1', chain: 'sui', dexes: ['dex'], dryRunQuote() {}, buildPlan() {} }
+const valid = { baseAsset: { symbol: 'A', decimals: 0 }, status: 'active', pairs: [{}], tradeSizes: [1], ptbFundingSource: 'coin_object', evaluate() {}, buildArbitragePtb() {}, buildPtbSpec() {}, id: 'test-1', chain: 'sui', dexes: ['dex'], dryRunQuote() {}, buildPlan() {} }
 
 test('valid strategy', () => {
   assert.deepEqual(validateStrategyModule(valid, valid.id), { ok: true, errors: [] })
@@ -58,7 +58,7 @@ test('strict Sui requirements and numeric bounds', () => {
   for (const patch of [
     { baseAsset: { symbol: 'A', decimals: 256 } }, { status: ' ' }, { pairs: [] },
     { tradeSizes: [Infinity] }, { tradeSizes: [0] }, { ptbFundingSource: 'other' },
-    { evaluate: undefined }, { buildPtbSpec: undefined }
+    { evaluate: undefined }, { buildPtbSpec: undefined }, { buildArbitragePtb: undefined }
   ]) assert.equal(validateStrategyModule({ ...valid, ...patch }, valid.id).ok, false)
   assert.ok(validateStrategyModule({ ...valid, chain: 'kaspa', evaluate: undefined,
     buildPtbSpec: undefined, ptbFundingSource: undefined }, valid.id).ok)
@@ -73,6 +73,9 @@ test('registered Sui strategies preserve funding and base-specific targets', () 
     assert.equal(getStrategyPluginById(plugin.id), plugin)
     assert.equal(isStrategyStatusActive(plugin.status), plugin.baseAsset.symbol === 'SUI')
     assert.deepEqual(plugin.tradeSizes, [10, 20, 100, 500])
+    const built = plugin.buildArbitragePtb({ sender: "0x1", amountBase: 1, coinTypes: [plugin.baseAsset.coinType] })
+    assert.equal(built.metadata.usesGasSplit, false)
+    assert.equal(built.metadata.fundingMode, "address_balance")
     assert.equal(plugin.buildPtbSpec().fundingMode, 'address_balance')
     assert.equal(plugin.buildPtbSpec().addressBalanceWithdrawal, true)
   }

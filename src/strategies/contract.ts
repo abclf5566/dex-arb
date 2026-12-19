@@ -15,6 +15,7 @@ export interface StrategyPlugin<Pair = unknown, Input = unknown, Result = unknow
   buildPlan(input: Input): unknown
   evaluate?(input: Input): Result
   buildPtbSpec?(): unknown
+  buildArbitragePtb?(input: unknown): unknown
 }
 
 export const ACTIVE_STRATEGY_STATUSES = new Set(['active', 'active_small_test'])
@@ -42,7 +43,7 @@ export function validateStrategyModule(mod: unknown, folderName: string): { ok: 
   const methods = ['dryRunQuote', 'buildPlan']
   if (m.chain === 'sui') {
     if (m.ptbFundingSource !== 'address_balance' && m.ptbFundingSource !== 'coin_object') errors.push('Invalid ptbFundingSource')
-    methods.push('evaluate', 'buildPtbSpec')
+    methods.push('evaluate', 'buildPtbSpec', 'buildArbitragePtb')
   }
   for (const key of methods) if (typeof m[key] !== 'function') errors.push('Missing ' + key)
   return { ok: !errors.length, errors }

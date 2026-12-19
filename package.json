@@ -9,6 +9,7 @@
   },
   "scripts": {
     "scan:sui": "node src/scanners/sui/cli.ts",
+    "watch:sui": "node scripts/watch-sui-loop.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "verify:gates": "node scripts/verify-hard-gates.ts",

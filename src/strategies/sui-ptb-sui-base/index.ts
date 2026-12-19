@@ -1,3 +1,4 @@
+import { strategyBuilder } from '../../execution/sui/ptbBuilder.ts'
 import { SUI, DEEP, WAL, CETUS, USDC, spec } from '../../scanners/sui/tokensAndSpec.ts'
 import { evaluateRoundTripArbitrage } from '../../scanners/sui/netProfit.ts'
 
@@ -19,3 +20,4 @@ export function buildPtbSpec() {
 export function buildPlan(input: Parameters<typeof evaluate>[0]) {
   return { strategyId: id, baseAsset, dryRun: true, evaluation: evaluate(input), ptb: buildPtbSpec() }
 }
+export const buildArbitragePtb = strategyBuilder(id, baseAsset.coinType, ptbFundingSource)
