@@ -72,6 +72,8 @@ export interface ScanCycleReport {
     suiPriceInBase?: number;
 }
 export interface SuiPtbFlashLoanSpec {
+    fundingModes: ["address_balance", "coin_object"];
+    fundingSupport: string;
     deepBook: {
         originalPackageId: string;
         latestPackageId: string;

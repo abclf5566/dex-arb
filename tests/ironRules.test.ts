@@ -177,20 +177,24 @@ test("redaction handles circular references", () => {
 
 // ---- bot wiring ----
 test("executor blocks plans with unverified token identity or unapproved transfers", () => {
-  const bad = evaluatePlan({ walletId: "w", strategyId: "s", chain: "kaspa", amountUsdt: 5, tokenOnDexA: { symbol: "NACHO" }, tokenOnDexB: { symbol: "NACHO" } });
+  const bad = evaluatePlan({ walletId: "w", strategyId: "s", chain: "kaspa", amountUsdt: 5, tokenOnDexA: { symbol: "NACHO" }, tokenOnDexB: { symbol: "NACHO" } }, {recentTrades:[]});
   assert.equal(bad.decision, "blocked");
-  const good = evaluatePlan({ walletId: "w", strategyId: "s", chain: "kaspa", amountUsdt: 5, tokenOnDexA: { decimals: 0, assetId: KASPA_ID }, tokenOnDexB: { decimals: 0, assetId: KASPA_ID } });
+  const good = evaluatePlan({ walletId: "w", strategyId: "s", chain: "kaspa", amountUsdt: 5, tokenOnDexA: { decimals: 0, assetId: KASPA_ID }, tokenOnDexB: { decimals: 0, assetId: KASPA_ID } }, {recentTrades:[]});
   assert.equal(good.decision, "approved_for_dry_run");
   const xfer = evaluatePlan(
     { walletId: "w", strategyId: "s", chain: "kaspa", amountUsdt: 5, tokenOnDexA: { decimals: 0, assetId: KASPA_ID }, tokenOnDexB: { decimals: 0, assetId: KASPA_ID }, transfer: { toAddress: "attacker" } },
+    {recentTrades:[]},
   );
   assert.equal(xfer.decision, "blocked");
 });
 
 test("executor gates > 20 USDT until user confirms", () => {
   const base = { walletId: "w", strategyId: "s", chain: "solana", amountUsdt: 25, tokenOnDexA: { mint: SOL_MINT, decimals: 9 }, tokenOnDexB: { mint: SOL_MINT, decimals: 9 } };
-  assert.equal(evaluatePlan(base).decision, "awaiting_user_confirmation");
-  assert.equal(evaluatePlan({ ...base, userConfirmed: true }).decision, "approved_for_dry_run");
+  const missing = evaluatePlan(base);
+  assert.equal(missing.decision,"blocked");
+  assert.ok(missing.reasons.includes("missing_circuit_breaker_history"));
+  assert.equal(evaluatePlan(base,{recentTrades:[]}).decision, "awaiting_user_confirmation");
+  assert.equal(evaluatePlan({ ...base, userConfirmed: true },{recentTrades:[]}).decision, "approved_for_dry_run");
 });
 
 test("executor refuses live execution", () => {

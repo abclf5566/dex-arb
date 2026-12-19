@@ -82,7 +82,7 @@ test("dry-run approval cannot bypass breaker", () => {
   ledger.record(entry);
   for (const amountUsdt of [20, 21]) {
     const plan = { ...entry, amountUsdt, userConfirmed: amountUsdt > 20, tokenOnDexA: token, tokenOnDexB: token };
-    for (const opts of [{}, { recentTrades: [] }, { recentTrades: [trade(-1)] }]) {
+    for (const opts of [{ recentTrades: [] }, { recentTrades: [trade(-1)] }]) {
       assert.equal(evaluatePlan(plan, { now, ...opts }).decision, "approved_for_dry_run");
     }
     for (const opts of [{ recentTrades: losses }, { ledger }, { recentTrades: ledger.list() }]) {

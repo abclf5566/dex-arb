@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { validateStrategyModule } from '../src/strategies/contract.mjs'
+import { validateStrategyModule } from '../src/strategies/contract.ts'
 
-const rules = [
+const rules: [string, RegExp][] = [
   ['api-key', /sk-(?:proj|live)-/g],
   ['sui-key', /suiprivkey[1]/g],
   ['raw-key', /[\w$]*(?:private_?key|secret|seed|mnemonic)[\w$]*["'`]?\s*[:=]\s*(["'`])(?:0x)?[a-f0-9]{64}\1/gi],
@@ -11,7 +11,7 @@ const rules = [
   ['console', /\bconsole\s*\.\s*(?:log|error)\s*\(/g],
 ]
 
-function logsSensitiveIdentifier(text, start) {
+function logsSensitiveIdentifier(text: string, start: number) {
   let depth = 1
   const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[()][\s]*|[\w$]+/g
   tokens.lastIndex = start
@@ -23,7 +23,7 @@ function logsSensitiveIdentifier(text, start) {
   return false
 }
 
-export function scanTextForSecrets(text, filePath) {
+export function scanTextForSecrets(text: string, filePath: string) {
   const findings = []
   for (const [rule, pattern] of rules) {
     for (const match of text.matchAll(pattern)) {
@@ -34,7 +34,7 @@ export function scanTextForSecrets(text, filePath) {
   return findings
 }
 
-function* files(dir) {
+function* files(dir: string): Generator<string> {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name)
     if (entry.isDirectory()) yield* files(path)
@@ -57,35 +57,63 @@ function hygiene() {
   return ok
 }
 
-const config = name => JSON.parse(readFileSync('config/' + name + '.json', 'utf8'))
+const config = (name: string) => JSON.parse(readFileSync('config/' + name + '.json', 'utf8'))
 
 function chains() {
-  return config('chains').chains.every(chain =>
+  return config('chains').chains.every((chain: { dexes: { status: string }[], verifiedTokens: unknown[] }) =>
     [...chain.dexes.filter(d => d.status === 'usable'), ...chain.verifiedTokens]
       .every(item => !/PLACEHOLDER|to_verify/.test(JSON.stringify(item))))
 }
 
-async function strategies() {
-  const plugins = readdirSync('src/strategies', { withFileTypes: true })
+export async function strategies(root = '.') {
+  for (const dir of ['src', 'scripts', 'tests']) {
+    for (const file of files(join(root, dir))) {
+      if (file.endsWith('.mjs')) {
+        console.error('Forbidden module', file)
+        return false
+      }
+    }
+  }
+  const valid = new Set<string>()
+  const directory = join(root, 'src/strategies')
+  const plugins = readdirSync(directory, { withFileTypes: true })
     .filter(entry => entry.isDirectory())
 
   let ok = true
   for (const entry of plugins) {
-    const folder = join('src/strategies', entry.name)
-    const file = join(folder, 'index.mjs')
+    const folder = join(directory, entry.name)
+    const file = join(folder, 'index.ts')
     if (!existsSync(file)) {
-      console.error(`${folder}: missing index.mjs`)
+      console.error(`${folder}: missing index.ts`)
       ok = false
       continue
     }
     try {
-      const mod = await import(pathToFileURL(file))
-      if (validateStrategyModule(mod, entry.name).ok) continue
+      const mod = await import(pathToFileURL(file).href)
+      if (validateStrategyModule(mod, entry.name).ok) {
+        valid.add(entry.name)
+        continue
+      }
     } catch {
       // Keep import and validation errors private.
     }
     console.error(`${folder}: invalid strategy module`)
     ok = false
+  }
+  if (!valid.size) return false
+  for (const name of ['wallets', 'wallets.example']) {
+    const path = join(root, 'config', name + '.json')
+    if (name === 'wallets' && !existsSync(path)) continue
+    const data = JSON.parse(readFileSync(path, 'utf8'))
+    const references = new Set<string>()
+    for (const strategy of data.strategies) {
+      if (name === 'wallets.example' && strategy.status === 'reference_only') {
+        references.add(strategy.strategyId)
+      } else if (!valid.has(strategy.strategyId)) return false
+    }
+    for (const wallet of data.wallets ?? [])
+      for (const id of wallet.strategies ?? [])
+        if (!references.has(id) && !valid.has(id)) return false
   }
   return ok
 }
@@ -100,7 +128,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   for (const [name, check] of [
     ['Secret hygiene', hygiene], ['Chain config integrity', chains],
     ['Strategy isolation', strategies], ['Rules config', checkRules],
-  ]) {
+  ] as const) {
     let ok = false
     try { ok = await check() } catch { /* Avoid printing sensitive exception data. */ }
     console.log(ok ? 'PASS' : 'FAIL', name)

@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import { isStrategyStatusActive } from "../../strategies/contract.ts";
+import { resolveVerifiedSuiToken as resolve } from "./tokenRegistry.ts";
 import type { Transaction } from "@mysten/sui/transactions";
-import { config, evaluatePlan } from "../../bots/executor/index.ts";
+import { evaluatePlan } from "../../bots/executor/index.ts";
 import { Ledger } from "../../ledger/accounting.ts";
-import { RULES, verifyTokenIdentity, redactSensitiveData } from "../../rules/ironRules.ts";
+import { verifyTokenIdentity, redactSensitiveData } from "../../rules/ironRules.ts";
 import { loadWalletsConfig, loadSuiKeypairFromEnv, normalizeSuiHexAddress as hex } from "./walletKey.ts";
-import type { Env, WalletConfigFile } from "./walletKey.ts";
+import type { Env } from "./walletKey.ts";
 import type { SuiExecutionTransport } from "./transport.ts";
 import { SUI_COIN_TYPE as SUI, NATIVE_USDC_COIN_TYPE as USDC } from "./swapSuiToUsdc.ts";
 import type { SwapRequest } from "./swapSuiToUsdc.ts";
@@ -12,7 +15,7 @@ export interface LiveRequest {
   walletId:string;
   strategyId:string;
   baseCoinType:string;
-  coinTypes?:string[];
+  coinTypes:string[];
   contractAddresses:string[];
   amountUsdt:number;
   plannedSuiSpend:number;
@@ -20,11 +23,7 @@ export interface LiveRequest {
   userConfirmed?:boolean;
 
 }
-type Switch = {liveTradingEnabled:boolean};
 export interface LiveDeps {
-  walletsConfig?:WalletConfigFile;
-  executorConfig?:Switch;
-  rulesConfig?:Switch;
   ledger:Ledger;
   transport:SuiExecutionTransport;
   env?:Env;
@@ -36,24 +35,37 @@ export interface LiveDeps {
 }
 
 const positive = (n?:number) => Number.isFinite(n) && n! > 0;
-const token = (coinType:string) => ({coinType, decimals:coinType.endsWith("::sui::SUI") ? 9 : 6});
-const matches = (a:string,b:string) => verifyTokenIdentity("sui",token(a),token(b)).ok;
+type Paths = {wallets:string|URL; rules:string|URL; executor:string|URL};
+const canonical:Paths = {
+  wallets:new URL("../../../config/wallets.json",import.meta.url),
+  rules:new URL("../../../config/rules.json",import.meta.url),
+  executor:new URL("../../bots/executor/bot.config.json",import.meta.url)
+};
 const refuse = (reason:string) => ({executed:false as const, refused:true, reason});
 
 export function executeSuiPtbLive(request:LiveRequest, deps:LiveDeps) {
-  return executeChecked({...request, swap:undefined}, deps);
+  return executeSuiPtbLiveWithPaths(request,deps,canonical);
+}
+
+export function executeSuiPtbLiveWithPaths(request:LiveRequest, deps:LiveDeps, paths:Paths) {
+  return executeChecked({...request, swap:undefined}, deps, paths);
 }
 
 export function executeReplenishment(request:SwapRequest, deps:LiveDeps) {
-  return executeChecked({...request, baseCoinType:USDC, plannedSuiSpend:request.amountSui, swap:request}, deps);
+  return executeReplenishmentWithPaths(request,deps,canonical);
 }
 
-async function executeChecked(request:LiveRequest & {swap?:SwapRequest}, deps:LiveDeps) {
+export function executeReplenishmentWithPaths(request:SwapRequest, deps:LiveDeps, paths:Paths) {
+  return executeChecked({...request, baseCoinType:USDC, plannedSuiSpend:request.amountSui, swap:request}, deps, paths);
+}
+
+async function executeChecked(request:LiveRequest & {swap?:SwapRequest}, deps:LiveDeps, paths:Paths) {
   let submitted = false;
   let digest:string|undefined;
   try {
-    const wallets = deps.walletsConfig ?? loadWalletsConfig();
-    if (![wallets,deps.rulesConfig ?? RULES,deps.executorConfig ?? config].every(c=>c.liveTradingEnabled === true))
+    const wallets = loadWalletsConfig(paths.wallets);
+    const readSwitch = (path:string|URL) => JSON.parse(readFileSync(path,"utf8"));
+    if (![wallets,readSwitch(paths.rules),readSwitch(paths.executor)].every(c=>c.liveTradingEnabled === true))
       return refuse("live_trading_disabled");
     const r = structuredClone(request);
     const {walletId,strategyId,swap} = r;
@@ -62,11 +74,34 @@ async function executeChecked(request:LiveRequest & {swap?:SwapRequest}, deps:Li
     if (wallet.enabled !== true) return refuse("wallet_disabled");
     const strategy = wallets.strategies.find(s=>s.chain==="sui" && s.strategyId===strategyId);
     if (!strategy || !wallet.strategies.includes(strategyId)) return refuse("unauthorized_strategy");
+    if (!isStrategyStatusActive(strategy.status)) return refuse("strategy_not_active");
     const {baseCoinType,baseAsset} = strategy;
+    if (!Array.isArray(r.coinTypes) || !r.coinTypes.length) return refuse("missing_coin_types");
+    const base = resolve(r.baseCoinType);
+    const configured = resolve(baseCoinType);
+    const coins = Array.from(r.coinTypes, resolve);
+    if (!base || !configured || coins.includes(null)) return refuse("unknown_token_decimals");
+    const includes = (type:string) => coins.some(c=>c?.coinType===resolve(type)?.coinType);
+    if (configured.symbol !== baseAsset || !includes(r.baseCoinType) ||
+        (swap && (!includes(swap.inputCoinType) || !includes(swap.outputCoinType))) ||
+        !coins.every(coin=>wallets.strategies.some(s=>{
+          const allowed = resolve(s.baseCoinType);
+          return s.chain==="sui" && coin && allowed && verifyTokenIdentity("sui",coin,allowed).ok;
+        }))) return refuse("unverified_coin_type");
     const {ledger,transport,usdtPerBase,now,manualResetAt} = deps;
     if (!(ledger instanceof Ledger)) return refuse("ledger_required");
-    const plan = evaluatePlan({walletId,strategyId,chain:"sui",amountUsdt:r.amountUsdt,userConfirmed:r.userConfirmed,
-      tokenOnDexA:token(r.baseCoinType),tokenOnDexB:token(baseCoinType)},
+    let effectiveAmountUsdt = r.amountUsdt;
+    if (swap) {
+      const rate = usdtPerBase?.SUI;
+      if (!rate || !positive(rate)) return refuse("missing_usdt_per_base");
+      const derived = swap.amountSui * rate;
+      if (!positive(derived) || !positive(r.amountUsdt)) return refuse("invalid_amount");
+      if (Math.abs(r.amountUsdt-derived)/derived > 0.01 || r.amountUsdt < derived*0.99)
+        return refuse("inconsistent_swap_amount_usdt");
+      effectiveAmountUsdt = Math.max(derived,r.amountUsdt);
+    }
+    const plan = evaluatePlan({walletId,strategyId,chain:"sui",amountUsdt:effectiveAmountUsdt,userConfirmed:r.userConfirmed,
+      tokenOnDexA:base,tokenOnDexB:configured},
       {ledger,usdtPerBase,now,manualResetAt,verifiedContracts:wallets.verifiedContracts,
         approvedExternalAddresses:wallets.approvedExternalAddresses,ownWalletAddresses:wallets.wallets.map(w=>({chain:w.chain,address:w.publicAddress}))});
     if (plan.decision !== "approved_for_dry_run") return refuse(plan.reasons[0] ?? plan.decision);
@@ -74,16 +109,14 @@ async function executeChecked(request:LiveRequest & {swap?:SwapRequest}, deps:Li
       return refuse("missing_usdt_per_base");
     if (!r.contractAddresses.length || !r.contractAddresses.every(a=>wallets.verifiedContracts.some(c=>c.chain==="sui" && hex(c.address)===hex(a))))
       return refuse("unverified_contract");
-    if (!["USDC","USDT","SUI"].includes(baseAsset) || !(r.coinTypes ?? []).every(t=>wallets.strategies.some(s=>s.chain==="sui" && matches(t,s.baseCoinType))))
-      return refuse("unverified_coin_type");
     if (!positive(r.amountUsdt)) return refuse("invalid_amount");
     if (swap) {
-      if (swap.inputCoinType!==SUI || swap.outputCoinType!==USDC || baseCoinType!==USDC || baseAsset!=="USDC" ||
-          !wallets.strategies.some(s=>s.chain==="sui" && matches(SUI,s.baseCoinType))) return refuse("invalid_swap_pair");
+      if (swap.inputCoinType!==SUI || swap.outputCoinType!==USDC || baseCoinType!==USDC || baseAsset!=="USDC") return refuse("invalid_swap_pair");
       if (!positive(swap.amountSui) || swap.amountSui!==r.plannedSuiSpend || !positive(swap.minAmountOutUsdc) ||
           !positive(swap.slippageBps) || !positive(swap.maxSlippageBps) || swap.maxSlippageBps>=10000 ||
           swap.slippageBps>swap.maxSlippageBps) return refuse("invalid_swap_limits");
-    } else if (!(r.amountUsdt<=Math.min(wallet.maxTestTradeUsdt,strategy.maxTradeUsdt))) return refuse("trade_size_exceeded");
+    }
+    if (!(effectiveAmountUsdt<=Math.min(wallet.maxTestTradeUsdt,strategy.maxTradeUsdt))) return refuse("trade_size_exceeded");
 
     const sender = hex(wallet.publicAddress);
     const balance = (coin:string)=>transport.getCoinBalance(sender,coin);
@@ -104,7 +137,7 @@ async function executeChecked(request:LiveRequest & {swap?:SwapRequest}, deps:Li
     digest = result.txHash;
     const after = await balance(baseCoinType);
     const suiAfter = swap ? await balance(SUI) : undefined;
-    const scale = isSui ? 1e9 : 1e6;
+    const scale = 10 ** configured.decimals;
     const record = ledger.record({walletId,strategyId,txHash:digest,chain:"sui",baseAsset,
       balanceBefore:Number(before)/scale,balanceAfter:Number(after)/scale,gasPaid:result.gasPaidSui ?? 0,
       gasIncludedInBalances:true,status:result.status,dryRun:false});

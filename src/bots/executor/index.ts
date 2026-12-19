@@ -63,7 +63,8 @@ export function evaluatePlan(plan: Plan, opts: AddressLists & {
     evaluateCircuitBreaker(history, { walletId: plan.walletId, now, manualResetAt });
   if (circuitBreaker?.tripped) reasons.push("circuit_breaker_tripped", ...circuitBreaker.reasons);
 
-  const blocked = circuitBreaker?.tripped || !identity.ok || approval.decision === "reject" || (transfer && !transfer.allowed);
+  if (history === undefined) reasons.push("missing_circuit_breaker_history");
+  const blocked = history === undefined || circuitBreaker?.tripped || !identity.ok || approval.decision === "reject" || (transfer && !transfer.allowed);
   return redactSensitiveData({
     walletId: plan.walletId,
     strategyId: plan.strategyId,

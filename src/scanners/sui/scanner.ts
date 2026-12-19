@@ -1,13 +1,16 @@
 import { fetchSuiNetworkState } from './graphql.ts';
-import { pairs, sizes, SUI, USDC, suiPairs, suiSizes } from './ptbSpec.ts';
+import { SUI, USDC } from './ptbSpec.ts';
 import { discover, quote, venues } from './venues.ts';
 import type { Venue } from './venues.ts';
-import { evaluateRoundTripArbitrage } from './netProfit.ts';
+import { getSuiStrategyPlugins } from '../../strategies/registry.ts';
 import type { ScanCycleReport, SuiToken } from './types.ts';
 export async function scan(min = 1000, baseFilter: "usdc" | "sui" | "all" = "all") {
     const report: ScanCycleReport = { baseFilter, timestamp: new Date().toISOString(), errors: [], evaluations: [] };
-    const selected = baseFilter === "all" ? [...pairs, ...suiPairs] : baseFilter === "sui" ? suiPairs : pairs;
-    const discoveryPairs = baseFilter === "sui" ? [pairs[0], ...selected] : selected;
+    const selected = getSuiStrategyPlugins().filter(plugin =>
+        baseFilter === 'all' || plugin.baseAsset.symbol.toLowerCase() === baseFilter);
+    const discoveryPairs = selected.flatMap(plugin => plugin.pairs);
+    if (!discoveryPairs.some(pair => pair.baseAsset === USDC && pair.target === SUI))
+        discoveryPairs.unshift({ baseAsset: USDC, target: SUI });
     const errors = new Set<string>();
     const locals = new Map<Venue, Awaited<ReturnType<typeof discover>>>();
     await Promise.all(venues.slice(0, 3).map(async (v) => {
@@ -40,8 +43,8 @@ export async function scan(min = 1000, baseFilter: "usdc" | "sui" | "all" = "all
         errors.add('Missing SUI/USDC gas conversion');
     if (report.network && report.suiPriceInBase) {
         const gasCostSui = report.network.gasCostSui;
-        for (const { baseAsset, target } of selected)
-            for (const size of baseAsset === SUI ? suiSizes : sizes) {
+        for (const plugin of selected) for (const { baseAsset, target } of plugin.pairs)
+            for (const size of plugin.tradeSizes) {
                 await Promise.all(venues.map(async (a) => {
                     const leg1 = baseAsset === USDC && target === SUI && size === 10
                         ? prices[venues.indexOf(a)] : await get(a, baseAsset, target, true, size);
@@ -51,10 +54,10 @@ export async function scan(min = 1000, baseFilter: "usdc" | "sui" | "all" = "all
                         const leg2 = await get(b, baseAsset, target, false, leg1.amountOut);
                         if (leg2)
                             report.evaluations.push({
-                                ...evaluateRoundTripArbitrage({ leg1, leg2, gasCostSui,
+                                ...plugin.evaluate({ leg1, leg2, gasCostSui,
                                     suiPriceInBase: baseAsset === SUI ? 1 : price,
                                     usdtPerBase: baseAsset === SUI ? price : 1 }),
-                                strategyId: baseAsset === SUI ? "sui-ptb-sui-base" : "sui-ptb-usdc-base"
+                                strategyId: plugin.id
                             });
                     }));
                 }));
