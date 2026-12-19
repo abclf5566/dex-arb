@@ -1,10 +1,11 @@
+import { scan } from "../src/scanners/sui/scanner.ts";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { safeStringify, verifyTokenIdentity } from '../src/rules/ironRules.ts';
 import { SUI, USDC, suiPairs, pairs } from '../src/scanners/sui/ptbSpec.ts';
 import { evaluateRoundTripArbitrage } from '../src/scanners/sui/netProfit.ts';
 import { simulateClmmSwap, sqrtPriceX64ToPrice } from '../src/scanners/sui/graphql.ts';
-import { discover, filterValidPools, simulateOrderbookSwap, quote } from '../src/scanners/sui/venues.ts';
+import { discover, hasLocalPool, filterValidPools, simulateOrderbookSwap, quote } from '../src/scanners/sui/venues.ts';
 function route(size = 20) {
     return { leg1: { venue: 'a', tokenIn: USDC, tokenOut: SUI, amountIn: size, amountOut: 10, feeBps: 10, spotRate: .51 },
         leg2: { venue: 'b', tokenIn: SUI, tokenOut: USDC, amountIn: 10, amountOut: 21, feeBps: 20, spotRate: 2.2 },
@@ -108,6 +109,25 @@ test('DeepBook SUI_USDC uses bids to buy USDC and asks to sell it', async t => {
         : { bids: [[2, 100]], asks: [[4, 100]] }));
     const local = await discover('DeepBook', 1000, [...pairs, ...suiPairs]);
     assert.equal(local.size, 2);
+    assert.ok(hasLocalPool("DeepBook", local, SUI, USDC));
     assert.equal((await quote('DeepBook', local, SUI, USDC, true, 1)).amountOut, 1.998);
     assert.equal((await quote('DeepBook', local, SUI, USDC, false, 4)).amountOut, .999);
+});
+
+test('scan separates absent pools from discovery and quote failures', async t => {
+    assert.ok(hasLocalPool('Aftermath', undefined, USDC, SUI));
+    assert.ok(hasLocalPool('Cetus Router', undefined, USDC, SUI));
+    assert.equal(hasLocalPool('Cetus', new Map(), USDC, SUI), false);
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+        if (String(url).includes('get_pools'))
+            return Response.json([]);
+        throw Error('transport offline');
+    });
+    const report = await scan(1000, 'usdc');
+    assert.deepEqual(report.skippedPools, ['DeepBook USDC/SUI']);
+    assert.ok(!report.errors.some(e => e.includes('No verified active pool')));
+    const cetus = report.errors.filter(e => /^Cetus (?!Router)/.test(e));
+    assert.equal(cetus.length, 1);
+    assert.match(cetus[0]!, /discovery .*transport offline/);
+    assert.ok(report.errors.some(e => /Aftermath .*transport offline/.test(e)));
 });

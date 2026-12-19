@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-19T23:24:32+08:00",
+  "updatedAt": "2026-12-20T00:18:00+08:00",
   "rules": {
     "writers": [
       "researcher",
-      "coordinator"
+      "executor"
     ],
     "readOnly": [
       "pm"
@@ -14,6 +14,10 @@
       "new_strategy_or_wallet_activated",
       "chain_or_dex_discarded",
       "blocker_needing_owner_decision"
+    ],
+    "handoffGates": [
+      "npm_run_check",
+      "interrogate_review"
     ]
   },
   "inProgress": [
@@ -22,12 +26,29 @@
       "title": "接入第一個獨立小額測試錢包並進行真錢小額實測",
       "owner": "套利錢包執行官",
       "status": "in_progress",
-      "notes": "RM-004A（Sui PTB 執行模組、白名單 SUI→USDC 兌換、SUI 本位掃描）已完成並通過 61/61 測試；使用者已完成 Vault 金鑰設定並於執行官端核准「先做零成本模擬，通過即開啟 SUI 本位小額實測（<= 10 USDT）」，目前由套利錢包執行官推進模擬驗證中。",
+      "notes": "等待 RM-004B 通過 npm run check 與 interrogate 審查並提交乾淨 commit 後，交由套利錢包執行官執行零成本模擬，最後統一請使用者核准開啟實盤（目前維持 liveTradingEnabled: false）。",
       "startedAt": "2026-12-19T23:04:01+08:00"
+    },
+    {
+      "id": "RM-005",
+      "title": "Solana 唯讀跨 DEX 價差掃描器與 Sui 池噪清理／長尾可行性評估",
+      "owner": "鏈上套利研究員",
+      "status": "in_progress",
+      "startedAt": "2026-12-20T00:15:00+08:00",
+      "notes": "與 8h Sui baseline watch 並行，保持觀測程序原樣運行。"
     }
   ],
   "backlog": [],
   "done": [
+    {
+      "id": "RM-004B",
+      "title": "補齊 Sui PTB 建構器（address balance）、preflight 狀態檢查與掃描接執行閉環",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "startedAt": "2026-12-19T23:51:57+08:00",
+      "notes": "commit e3dc1fb；npm run check PASS（4/4 hard gates + 94/94 unit tests）；interrogate + blast-radius PASS；套利錢包執行官獨立零成本 devInspect/simulation 驗證 PASS（sui-test-01 address-balance PTB）；liveTradingEnabled 維持 false。",
+      "completedAt": "2026-12-20T00:02:00+08:00"
+    },
     {
       "id": "RM-000",
       "title": "完成 Codex CLI 授權、共用技能建置、三機器人專案鷹架與 28 項鐵律測試",

@@ -56,6 +56,9 @@ type LocalResult = {
 function key(base: SuiToken, target: SuiToken) {
     return base.coinType + '|' + target.coinType;
 }
+export function hasLocalPool(venue: Venue, local: Map<string, Local> | undefined, base: SuiToken, target: SuiToken): boolean {
+    return venue === "Aftermath" || venue === "Cetus Router" || Boolean(local?.has(key(base, target)));
+}
 export async function discover(venue: Venue, min: number, targetPairs = pairs) {
     const map = new Map<string, Local>();
     const book = venue === 'DeepBook', c = venue === 'Cetus';

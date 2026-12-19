@@ -1,6 +1,6 @@
 import { fetchSuiNetworkState } from './graphql.ts';
 import { SUI, USDC } from './ptbSpec.ts';
-import { discover, quote, venues } from './venues.ts';
+import { discover, hasLocalPool, quote, venues } from './venues.ts';
 import type { Venue } from './venues.ts';
 import { getSuiStrategyPlugins } from '../../strategies/registry.ts';
 import type { ScanCycleReport, SuiToken } from './types.ts';
@@ -12,6 +12,7 @@ export async function scan(min = 1000, baseFilter: "usdc" | "sui" | "all" = "all
     if (!discoveryPairs.some(pair => pair.baseAsset === USDC && pair.target === SUI))
         discoveryPairs.unshift({ baseAsset: USDC, target: SUI });
     const errors = new Set<string>();
+    const skippedPools = new Set<string>();
     const locals = new Map<Venue, Awaited<ReturnType<typeof discover>>>();
     await Promise.all(venues.slice(0, 3).map(async (v) => {
         try {
@@ -22,6 +23,14 @@ export async function scan(min = 1000, baseFilter: "usdc" | "sui" | "all" = "all
         }
     }));
     async function get(v: Venue, base: SuiToken, t: SuiToken, buy: boolean, n: number) {
+        if (v === "Cetus" || v === "Turbos" || v === "DeepBook") {
+            if (!locals.has(v))
+                return undefined;
+            if (!hasLocalPool(v, locals.get(v), base, t)) {
+                skippedPools.add(`${v} ${base.symbol}/${t.symbol}`);
+                return undefined;
+            }
+        }
         try {
             return await quote(v, locals.get(v), base, t, buy, n);
         }
@@ -64,5 +73,6 @@ export async function scan(min = 1000, baseFilter: "usdc" | "sui" | "all" = "all
             }
     }
     report.errors = [...errors];
+    report.skippedPools = [...skippedPools];
     return report;
 }

@@ -63,6 +63,7 @@ export interface ScanCycleReport {
     suiPriceInUsdc?: number;
     timestamp: string;
     errors: string[];
+    skippedPools?: string[];
     evaluations: VenuePairEvaluation[];
     network?: {
         gasCostSui: number;
