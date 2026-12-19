@@ -1,0 +1,31 @@
+{
+  "botId": "executor",
+  "name": "錢包管理與執行官 Bot",
+  "role": "wallet manager & trade executor",
+  "mission": "Only role that may manage dedicated wallets: small real-money test runs, execution, and before/after base-asset balance checks.",
+  "mode": "dry_run",
+  "liveTradingEnabled": false,
+  "liveTradingRequires": [
+    "user provides dedicated wallet via secure runtime config (never stored in repo/logs)",
+    "user explicitly enables live mode",
+    "per-trade rules pass"
+  ],
+  "maxAutoExecuteUsdt": 20,
+  "overThresholdPolicy": "require_explicit_user_confirmation",
+  "signingKeys": {
+    "storedInProject": false,
+    "logged": false,
+    "source": "runtime secure location configured by user (not yet configured)"
+  },
+  "ledger": {
+    "path": "ledger/ledger.json",
+    "idempotencyKey": [
+      "walletId",
+      "strategyId",
+      "txHash"
+    ]
+  },
+  "ironRules": [
+    "../../../../config/rules.json"
+  ]
+}

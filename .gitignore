@@ -1,0 +1,10 @@
+!config/wallets.example.json
+*.key
+*.pem
+*.seed
+.env
+.env.*
+ledger/*.json
+ledger/*.jsonl
+node_modules/
+wallet*.json

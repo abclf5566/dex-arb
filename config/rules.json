@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "circuitBreaker": {
+    "enabled": true,
+    "maxConsecutiveLosses": 3,
+    "maxHourlyLossUsdt": 20,
+    "maxDailyLossUsdt": 50,
+    "hourlyWindowMinutes": 60,
+    "dailyWindowMinutes": 1440,
+    "cooldownMinutes": 60,
+    "requiresManualResetAfterTrip": false,
+    "applyToAutoExecute": true,
+    "applyToUserConfirmed": true,
+    "checkGlobal": true,
+    "behavior": "Block on invalid history, rolling net loss limits or a trailing loss streak until cooldown or required manual reset. Window limits expire independently."
+  },
+  "matchByTokenNameAllowed": false,
+  "tokenIdentity": {
+    "rule": "Never match tokens by name/ticker/symbol. Compare canonical on-chain unique identifiers only; exact match required across DEX A and DEX B.",
+    "canonicalIdByChain": {
+      "solana": "base58 mint decoding to 32 bytes; matching integer decimals 0..255 required",
+      "sui": "0x<1..64 hex padded to 64 lowercase>::module::STRUCT (case-sensitive identifiers); matching integer decimals 0..255 required",
+      "kaspa": "kcc20:<64 lowercase hex covenantId>, krc20:<64 lowercase hex hashRev>, or evm:<202555|38833>:0x<40 hex EIP-55 checksummed address>; matching integer decimals 0..255 required"
+    }
+  },
+  "maxAutoExecuteUsdt": 20,
+  "overThresholdPolicy": "require_explicit_user_confirmation",
+  "newStrategyPolicy": "alert_only",
+  "newPoolPolicy": "alert_only",
+  "forbidPrivateKeyLogging": true,
+  "forbidPrivateKeyStorageInProject": true,
+  "blockUnapprovedExternalTransfers": true,
+  "blockUnverifiedContracts": true,
+  "liveTradingEnabled": false,
+  "accounting": {
+    "idempotencyKey": [
+      "walletId",
+      "strategyId",
+      "txHash"
+    ],
+    "profitRule": "balanceAfter > balanceBefore in base asset after all costs"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "botId": "coordinator",
+  "name": "協調 Bot",
+  "role": "coordinator",
+  "mission": "Route researcher discoveries to the executor, emit alert-only notifications for new strategies/pools, gate trades > 20 USDT for explicit user confirmation, and track multi-wallet x multi-strategy state.",
+  "routes": {
+    "researcherToExecutor": true
+  },
+  "newStrategyPolicy": "alert_only",
+  "newPoolPolicy": "alert_only",
+  "maxAutoExecuteUsdt": 20,
+  "permissions": {
+    "walletAccess": false,
+    "signingKeys": false,
+    "executeTrades": false
+  },
+  "ironRules": [
+    "../../../../config/rules.json"
+  ]
+}

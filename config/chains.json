@@ -1,0 +1,1414 @@
+{
+  "version": 2,
+  "audit": {
+    "round": 1,
+    "auditedAt": "2026-12-19T22:37:00+08:00",
+    "timezone": "Asia/Taipei",
+    "method": "read-only live HTTP/RPC/GraphQL probes; no transactions"
+  },
+  "chains": [
+    {
+      "id": "kaspa",
+      "name": "Kaspa",
+      "nativeAsset": "KAS",
+      "canonicalIdFormats": [
+        "kcc20:<64 lowercase hex covenantId>, krc20:<64 lowercase hex hashRev>, or evm:<202555|38833>:0x<40 hex EIP-55 checksummed address>; matching integer decimals 0..255 required"
+      ],
+      "networks": [
+        {
+          "name": "Kaspa L1",
+          "protocols": [
+            "KCC-20 covenants",
+            "KRC-20 indexed"
+          ]
+        },
+        {
+          "name": "Kasplex",
+          "chainId": 202555,
+          "rpc": "https://evmrpc.kasplex.org/"
+        },
+        {
+          "name": "Igra",
+          "chainId": 38833,
+          "rpc": "https://rpc.igralabs.com:8545",
+          "notes": "TLS fails on port 443"
+        }
+      ],
+      "notes": "Cross-chain legs are non-atomic. Kasplex KRC-20 indexer exploit reported.",
+      "verifiedTokens": [
+        {
+          "symbol": "NACHO",
+          "canonicalId": "kcc20:654c18b4ce4a8c103428a69f950d15e3825fbb11cdd53bc813d9a2452e0d073e",
+          "decimals": 0,
+          "family": "KRON-native"
+        },
+        {
+          "symbol": "NACHO",
+          "canonicalId": "kcc20:41d44970ba6307bcec418f677fd253778d0ffa47750d179dff647061aa6c0d40",
+          "decimals": 6,
+          "tick": "STD-41D44970BA63",
+          "family": "kcc20v1"
+        },
+        {
+          "symbol": "NACHO",
+          "canonicalId": "krc20:85359b7768ba60cde4559b6e03ef2685d27ca7be3b1fa2cda976743e17f7c3ad",
+          "decimals": 8,
+          "holders": 63322,
+          "source": {
+            "url": "https://api.kasplex.org/v1/krc20/token/NACHO",
+            "method": "GET",
+            "probedAt": "2026-12-19T22:34:27+08:00",
+            "httpStatus": 200,
+            "latencyMs": [
+              130,
+              290
+            ]
+          }
+        },
+        {
+          "symbol": "NACHO",
+          "canonicalId": "evm:202555:0x9a5a144290dffA24C6c7Aa8cA9A62319E60973D8",
+          "decimals": 18
+        },
+        {
+          "symbol": "NACHO",
+          "canonicalId": "evm:38833:0x0F85B69Da77DF32Fe2434e7FD705B9cb18Dd8982",
+          "decimals": 18
+        },
+        {
+          "symbol": "WKAS",
+          "canonicalId": "evm:202555:0x2c2Ae87Ba178F48637acAe54B87c3924F544a83e",
+          "decimals": 18
+        },
+        {
+          "symbol": "WiKAS",
+          "canonicalId": "evm:38833:0x17Ec7E1768c813E2a3a9b0f94A35605CA520C242",
+          "decimals": 18
+        }
+      ],
+      "dexes": [
+        {
+          "id": "kron",
+          "name": "KRON",
+          "venueType": "covenant AMM + launchpad",
+          "networks": [
+            "Kaspa L1"
+          ],
+          "status": "usable",
+          "interface": [
+            "api",
+            "sdk"
+          ],
+          "classificationReason": "Synced indexer (136 tokens) supports local quotes. Tickers list 12 markets with liquidity >= $100. No auth, 3000/min/IP, cache 10–30s, ticker_id {covenantId}_KAS.",
+          "endpoints": [
+            {
+              "url": "https://idx.kron.technology/v1/kcc20/info",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:15+08:00",
+              "httpStatus": 200,
+              "latencyMs": 370
+            },
+            {
+              "url": "https://idx.kron.technology/v1/kcc20/markets?limit=500",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:15:19+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                680,
+                830
+              ]
+            },
+            {
+              "url": "https://idx.kron.technology/v1/kcc20/token/{tick}",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:34+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                240,
+                310
+              ]
+            },
+            {
+              "url": "https://idx.kron.technology/v1/aggregator/tickers",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:34:27+08:00",
+              "httpStatus": 200,
+              "latencyMs": 474
+            },
+            {
+              "url": "https://api.kron.technology/health",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:15:19+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                370,
+                710
+              ]
+            },
+            {
+              "url": "https://api.kron.technology/api/registry/tokens",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:15:19+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                370,
+                710
+              ]
+            },
+            {
+              "url": "https://api.kron.technology/api/registry/tokenlist",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:15:19+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                370,
+                710
+              ]
+            }
+          ],
+          "samplePools": [
+            {
+              "id": "12d668b0bb4c8a279adb3ead8fec87486d7a515cf69404c18510f38e63022ed3",
+              "token": {
+                "symbol": "NACHO",
+                "canonicalId": "kcc20:654c18b4ce4a8c103428a69f950d15e3825fbb11cdd53bc813d9a2452e0d073e",
+                "decimals": 0,
+                "family": "KRON-native"
+              },
+              "lastPriceKas": 0.002343947727424,
+              "liquidityUsd": 12749.65
+            },
+            {
+              "id": "7b55a4e55175d67af2d1b21b76817cc851770e77b11338f09130acdc733ce268",
+              "token": {
+                "symbol": "NACHO",
+                "canonicalId": "kcc20:41d44970ba6307bcec418f677fd253778d0ffa47750d179dff647061aa6c0d40",
+                "decimals": 6,
+                "tick": "STD-41D44970BA63",
+                "family": "kcc20v1"
+              },
+              "lastPriceKas": 0.0001682878849449,
+              "liquidityUsd": 1332.76
+            }
+          ],
+          "verifiedTokens": [
+            {
+              "symbol": "NACHO",
+              "canonicalId": "kcc20:654c18b4ce4a8c103428a69f950d15e3825fbb11cdd53bc813d9a2452e0d073e",
+              "decimals": 0,
+              "family": "KRON-native"
+            },
+            {
+              "symbol": "NACHO",
+              "canonicalId": "kcc20:41d44970ba6307bcec418f677fd253778d0ffa47750d179dff647061aa6c0d40",
+              "decimals": 6,
+              "tick": "STD-41D44970BA63",
+              "family": "kcc20v1"
+            }
+          ],
+          "fees": "Read per token. Standard example platform/LP 80/20 bps. Native NACHO creator/platform/LP 10/70/20 bps.",
+          "execution": "KAS constant product. Local curve.quoteCpBuy from indexer. SDK builds unsigned transactions only. No REST quote/build. Sequential per pool, hot pools use https://seq.kron.technology. Cross-venue execution non-atomic. Node wss://node.kron.technology.",
+          "sdk": "@kronsdk/kron-sdk 0.22.1 MIT ESM Node>=20 modified 2026-11-14T08:40:55+08:00. Imported ticks std-<12hex>."
+        },
+        {
+          "id": "zealswap",
+          "name": "ZealSwap",
+          "venueType": "EVM AMM",
+          "networks": [
+            202555,
+            38833
+          ],
+          "status": "watch",
+          "interface": [
+            "onchain-rpc"
+          ],
+          "classificationReason": "Programmable but low volume ($3k/day, TVL $48.7k), bridge risk and non-atomic legs.",
+          "endpoints": [
+            {
+              "url": "https://evmrpc.kasplex.org/",
+              "method": "eth_call",
+              "probedAt": "2026-12-19T22:34:45+08:00",
+              "httpStatus": 200,
+              "latencyMs": 145
+            },
+            {
+              "url": "https://rpc.igralabs.com:8545",
+              "method": "eth_call",
+              "probedAt": "2026-12-19T22:34:45+08:00",
+              "httpStatus": 200,
+              "latencyMs": 352
+            },
+            {
+              "url": "https://evmrpc.kasplex.org/",
+              "method": "eth_call",
+              "probedAt": "2026-12-19T22:35:30+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                122,
+                147
+              ]
+            },
+            {
+              "url": "https://rpc.igralabs.com:8545",
+              "method": "eth_call",
+              "probedAt": "2026-12-19T22:35:30+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                141,
+                321
+              ]
+            }
+          ],
+          "samplePools": [
+            {
+              "id": "0x3e6Bc9C48A5958f6FB68bEC51Acb41B0d9bD2566",
+              "tokens": [
+                {
+                  "symbol": "WKAS",
+                  "canonicalId": "evm:202555:0x2c2Ae87Ba178F48637acAe54B87c3924F544a83e",
+                  "decimals": 18
+                },
+                {
+                  "symbol": "NACHO",
+                  "canonicalId": "evm:202555:0x9a5a144290dffA24C6c7Aa8cA9A62319E60973D8",
+                  "decimals": 18
+                }
+              ],
+              "reserves": [
+                165504.268,
+                1032110925.205
+              ],
+              "spotKasPerNacho": 0.000160355,
+              "lastSwap": "2026-12-19T12:52:03Z",
+              "nachoOutFor100WrappedKas": [
+                621370.73334258,
+                621993.598206288
+              ]
+            },
+            {
+              "id": "0x2DFdc939C60dA7906E7117A3D6Dc6bd6BcD881C9",
+              "tokens": [
+                {
+                  "symbol": "WiKAS",
+                  "canonicalId": "evm:38833:0x17Ec7E1768c813E2a3a9b0f94A35605CA520C242",
+                  "decimals": 18
+                },
+                {
+                  "symbol": "NACHO",
+                  "canonicalId": "evm:38833:0x0F85B69Da77DF32Fe2434e7FD705B9cb18Dd8982",
+                  "decimals": 18
+                }
+              ],
+              "reserves": [
+                14232.748,
+                83673881.928
+              ],
+              "spotKasPerNacho": 0.000170098,
+              "lastSwap": "2026-12-19T11:42:42Z",
+              "nachoOutFor100WrappedKas": [
+                581476.139219599,
+                582229.812967906
+              ]
+            }
+          ],
+          "verifiedTokens": [
+            {
+              "symbol": "WKAS",
+              "canonicalId": "evm:202555:0x2c2Ae87Ba178F48637acAe54B87c3924F544a83e",
+              "decimals": 18
+            },
+            {
+              "symbol": "NACHO",
+              "canonicalId": "evm:202555:0x9a5a144290dffA24C6c7Aa8cA9A62319E60973D8",
+              "decimals": 18
+            },
+            {
+              "symbol": "WiKAS",
+              "canonicalId": "evm:38833:0x17Ec7E1768c813E2a3a9b0f94A35605CA520C242",
+              "decimals": 18
+            },
+            {
+              "symbol": "NACHO",
+              "canonicalId": "evm:38833:0x0F85B69Da77DF32Fe2434e7FD705B9cb18Dd8982",
+              "decimals": 18
+            }
+          ],
+          "fees": "Quotes ordered discount false/true. Kasplex ~30/20 bps, Igra ~40/27 bps.",
+          "execution": "Per-L2 swaps require separate bridging from L1. UI pause false, notice warns of unbacked ZEAL/NACHO minted after indexer exploit. getAmountsOut(uint256,address[],bool isDiscountEligible) 0x12a1c5f1, getAmountsIn 0x684ab99b. 0xd06ca61f reverts.",
+          "factory": "0x98Bb580A77eE329796a79aBd05c6D2F2b3D5E1bD",
+          "router": "0xA5B0946D31aD2d251e0fe2dfEA8808BFd475e607",
+          "allPairsLength": [
+            78,
+            45
+          ]
+        },
+        {
+          "id": "kaspacom",
+          "name": "KaspaCom DEX",
+          "venueType": "EVM AMM",
+          "networks": [
+            202555,
+            38833
+          ],
+          "status": "watch",
+          "interface": [
+            "onchain-rpc"
+          ],
+          "classificationReason": "Reads work but tiny Kasplex pool ~4.99% below ZealSwap spot. TVL $55.8k, volume $256/day. No documented API verified.",
+          "endpoints": [
+            {
+              "url": "https://evmrpc.kasplex.org/",
+              "method": "eth_call",
+              "probedAt": "2026-12-19T22:36:13+08:00",
+              "httpStatus": 200,
+              "latencyMs": 195
+            },
+            {
+              "url": "https://rpc.igralabs.com:8545",
+              "method": "eth_call",
+              "probedAt": "2026-12-19T22:36:13+08:00",
+              "httpStatus": 200,
+              "latencyMs": 340
+            },
+            {
+              "url": "https://api-defi.kaspa.com/",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:35:51+08:00",
+              "httpStatus": 404,
+              "latencyMs": 71
+            }
+          ],
+          "samplePools": [
+            {
+              "id": "0xB905105452e5bedb1e6bd2D8c57E2b70f5A7349a",
+              "tokens": [
+                {
+                  "symbol": "WKAS",
+                  "canonicalId": "evm:202555:0x2c2Ae87Ba178F48637acAe54B87c3924F544a83e",
+                  "decimals": 18
+                },
+                {
+                  "symbol": "NACHO",
+                  "canonicalId": "evm:202555:0x9a5a144290dffA24C6c7Aa8cA9A62319E60973D8",
+                  "decimals": 18
+                }
+              ],
+              "reserves": [
+                239.6545,
+                1569039.308
+              ],
+              "spotKasPerNacho": 0.00015274,
+              "lastSwap": "2026-12-19T05:16:02Z",
+              "nachoOutFor100WrappedKas": [
+                458682.431
+              ]
+            },
+            {
+              "id": "0xbe078010BA5b4A018Cb57411f815b8Bfda43CE0b",
+              "tokens": [
+                {
+                  "symbol": "WiKAS",
+                  "canonicalId": "evm:38833:0x17Ec7E1768c813E2a3a9b0f94A35605CA520C242",
+                  "decimals": 18
+                },
+                {
+                  "symbol": "NACHO",
+                  "canonicalId": "evm:38833:0x0F85B69Da77DF32Fe2434e7FD705B9cb18Dd8982",
+                  "decimals": 18
+                }
+              ],
+              "reserves": [
+                9585.196,
+                56171023.22
+              ],
+              "spotKasPerNacho": 0.000170643,
+              "lastSwap": "2026-12-19T07:31:06Z",
+              "nachoOutFor100WrappedKas": []
+            }
+          ],
+          "verifiedTokens": [
+            {
+              "symbol": "WKAS",
+              "canonicalId": "evm:202555:0x2c2Ae87Ba178F48637acAe54B87c3924F544a83e",
+              "decimals": 18
+            },
+            {
+              "symbol": "NACHO",
+              "canonicalId": "evm:202555:0x9a5a144290dffA24C6c7Aa8cA9A62319E60973D8",
+              "decimals": 18
+            },
+            {
+              "symbol": "WiKAS",
+              "canonicalId": "evm:38833:0x17Ec7E1768c813E2a3a9b0f94A35605CA520C242",
+              "decimals": 18
+            },
+            {
+              "symbol": "NACHO",
+              "canonicalId": "evm:38833:0x0F85B69Da77DF32Fe2434e7FD705B9cb18Dd8982",
+              "decimals": 18
+            }
+          ],
+          "fees": "Kasplex implied ~1%",
+          "execution": "Simulate depth and fees before same-chain checks. Kasplex getAmountsOut 0xd06ca61f.",
+          "site": "https://defi.kaspa.com/swap",
+          "contracts": {
+            "202555": {
+              "factory": "0xa9CBa43A407c9Eb30933EA21f7b9D74A128D613c",
+              "router": "0x3a1f0bD164fe9D8fa18Da5abAB352dC634CA5F10",
+              "allPairsLength": 91
+            },
+            "38833": {
+              "factory": "0x21350BcDa9E81731CF4cDE3DbC457e3de2739c01",
+              "router": "0x771dfB21e1CD8EA3e8B68cB2469eDaF9548c2523",
+              "allPairsLength": 21
+            }
+          }
+        },
+        {
+          "id": "kasseal",
+          "name": "Kasseal",
+          "venueType": "KCC-20 launchpad",
+          "networks": [
+            "Kaspa L1"
+          ],
+          "status": "watch",
+          "interface": [
+            "api",
+            "sdk"
+          ],
+          "classificationReason": "50 tokens all bonding, 64-hex covenantId, ~$46/day. @kassealhq/sdk 1.0.0 modified 2026-11-12.",
+          "endpoints": [
+            {
+              "url": "https://app.kasseal.com/v1/tokens",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36:27+08:00",
+              "httpStatus": 200,
+              "latencyMs": 1935
+            }
+          ],
+          "samplePools": [],
+          "verifiedTokens": [],
+          "fees": null,
+          "execution": null
+        },
+        {
+          "id": "lfg",
+          "name": "LFG.kaspa",
+          "venueType": "KaspaCom launchpad",
+          "networks": [
+            202555,
+            38833
+          ],
+          "status": "watch",
+          "interface": [
+            "api"
+          ],
+          "classificationReason": "Lists only, 19 Kasplex and 3 Igra tokens.",
+          "endpoints": [
+            {
+              "url": "https://api-lfg.kaspa.com/tokens/dex",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36:27+08:00",
+              "httpStatus": 200,
+              "latencyMs": 260
+            },
+            {
+              "url": "https://api-lfg.kaspa.com/igra/tokens/dex",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36:27+08:00",
+              "httpStatus": 200,
+              "latencyMs": 255
+            }
+          ],
+          "samplePools": [],
+          "verifiedTokens": [],
+          "fees": null,
+          "execution": null
+        },
+        {
+          "id": "kasdex",
+          "name": "KasDex",
+          "venueType": "DEX",
+          "networks": [
+            38836
+          ],
+          "status": "discard",
+          "interface": [
+            "api"
+          ],
+          "classificationReason": "Igra galleon testnet, possible mock KAS-USDT reserves 1000000/250000. TVL $266.",
+          "endpoints": [
+            {
+              "url": "https://kasdex-api.onrender.com/api/onchain/status",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36:27+08:00",
+              "httpStatus": 200,
+              "latencyMs": 149
+            },
+            {
+              "url": "https://kasdex-api.onrender.com/api/pools",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36:27+08:00",
+              "httpStatus": 200,
+              "latencyMs": 233
+            }
+          ],
+          "samplePools": [],
+          "verifiedTokens": [],
+          "fees": null,
+          "execution": null,
+          "site": "https://kasdex.app"
+        },
+        {
+          "id": "krokoswap-v2",
+          "name": "KrokoSwap V2",
+          "venueType": "AMM",
+          "networks": [],
+          "status": "discard",
+          "interface": [],
+          "classificationReason": "TVL $4. No verified public API.",
+          "endpoints": [],
+          "samplePools": [],
+          "verifiedTokens": [],
+          "fees": null,
+          "execution": null
+        },
+        {
+          "id": "krokoswap-v3",
+          "name": "KrokoSwap V3",
+          "venueType": "AMM",
+          "networks": [],
+          "status": "discard",
+          "interface": [],
+          "classificationReason": "TVL $26.6k, zero volume 1/7/30 days. No verified public API.",
+          "endpoints": [],
+          "samplePools": [],
+          "verifiedTokens": [],
+          "fees": null,
+          "execution": null
+        },
+        {
+          "id": "kaspa-finance-v3",
+          "name": "Kaspa Finance V3",
+          "venueType": "AMM",
+          "networks": [],
+          "status": "discard",
+          "interface": [],
+          "classificationReason": "TVL $165. No verified public API.",
+          "endpoints": [],
+          "samplePools": [],
+          "verifiedTokens": [],
+          "fees": null,
+          "execution": null
+        },
+        {
+          "id": "chainge",
+          "name": "Chainge",
+          "venueType": "DEX",
+          "networks": [
+            "Fusion",
+            "Rollux"
+          ],
+          "status": "discard",
+          "interface": [],
+          "classificationReason": "Fusion/Rollux only, zero TVL, search only. No verified public API.",
+          "endpoints": [],
+          "samplePools": [],
+          "verifiedTokens": [],
+          "fees": null,
+          "execution": null
+        },
+        {
+          "id": "kspr",
+          "name": "KSPR",
+          "venueType": "custodial Telegram bot",
+          "networks": [],
+          "status": "discard",
+          "interface": [],
+          "classificationReason": "Search only. No verified public API.",
+          "endpoints": [],
+          "samplePools": [],
+          "verifiedTokens": [],
+          "fees": null,
+          "execution": null
+        },
+        {
+          "id": "moonbound",
+          "name": "Moonbound",
+          "venueType": "launchpad",
+          "networks": [],
+          "status": "discard",
+          "interface": [],
+          "classificationReason": "Search only. No verified public API.",
+          "endpoints": [],
+          "samplePools": [],
+          "verifiedTokens": [],
+          "fees": null,
+          "execution": null
+        }
+      ],
+      "dataEndpoints": [
+        {
+          "url": "https://evmrpc.kasplex.org/",
+          "chainId": 202555
+        },
+        {
+          "url": "https://rpc.igralabs.com:8545",
+          "chainId": 38833
+        }
+      ]
+    },
+    {
+      "id": "sui",
+      "name": "Sui",
+      "nativeAsset": "SUI",
+      "canonicalIdFormats": [
+        "0x<1..64 hex padded to 64 lowercase>::module::STRUCT (case-sensitive identifiers); matching integer decimals 0..255 required"
+      ],
+      "networks": [
+        "Sui mainnet"
+      ],
+      "notes": "PTBs allow atomic multi-venue and multi-hop execution. https://fullnode.mainnet.sui.io:443 deprecated (-32601), migrate to gRPC or GraphQL.",
+      "verifiedTokens": [
+        {
+          "symbol": "SUI",
+          "canonicalId": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+          "decimals": 9
+        },
+        {
+          "symbol": "USDC",
+          "canonicalId": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+          "decimals": 6
+        }
+      ],
+      "dexes": [
+        {
+          "id": "cetus",
+          "name": "Cetus",
+          "venueType": "CLMM + aggregator",
+          "networks": [
+            "Sui mainnet"
+          ],
+          "status": "usable",
+          "interface": [
+            "api",
+            "sdk",
+            "graphql"
+          ],
+          "classificationReason": "Keyless quotes 300/60s. Stats price looked stale, use on-chain current_sqrt_price.",
+          "endpoints": [
+            {
+              "url": "https://api-sui.cetus.zone/v2/sui/stats_pools",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:14:42+08:00",
+              "httpStatus": 200,
+              "latencyMs": 870
+            },
+            {
+              "url": "https://api-sui.cetus.zone/router_v3/find_routes",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:15:41+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                580,
+                930
+              ]
+            }
+          ],
+          "samplePools": [
+            {
+              "id": "0x51e883ba7c0b566a26cbc8a94cd33eb0abd418a77cc1e60ad22fd9b1f29cd2ab",
+              "tokens": [
+                {
+                  "symbol": "SUI",
+                  "canonicalId": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+                  "decimals": 9
+                },
+                {
+                  "symbol": "USDC",
+                  "canonicalId": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+                  "decimals": 6
+                }
+              ],
+              "feeBps": 5,
+              "depth1Quote": 0.610744
+            },
+            {
+              "id": "0xb8d7d9e66a60c239e7a60110efcf8de6c705580ed924d0dde141f4a0e2c90105",
+              "tokens": [
+                {
+                  "symbol": "SUI",
+                  "canonicalId": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+                  "decimals": 9
+                },
+                {
+                  "symbol": "USDC",
+                  "canonicalId": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+                  "decimals": 6
+                }
+              ],
+              "feeBps": 25,
+              "spot": 0.610454
+            }
+          ],
+          "verifiedTokens": [
+            {
+              "symbol": "SUI",
+              "canonicalId": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+              "decimals": 9
+            },
+            {
+              "symbol": "USDC",
+              "canonicalId": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+              "decimals": 6
+            }
+          ],
+          "fees": "Per pool",
+          "execution": "Multi-hop SDK/router",
+          "route": {
+            "usdcPerSui": 0.611314,
+            "path": "SUI → SCA → USDC",
+            "cetus": "0x9661cca01a5b9b3536883568fa967a2943e237de11a97976795f5adb293892e9",
+            "bluefin": "0xb62e60fa7dc5b32f069532ff8182a6aee264dd7ae658c863db186e68b4e06229"
+          }
+        },
+        {
+          "id": "turbos",
+          "name": "Turbos",
+          "venueType": "CLMM",
+          "networks": [
+            "Sui mainnet"
+          ],
+          "status": "usable",
+          "interface": [
+            "api",
+            "sdk"
+          ],
+          "classificationReason": "Discovery works. pageSize=3 returns 400. Filter distorted pools under $100.",
+          "endpoints": [
+            {
+              "url": "https://api.turbos.finance/pools?page=1&pageSize=100",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:14:51+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                170,
+                240
+              ]
+            }
+          ],
+          "samplePools": [
+            {
+              "id": "0x77f786e7bbd5f93f7dc09edbcffd9ea073945564767b65cf605f388328449d50",
+              "tokens": [
+                {
+                  "symbol": "SUI",
+                  "canonicalId": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+                  "decimals": 9
+                },
+                {
+                  "symbol": "USDC",
+                  "canonicalId": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+                  "decimals": 6
+                }
+              ],
+              "feeBps": 30,
+              "feeRaw": 3000,
+              "spot": 0.61143,
+              "liquidityUsd": 43980
+            }
+          ],
+          "verifiedTokens": [
+            {
+              "symbol": "SUI",
+              "canonicalId": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+              "decimals": 9
+            },
+            {
+              "symbol": "USDC",
+              "canonicalId": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+              "decimals": 6
+            }
+          ],
+          "fees": "Per pool",
+          "execution": "SDK available, public quote unverified"
+        },
+        {
+          "id": "aftermath",
+          "name": "Aftermath",
+          "venueType": "weighted AMM + aggregator",
+          "networks": [
+            "Sui mainnet"
+          ],
+          "status": "usable",
+          "interface": [
+            "api"
+          ],
+          "classificationReason": "Working quotes. Pools ~2.6 MB. 57803 types include look-alike USDC.",
+          "endpoints": [
+            {
+              "url": "https://aftermath.finance/api/pools",
+              "method": "POST",
+              "probedAt": "2026-12-19T22:14:42+08:00",
+              "httpStatus": 200,
+              "latencyMs": 810
+            },
+            {
+              "url": "https://aftermath.finance/api/router/trade-route",
+              "method": "POST",
+              "probedAt": "2026-12-19T22:15:40+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                300,
+                320
+              ]
+            },
+            {
+              "url": "https://aftermath.finance/api/router/supported-coins",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:14:42+08:00",
+              "httpStatus": 200,
+              "latencyMs": null
+            }
+          ],
+          "samplePools": [
+            {
+              "id": "0xb0cc4ce941a6c6ac0ca6d8e6875ae5d86edbec392c3333d008ca88f377e5e181",
+              "tokens": [
+                {
+                  "symbol": "SUI",
+                  "canonicalId": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+                  "decimals": 9
+                },
+                {
+                  "symbol": "USDC",
+                  "canonicalId": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+                  "decimals": 6
+                }
+              ],
+              "feeBps": 25,
+              "weights": [
+                20,
+                80
+              ],
+              "directQuote": 0.609267
+            }
+          ],
+          "verifiedTokens": [
+            {
+              "symbol": "SUI",
+              "canonicalId": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+              "decimals": 9
+            },
+            {
+              "symbol": "USDC",
+              "canonicalId": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+              "decimals": 6
+            }
+          ],
+          "fees": "Per pool",
+          "execution": "Direct or aggregated",
+          "route": {
+            "usdcPerSui": 0.611314,
+            "path": "SUI → SCA → USDC",
+            "cetus": "0x9661cca01a5b9b3536883568fa967a2943e237de11a97976795f5adb293892e9",
+            "bluefin": "0xb62e60fa7dc5b32f069532ff8182a6aee264dd7ae658c863db186e68b4e06229"
+          }
+        },
+        {
+          "id": "bluefin",
+          "name": "Bluefin",
+          "venueType": "AMM",
+          "networks": [
+            "Sui mainnet"
+          ],
+          "status": "watch",
+          "interface": [
+            "api",
+            "graphql"
+          ],
+          "classificationReason": "TVL ~$7.02M. Public quote unverified.",
+          "endpoints": [
+            {
+              "url": "https://swap.api.sui-prod.bluefin.io/api/v1/info",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36:57+08:00",
+              "httpStatus": 200,
+              "latencyMs": 730
+            },
+            {
+              "url": "https://graphql.mainnet.sui.io/graphql",
+              "method": "POST",
+              "probedAt": "2026-12-19T22:36:47+08:00",
+              "httpStatus": 200,
+              "latencyMs": 826
+            }
+          ],
+          "samplePools": [
+            {
+              "id": "0xb62e60fa7dc5b32f069532ff8182a6aee264dd7ae658c863db186e68b4e06229",
+              "type": "pool::Pool<SCA, USDC>"
+            }
+          ],
+          "verifiedTokens": [
+            {
+              "symbol": "USDC",
+              "canonicalId": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+              "decimals": 6
+            }
+          ],
+          "fees": null,
+          "execution": "Cetus and Aftermath routes"
+        },
+        {
+          "id": "deepbook",
+          "name": "DeepBook v3",
+          "venueType": "CLOB",
+          "networks": [
+            "Sui mainnet"
+          ],
+          "status": "usable",
+          "interface": [
+            "api"
+          ],
+          "classificationReason": "Indexer provides level 2 depth.",
+          "endpoints": [
+            {
+              "url": "https://deepbook-indexer.mainnet.mystenlabs.com/get_pools",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36:47+08:00",
+              "httpStatus": 200,
+              "latencyMs": 1240
+            },
+            {
+              "url": "https://deepbook-indexer.mainnet.mystenlabs.com/summary",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36:47+08:00",
+              "httpStatus": 200,
+              "latencyMs": 1800
+            },
+            {
+              "url": "https://deepbook-indexer.mainnet.mystenlabs.com/ticker",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36:47+08:00",
+              "httpStatus": 200,
+              "latencyMs": 2090
+            },
+            {
+              "url": "https://deepbook-indexer.mainnet.mystenlabs.com/orderbook/SUI_USDC?level=2&depth=5",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36:57+08:00",
+              "httpStatus": 200,
+              "latencyMs": 1640
+            }
+          ],
+          "samplePools": [
+            {
+              "id": "0xe05dafb5133bcffb8d59f4e12465dc0e9faeaa05e3e342a08fe135800e3e4407",
+              "tokens": [
+                {
+                  "symbol": "SUI",
+                  "canonicalId": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+                  "decimals": 9
+                },
+                {
+                  "symbol": "USDC",
+                  "canonicalId": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+                  "decimals": 6
+                }
+              ],
+              "feeBps": null,
+              "bids": [
+                0.60863,
+                0.60851
+              ],
+              "asks": [
+                0.60876,
+                0.60913
+              ]
+            }
+          ],
+          "verifiedTokens": [
+            {
+              "symbol": "SUI",
+              "canonicalId": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+              "decimals": 9
+            },
+            {
+              "symbol": "USDC",
+              "canonicalId": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+              "decimals": 6
+            }
+          ],
+          "fees": null,
+          "execution": "Flash loans untested"
+        }
+      ],
+      "endpoints": [
+        {
+          "url": "https://graphql.mainnet.sui.io/graphql",
+          "method": "POST coinMetadata",
+          "probedAt": "2026-12-19T22:36:51+08:00",
+          "httpStatus": 200,
+          "latencyMs": [
+            740,
+            1900
+          ]
+        }
+      ],
+      "dataEndpoints": [
+        {
+          "url": "https://graphql.mainnet.sui.io/graphql",
+          "method": "POST coinMetadata",
+          "probedAt": "2026-12-19T22:36:51+08:00",
+          "httpStatus": 200,
+          "latencyMs": [
+            740,
+            1900
+          ]
+        },
+        {
+          "url": "https://fullnode.mainnet.sui.io:443",
+          "notes": "Deprecated public JSON-RPC returns -32601"
+        }
+      ]
+    },
+    {
+      "id": "solana",
+      "name": "Solana",
+      "nativeAsset": "SOL",
+      "canonicalIdFormats": [
+        "base58 mint decoding to 32 bytes; matching integer decimals 0..255 required"
+      ],
+      "networks": [
+        "Solana mainnet"
+      ],
+      "notes": "Pool readings in USDC/SOL at slot 483432191.",
+      "verifiedTokens": [
+        {
+          "symbol": "SOL",
+          "canonicalId": "So11111111111111111111111111111111111111112",
+          "decimals": 9,
+          "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "verifiedAt": "2026-12-19T22:36:47+08:00"
+        },
+        {
+          "symbol": "USDC",
+          "canonicalId": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "decimals": 6,
+          "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "verifiedAt": "2026-12-19T22:36:47+08:00"
+        }
+      ],
+      "dexes": [
+        {
+          "id": "jupiter",
+          "name": "Jupiter",
+          "venueType": "aggregator",
+          "networks": [
+            "Solana mainnet"
+          ],
+          "status": "usable",
+          "interface": [
+            "api"
+          ],
+          "classificationReason": "Keyless quotes 100/window. Price remaining 4.",
+          "endpoints": [
+            {
+              "url": "https://lite-api.jup.ag/swap/v1/quote",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:16:50+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                1100,
+                1500
+              ]
+            },
+            {
+              "url": "https://api.jup.ag/swap/v1/quote",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:14:45+08:00",
+              "httpStatus": 200,
+              "latencyMs": 1665
+            },
+            {
+              "url": "https://lite-api.jup.ag/price/v3",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:14:45+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                1100,
+                1500
+              ]
+            }
+          ],
+          "samplePools": [],
+          "verifiedTokens": [
+            {
+              "symbol": "SOL",
+              "canonicalId": "So11111111111111111111111111111111111111112",
+              "decimals": 9,
+              "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "verifiedAt": "2026-12-19T22:36:47+08:00"
+            },
+            {
+              "symbol": "USDC",
+              "canonicalId": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+              "decimals": 6,
+              "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "verifiedAt": "2026-12-19T22:36:47+08:00"
+            }
+          ],
+          "fees": null,
+          "execution": "/swap/v1/swap build uncalled",
+          "usdcPerSol": 60.388581
+        },
+        {
+          "id": "raydium",
+          "name": "Raydium",
+          "venueType": "AMM + CLMM",
+          "networks": [
+            "Solana mainnet"
+          ],
+          "status": "usable",
+          "interface": [
+            "api",
+            "onchain-rpc"
+          ],
+          "classificationReason": "Pool discovery. API prices lagged.",
+          "endpoints": [
+            {
+              "url": "https://api-v3.raydium.io/pools/info/mint",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:14:44+08:00",
+              "httpStatus": 200,
+              "latencyMs": 210
+            }
+          ],
+          "samplePools": [
+            {
+              "id": "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2",
+              "tokens": [
+                {
+                  "symbol": "SOL",
+                  "canonicalId": "So11111111111111111111111111111111111111112",
+                  "decimals": 9,
+                  "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                  "verifiedAt": "2026-12-19T22:36:47+08:00"
+                },
+                {
+                  "symbol": "USDC",
+                  "canonicalId": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                  "decimals": 6,
+                  "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                  "verifiedAt": "2026-12-19T22:36:47+08:00"
+                }
+              ],
+              "feeBps": 25,
+              "type": "AMM v4",
+              "vaultRatio": 60.2634
+            },
+            {
+              "id": "3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv",
+              "tokens": [
+                {
+                  "symbol": "SOL",
+                  "canonicalId": "So11111111111111111111111111111111111111112",
+                  "decimals": 9,
+                  "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                  "verifiedAt": "2026-12-19T22:36:47+08:00"
+                },
+                {
+                  "symbol": "USDC",
+                  "canonicalId": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                  "decimals": 6,
+                  "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                  "verifiedAt": "2026-12-19T22:36:47+08:00"
+                }
+              ],
+              "feeBps": 4,
+              "type": "CLMM",
+              "spot": 60.3821
+            }
+          ],
+          "verifiedTokens": [
+            {
+              "symbol": "SOL",
+              "canonicalId": "So11111111111111111111111111111111111111112",
+              "decimals": 9,
+              "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "verifiedAt": "2026-12-19T22:36:47+08:00"
+            },
+            {
+              "symbol": "USDC",
+              "canonicalId": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+              "decimals": 6,
+              "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "verifiedAt": "2026-12-19T22:36:47+08:00"
+            }
+          ],
+          "fees": "Per pool",
+          "execution": "Read price on-chain"
+        },
+        {
+          "id": "orca",
+          "name": "Orca",
+          "venueType": "Whirlpool",
+          "networks": [
+            "Solana mainnet"
+          ],
+          "status": "usable",
+          "interface": [
+            "api",
+            "onchain-rpc"
+          ],
+          "classificationReason": "Pool discovery. On-chain price verified.",
+          "endpoints": [
+            {
+              "url": "https://api.orca.so/v2/solana/pools",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:14:44+08:00",
+              "httpStatus": 200,
+              "latencyMs": [
+                320,
+                420
+              ]
+            }
+          ],
+          "samplePools": [
+            {
+              "id": "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
+              "tokens": [
+                {
+                  "symbol": "SOL",
+                  "canonicalId": "So11111111111111111111111111111111111111112",
+                  "decimals": 9,
+                  "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                  "verifiedAt": "2026-12-19T22:36:47+08:00"
+                },
+                {
+                  "symbol": "USDC",
+                  "canonicalId": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                  "decimals": 6,
+                  "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                  "verifiedAt": "2026-12-19T22:36:47+08:00"
+                }
+              ],
+              "feeBps": 4,
+              "feeRate": 400,
+              "spot": 60.3822
+            }
+          ],
+          "verifiedTokens": [
+            {
+              "symbol": "SOL",
+              "canonicalId": "So11111111111111111111111111111111111111112",
+              "decimals": 9,
+              "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "verifiedAt": "2026-12-19T22:36:47+08:00"
+            },
+            {
+              "symbol": "USDC",
+              "canonicalId": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+              "decimals": 6,
+              "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "verifiedAt": "2026-12-19T22:36:47+08:00"
+            }
+          ],
+          "fees": "Per pool",
+          "execution": "Read price on-chain"
+        },
+        {
+          "id": "meteora",
+          "name": "Meteora",
+          "venueType": "DLMM",
+          "networks": [
+            "Solana mainnet"
+          ],
+          "status": "usable",
+          "interface": [
+            "api",
+            "onchain-rpc"
+          ],
+          "classificationReason": "Pool discovery. Rate limit 300.",
+          "endpoints": [
+            {
+              "url": "https://dlmm.datapi.meteora.ag/pools?query=SOL-USDC",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36:47+08:00",
+              "httpStatus": 200,
+              "latencyMs": 305
+            },
+            {
+              "url": "https://dlmm.datapi.meteora.ag/pools/{address}",
+              "method": "GET",
+              "probedAt": "2026-12-19T22:36+08:00",
+              "httpStatus": 200,
+              "latencyMs": 36
+            }
+          ],
+          "samplePools": [
+            {
+              "id": "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6",
+              "tokens": [
+                {
+                  "symbol": "SOL",
+                  "canonicalId": "So11111111111111111111111111111111111111112",
+                  "decimals": 9,
+                  "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                  "verifiedAt": "2026-12-19T22:36:47+08:00"
+                },
+                {
+                  "symbol": "USDC",
+                  "canonicalId": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                  "decimals": 6,
+                  "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                  "verifiedAt": "2026-12-19T22:36:47+08:00"
+                }
+              ],
+              "feeBps": 4,
+              "tvlUsd": 2280000
+            }
+          ],
+          "verifiedTokens": [
+            {
+              "symbol": "SOL",
+              "canonicalId": "So11111111111111111111111111111111111111112",
+              "decimals": 9,
+              "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "verifiedAt": "2026-12-19T22:36:47+08:00"
+            },
+            {
+              "symbol": "USDC",
+              "canonicalId": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+              "decimals": 6,
+              "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "verifiedAt": "2026-12-19T22:36:47+08:00"
+            }
+          ],
+          "fees": "Base fee",
+          "execution": "Read price on-chain"
+        }
+      ],
+      "endpoints": [
+        {
+          "url": "https://api.mainnet-beta.solana.com",
+          "method": "getMultipleAccounts",
+          "probedAt": null,
+          "httpStatus": null,
+          "latencyMs": null
+        }
+      ],
+      "dataEndpoints": [
+        {
+          "url": "https://api.mainnet-beta.solana.com",
+          "method": "getMultipleAccounts",
+          "probedAt": null,
+          "httpStatus": null,
+          "latencyMs": null,
+          "purpose": "On-chain pool pricing"
+        }
+      ]
+    }
+  ]
+}

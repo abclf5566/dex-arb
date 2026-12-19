@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-19T23:24:32+08:00",
+  "rules": {
+    "writers": [
+      "researcher",
+      "coordinator"
+    ],
+    "readOnly": [
+      "pm"
+    ],
+    "notifyPmOnlyOn": [
+      "major_milestone_completed",
+      "new_strategy_or_wallet_activated",
+      "chain_or_dex_discarded",
+      "blocker_needing_owner_decision"
+    ]
+  },
+  "inProgress": [
+    {
+      "id": "RM-004",
+      "title": "接入第一個獨立小額測試錢包並進行真錢小額實測",
+      "owner": "套利錢包執行官",
+      "status": "in_progress",
+      "notes": "RM-004A（Sui PTB 執行模組、白名單 SUI→USDC 兌換、SUI 本位掃描）已完成並通過 61/61 測試；使用者已完成 Vault 金鑰設定並於執行官端核准「先做零成本模擬，通過即開啟 SUI 本位小額實測（<= 10 USDT）」，目前由套利錢包執行官推進模擬驗證中。",
+      "startedAt": "2026-12-19T23:04:01+08:00"
+    }
+  ],
+  "backlog": [],
+  "done": [
+    {
+      "id": "RM-000",
+      "title": "完成 Codex CLI 授權、共用技能建置、三機器人專案鷹架與 28 項鐵律測試",
+      "owner": "dr eggbot v2",
+      "status": "done",
+      "completedAt": "2026-12-19T22:31:00+08:00"
+    },
+    {
+      "id": "RM-001",
+      "title": "第一輪 Kaspa、Sui、Solana DEX API/CLI 可用性與真實代幣識別碼實測",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "completedAt": "2026-12-19T22:40:28+08:00",
+      "notes": "含客觀實測 Kaspa KRON、ZealSwap 與其他活躍 DEX；更新 config/chains.json。"
+    },
+    {
+      "id": "RM-002",
+      "title": "建立首個常駐背景跨 DEX 價差掃描程式",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "/workspace/dex-arb 已遷移至嚴格模式 TypeScript（tsc --noEmit 0 錯誤，45/45 測試通過）。完成 Sui 唯讀跨 DEX 掃描器，透過 Sui GraphQL 讀取 Cetus 與 Turbos 鏈上狀態，整合 DeepBook v3 L2 訂單簿、Cetus Router v3、Aftermath Router，扣除全部成本計算淨利。完成 PTB／閃貸主網規格（DeepBook v3 v9 0 bps flashloan、Cetus CLMM v16 flash_swap）。CLI 支援 --once／--watch，脫敏 JSONL 寫入 ledger/sui-scans.jsonl。實測 5 個已驗證交易對，3 輪共掃描 932 條路徑，市況平穩時未發現正期望值價差。",
+      "startedAt": "2026-12-19T22:46:47+08:00",
+      "completedAt": "2026-12-19T22:57:55+08:00"
+    },
+    {
+      "id": "RM-003",
+      "title": "於 ironRules.ts 補上每小時／每日連虧熔斷機制",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "config/rules.json 新增 circuitBreaker（連虧 3 次、滾動 1 小時淨虧 >= 20 USDT、滾動 24 小時淨虧 >= 50 USDT、冷卻 60 分鐘）；ironRules.ts 匯出純函式 evaluateCircuitBreaker（支援注入 now、錢包／全域範圍、異常資料 fail-closed）；executor.evaluatePlan 在熔斷時一律 blocked（含 <= 20 USDT 與已確認的 > 20 USDT）；accounting.ts 新增 toCircuitBreakerHistory 與 Ledger.circuitBreakerHistory。tsc --noEmit 0 錯誤，53/53 測試通過。",
+      "startedAt": "2026-12-19T22:59:43+08:00",
+      "completedAt": "2026-12-19T23:02:02+08:00"
+    },
+    {
+      "id": "RM-004A",
+      "title": "補齊 Sui PTB 實盤簽名執行模組、白名單 SUI→USDC 兌換與 SUI 本位掃描",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "startedAt": "2026-12-19T23:15:21+08:00",
+      "notes": "Pass 1 完成 Sui PTB 簽名執行、白名單 SUI→USDC 兌換、Gas 預留、熔斷與冪等記帳。Pass 2 完成 USDC/SUI 雙本位唯讀掃描、DeepBook 反向報價、USDT 審批換算及錢包 CLI。維持實盤關閉。",
+      "updatedAt": "2026-12-19T23:20:33+08:00",
+      "completedAt": "2026-12-19T23:20:33+08:00"
+    }
+  ]
+}
