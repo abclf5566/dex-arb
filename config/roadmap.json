@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-20T00:18:00+08:00",
+  "updatedAt": "2026-12-20T00:23:47+08:00",
   "rules": {
     "writers": [
       "researcher",
@@ -28,18 +28,19 @@
       "status": "in_progress",
       "notes": "等待 RM-004B 通過 npm run check 與 interrogate 審查並提交乾淨 commit 後，交由套利錢包執行官執行零成本模擬，最後統一請使用者核准開啟實盤（目前維持 liveTradingEnabled: false）。",
       "startedAt": "2026-12-19T23:04:01+08:00"
-    },
-    {
-      "id": "RM-005",
-      "title": "Solana 唯讀跨 DEX 價差掃描器與 Sui 池噪清理／長尾可行性評估",
-      "owner": "鏈上套利研究員",
-      "status": "in_progress",
-      "startedAt": "2026-12-20T00:15:00+08:00",
-      "notes": "與 8h Sui baseline watch 並行，保持觀測程序原樣運行。"
     }
   ],
   "backlog": [],
   "done": [
+    {
+      "id": "RM-005",
+      "title": "Solana 唯讀跨 DEX 價差掃描器與 Sui 池噪清理／長尾可行性評估",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "startedAt": "2026-12-20T00:15:00+08:00",
+      "notes": "Solana 唯讀掃描器已修正 Raydium CLMM 定價、排除已知 24 小時零成交量池、略過 Meteora 非目標交易對，並支援選用 JUPITER_API_KEY。以模擬回應驗證，未重跑主網或變更 Sui watch。",
+      "completedAt": "2026-12-20T00:23:47+08:00"
+    },
     {
       "id": "RM-004B",
       "title": "補齊 Sui PTB 建構器（address balance）、preflight 狀態檢查與掃描接執行閉環",

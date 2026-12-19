@@ -73,7 +73,7 @@ export async function runClosedLoopCycle(options: ClosedLoopOptions = {}): Promi
     }
     cycle.candidates.push(candidate)
     const plugin = getStrategyPluginById(strategyId)
-    if (!plugin) {
+    if (!plugin || plugin.chain !== "sui") {
       candidate.reasons.push('unknown_strategy')
       return
     }
