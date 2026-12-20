@@ -1,3 +1,4 @@
+import { withRedactedErrors } from './kucoinPrivateClient.ts';
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN, canonicalCoinTypeMatches, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import { validateTokenGate, prepareBuy, evaluatePath1, evaluatePath2 } from '../../strategies/kucoin-sui-arb/calculator.ts';
@@ -10,7 +11,9 @@ export const DEFAULT_KUCOIN_SUI_EXEC_CONFIG: KucoinSuiExecConfig = Object.freeze
     kucoinProxyUrl: 'socks5h://127.0.0.1:10808', ledgerPath: defaultLedger
 });
 
+export const LIVE_SUPPORTED_SYMBOLS = Object.freeze(['NAVX', 'LOFI'] as const);
 export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecord[]) {
+    if (!LIVE_SUPPORTED_SYMBOLS.some(symbol => symbol === r.symbol)) throw Error('unsupported_live_symbol');
     const { dailyPnl, failures } = riskStats(rows);
     if (![r.usd, c.maxTradeUsd, c.maxDailyLossUsd, c.maxConsecutiveFailures].every(x => Number.isFinite(x) && x > 0) || r.usd > Math.min(100, c.maxTradeUsd) || !Number.isFinite(c.minEdgeBps) || c.minEdgeBps < 10 || !Number.isInteger(c.maxSlippageBps) || c.maxSlippageBps < 1 || c.maxSlippageBps > 200 || c.minEdgeBps > 10000)
         throw Error('invalid_limits');
@@ -25,7 +28,7 @@ export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecor
     return { target, owner };
 }
 
-export async function verify(path: 1 | 2, r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecord[], overrides: Partial<typeof clients> = {}) {
+export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecord[], overrides: Partial<typeof clients> = {}) {
     const { target: t, owner } = guard(r, c, rows);
     const api = { ...clients, ...overrides };
     const [chain, info, book, mid] = await Promise.all([api.fetchKucoinCurrencySui(t.kucoinCurrency), api.fetchKucoinSymbol(t.kucoinSymbol), api.fetchKucoinOrderbook(t.kucoinSymbol), api.fetchKucoinMidPrice('SUI-USDT')]);
@@ -61,7 +64,7 @@ export async function verify(path: 1 | 2, r: Path1Request, c: KucoinSuiExecConfi
     if (!Number.isFinite(edge) || edge < c.minEdgeBps || !Number.isFinite(slip) || slip > c.maxSlippageBps || !(price > 0))
         throw Error('edge_or_slippage');
     return { takerFeeBps: gate.takerFeeBps, tick, lot, t, owner, mid, min, fee, price, edge, amount, coinIn, coinOut, quote };
-}
+});
 
 import {readFileSync} from 'node:fs'
 import {verifyTokenIdentity,validateTransferDestination} from '../../rules/ironRules.ts'

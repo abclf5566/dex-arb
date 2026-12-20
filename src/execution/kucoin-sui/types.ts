@@ -86,6 +86,7 @@ export interface Effects {
     success: boolean;
     digest?: string;
     gasEffects: {
+        /** Signed net gas in MIST, negative when storage rebates exceed costs. */
         netRaw: bigint;
         computationCost?: bigint;
         storageCost?: bigint;

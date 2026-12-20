@@ -1,3 +1,4 @@
+import { redactErrorMessage, withRedactedErrors } from "./kucoinPrivateClient.ts";
 import {Ledger} from '../../ledger/accounting.ts'
 import { utimesSync, mkdirSync, rmdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -73,7 +74,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'EEXIST')
             throw Error('concurrent_lock');
-        throw err;
+        throw Error(redactErrorMessage(err));
     }
     const acquired = statSync(lock);
     function assertLock(){
@@ -214,7 +215,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 await move({ clientOid: clientOid(id, 'out-tok'), currency, from: 'trade', to: 'main', amount: quantity });
                 const read = () => (deps.balance ?? readBalance)(owner, t.coinType);
                 const baseline = await read();
-                const prior=(await k.listWithdrawals(currency,start)).items.find(x=>x.remark===id||x.clientOid===id||x.currency===currency&&x.address?.toLowerCase()===owner&&raw(x.amount,d)===bought&&(x.createdAt??start)>=start)
+                const prior=(await k.listWithdrawals(currency,start)).items.find(x=>x.remark===id||x.clientOid===id)
                 assertLock()
                 const withdrawal = prior?{withdrawalId:prior.id}:await k.submitWithdrawal({ currency, address: owner, chain: 'sui', amount: quantity, remark:id });
                 record('withdrawal_submitted', { reference: withdrawal.withdrawalId });
@@ -253,7 +254,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             return await settle(transfer.digest!,result.gas+transfer.gas)
         }
         catch(error) {
-            const reason=error instanceof Error&&['deposit_address_not_whitelisted','insufficient_sui_gas_reserve','inner_transfer_not_credited'].includes(error.message)?error.message:'execution_failed'
+            const message=redactErrorMessage(error)
+            const reason=['deposit_address_not_whitelisted','insufficient_sui_gas_reserve','inner_transfer_not_credited'].includes(message)?message:'execution_failed'
             if(!pending&&reason!=='execution_failed')return record('aborted',{reason})
             const failure=record('manual_reconcile_required',{reason,realizedUsd:loss,realizedBps:loss/r.usd*10000})
             account('failed',id,r.usd,r.usd+loss)
@@ -266,5 +268,6 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             rmdirSync(lock);
     }
 }
-export const executePath1 = (r: Path1Request, deps: Dependencies = {}) => run(1, { ...r }, deps) as Promise<Path1Result>;
-export const executePath2 = (r: Path1Request, deps: Dependencies = {}) => run(2, { ...r }, deps) as Promise<Path2Result>;
+const safeRun = withRedactedErrors(run);
+export const executePath1 = (r: Path1Request, deps: Dependencies = {}) => safeRun(1, { ...r }, deps) as Promise<Path1Result>;
+export const executePath2 = (r: Path1Request, deps: Dependencies = {}) => safeRun(2, { ...r }, deps) as Promise<Path2Result>;

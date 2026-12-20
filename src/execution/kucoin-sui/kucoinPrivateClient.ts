@@ -121,3 +121,19 @@ export function createKucoinPrivateClient(options: {
     };
 }
 export type KucoinPrivateClient = ReturnType<typeof createKucoinPrivateClient>;
+
+export function redactErrorMessage(err: unknown, sensitiveValues: readonly string[] = []): string {
+    const names = ['KUCOIN_API_KEY', 'KUCOIN_API_SECRET', 'KUCOIN_API_PASSPHRASE', 'SUI_ARB_TEST_01_PRIVATE_KEY'];
+    const message = err instanceof Error ? err.message : typeof err === 'string' ? err : 'unknown_error';
+    return redactCredentials(message, [...sensitiveValues, ...names.map(name => process.env[name] ?? '')]);
+}
+
+export function withRedactedErrors<A extends unknown[], R>(operation: (...args: A) => Promise<R>) {
+    return async (...args: A): Promise<R> => {
+        try {
+            return await operation(...args);
+        } catch (err) {
+            throw Error(redactErrorMessage(err));
+        }
+    };
+}

@@ -205,11 +205,11 @@ test('real Cetus commands verify both pool types and guard output without gas sp
     const reverse=exec.buildPtb({...i,coinIn:i.coinOut,coinOut:i.coinIn},['0x123','0x456'],'0x789',type).getData()
     assert.deepEqual(reverse.commands.slice(0,2).map(x=>x.$kind),['MergeCoins','SplitCoins'])
 })
-test('SDK effects normalize owners and clamp rebates',()=>{
+test('SDK effects normalize owners and preserve signed rebates',()=>{
     const tx={status:{success:true},effects:{gasUsed:{computationCost:'1',storageCost:'2',storageRebate:'4'}},
         balanceChanges:[{address:'0x1',coinType:'0x2::sui::SUI',amount:'-10'}]}
     const e=exec.parseEffects({$kind:'Transaction',Transaction:tx})
-    assert.deepEqual(e.gasEffects,{netRaw:0n,computationCost:1n,storageCost:2n,storageRebate:4n})
+    assert.deepEqual(e.gasEffects,{netRaw:-1n,computationCost:1n,storageCost:2n,storageRebate:4n})
     assert.equal(e.balanceChanges[0].coinType,SUI_TOKEN.coinType)
     assert.equal(e.balanceChanges[0].owner.length,66)
     assert.equal(exec.parseEffects({$kind:'FailedTransaction',FailedTransaction:tx}).success,false)
@@ -240,7 +240,7 @@ test('bucket IDs, lifecycle lock, withdrawal reuse and actual accounting',async(
     deps.kucoin!.listWithdrawals=async()=>{
         assert.ok(existsSync(ledgerPath+'.lock'))
         await assert.rejects(exec.executePath1(request,deps),/concurrent_lock/)
-        return {items:[{currency:'NAVX',address:defaults.whitelistedSuiAddress,id:'previous',amount:'1990',status:'PROCESSING'}]}
+        return {items:[{currency:'NAVX',address:defaults.whitelistedSuiAddress,remark:'test',id:'previous',amount:'1990',status:'PROCESSING'}]}
     }
     const result=await exec.executePath1(request,deps)
     assert.equal(result.realizedUsd,22)
@@ -277,4 +277,58 @@ test('explicit retry resumes only the same untouched live plan',async()=>{
 test('sensitive headers and supplied values are removed from diagnostics',()=>{
     const sanitized=exec.redactCredentials('KC-API-SIGN: exampleOne passphrase=exampleTwo exampleThree',['exampleThree'])
     assert.doesNotMatch(sanitized,/example/)
+})
+
+test('transfer verifies exact sender, gas and recipient deltas',()=>{
+    for(const coinIn of [SUI_TOKEN.coinType,target.coinType]){
+        const intent:exec.Swap={kind:'transfer',owner:'0x1',recipient:'0x2',coinIn,coinOut:coinIn,
+            amountRaw:10n,minOutRaw:10n,funding:'addressBalance',protocols:[]}
+        const check=(sender=-10n,recipient=10n,fee=-2n)=>exec.verifyEffects(intent,{
+            success:true,gasEffects:{netRaw:2n},balanceChanges:[
+                {owner:'0x01',coinType:coinIn,amount:sender},
+                {owner:'0x1',coinType:SUI_TOKEN.coinType,amount:fee},
+                {owner:'0x02',coinType:coinIn,amount:recipient}
+            ]})
+        assert.equal(check().output,10n)
+        assert.throws(()=>check(-9n))
+        assert.throws(()=>check(-10n,8n))
+        assert.throws(()=>check(-10n,12n))
+        assert.throws(()=>check(-10n,10n,0n))
+    }
+})
+test('launch symbol restrictions',()=>{
+    for(const symbol of ['NAVX','LOFI']) exec.guard({...request,symbol},defaults,[])
+    for(const symbol of ['MMT','TRUTH','TURBOS'])
+        assert.throws(()=>exec.guard({...request,symbol},defaults,[]),/unsupported_live_symbol/)
+})
+test('withdrawal reuse requires exact identifier',async()=>{
+    for(const clientOid of ['test','other']){
+        const {deps,events}=fixture()
+        deps.kucoin!.listWithdrawals=async(currency,start)=>({items:[{currency,createdAt:start,
+            address:defaults.whitelistedSuiAddress,amount:'1990',id:'old',status:'PROCESSING',remark:'other',clientOid}]})
+        await exec.executePath1(request,deps)
+        assert.equal(events.includes('withdraw'),clientOid!=='test')
+    }
+})
+test('CLI respects disk switches and forwards enabled policy',async()=>{
+    const args=['--path','1','--symbol','NAVX','--usd','20','--live','--confirm-live']
+    await assert.rejects(runCli(args),/live_switches_disabled/)
+    await assert.rejects(runCli(args,{loadPolicy:()=>({...exec.loadPolicy(),enabled:true}),
+        executePath1:async(_,deps)=>{
+            assert.equal(deps?.config?.liveTradingEnabled,true)
+            throw Error('mock executor')
+        }}),/mock executor/)
+})
+test('diagnostics remove supplied values and credential patterns',()=>{
+    const key='sui'+'privkey1example'
+    const message=exec.redactErrorMessage(Error('alpha beta gamma KC-API-KEY: header '+key),['alpha','beta','gamma'])
+    assert.doesNotMatch(message,/alpha|beta|gamma|KC-API|header|example/)
+})
+
+test('adapter errors are sanitized before propagation', async()=>{
+    const {deps}=fixture()
+    deps.sui!.build=async()=>{throw Error('KC-API-SIGN: fixtureHeader')}
+    await assert.rejects(exec.executeSui({kind:'transfer',owner:'0x1',recipient:'0x2',
+        coinIn:SUI_TOKEN.coinType,coinOut:SUI_TOKEN.coinType,amountRaw:1n,minOutRaw:1n,
+        funding:'addressBalance',protocols:[]},deps.sui!,false),/^Error: \[redacted\]$/)
 })
