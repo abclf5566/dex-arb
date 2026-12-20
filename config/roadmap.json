@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-20T10:30:56+08:00",
+  "updatedAt": "2026-12-20T11:02:00+08:00",
   "rules": {
     "writers": [
       "researcher",
@@ -28,18 +28,28 @@
       "status": "in_progress",
       "notes": "等待 RM-004B 通過 npm run check 與 interrogate 審查並提交乾淨 commit 後，交由套利錢包執行官執行零成本模擬，最後統一請使用者核准開啟實盤（目前維持 liveTradingEnabled: false）。",
       "startedAt": "2026-12-19T23:04:01+08:00"
+    }
+  ],
+  "backlog": [],
+  "done": [
+    {
+      "id": "RM-008",
+      "title": "Kaspa 自動化接口真實性實測（KRON / KaspaCom / ZealSwap）",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "startedAt": "2026-12-20T10:52:00+08:00",
+      "completedAt": "2026-12-20T11:02:00+08:00",
+      "notes": "純唯讀主網實測（2026-12-20，KAS=USD 0.02206，10/20 USDT=453.3/906.7 KAS）：(1) KRON（Kaspa L1 KCC-20 covenant AMM）：免費公開讀寫（idx.kron.technology 200/280-456ms、無 Cloudflare、3000/min/IP，@kronsdk/kron-sdk v0.22.1 支援 Node.js 組裝與簽名，手續費 100 bps，L1 確認 ~1-2s），但代幣為 KCC-20（NACHO 287M/dec=0 與 STD-41D44970BA63 330B/dec=6），與 KaspaCom L1 KRC-20 NACHO（287B/dec=8）及 L2 EVM NACHO（dec=18）完全不同且無原子橋。(2) KaspaCom：L1 KRC-20 市集（api.kaspa.com OpenAPI 66 路徑）僅有 Sell Orders（無任何 Buy Order/Market Bid 買盤可吃，賣出只能裸掛 Limit 單且 POST /p2p-v2 需 API Key JWT 返回 401，手續費 2.5%/最低 0.5 KAS）；L1 KCC-20 訂單簿（dev-api-kcc20.kaspa.com）僅為測試網且 /tokens 返回 503，無主網端點；L2 EVM DEX（Kasplex/Igra）雖可程式化讀寫但池深極淺（Kasplex NACHO/WKAS 僅 239.65 KAS (USD 5.29)，10U 往返淨損 -6376/-6627 bps；Igra 10,084 KAS (USD 222)，10U 往返淨損 -731/-916 bps）。(3) ZealSwap：僅存於 Kasplex/Igra L2 EVM，雖可程式化讀寫但已正式公告於 2027-01-11 永久停運關停（僅剩 22 天）。結論：No-Go，不建議開發 Kaspa 掃描器或執行器，維持 liveTradingEnabled: false。"
     },
     {
       "id": "RM-006",
       "title": "Sui LST 折價修復唯讀掃描器（haSUI / afSUI / vSUI ↔ SUI）",
       "owner": "鏈上套利研究員",
-      "status": "in_progress",
+      "status": "done",
       "startedAt": "2026-12-20T08:26:23+08:00",
-      "notes": "免費 GraphQL 驗證鏈上匯率，以等值 10–20 USDT 的 SUI 取得 DEX 報價，計算 epoch 解質押與二級市場回歸雙路徑淨利，支援 Routine --once CLI，liveTradingEnabled: false。"
-    }
-  ],
-  "backlog": [],
-  "done": [
+      "completedAt": "2026-12-20T10:45:00+08:00",
+      "notes": "RM-006D 驗證真實鏈上結算手續費（afSUI 35 bps、haSUI 0 bps、vSUI 3 bps）後，確認 10–20 USDT 規模下三者淨價差均為負，正式終止 Sui LST Path A。rm-006-sui-lst-30 維持永久停用。"
+    },
     {
       "id": "RM-006C",
       "title": "afSUI 跨 epoch 贖回結算",
