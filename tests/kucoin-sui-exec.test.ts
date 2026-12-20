@@ -338,3 +338,18 @@ test('adapter errors are sanitized before propagation', async()=>{
         coinIn:SUI_TOKEN.coinType,coinOut:SUI_TOKEN.coinType,amountRaw:1n,minOutRaw:1n,
         funding:'addressBalance',protocols:[]},deps.sui!,false),/^Error: \[redacted\]$/)
 })
+
+test('disabled circuit breaker still blocks inFlight and manual_reconcile_required orders', async () => {
+    for (const state of ['sui_swap_submitted', 'manual_reconcile_required'] as const) {
+        const { deps, events, ledgerPath } = fixture();
+        deps.config = { ...deps.config, disableCircuitBreaker: true };
+        exec.appendTransition({ ...request, tradeId: 'stuck', path: 1, state, at: Date.now() }, ledgerPath);
+        await assert.rejects(exec.executePath1({ ...request, tradeId: 'fresh1' }, deps), /duplicate_or_inflight/);
+        assert.ok(!events.includes('swap'));
+        assert.ok(!events.includes('withdraw'));
+    }
+
+    const rows: exec.LedgerRecord[] = [{ ...request, path: 1, state: 'settled', at: Date.now(), realizedUsd: -5 }];
+    assert.throws(() => exec.guard(request, defaults, rows), /breaker/);
+    assert.doesNotThrow(() => exec.guard(request, { ...defaults, disableCircuitBreaker: true }, rows));
+});

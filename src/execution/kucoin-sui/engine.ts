@@ -58,7 +58,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             last.path===path && last.symbol===r.symbol && last.usd===r.usd
         const rows = resume ? history.filter(row=>row.tradeId!==id) : history
         guard(r, c, rows);
-        if (!/^[a-zA-Z0-9_-]{1,30}$/.test(id) || hasTrade(rows, id) || (c.disableCircuitBreaker !== true && inFlight(rows).length))
+        if (!/^[a-zA-Z0-9_-]{1,30}$/.test(id) || hasTrade(rows, id) || inFlight(rows).length)
             throw Error('duplicate_or_inflight');
         return rows;
     }
