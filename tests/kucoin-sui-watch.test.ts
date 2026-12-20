@@ -20,7 +20,7 @@ function fixture(){
             fetchKucoinSymbol:async()=>({enableTrading:true,feeCategory:1}),
             fetchKucoinOrderbook:async()=>({asks:[[1,10000]],bids:[[1,10000]]}),
             fetchKucoinMidPrice:async()=>1,
-            fetchAftermathQuote:async input=>({poolId:'pool',protocols:['Cetus'],coinOutRaw:
+            fetchAftermathQuote:async input=>({protocols:['Momentum','Turbos'],coinOutRaw:
                 (input===SUI_TOKEN.coinType?130n:input===targets[1].coinType?110n:105n)*1000000000n})
         },
         executePath1:async r=>{calls.push('1'+r.symbol);return {...record,path:1}},
@@ -76,13 +76,14 @@ test('production launch forwards live options',async()=>{
     assert.deepEqual(forwarded,[true,100,50,true,false,true])
 })
 test('historical and current breakers and explicit bypass',async()=>{
-    for(const states of [['settled'],['failed','failed'],['manual_reconcile_required']]){
+    for(const states of [['settled'],['failed','failed'],['manual_reconcile_required'],['sui_swap_submitted']]){
         const {o,d,logs}=fixture()
         writeFileSync(o.ledgerPath,states.map((state,i)=>JSON.stringify({...record,state,tradeId:String(i),realizedUsd:state==='settled'?-5:0})+'\n').join(''))
         const halted=await runWatchLoop(o,d)
         assert.equal(halted.exitCode,2)
         assert.equal(halted.ticks,0)
         d.executePath1=async()=>({...record,path:1,state:'failed'})
+        if(states[0]!=='settled'&&states[0]!=='failed'){assert.equal((await runWatchLoop({...o,disableCircuitBreaker:true},d)).exitCode,2);continue}
         assert.equal((await runWatchLoop({...o,disableCircuitBreaker:true},d)).exitCode,0)
         assert.match(logs.at(-1)!,/watch_warning/)
         writeFileSync(o.ledgerPath,'')
@@ -115,7 +116,7 @@ test('discovery caches metadata and refresh replaces disabled markets',async()=>
     assert.equal(metadata,2)
     assert.deepEqual(JSON.parse(logs[2]).added,['LOFI'])
     assert.deepEqual(JSON.parse(logs[2]).removed,['NAVX'])
-    assert.equal(JSON.parse(logs[1]).skippedNoCetus,1)
+    assert.equal(JSON.parse(logs[1]).skippedNoRoute,1)
     assert.equal(JSON.parse(logs[0]).count,1)
 })
 test('redacted capped backoff',async()=>{
@@ -139,4 +140,29 @@ test('shutdown drains execution before unlocking',async()=>{
     assert.deepEqual(await runWatchLoop({...o,maxTicks:3},d),{state:'stopped',exitCode:0,ticks:1,trades:1})
     assert.ok(held&&!existsSync(o.ledgerPath+'.watch.lock'))
     assert.deepEqual(sleeps,[])
+})
+
+test('atomic watch forwards CLI options and always stops on execution conflicts',async()=>{
+    for(const throws of [true,false]){
+        const {o,d}=fixture()
+        let forwarded=false
+        d.executePath1=async(r,deps)=>{
+            forwarded=r.atomicDepositPtb===true&&deps?.config?.atomicDepositPtb===true
+            if(throws)throw Error('duplicate_or_inflight')
+            return {...record,path:1,state:'manual_reconcile_required',reason:'execution_failed'}
+        }
+        const result=await runCli(['--watch','--paths','1','--usd','100','--max-ticks','1','--ledger',o.ledgerPath,
+            '--atomic-deposit-ptb','--disable-circuit-breaker'],d)
+        assert.ok(forwarded)
+        assert.ok('exitCode' in result&&result.exitCode===2)
+    }
+})
+test('zero and failed quotes count as missing routes',async()=>{
+    const {o,d,logs}=fixture()
+    d.publicClients!.fetchAftermathQuote=async type=>{
+        if(type===targets[0].coinType)throw Error('route')
+        return {coinOutRaw:0n,protocols:['Momentum']}
+    }
+    await runWatchLoop(o,d)
+    assert.equal(JSON.parse(logs.at(-1)!).skippedNoRoute,2)
 })

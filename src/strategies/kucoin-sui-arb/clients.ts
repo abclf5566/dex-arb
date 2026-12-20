@@ -40,5 +40,17 @@ export async function fetchAftermathQuote(coinInType: string, coinOutType: strin
   const coinOutRaw = BigInt(amount.replace(/n$/, ''))
   const protocols = new Set((data.routes ?? []).flatMap(r => r.paths.map(p => p.protocolName)).filter(p => typeof p === 'string'))
   const poolId=data.routes?.filter(r=>r.paths.length===1&&r.paths[0].protocolName==="Cetus").sort((a,b)=>Number(b.portion)-Number(a.portion))[0]?.paths[0].poolId
-  return { coinOutRaw, protocols: [...protocols], ...(poolId?{poolId}:{}) }
+  if (coinOutRaw <= 0n) throw Error("Invalid Aftermath quote")
+  return { completeRoute:data, coinOutRaw, protocols: [...protocols], ...(poolId?{poolId}:{}) }
+}
+
+export async function fetchAftermathAddTradeTx(input:{
+  txKind:string; walletAddress:string; completeRoute:unknown; slippage:number; coinInId:unknown
+}):Promise<{txKind:string;coinOutId:unknown}> {
+  const data=await request<{txKind:string;coinOutId:unknown}>('https://aftermath.finance/api/router/v1/transactions/add-trade',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)
+  })
+  if(typeof data?.txKind!=='string'||!data.txKind.trim()||!data.coinOutId||typeof data.coinOutId!=='object'||Array.isArray(data.coinOutId))
+    throw Error('invalid_aggregator_response')
+  return data
 }

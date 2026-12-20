@@ -6,7 +6,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
         const { values: v } = parseArgs({
             args, options: {
-                watch: flag, 'refresh-tokens-min': str, 'interval-sec': str, 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
+                'atomic-deposit-ptb': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str, 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
                 'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'trade-id': str, 'confirm-over-limit': flag, path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag, live: flag, 'confirm-live': flag
             }
         });
@@ -18,7 +18,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
             if ((deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
         }
         const config = {
-            ...defaults, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? defaults.ledgerPath
+            ...defaults, atomicDepositPtb:v['atomic-deposit-ptb']===true, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? defaults.ledgerPath
         };
         if(!Number.isFinite(config.minEdgeBps)||config.minEdgeBps < 10||config.minEdgeBps>10000||!Number.isInteger(config.maxSlippageBps)||config.maxSlippageBps < 1||config.maxSlippageBps > 200)throw Error('invalid_limits')
         if (v.watch) {
@@ -34,7 +34,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         if (v['simulate-transfer']) return await simulateTransferPtb(Number(v.usd ?? 1))
         if (!v.symbol || !v.usd || !simulations && !['1','2'].includes(v.path ?? '')) throw Error('invalid_arguments')
         if (v['simulate-roundtrip']) return await simulateRoundTripPtb(v.symbol, Number(v.usd), config.maxSlippageBps)
-        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps):await (v.path === '1' ? deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],confirmed:v['confirm-over-limit'],dryRun: !v.live }, { config,sui:(deps.createSuiAdapter ?? createSuiAdapter)(v.live) });
+        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps,{atomicDepositPtb:config.atomicDepositPtb,recipient:v.recipient}):await (v.path === '1' ? deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],confirmed:v['confirm-over-limit'],dryRun: !v.live }, { config,sui:(deps.createSuiAdapter ?? createSuiAdapter)(v.live) });
         return result
     } catch (err) {
         throw Error(redactErrorMessage(err))

@@ -353,3 +353,90 @@ test('disabled circuit breaker still blocks inFlight and manual_reconcile_requir
     assert.throws(() => exec.guard(request, defaults, rows), /breaker/);
     assert.doesNotThrow(() => exec.guard(request, { ...defaults, disableCircuitBreaker: true }, rows));
 });
+
+const remote='0x'+'1'.repeat(64)
+const atomic:exec.Swap={kind:'swap',owner:defaults.whitelistedSuiAddress,recipient:remote,
+    coinIn:SUI_TOKEN.coinType,coinOut:target.coinType,amountRaw:10n,minOutRaw:9n,
+    funding:'addressBalance',protocols:['Momentum','Turbos']}
+
+import {Transaction} from '@mysten/sui/transactions'
+test('aggregator prefix, checked output and delivery',async()=>{
+    const params={
+        intent:atomic,completeRoute:{coinOut:{amount:'10n'}},
+        buildPrefixKind:(tx:Transaction)=>tx.build({onlyTransactionKind:true}),
+        addTrade:async({txKind}:{txKind:string})=>({txKind,coinOutId:{Result:0}})
+    }
+    const tx=await exec.buildAggregatorSwapPtb(params)
+    const commands=(t:Transaction)=>t.getData().commands.map(c=>c.MoveCall?.function??c.$kind)
+    assert.deepEqual(commands(tx),['redeem_funds','into_balance','split','join','from_balance','TransferObjects'])
+    const reverse={...atomic,recipient:atomic.owner,coinIn:atomic.coinOut,coinOut:atomic.coinIn}
+    const back=await exec.buildAggregatorSwapPtb({...params,intent:reverse,coins:['0x3','0x4'],
+        buildPrefixKind:async prefix=>{
+            assert.deepEqual(commands(prefix),['MergeCoins','SplitCoins'])
+            const resolved=new Transaction()
+            const coins=['0x3','0x4'].map(objectId=>resolved.objectRef({objectId,version:1,digest:'1'.repeat(32)}))
+            resolved.mergeCoins(coins[0],[coins[1]])
+            resolved.splitCoins(coins[0],[10n])
+            return params.buildPrefixKind(resolved)
+        },addTrade:async({txKind})=>({txKind,coinOutId:{NestedResult:[1,0]}})})
+    assert.deepEqual(commands(back),['MergeCoins','SplitCoins','into_balance','split','join','send_funds'])
+    await assert.rejects(exec.buildAggregatorSwapPtb({...params,completeRoute:{coinOut:{amount:'8'}}}),/slippage_exceeded/)
+    await assert.rejects(exec.buildAggregatorSwapPtb({...params,addTrade:async()=>({txKind:'bad',coinOutId:{Input:0}})}),/invalid_aggregator_coin_out/)
+})
+
+for(const first of [true,false]){
+    test('atomic effects require exact owner deltas path '+(first?1:2),()=>{
+        const i=first?{...atomic,coinIn:atomic.coinOut,coinOut:atomic.coinIn}:atomic
+        const effects={success:true,gasEffects:{netRaw:1n},balanceChanges:[
+            {owner:i.owner,coinType:i.coinIn,amount:-10n},
+            {owner:i.owner,coinType:SUI_TOKEN.coinType,amount:-1n},
+            {owner:remote,coinType:i.coinOut,amount:9n}]}
+        assert.equal(exec.verifyEffects(i,effects).output,9n)
+        effects.balanceChanges.push({owner:i.owner,coinType:i.coinOut,amount:1n})
+        assert.throws(()=>exec.verifyEffects(i,effects),/invalid effects/)
+    })
+    const run=first?exec.executePath1:exec.executePath2
+    test('atomic credit and settlement '+run.name,async()=>{
+        const {deps,events}=fixture(first)
+        const k=deps.kucoin!,accounts=k.getAccounts,build=deps.sui!.build
+        deps.sui!.build=async i=>{assert.equal(i.recipient,remote);return build(i)}
+        k.getDepositAddress=async currency=>{
+            events.push('destination')
+            return [{currency,chain:'sui',address:remote,memo:''}]
+        }
+        if(first){
+            const balance=deps.balance!
+            deps.balance=async(a,t)=>t===SUI_TOKEN.coinType?100000000000n:balance(a,t)
+            k.getAccounts=async c=>c==='SUI'?[{currency:c,type:'main',available:events.includes('credit')?'11':'0'}]:accounts(c)
+            k.listDeposits=async()=>{
+                events.push('credit')
+                return {items:[{walletTxId:'digest:1',currency:'SUI',status:'SUCCESS',address:remote,amount:'11'}]}
+            }
+        }
+        const result=await run({...request,atomicDepositPtb:true},deps)
+        assert.equal(result.state,'settled')
+        assert.equal(result.reference,'digest')
+        assert.deepEqual(events.filter(e=>e!=='balance'),first?
+            ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1990','withdraw','simulate','swap','credit']:
+            ['destination','simulate','swap','credit','test-p2-in-tok 2200','lookup','sell'])
+        if(first)assert.equal(result.realizedUsd,22)
+    })
+    test('invalid atomic destination aborts before mutation '+run.name,async()=>{
+        const {deps,events}=fixture(first)
+        deps.kucoin!.getDepositAddress=async()=>[]
+        const result=await run({...request,atomicDepositPtb:true},deps)
+        assert.equal(result.state,'aborted')
+        assert.deepEqual(events.filter(e=>e!=='balance'),[])
+    })
+}
+
+test('atomic path 1 rechecks reserve after withdrawal',async()=>{
+    const {deps,events}=fixture()
+    const balance=deps.balance!
+    deps.kucoin!.getDepositAddress=async()=>[{currency:'SUI',chain:'sui',address:remote,memo:''}]
+    deps.balance=async(a,t)=>events.includes('withdraw')&&t===SUI_TOKEN.coinType?500000000n:balance(a,t)
+    const result=await exec.executePath1({...request,atomicDepositPtb:true},deps)
+    assert.equal(result.state,'manual_reconcile_required')
+    assert.equal(result.reason,'insufficient_sui_gas_reserve')
+    assert.ok(events.includes('withdraw')&&!events.includes('simulate'))
+})

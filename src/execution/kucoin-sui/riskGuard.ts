@@ -6,7 +6,7 @@ import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { defaultLedger, riskStats } from './ledger.ts';
 import type { KucoinSuiExecConfig, LedgerRecord, Path1Request } from './types.ts';
 export const DEFAULT_KUCOIN_SUI_EXEC_CONFIG: KucoinSuiExecConfig = Object.freeze({
-    disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50, maxSlippageBps: 50, maxDailyLossUsd: 5, maxConsecutiveFailures: 2,
+    atomicDepositPtb:false, disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50, maxSlippageBps: 50, maxDailyLossUsd: 5, maxConsecutiveFailures: 2,
     whitelistedSuiAddress: normalizeSuiHexAddress('0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07'),
     kucoinProxyUrl: 'socks5h://127.0.0.1:10808', ledgerPath: defaultLedger
 });

@@ -1,3 +1,5 @@
+import {valid,validate,discoverKucoinSuiTargets} from './discovery.ts'
+export {discoverKucoinSuiTargets}
 import * as fs from 'node:fs'
 import { dirname } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -8,13 +10,14 @@ import { verifyTokenIdentity } from '../../rules/ironRules.ts'
 import { executePath1, executePath2 } from './engine.ts'
 import { createSuiAdapter } from './suiSwapAdapter.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from './riskGuard.ts'
-import { loadRecords, riskStats } from './ledger.ts'
+import { inFlight, loadRecords, riskStats } from './ledger.ts'
 import { redactErrorMessage, withRedactedErrors } from './kucoinPrivateClient.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
 
 type Symbols = 'ALL' | string[]
 type Path = 1 | 2
 export interface WatchOptions {
+    atomicDepositPtb?: boolean
     intervalSec?: number
     cooldownSec?: number
     refreshTokensMin?: number
@@ -41,66 +44,6 @@ export interface WatchDeps {
     now?: () => number
     registerSignals?: (stop:()=>void) => void | (()=>void)
 }
-function valid(symbol:string) {
-    return typeof symbol==='string' && /^[A-Z0-9]+$/.test(symbol) && !['SUI','USDC'].includes(symbol)
-}
-function validate(symbols:Symbols) {
-    if(symbols!=='ALL' && (!Array.isArray(symbols)||!symbols.length||!symbols.every(valid))) throw Error('invalid_symbols')
-}
-interface Discovery {
-    symbols?: Symbols
-    fetch?: typeof fetch
-    decimalsCache?: Map<string,number>
-}
-interface Currency {
-    currency:string
-    chains?: {chainId:string; contractAddress:string; isDepositEnabled:boolean; isWithdrawEnabled:boolean}[]
-}
-export const discoverKucoinSuiTargets = withRedactedErrors(async function discover({
-    symbols='ALL', fetch:request=fetch, decimalsCache=new Map<string,number>()
-}:Discovery={}) {
-    validate(symbols)
-    async function json(url:string, init?:RequestInit) {
-        const response=await request(url,{...init,signal:AbortSignal.timeout(10000)})
-        if(!response.ok) throw Error('HTTP '+response.status)
-        return response.json()
-    }
-    async function list<T>(path:string):Promise<T[]> {
-        const data=await json('https://api.kucoin.com/api/'+path)
-        if(data.code!=='200000'||!Array.isArray(data.data)) throw Error('invalid_kucoin_response')
-        return data.data
-    }
-    const [currencies,markets]=await Promise.all([
-        list<Currency>('v3/currencies'),list<{symbol:string;enableTrading:boolean}>('v2/symbols')
-    ])
-    const active=new Set(markets.filter(x=>x.enableTrading===true).map(x=>x.symbol))
-    const targets:Target[]=[]
-    for(const {currency:symbol,chains} of currencies){
-        const kucoinSymbol=symbol+'-USDT'
-        if(!valid(symbol)||!active.has(kucoinSymbol)||symbols!=='ALL'&&!symbols.includes(symbol)) continue
-        const chain=chains?.find(x=>x.chainId?.toLowerCase()==='sui'&&x.isDepositEnabled===true&&x.isWithdrawEnabled===true&&normalizeSuiCoinType(x.contractAddress))
-        if(!chain) continue
-        const coinType=normalizeSuiCoinType(chain.contractAddress)
-        let decimals=decimalsCache.get(coinType)
-        if(decimals===undefined){
-            let value:unknown
-            try {
-                const response=await json('https://graphql.mainnet.sui.io/graphql',{
-                    method:'POST',headers:{'Content-Type':'application/json'},
-                    body:JSON.stringify({query:'query($type:String!){coinMetadata(coinType:$type){decimals}}',variables:{type:coinType}})
-                })
-                value=response.data?.coinMetadata?.decimals
-            } catch { /* Only use a fallback for the exact contract. */ }
-            decimals=typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=18 ? value :
-                KUCOIN_SUI_TARGETS.find(t=>t.symbol===symbol&&t.coinType===coinType)?.decimals
-            if(decimals===undefined) continue
-            decimalsCache.set(coinType,decimals)
-        }
-        targets.push({symbol,kucoinSymbol,kucoinCurrency:symbol,coinType,decimals})
-    }
-    return targets
-})
-
 function acquire(file:string){
     fs.mkdirSync(dirname(file),{recursive:true})
     const create=()=>fs.writeFileSync(file,JSON.stringify({pid:process.pid,startedAt:Date.now()}),{flag:'wx'})
@@ -133,7 +76,7 @@ function acquire(file:string){
 type Candidate={target:Target;path:Path;edge:number}
 async function scan(targets:Target[],paths:Path[],usd:number,threshold:number,api:typeof clients,signal:AbortSignal){
     const suiPriceUsd=await api.fetchKucoinMidPrice('SUI-USDT')
-    let best:Candidate|undefined, winner:Candidate|undefined, skippedNoCetus=0
+    let best:Candidate|undefined, winner:Candidate|undefined, skippedNoRoute=0
     for(const target of targets){
         if(signal.aborted) break
         const {symbol,coinType,decimals,kucoinSymbol}=target
@@ -148,15 +91,15 @@ async function scan(targets:Target[],paths:Path[],usd:number,threshold:number,ap
             if(path===1){
                 const buy=prepareBuy(input)
                 if(buy.status!=='ok'||buy.netTokenToDex<input.withdrawalMinSize) continue
-                const quote=await api.fetchAftermathQuote(coinType,SUI_TOKEN.coinType,toRawUnits(buy.netTokenToDex,decimals))
-                if(!quote.poolId){ skippedNoCetus++; continue }
+                const quote=await api.fetchAftermathQuote(coinType,SUI_TOKEN.coinType,toRawUnits(buy.netTokenToDex,decimals)).catch(()=>null)
+                if(!quote||quote.coinOutRaw<=0n||!quote.protocols.length){ skippedNoRoute++; continue }
                 const result=evaluatePath1({...input,dexSuiOut:Number(quote.coinOutRaw)/1e9})
                 if(result.status!=='ok') continue
                 edge=result.netProfitBpsRoundTripUsdt
                 executable=result.executable
             } else {
-                const quote=await api.fetchAftermathQuote(SUI_TOKEN.coinType,coinType,toRawUnits(usd/suiPriceUsd,9))
-                if(!quote.poolId){ skippedNoCetus++; continue }
+                const quote=await api.fetchAftermathQuote(SUI_TOKEN.coinType,coinType,toRawUnits(usd/suiPriceUsd,9)).catch(()=>null)
+                if(!quote||quote.coinOutRaw<=0n||!quote.protocols.length){ skippedNoRoute++; continue }
                 const result=evaluatePath2({...input,tokenOutDex:Number(quote.coinOutRaw)/10**decimals})
                 if(result.status!=='ok') continue
                 edge=result.netProfitBpsRaw
@@ -166,7 +109,7 @@ async function scan(targets:Target[],paths:Path[],usd:number,threshold:number,ap
             if(executable&&edge>=threshold&&(!winner||edge>winner.edge)) winner={target,path,edge}
         }
     }
-    return {winner,best,skippedNoCetus}
+    return {winner,best,skippedNoRoute}
 }
 function signals(stop:()=>void){
     process.on('SIGINT',stop).on('SIGTERM',stop)
@@ -182,7 +125,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     validate(symbols)
     if(!Number.isFinite(usd)||usd<=0||usd>100||maxTicks!==undefined&&(!Number.isSafeInteger(maxTicks)||maxTicks<1)) throw Error('invalid_arguments')
     if(live&&ledgerPath!==defaults.ledgerPath) throw Error('live_ledger_override_forbidden')
-    const config={...defaults,liveTradingEnabled:live,minEdgeBps,maxSlippageBps,ledgerPath,disableCircuitBreaker}
+    const config={...defaults,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,minEdgeBps,maxSlippageBps,ledgerPath,disableCircuitBreaker}
     const now=d.now??Date.now
     const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),event,...data}))
     const controller=new AbortController()
@@ -210,12 +153,14 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         unregister=(d.registerSignals??signals)(stop)
         while(!signal.aborted&&ticks<(maxTicks??Infinity)){
             lock.pulse()
-            if(disableCircuitBreaker!==true){
-                try {
-                    const stats=riskStats(loadRecords(ledgerPath),now())
+            try {
+                const rows=loadRecords(ledgerPath)
+                if(inFlight(rows).length)return halt('manual_reconcile_required')
+                if(disableCircuitBreaker!==true){
+                    const stats=riskStats(rows,now())
                     if(stats.dailyPnl<=-defaults.maxDailyLossUsd||stats.failures>=defaults.maxConsecutiveFailures) return halt('breaker')
-                } catch(e){ return halt(redactErrorMessage(e)) }
-            }
+                }
+            } catch(e){ return halt(redactErrorMessage(e)) }
             ticks++
             let report
             try {
@@ -236,9 +181,9 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                 continue
             }
             if(signal.aborted) break
-            const {best,winner,skippedNoCetus}=report
+            const {best,winner,skippedNoRoute}=report
+            log('watch_tick',{tick:ticks,scanned:targets.length,bestSymbol:best?.target.symbol??null,bestPath:best?.path??null,bestEdgeBps:best?.edge??null,skippedNoRoute})
             if(!winner){
-                log('watch_tick',{tick:ticks,scanned:targets.length,bestSymbol:best?.target.symbol??null,bestPath:best?.path??null,bestEdgeBps:best?.edge??null,skippedNoCetus})
                 await sleep(intervalSec)
                 continue
             }
@@ -247,12 +192,12 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             const execute=path===1?d.executePath1??executePath1:d.executePath2??executePath2
             let result
             try {
-                result=await execute({symbol:target.symbol,target,usd,confirmed:o.confirmOverLimit,dryRun:!live},
+                result=await execute({atomicDepositPtb:config.atomicDepositPtb,symbol:target.symbol,target,usd,confirmed:o.confirmOverLimit,dryRun:!live},
                     {config,sui:(d.createSuiAdapter??createSuiAdapter)(live),publicClients:d.publicClients})
                 trades++
             } catch(e){
                 const reason=redactErrorMessage(e)
-                if(!disableCircuitBreaker&&/breaker|manual_reconcile_required/.test(reason)) return halt(reason)
+                if(/manual_reconcile_required|duplicate_or_inflight/.test(reason)||!disableCircuitBreaker&&/breaker/.test(reason)) return halt(reason)
                 log('execution_error',{reason})
                 await sleep(intervalSec)
                 continue
@@ -260,7 +205,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             const {state}=result
             const reason=result.reason===undefined?state:redactErrorMessage(Error(result.reason))
             const failed=state==='failed'||state==='manual_reconcile_required'
-            if(!disableCircuitBreaker&&(failed||/breaker|manual_reconcile_required/.test(reason))) return {...halt(reason),lastResult:result.reason===undefined?result:{...result,reason}}
+            if(state==='manual_reconcile_required'||/manual_reconcile_required|duplicate_or_inflight/.test(reason)||!disableCircuitBreaker&&(failed||/breaker/.test(reason))) return {...halt(reason),lastResult:result.reason===undefined?result:{...result,reason}}
             log(failed?'watch_warning':'watch_trade',{state,reason,path,symbol:target.symbol})
             await sleep(state==='planned'||state==='settled'?cooldownSec:intervalSec)
         }

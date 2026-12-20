@@ -37,6 +37,7 @@ function raw(value: string, d: number) {
 }
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
     const c = { ...defaults, ...deps.config };
+    const atomicDepositPtb=r.atomicDepositPtb??c.atomicDepositPtb===true
     const dryRun = c.liveTradingEnabled !== true || r.dryRun === true;
     const start = Date.now(), id = r.tradeId ?? tradeId(path, r.symbol, r.usd, Math.floor(start/60000));
     const file = c.ledgerPath;
@@ -146,14 +147,14 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 throw Error();
             return fill;
         }
-        async function swap(input: bigint) {
+        async function swap(input: bigint, recipient:string=owner) {
             await gas(path===2?input+100000000n:0n)
             const denominator = amount * 10000n;
             const minOutRaw = (quote.coinOutRaw * input * BigInt(10000 - c.maxSlippageBps) + denominator - 1n) / denominator;
             pending = true;
             record('sui_swap_submitted');
             return executeSui({
-                kind: 'swap', owner, recipient: owner, coinIn, coinOut, amountRaw: input, minOutRaw, funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
+                kind: 'swap', owner, recipient, completeRoute:input===amount?quote.completeRoute:undefined, coinIn, coinOut, amountRaw: input, minOutRaw, funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
             }, adapter!, true);
         }
         const balance=deps.balance??readBalance
@@ -169,13 +170,20 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             }
             throw Error('inner_transfer_not_credited')
         }
+        async function credit(currency:string,recipient:string,digest:string,output:bigint,decimals:number){
+            const deposit=await poll(async()=> (await k.listDeposits(currency,start)).items.find(x=>x.currency===currency&&
+                (x.walletTxId===digest||x.walletTxId?.startsWith(digest+':'))&&
+                normalizeSuiHexAddress(x.address)===recipient&&x.status==='SUCCESS'))
+            if(raw(deposit.amount,decimals)!==output)throw Error('deposit_amount_mismatch')
+            return deposit
+        }
         async function snapshot(){
             const total=async(sym:string)=>(await k.getAccounts(sym)).filter(a=>a.currency===sym&&['main','trade'].includes(a.type)).reduce((n,a)=>n+raw(a.balance??a.available,18),0n)
-            return {usdt:await total('USDT'),token:await total(currency),sui:await balance(owner,SUI_TOKEN.coinType),target:await balance(owner,t.coinType)}
+            return {...(path===1&&atomicDepositPtb?{kucoinSui:await total('SUI')}:{}),usdt:await total('USDT'),token:await total(currency),sui:await balance(owner,SUI_TOKEN.coinType),target:await balance(owner,t.coinType)}
         }
         let before:Awaited<ReturnType<typeof snapshot>>
         const serialize=(x:typeof before)=>Object.fromEntries(Object.entries(x).map(([key,value])=>[key,String(value)]))
-        const value=(x:typeof before)=>Number(x.usdt)/1e18+Number(x.sui)*mid/1e9
+        const value=(x:typeof before)=>Number(x.usdt)/1e18+Number(x.sui)*mid/1e9+Number(x.kucoinSui??0n)/1e18*mid
         function account(status:'confirmed'|'failed',txHash:string,balanceBefore:number,balanceAfter:number,gasPaid=0){
             new Ledger({filePath:file+'.accounting.json'}).record({walletId:'sui-test-01',strategyId:'kucoin-sui-arb',
                 chain:'sui',baseAsset:'USDT',txHash,balanceBefore,balanceAfter,gasPaid,gasIncludedInBalances:true,status,dryRun:false})
@@ -183,7 +191,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         let loss=-r.usd
         async function settle(reference:string,gasPaid:bigint){
             const after=await snapshot()
-            const pnl=Number(after.usdt-before.usdt)/1e18+Number(after.sui-before.sui)*mid/1e9
+            const pnl=Number(after.usdt-before.usdt)/1e18+Number(after.sui-before.sui)*mid/1e9+Number((after.kucoinSui??0n)-(before.kucoinSui??0n))/1e18*mid
             if(Number.isFinite(pnl))loss=Math.min(loss,pnl)
             if(!Number.isFinite(pnl)||after.target<before.target||after.token<before.token) throw Error()
             account('confirmed',reference,value(before),value(after),Number(gasPaid)*mid/1e9)
@@ -193,6 +201,11 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             before=await snapshot()
             await gas(path===2&&!transferredInput?amount+100000000n:0n)
             if (path === 1) {
+                let suiRecipient=owner
+                if(atomicDepositPtb){
+                    const dest=(await k.getDepositAddress('SUI','sui')).find(x=>x.currency==='SUI'&&x.chain?.toLowerCase()==='sui'&&!x.memo)
+                    suiRecipient=assertValidLiveDepositAddress(dest?.address??'',owner)
+                }
                 const accounts = await k.getAccounts('USDT');
                 const available = (type: string) => raw(accounts.find(x => x.type === type && x.currency === 'USDT')?.available ?? '0', 12);
                 const deficit = toRawUnits(r.usd, 12) - available('trade');
@@ -223,24 +236,24 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 const minAcceptedNet = net * 999n / 1000n;
                 const delta = await pollReceipt(read, baseline, minAcceptedNet || 1n, timeout, interval);
                 record('withdrawal_confirmed_onchain');
-                const result = await swap(delta > bought ? bought : delta);
+                const result=await swap(delta>bought?bought:delta,suiRecipient)
+                if(atomicDepositPtb){
+                    record('sui_swap_confirmed',{reference:result.digest})
+                    await credit('SUI',suiRecipient,result.digest!,result.output,9)
+                }
                 return await settle(result.digest!,result.gas)
             }
             const destination = (await k.getDepositAddress(currency, 'sui')).find(x => x.chain?.toLowerCase() === 'sui' && x.currency === currency && (x.memo == null || x.memo === ''));
             const recipient = assertValidLiveDepositAddress(destination?.address ?? '', owner)
-            const result = await swap(amount);
+            const result = await swap(amount,atomicDepositPtb?recipient:owner);
             transferredInput=true
             record('sui_swap_confirmed', { reference: result.digest });
-            await gas()
-            record('sui_deposit_submitted');
-            const transfer = await executeSui({
+            if(!atomicDepositPtb)await gas()
+            record('sui_deposit_submitted',atomicDepositPtb?{reference:result.digest}:{})
+            const transfer = atomicDepositPtb?{digest:result.digest,gas:0n}:await executeSui({
                 kind: 'transfer', owner, recipient, coinIn: coinOut, coinOut, amountRaw: result.output, minOutRaw: result.output, protocols: [], funding: 'addressBalance'
             }, adapter, true);
-            const deposit = await poll(async () => (await k.listDeposits(currency, start)).items.find(x => x.currency === currency &&
-                (x.walletTxId === transfer.digest || x.walletTxId?.startsWith(transfer.digest + ':')) &&
-                normalizeSuiHexAddress(x.address) === recipient && x.status === 'SUCCESS'));
-            if (raw(deposit.amount, d) !== result.output)
-                throw Error();
+            const deposit=await credit(currency,recipient,transfer.digest!,result.output,d)
             record('kucoin_deposit_credited', { reference: transfer.digest });
             record('kucoin_sell_transfer_pending');
             await move({ clientOid: clientOid(id, 'p2-in-tok'), currency, from: 'main', to: 'trade', amount: deposit.amount });

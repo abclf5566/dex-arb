@@ -1,5 +1,6 @@
 
 export interface KucoinSuiExecConfig {
+    atomicDepositPtb?: boolean
     disableCircuitBreaker?: boolean;
     liveTradingEnabled: boolean;
     maxTradeUsd: number;
@@ -17,6 +18,7 @@ export type Path2State = Common | 'sui_swap_confirmed' | 'sui_deposit_submitted'
 
 export interface ResolvedSuiTarget { symbol: string; coinType: string; decimals: number; kucoinCurrency: string; kucoinSymbol: string }
 export interface Path1Request {
+    atomicDepositPtb?: boolean
     target?: ResolvedSuiTarget;
     symbol: string;
     usd: number;
@@ -73,6 +75,7 @@ export interface Deposit {
 }
 
 export interface Swap {
+    completeRoute?: unknown
     kind: 'swap' | 'transfer';
     owner: string;
     recipient: string;

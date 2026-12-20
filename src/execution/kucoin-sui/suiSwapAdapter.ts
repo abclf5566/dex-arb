@@ -1,6 +1,6 @@
 import { withRedactedErrors } from './kucoinPrivateClient.ts';
 import { setTimeout as delay } from 'node:timers/promises';
-import { SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
+import { KUCOIN_SUI_TARGETS, SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import type { Swap, SuiAdapter, Effects } from './types.ts';
 
 export const readBalance = withRedactedErrors(async function readBalance(address: string, type: string) {
@@ -108,12 +108,14 @@ export function createSuiAdapter(live=false):SuiAdapter{
                     if(sum<i.amountRaw)throw Error('insufficient_coins')
                 }
             }
-            let pool='',type=''
-            if(i.kind==='swap'){
-                pool=normalizeSuiId(i.poolId??(await fetchAftermathQuote(i.coinIn,i.coinOut,i.amountRaw)).poolId??'')
-                type=(await client.getObject({objectId:pool})).object?.type??''
+            let tx:Transaction
+            if(i.kind==='transfer')tx=buildPtb(i,coins)
+            else {
+                const route=i.completeRoute as Route|undefined
+                const completeRoute=route?.coinOut?.amount?route:(await fetchAftermathQuote(i.coinIn,i.coinOut,i.amountRaw)).completeRoute as Route
+                tx=await buildAggregatorSwapPtb({intent:i,coins,completeRoute,buildPrefixKind:t=>t.build({client,onlyTransactionKind:true})})
             }
-            const bytes=await buildPtb(i,coins,pool,type).build({client})
+            const bytes=await tx.build({client})
             return {bytes,onChainMinOutRaw:i.minOutRaw,funding:i.funding}
         },
         async simulateTransaction(transaction){return parseEffects(await client.simulateTransaction({transaction,include}))},
@@ -128,15 +130,16 @@ export function createSuiAdapter(live=false):SuiAdapter{
         }
     }
 }
-export const simulatePtb = withRedactedErrors(async function simulatePtb(symbol:string,usd:number,slippage:number=50){
-    const {owner,target}=guard({symbol,usd},{...defaults,maxSlippageBps:slippage},[])
+export const simulatePtb = withRedactedErrors(async function simulatePtb(symbol:string,usd:number,slippage:number=50,options?:{atomicDepositPtb?:boolean;recipient?:string}){
+    const {owner,target}=guard({symbol,usd,target:await resolveTarget(symbol)},{...defaults,maxSlippageBps:slippage},[])
     const amountRaw=BigInt(Math.floor(usd*1e9/await fetchKucoinMidPrice('SUI-USDT')))
     const coinIn=SUI_TOKEN.coinType,coinOut=target.coinType
     const quote=await fetchAftermathQuote(coinIn,coinOut,amountRaw)
     const minOutRaw=quote.coinOutRaw*BigInt(10000-slippage)/10000n
-    if(!quote.poolId)throw Error("no_cetus_pool")
-    const result=await executeSui({kind:'swap',owner,recipient:owner,coinIn,coinOut,amountRaw,minOutRaw,poolId:quote.poolId,protocols:quote.protocols,funding:'addressBalance'},createSuiAdapter(),false)
-    return {state:'simulated',symbol,usd,owner,coinIn,coinOut,amountRaw,minOutRaw,poolId:quote.poolId,
+    if(!quote.completeRoute||quote.coinOutRaw<=0n||!quote.protocols.length)throw Error('invalid_aggregator_quote')
+    const recipient=options?.atomicDepositPtb?assertValidLiveDepositAddress(options.recipient??'0x'+'0'.repeat(60)+'dead',owner):owner
+    const result=await executeSui({kind:'swap',owner,recipient,completeRoute:quote.completeRoute,coinIn,coinOut,amountRaw,minOutRaw,poolId:quote.poolId,protocols:quote.protocols,funding:'addressBalance'},createSuiAdapter(),false)
+    return {state:'simulated',...(options?.atomicDepositPtb?{mode:'atomic-swap-transfer',recipient}:{}),protocols:quote.protocols,symbol,usd,owner,coinIn,coinOut,amountRaw,minOutRaw,poolId:quote.poolId,
         simulation:{success:true,digest:result.digest,gasEffects:result.gasEffects,balanceChanges:result.balanceChanges,
             funding:"addressBalance",protocols:quote.protocols,outputRaw:result.output,gasMist:result.gas,quotedOutRaw:quote.coinOutRaw,slippageBps:slippage}}
 });
@@ -184,6 +187,10 @@ export function verifyEffects(intent: Swap, e: Effects) {
     } else if (owner === recipient && canonicalCoinTypeMatches(intent.coinOut, SUI_TOKEN.coinType)) {
         output += gas;
     }
+    if(intent.kind==='swap'&&owner!==recipient){
+        const sui=canonicalCoinTypeMatches(intent.coinOut,SUI_TOKEN.coinType)
+        if((!sui||!isInSui)&&delta(owner,intent.coinOut)!==(sui?-gas:0n))throw Error('invalid effects')
+    }
     if (output < intent.minOutRaw) throw Error('invalid effects');
     return { output, gas, digest: e.digest, gasEffects: e.gasEffects, balanceChanges: e.balanceChanges };
 }
@@ -203,37 +210,118 @@ export const simulateTransferPtb = withRedactedErrors(async function simulateTra
 });
 
 export const simulateRoundTripPtb = withRedactedErrors(async function simulateRoundTripPtb(symbol:string, usd:number, slippage:number=50) {
-    const {owner,target}=guard({symbol,usd},{...defaults,maxSlippageBps:slippage},[]);
+    const {owner,target}=guard({symbol,usd,target:await resolveTarget(symbol)},{...defaults,maxSlippageBps:slippage},[]);
     const sui=SUI_TOKEN.coinType, token=target.coinType;
     const amountRaw=BigInt(Math.floor(usd*1e9/await fetchKucoinMidPrice('SUI-USDT')));
     const minimum=(quoted:bigint)=>quoted*BigInt(10000-slippage)/10000n;
     const q1=await fetchAftermathQuote(sui,token,amountRaw);
     const min1=minimum(q1.coinOutRaw);
-    if (!q1.poolId || min1<=0n) throw Error('no_cetus_pool');
+    if(!q1.completeRoute||!q1.protocols.length||min1<=0n)throw Error('invalid_aggregator_quote')
     const q2=await fetchAftermathQuote(token,sui,min1);
     const min2=minimum(q2.coinOutRaw);
-    if (min2<=0n) throw Error('quote');
+    if (!q2.completeRoute||!q2.protocols.length||min2<=0n) throw Error('quote');
     const client=new SuiGraphQLClient({network:'mainnet',url:'https://graphql.mainnet.sui.io/graphql'});
-    const poolId=normalizeSuiId(q1.poolId);
-    const poolType=(await client.getObject({objectId:poolId})).object?.type??'';
-    const tx=new Transaction();
-    tx.setSender(owner);
-    tx.setGasBudget(100000000);
     const first:Swap={kind:'swap',owner,recipient:owner,coinIn:sui,coinOut:token,amountRaw,
         minOutRaw:min1,protocols:q1.protocols,funding:'addressBalance'};
-    const funds=tx.moveCall({target:'0x2::balance::redeem_funds',typeArguments:[sui],
-        arguments:[tx.withdrawal({amount:amountRaw,type:sui})]});
-    const one=appendSwap(tx,first,poolId,poolType,funds,tx.pure.u64(amountRaw));
-    const coin=tx.moveCall({target:'0x2::coin::from_balance',typeArguments:[token],arguments:[one.out]});
-    const value=tx.moveCall({target:'0x2::coin::value',typeArguments:[token],arguments:[coin]});
-    const balance=tx.moveCall({target:'0x2::coin::into_balance',typeArguments:[token],arguments:[coin]});
-    const two=appendSwap(tx,{...first,coinIn:token,coinOut:sui,amountRaw:min1,minOutRaw:min2},poolId,poolType,balance,value);
-    tx.moveCall({target:'0x2::balance::send_funds',typeArguments:[sui],arguments:[two.out,tx.pure.address(owner)]});
+    const buildPrefixKind=(t:Transaction)=>t.build({client,onlyTransactionKind:true})
+    const one=await trade({intent:first,completeRoute:q1.completeRoute as Route,buildPrefixKind},buildPrefixCoinInTx(first,[]))
+    const bal=checkedBalance(one.tx,first,one.out)
+    const coinInArg=one.tx.moveCall({target:'0x2::coin::from_balance',typeArguments:[token],arguments:[bal]})
+    const second={...first,coinIn:token,coinOut:sui,amountRaw:min1,minOutRaw:min2,protocols:q2.protocols}
+    const {tx,out}=await trade({intent:second,completeRoute:q2.completeRoute as Route,buildPrefixKind},{tx:one.tx,coinInArg})
+    appendMinOutAndDeliver(tx,second,out)
     const transaction=await tx.build({client});
     const effects=parseEffects(await client.simulateTransaction({transaction,include:{effects:true,balanceChanges:true}}));
     if (!effects.success) throw Error('simulation_failed');
-    return {state:'simulated',mode:'roundtrip',symbol,usd,owner,poolId,poolType,
-        leg1:{direction:'SUI->'+symbol,a2b:one.forward,amountInRaw:amountRaw,quotedOutRaw:q1.coinOutRaw,minOutRaw:min1},
-        leg2:{direction:symbol+'->SUI',a2b:two.forward,quotedOutRaw:q2.coinOutRaw,minOutRaw:min2},
+    return {state:'simulated',mode:'roundtrip',symbol,usd,owner,
+        leg1:{direction:'SUI->'+symbol,protocols:q1.protocols,amountInRaw:amountRaw,quotedOutRaw:q1.coinOutRaw,minOutRaw:min1},
+        leg2:{direction:symbol+'->SUI',protocols:q2.protocols,quotedOutRaw:q2.coinOutRaw,minOutRaw:min2},
         simulation:{...effects,gasMist:effects.gasEffects.netRaw}};
 });
+
+import {toBase64,fromBase64} from '@mysten/sui/utils'
+import {fetchAftermathAddTradeTx} from '../../strategies/kucoin-sui-arb/clients.ts'
+import {discoverKucoinSuiTargets} from './discovery.ts'
+import {assertValidLiveDepositAddress} from './riskGuard.ts'
+
+async function resolveTarget(symbol:string){
+    return KUCOIN_SUI_TARGETS.find(t=>t.symbol===symbol)??(await discoverKucoinSuiTargets({symbols:[symbol]}))[0]
+}
+
+function normalizeCoinArg(arg:unknown):TransactionArgument{
+    const index=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=65535
+    if(arg&&typeof arg==='object'){
+        const kind='$kind' in arg?arg.$kind:undefined
+        if('Result' in arg&&(kind===undefined||kind==='Result')&&index(arg.Result))return {$kind:'Result',Result:arg.Result}
+        if('NestedResult' in arg&&(kind===undefined||kind==='NestedResult')){
+            const pair=arg.NestedResult
+            if(Array.isArray(pair)&&pair.length===2&&index(pair[0])&&index(pair[1]))
+                return {$kind:'NestedResult',NestedResult:[pair[0],pair[1]]}
+        }
+    }
+    throw Error('invalid_aggregator_coin_out')
+}
+
+function buildPrefixCoinInTx(i:Swap,coins:string[]):{tx:Transaction;coinInArg:TransactionArgument}{
+    const tx=new Transaction()
+    tx.setSender(i.owner)
+    if(coins.length){
+        const first=tx.object(coins[0])
+        if(coins.length>1)tx.mergeCoins(first,coins.slice(1).map(id=>tx.object(id)))
+        const [coinInArg]=tx.splitCoins(first,[tx.pure.u64(i.amountRaw)])
+        return {tx,coinInArg}
+    }
+    const coinInArg=tx.moveCall({target:'0x2::coin::redeem_funds',typeArguments:[i.coinIn],
+        arguments:[tx.withdrawal({amount:i.amountRaw,type:i.coinIn})]})
+    return {tx,coinInArg}
+}
+
+function checkedBalance(tx:Transaction,i:Swap,out:TransactionArgument){
+    const typeArguments=[i.coinOut]
+    const bal=tx.moveCall({target:'0x2::coin::into_balance',typeArguments,arguments:[out]})
+    const checked=tx.moveCall({target:'0x2::balance::split',typeArguments,arguments:[bal,tx.pure.u64(i.minOutRaw)]})
+    tx.moveCall({target:'0x2::balance::join',typeArguments,arguments:[bal,checked]})
+    return bal
+}
+
+function appendMinOutAndDeliver(tx:Transaction,i:Swap,out:TransactionArgument){
+    const bal=checkedBalance(tx,i,out)
+    const typeArguments=[i.coinOut]
+    if(canonicalCoinTypeMatches(i.coinOut,SUI_TOKEN.coinType)&&normalizeSuiId(i.owner)===normalizeSuiId(i.recipient)){
+        tx.moveCall({target:'0x2::balance::send_funds',typeArguments,arguments:[bal,tx.pure.address(i.owner)]})
+    }else{
+        const coin=tx.moveCall({target:'0x2::coin::from_balance',typeArguments,arguments:[bal]})
+        tx.transferObjects([coin],i.recipient)
+    }
+}
+
+type Route={coinOut?:{amount?:string}}
+interface TradeParams {
+    intent:Swap
+    coins?:string[]
+    completeRoute:Route
+    buildPrefixKind:(tx:Transaction)=>Promise<Uint8Array>
+    addTrade?:typeof fetchAftermathAddTradeTx
+}
+
+async function trade({intent,completeRoute,buildPrefixKind,addTrade=fetchAftermathAddTradeTx}:TradeParams,
+    prefix:ReturnType<typeof buildPrefixCoinInTx>){
+    const amount=completeRoute?.coinOut?.amount
+    const quoted=typeof amount==='string'&&/^\d+n?$/.test(amount)?BigInt(amount.replace(/n$/,'')):0n
+    if(quoted<=0n)throw Error('invalid_aggregator_quote')
+    if(quoted<intent.minOutRaw)throw Error('slippage_exceeded')
+    const slippage=Math.min(0.5,Math.max(0.0001,Number(quoted-intent.minOutRaw)/Number(quoted)+0.0005))
+    const txKind=toBase64(await buildPrefixKind(prefix.tx))
+    const updated=await addTrade({txKind,walletAddress:intent.owner,completeRoute,slippage,coinInId:prefix.coinInArg})
+    const out=normalizeCoinArg(updated.coinOutId)
+    const tx=Transaction.fromKind(fromBase64(updated.txKind))
+    tx.setSender(intent.owner)
+    tx.setGasBudget(100_000_000)
+    return {tx,out}
+}
+
+export async function buildAggregatorSwapPtb(params:TradeParams):Promise<Transaction>{
+    const {tx,out}=await trade(params,buildPrefixCoinInTx(params.intent,params.coins??[]))
+    appendMinOutAndDeliver(tx,params.intent,out)
+    return tx
+}
