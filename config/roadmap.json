@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-20T11:02:00+08:00",
+  "updatedAt": "2026-12-20T11:12:00+08:00",
   "rules": {
     "writers": [
       "researcher",
@@ -155,6 +155,15 @@
       "startedAt": "2026-12-20T10:34:00+08:00",
       "completedAt": "2026-12-20T10:42:00+08:00",
       "notes": "核對三隻 Sui LST 主網真實結算交易實際 Coin<SUI> balanceChanges：(1) afSUI（主網 tx 48Ykk9U6TVJfUYag2KELV9t55j6v1SpZHXQUoT9Dscb3）事件 returned_sui_amount 為扣費前毛額 9,770,316,307,649 MIST，實收 9,736,116,631,420 MIST，實扣 35.003653 bps（精確吻合 default_unstake_protocol_fee.total_fee × total_rewards_amount / total_sui_amount，自動 crank 結算免 claim）；(2) haSUI（主網配對 tx GP3Zxf...→7YmxSA... 與 CmexUY...→4siCam...）確認跨 Epoch 贖回實扣確為 0.00 bps（零誤差），須獨立送出第二筆 claim 交易（銷毀 UnstakeTicket 具 ~0.000471 SUI 儲存退款）；(3) vSUI（主網獨立 tx CNmjMM...、4RLzz8...、GouVv2...）確認為單筆即時原子贖回，實扣確為 3.00 bps，零隱藏費。透過 Codex 修補 onchainRates.ts、afsuiAtomicPtb.ts（移除 epochUnstakeFeeBps=0 預設並強制 fail-closed）與回歸測試。修正後主網實測（Epoch 1347，10/20 USDT）：afSUI 折價 +5.95/+5.88 bps → 掃描器 Path A -36.83/-33.02 bps、PTB 實測淨利 -31.17/-30.19 bps（-113.8%/-110.2% APR）；haSUI 折價 +1.61 bps → Path A -6.15/-2.27 bps；vSUI 折價 +0.18/+0.17 bps → Path A -10.58/-6.71 bps。三隻 LST Path A 全數為負，建議正式對 Sui LST Path A 止損、維持 rm-006-sui-lst-30 暫停。"
+    },
+    {
+      "id": "RM-009",
+      "title": "Sui 三類鏈上原生機制套利歷史普查（清算／Bucket 穩定幣／Keeper 與儲存退款）",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "startedAt": "2026-12-20T11:03:00+08:00",
+      "completedAt": "2026-12-20T11:12:00+08:00",
+      "notes": "純唯讀 Sui 主網 GraphQL 歷史普查（全數以真實交易 balanceChanges 與 gasEffects 精確至 MIST 核對，全程 liveTradingEnabled=false、零廣播），評估免費公開 RPC＋免自寫合約＋91.91 SUI＋閒置休眠主機下之可行性，三類皆為 No-Go：(1) 閃電貸＋長尾清算（NAVI/Scallop/Suilend）→ No-Go：近期各 50 筆清算集中度極高（Scallop 6 獨立地址 Top1=78.0%/Top3=94.0%、NAVI 7 地址 Top1=52.0%/Top3=78.0%、Suilend 13 地址 Top1=24.0%/Top3=50.0%），單一混淆合約 MEV 機器人 0xf0d493fd.. 橫掃三協議（含 524 microUSDC 塵埃單 D9hvZsW..）；有利潤單全為同 PTB 更新 Pyth 並進行 200x–2000x PGA 競價（Suilend APwyy5i.. 單筆淨 Gas 7.840 SUI、7NY6TVx.. 4.258 SUI；Scallop Kq6r97H.. 淨 Gas 7.732 SUI 淨賺 +9.607 SUI），非 PGA 長尾單（NAVI 3teDiRc..）實收僅 +0.001034 SUI。(2) 協議規則與穩定幣機制（Bucket V2 USDB／舊版 BUCK）→ No-Go：Bucket 已遷移至 USDB，清算由協議端控管（vault::liquidate 需註冊 liquidation_rule witness，近 50 筆 PositionUpdated 零清算）；PSM 實測費率 IN USDC 0% / OUT 0.30%（Flash Mint 5 bps，C7FdrU5..），現貨 USDB/USDC 報價 --.99707（-29.3 bps）緊貼 30 bps 贖回牆，近 50 筆 PsmSwapOut 零 USDC 贖回；少數 BUCK↔USDB PSM 價差（~5 筆/日）由自建合約機器人（0x21a11079::clmm）於 514ms 內秒殺，單筆實賺僅 +--.000759（ED972MZ..）與 +0.000688 BUCK（2VuCcwS..）。(3) 鏈上 Keeper / Crank 與儲存退款（Storage Rebate）→ No-Go：Aftermath epoch_was_changed 100% 由官方錢包 0x349c1e1e.. 補貼呼叫（0/15 淨正，48Ykk9U.. 淨虧 -0.5867 SUI、AQEkDeo.. 淨虧 -0.0350 SUI）；DeepBook v2 clean_up_expired_orders 自 2025-06-26 停擺且無淨利（ApJuFdY.. 淨虧 -0.001 SUI），DeepBook v3 已移除過期單獨立物件與清理函式，add_deep_price_point（H5SumrU.. -0.000722 SUI）與 burn_deep（5p7HzQE.. -0.000232 SUI）皆零獎勵；Kai/AlphaFi 等金庫費用歸協議與質押者，無無權限正收益 Keeper 獎勵。結論：三類全數 No-Go，不建議投入開發掃描器或排程。"
     }
   ]
 }
