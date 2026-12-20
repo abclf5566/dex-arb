@@ -7,7 +7,7 @@ import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import { SUI_TOKEN } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { loadPolicy, assertValidLiveDepositAddress, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
-import { loadRecords, appendTransition, tradeId, clientOid, inFlight, hasTrade } from './ledger.ts';
+import { loadRecords, appendTransition, tradeId, clientOid, inFlight, hasManualReconcile, hasTrade } from './ledger.ts';
 import { createKucoinPrivateClient, type KucoinPrivateClient } from './kucoinPrivateClient.ts';
 import { createSuiAdapter, executeSui, pollReceipt, readBalance } from './suiSwapAdapter.ts';
 import type { Path1Request, Path1Result, Path2Result, LedgerRecord, KucoinSuiExecConfig, SuiAdapter } from './types.ts';
@@ -52,19 +52,18 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     const base = { path, tradeId: id, symbol: r.symbol, usd: r.usd, dryRun };
     const record = (state: LedgerRecord['state'], extra: Partial<LedgerRecord> = {}) => appendTransition({ ...base, state, at: Date.now(), ...extra }, file);
     function check() {
-        const history = loadRecords(file)
-        const last = [...history].reverse().find(row=>row.tradeId===id)
-        // Only a plan with no subsequent submission is safe to replay.
-        const resume = !dryRun && r.tradeId && last?.state==='planned' && !last.dryRun &&
-            last.path===path && last.symbol===r.symbol && last.usd===r.usd
-        const rows = resume ? history.filter(row=>row.tradeId!==id) : history
-        guard(r, c, rows);
-        if (!/^[a-zA-Z0-9_-]{1,30}$/.test(id) || hasTrade(rows, id) || inFlight(rows).length)
-            throw Error('duplicate_or_inflight');
+        const history = loadRecords(file);
+        const last = [...history].reverse().find(row => row.tradeId === id);
+        const resume = !dryRun && r.tradeId && last?.state === 'planned' && !last.dryRun &&
+            last.path === path && last.symbol === r.symbol && last.usd === r.usd;
+        const rows = resume ? history.filter(row => row.tradeId !== id) : history;
+        if (hasManualReconcile(rows)) throw Error('manual_reconcile_required');
+        if (!/^[a-zA-Z0-9_-]{1,30}$/.test(id) || hasTrade(rows, id) || inFlight(rows, path).length) throw Error('duplicate_or_inflight');
+        guard(r, c, rows, path);
         return rows;
     }
     mkdirSync(dirname(file), { recursive: true });
-    const lock = file + '.lock';
+    const lock = file + ".path" + path + '.lock';
     const existing = statSync(lock, { throwIfNoEntry: false });
     if (existing) {
         if (!existing.isDirectory() || Date.now() - existing.mtimeMs <= 60000)
@@ -90,6 +89,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const plan = await verify(path, r, c, check(), deps.publicClients);
         if(lost)throw Error('lock_lost')
         assertLock()
+        const history=check()
         const planned = record('planned', { edgeBps: plan.edge });
         if (dryRun)
             return planned;
@@ -136,14 +136,17 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             pending = true;
             record(buy ? 'kucoin_order_placed' : 'kucoin_sell_submitted', { reference: oid });
             assertLock()
-            const orderId = prior?.id ?? (await k.placeOrder({ clientOid: oid, side, symbol, type: 'limit', timeInForce: 'IOC', size, price: decimal(cap, 10) })).orderId;
+            const orderId = prior?.id ?? (await k.placeOrder({ clientOid: oid, side, symbol, type: 'limit',
+            timeInForce: 'IOC', size, price: decimal(cap, 10) })).orderId;
             const fill = await poll(async () => {
                 const x = await k.getOrder(orderId);
                 return x.isActive === false ? x : undefined;
             });
-            if (fill.id !== orderId || !Number.isFinite(Number(fill.dealFunds)) || (buy && Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0) > r.usd + 1e-6))
+            if (fill.id !== orderId || !Number.isFinite(Number(fill.dealFunds)) || (buy &&
+            Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0) > r.usd + 1e-6))
                 throw Error();
-            if (fill.symbol !== symbol || fill.side !== side || raw(fill.dealSize, d) <= 0n || !(Number(fill.dealFunds) > 0) || !Number.isFinite(Number(fill.fee)) || Number(fill.fee) < 0 || ![currency, 'USDT'].includes(fill.feeCurrency))
+            if (fill.symbol !== symbol || fill.side !== side || raw(fill.dealSize, d) <= 0n || !(Number(fill.dealFunds) > 0) ||
+            !Number.isFinite(Number(fill.fee)) || Number(fill.fee) < 0 || ![currency, 'USDT'].includes(fill.feeCurrency))
                 throw Error();
             return fill;
         }
@@ -154,7 +157,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             pending = true;
             record('sui_swap_submitted');
             return executeSui({
-                kind: 'swap', owner, recipient, completeRoute:input===amount?quote.completeRoute:undefined, coinIn, coinOut, amountRaw: input, minOutRaw, funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
+                kind: 'swap', owner, recipient, completeRoute:input===amount?quote.completeRoute:undefined, coinIn,
+            coinOut, amountRaw: input, minOutRaw, funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
             }, adapter!, true);
         }
         const balance=deps.balance??readBalance
@@ -178,8 +182,10 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             return deposit
         }
         async function snapshot(){
-            const total=async(sym:string)=>(await k.getAccounts(sym)).filter(a=>a.currency===sym&&['main','trade'].includes(a.type)).reduce((n,a)=>n+raw(a.balance??a.available,18),0n)
-            return {...(path===1&&atomicDepositPtb?{kucoinSui:await total('SUI')}:{}),usdt:await total('USDT'),token:await total(currency),sui:await balance(owner,SUI_TOKEN.coinType),target:await balance(owner,t.coinType)}
+            const total=async(sym:string)=>(await k.getAccounts(sym)).filter(a=>a.currency===sym&&['main',
+            'trade'].includes(a.type)).reduce((n,a)=>n+raw(a.balance??a.available,18),0n)
+            return {...(path===1&&atomicDepositPtb?{kucoinSui:await total('SUI')}:{}),usdt:await total('USDT'),
+            token:await total(currency),sui:await balance(owner,SUI_TOKEN.coinType),target:await balance(owner,t.coinType)}
         }
         let before:Awaited<ReturnType<typeof snapshot>>
         const serialize=(x:typeof before)=>Object.fromEntries(Object.entries(x).map(([key,value])=>[key,String(value)]))
@@ -189,12 +195,15 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 chain:'sui',baseAsset:'USDT',txHash,balanceBefore,balanceAfter,gasPaid,gasIncludedInBalances:true,status,dryRun:false})
         }
         let loss=-r.usd
-        async function settle(reference:string,gasPaid:bigint){
+        async function settle(reference:string,gasPaid:bigint,usdtDelta:number,suiDelta:bigint){
             const after=await snapshot()
-            const pnl=Number(after.usdt-before.usdt)/1e18+Number(after.sui-before.sui)*mid/1e9+Number((after.kucoinSui??0n)-(before.kucoinSui??0n))/1e18*mid
+            // Shared balances include the other path during overlapping trades.
+            const overlap=inFlight(history).length>0||loadRecords(file).slice(history.length).some(r=>!r.dryRun&&r.path!==path)
+            const pnl=overlap?usdtDelta+Number(suiDelta-gasPaid)*mid/1e9:
+                Number(after.usdt-before.usdt)/1e18+Number(after.sui-before.sui)*mid/1e9+Number((after.kucoinSui??0n)-(before.kucoinSui??0n))/1e18*mid
             if(Number.isFinite(pnl))loss=Math.min(loss,pnl)
             if(!Number.isFinite(pnl)||after.target<before.target||after.token<before.token) throw Error()
-            account('confirmed',reference,value(before),value(after),Number(gasPaid)*mid/1e9)
+            account('confirmed',reference,value(before),overlap?value(before)+pnl:value(after),Number(gasPaid)*mid/1e9)
             return record('settled',{before:serialize(before),after:serialize(after),reference,realizedUsd:pnl,realizedBps:pnl/r.usd*10000})
         }
         try {
@@ -231,7 +240,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 const baseline = await read();
                 const prior=(await k.listWithdrawals(currency,start)).items.find(x=>x.remark===id||x.clientOid===id)
                 assertLock()
-                const withdrawal = prior?{withdrawalId:prior.id}:await k.submitWithdrawal({ currency, address: owner, chain: 'sui', amount: quantity, remark:id });
+                const withdrawal = prior?{withdrawalId:prior.id}:await k.submitWithdrawal({ currency, address: owner,
+            chain: 'sui', amount: quantity, remark:id });
                 record('withdrawal_submitted', { reference: withdrawal.withdrawalId });
                 const minAcceptedNet = net * 999n / 1000n;
                 const delta = await pollReceipt(read, baseline, minAcceptedNet || 1n, timeout, interval);
@@ -241,9 +251,11 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                     record('sui_swap_confirmed',{reference:result.digest})
                     await credit('SUI',suiRecipient,result.digest!,result.output,9)
                 }
-                return await settle(result.digest!,result.gas)
+                const spent=Number(fill.dealFunds)+(fill.feeCurrency==="USDT"?Number(fill.fee):0)
+                return await settle(result.digest!,result.gas,-spent,result.output)
             }
-            const destination = (await k.getDepositAddress(currency, 'sui')).find(x => x.chain?.toLowerCase() === 'sui' && x.currency === currency && (x.memo == null || x.memo === ''));
+            const destination = (await k.getDepositAddress(currency, 'sui')).find(x => x.chain?.toLowerCase() === 'sui' &&
+            x.currency === currency && (x.memo == null || x.memo === ''));
             const recipient = assertValidLiveDepositAddress(destination?.address ?? '', owner)
             const result = await swap(amount,atomicDepositPtb?recipient:owner);
             transferredInput=true
@@ -251,7 +263,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             if(!atomicDepositPtb)await gas()
             record('sui_deposit_submitted',atomicDepositPtb?{reference:result.digest}:{})
             const transfer = atomicDepositPtb?{digest:result.digest,gas:0n}:await executeSui({
-                kind: 'transfer', owner, recipient, coinIn: coinOut, coinOut, amountRaw: result.output, minOutRaw: result.output, protocols: [], funding: 'addressBalance'
+                kind: 'transfer', owner, recipient, coinIn: coinOut, coinOut, amountRaw: result.output,
+            minOutRaw: result.output, protocols: [], funding: 'addressBalance'
             }, adapter, true);
             const deposit=await credit(currency,recipient,transfer.digest!,result.output,d)
             record('kucoin_deposit_credited', { reference: transfer.digest });
@@ -260,7 +273,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const fill = await order(false, deposit.amount);
             if (raw(fill.dealSize, d) !== result.output || fill.feeCurrency !== 'USDT')
                 throw Error();
-            return await settle(transfer.digest!,result.gas+transfer.gas)
+            return await settle(transfer.digest!,result.gas+transfer.gas,Number(fill.dealFunds)-Number(fill.fee),-amount)
         }
         catch(error) {
             const message=redactErrorMessage(error)

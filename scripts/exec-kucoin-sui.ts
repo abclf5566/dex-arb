@@ -6,6 +6,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
         const { values: v } = parseArgs({
             args, options: {
+                concurrency:str,'tick-timeout-sec':str,
                 'atomic-deposit-ptb': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str, 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
                 'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'trade-id': str, 'confirm-over-limit': flag, path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag, live: flag, 'confirm-live': flag
             }
@@ -28,6 +29,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
             return await runWatchLoop({ ...config, live: !!v.live, confirmOverLimit: v['confirm-over-limit'] === true,
                 usd: Number(v.usd), paths: paths.split(',').map(Number) as (1|2)[],
                 symbols: ! (v.symbols === undefined || v.symbols === 'ALL') ? v.symbols.split(',') : 'ALL',
+                concurrency:Number(v.concurrency??6),tickTimeoutMs:Number(v['tick-timeout-sec']??30)*1000,
                 refreshTokensMin: Number(v['refresh-tokens-min'] ?? 20), intervalSec: Number(v['interval-sec'] ?? 10), cooldownSec: Number(v['cooldown-sec'] ?? 30),
                 maxTicks: v['max-ticks'] === undefined ? undefined : Number(v['max-ticks']) }, deps)
         }
@@ -49,6 +51,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) try {
 }
 catch (err) {
     const message = redactErrorMessage(err)
-    console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_refresh_interval','invalid_deposit_address','invalid_interval','invalid_cooldown','invalid_symbols','invalid_paths','watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required','live_switches_disabled'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
+    console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_concurrency','invalid_tick_timeout','invalid_refresh_interval','invalid_deposit_address','invalid_interval','invalid_cooldown','invalid_symbols','invalid_paths','watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required','live_switches_disabled'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
     process.exitCode = 1;
 }

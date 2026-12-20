@@ -57,15 +57,17 @@ test('only best trade then cooldown',async()=>{
     const {o,d,calls,sleeps}=fixture()
     await runWatchLoop(o,d)
     assert.deepEqual(calls,['1LOFI'])
-    assert.deepEqual(sleeps,[30000])
+    assert.deepEqual(sleeps,[])
 })
 test('both paths compete without static approvals',async()=>{
     const {o,d,calls}=fixture()
     await runWatchLoop({...o,paths:[1,2]},d)
-    assert.deepEqual(calls,['2NAVX'])
+    assert.deepEqual(calls,['2NAVX','1LOFI'])
 })
 test('production launch forwards live options',async()=>{
     const {d}=fixture()
+    d.lockPath=mkdtempSync(tmpdir()+'/watch-')+'/lock'
+    d.getPoolAvailableUsd=async()=>100
     d.loadPolicy=()=>({...loadPolicy(),enabled:true,approved:[]})
     let forwarded:unknown
     d.executePath2=async(r,{config:c}={})=>{
@@ -120,10 +122,12 @@ test('discovery caches metadata and refresh replaces disabled markets',async()=>
     assert.equal(JSON.parse(logs[0]).count,1)
 })
 test('redacted capped backoff',async()=>{
+    // Use a fixed clock to measure the backoff independently of scan duration.
     const {o,d,sleeps,logs}=fixture()
+    d.now=()=>0
     d.publicClients!.fetchKucoinMidPrice=async()=>{throw Error('apiKey=samplevalue')}
     await runWatchLoop({...o,maxTicks:4},d)
-    assert.deepEqual(sleeps,[20000,40000,60000,60000])
+    assert.deepEqual(sleeps,[20000,40000,60000])
     assert.doesNotMatch(logs.join(''),/samplevalue/)
     assert.match(logs.join(''),/redacted/)
 })
@@ -174,4 +178,50 @@ test('watch without max-ticks continues until stopped',async()=>{
     d.sleep=async()=>{if(++sleeps===12)stop()}
     const result=await runCli(['--watch','--paths','1','--usd','100','--ledger',o.ledgerPath],d)
     assert.ok('ticks' in result && result.ticks>=12)
+})
+
+test('bounded workers, fixed period, metadata TTL and heartbeat',async()=>{
+    const {o,d,logs}=fixture()
+    let running=0,peak=0,now=0,metadata=0,prices=0
+    const api=d.publicClients!
+    const book=api.fetchKucoinOrderbook!
+    api.fetchKucoinOrderbook=async s=>{
+        peak=Math.max(peak,++running)
+        await Promise.resolve()
+        running--
+        return book(s)
+    }
+    api.fetchKucoinMidPrice=async()=>{prices++;now+=250;return 1}
+    api.fetchKucoinSymbol=async()=>{metadata++;return {enableTrading:true,feeCategory:1}}
+    d.now=()=>now
+    const delays:number[]=[]
+    d.sleep=async ms=>{delays.push(ms);now+=delays.length===1?ms:1200000}
+    await runWatchLoop({...o,maxTicks:3,concurrency:2,minEdgeBps:5000},d)
+    assert.deepEqual(delays,[9750,9750])
+    assert.deepEqual([prices,metadata,peak],[3,4,2])
+    const beats=logs.map(s=>JSON.parse(s)).filter(x=>x.event==='watch_tick')
+    assert.deepEqual(beats.map(x=>[x.cacheHits,x.cacheMisses]),[[0,2],[2,0],[0,2]])
+    for(const field of ['tick','durationMs','scanned','bestSymbol','bestPath','bestEdgeBps','skippedNoRoute','activeSlots','reservedUsd'])
+        assert.ok(field in beats[0])
+})
+test('tick deadline bounds a hung price request',async()=>{
+    const {o,d,logs}=fixture()
+    for(const concurrency of [0,1.5,13])await assert.rejects(runWatchLoop({...o,concurrency},d),/invalid_concurrency/)
+    await assert.rejects(runWatchLoop({...o,tickTimeoutMs:0},d),/invalid_tick_timeout/)
+    d.publicClients!.fetchKucoinMidPrice=()=>new Promise(()=>{})
+    await runWatchLoop({...o,tickTimeoutMs:10},d)
+    assert.match(logs.join(''),/tick_timeout/)
+})
+test('busy second path leaves first free to dispatch a resized trade next tick',async()=>{
+    const {o,d,logs}=fixture()
+    let release!:()=>void
+    const waiting=new Promise<void>(resolve=>{release=resolve})
+    const sizes:number[]=[]
+    let checks=0
+    d.getPoolAvailableUsd=async path=>path===2?120:++checks===1?4:17.259
+    d.executePath2=async r=>{sizes.push(r.usd);await waiting;return {...record,path:2}}
+    d.executePath1=async r=>{sizes.push(r.usd);release();return {...record,path:1}}
+    await runWatchLoop({...o,paths:[1,2],maxTicks:2},d)
+    assert.deepEqual(sizes,[100,17.25])
+    assert.match(logs.join(''),/watch_skip_balance/)
 })

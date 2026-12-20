@@ -1,3 +1,4 @@
+import {dryPaths} from './dryPaths.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
@@ -87,7 +88,7 @@ function losses() {
 }
 
 test('preflight separates switches from risk checks', () => {
-  const result = check(request, deps)
+  const result = check(request, deps,dryPaths())
   assert.equal(result.dryRunApproved, true)
   assert.equal(result.liveTradingAllowed, false)
   assert.deepEqual(result.liveBlockReasons, ['live_trading_disabled'])
@@ -126,7 +127,7 @@ function evaluation(plugin = sui as typeof sui | typeof usdc) {
 }
 const scanWith = (...evaluations: ReturnType<typeof evaluation>[]) => async () =>
   ({ timestamp: new Date(0).toISOString(), errors: [], evaluations, suiPriceInUsdc: 2 })
-const options = { ledger: new Ledger(), scanFn: scanWith(evaluation()), simulateFn: async () => ({
+const options = { configPaths:dryPaths(),ledger: new Ledger(), scanFn: scanWith(evaluation()), simulateFn: async () => ({
   ok: true, fundingMode: 'address_balance' as const, gasUsedMist: 1n, gasCostSui: 1e-9, statusError: null, balanceChanges: []
 }) }
 

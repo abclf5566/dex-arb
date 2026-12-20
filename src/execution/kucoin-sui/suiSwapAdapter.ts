@@ -1,32 +1,15 @@
 import { withRedactedErrors } from './kucoinPrivateClient.ts';
-import { setTimeout as delay } from 'node:timers/promises';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import type { Swap, SuiAdapter, Effects } from './types.ts';
 
-export const readBalance = withRedactedErrors(async function readBalance(address: string, type: string) {
-    const res = await fetch('https://graphql.mainnet.sui.io/graphql', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-            query: 'query($address:SuiAddress!,$type:String!){address(address:$address){balance(type:$type){totalBalance}}}', variables: { address, type }
-        }), signal: AbortSignal.timeout(10000)
-    });
-    const json = await res.json();
-    const value = json.data?.address?.balance?.totalBalance;
-    if (!res.ok || json.errors || typeof value !== 'string' || !/^\d+$/.test(value))
-        throw Error('balance unavailable');
-    return BigInt(value);
-});
-
-export const pollReceipt = withRedactedErrors(async function pollReceipt(read: () => Promise<bigint>, baseline: bigint, minExpectedRaw: bigint, timeout: number = 600000, interval: number = 3000) {
-    const end = Date.now() + timeout;
-    do {
-        const delta = await read() - baseline;
-        if (delta >= minExpectedRaw)
-            return delta;
-        await delay(interval);
-    } while (Date.now() < end);
-    throw Error('receipt timeout');
-});
-
+import {verifyEffects,readBalance} from "./suiChecks.ts"
+export * from "./suiChecks.ts"
+let submissions=Promise.resolve()
+function serializeSuiSign<T>(submit:()=>Promise<T>){
+    const next=submissions.then(submit)
+    submissions=next.then(()=>{},()=>{})
+    return next
+}
 export const executeSui = withRedactedErrors(async function executeSui(intent: Swap, adapter: SuiAdapter, live: boolean) {
     if (intent.minOutRaw <= 0n || intent.amountRaw <= 0n || intent.funding !== 'addressBalance')
         throw Error('invalid intent');
@@ -37,7 +20,7 @@ export const executeSui = withRedactedErrors(async function executeSui(intent: S
     const simulated = verifyEffects(intent, await adapter.simulateTransaction(bytes.slice()));
     if (live !== true)
         return simulated;
-    const result = verifyEffects(intent, await adapter.signAndExecute(bytes));
+    const result = verifyEffects(intent, await serializeSuiSign(()=>adapter.signAndExecute(bytes)));
     if (!result.digest)
         throw Error('missing digest');
     return result;
@@ -71,14 +54,17 @@ export function buildPtb(i:Swap, coins:string[]=[], poolId='',type=''){
 }
 
 type Change={address?:string;owner?:string|{AddressOwner:string};coinType:string;amount:string}
-type ResultTx={digest?:string;status?:{success:boolean};effects?:{gasUsed?:{computationCost:string;storageCost:string;storageRebate:string}};balanceChanges?:Change[]}
+type ResultTx={digest?:string;status?:{success:boolean};effects?:{gasUsed?:{computationCost:string;storageCost:string;
+            storageRebate:string}};balanceChanges?:Change[]}
 export function parseEffects(r:{$kind:string;Transaction?:ResultTx;FailedTransaction?:ResultTx}):Effects{
     const tx=r.Transaction??r.FailedTransaction
     const g=tx?.effects?.gasUsed
     if(!g||!tx?.balanceChanges)throw Error('incomplete_effects')
     const net=BigInt(g.computationCost)+BigInt(g.storageCost)-BigInt(g.storageRebate)
-    return {success:r.$kind==='Transaction'&&tx.status?.success===true,digest:tx.digest,gasEffects:{computationCost:BigInt(g.computationCost),storageCost:BigInt(g.storageCost),storageRebate:BigInt(g.storageRebate),netRaw:net},
-        balanceChanges:tx.balanceChanges.map(x=>({owner:normalizeSuiId(x.address??(typeof x.owner==='string'?x.owner:x.owner?.AddressOwner)??''),coinType:normalizeCoinType(x.coinType),amount:BigInt(x.amount)}))}
+    return {success:r.$kind==='Transaction'&&tx.status?.success===true,digest:tx.digest,
+            gasEffects:{computationCost:BigInt(g.computationCost),storageCost:BigInt(g.storageCost),storageRebate:BigInt(g.storageRebate),netRaw:net},
+        balanceChanges:tx.balanceChanges.map(x=>({owner:normalizeSuiId(x.address??(typeof x.owner==='string'?x.owner:x.owner?.AddressOwner)??
+            ''),coinType:normalizeCoinType(x.coinType),amount:BigInt(x.amount)}))}
 }
 
 export function createSuiAdapter(live=false):SuiAdapter{
@@ -130,7 +116,8 @@ export function createSuiAdapter(live=false):SuiAdapter{
         }
     }
 }
-export const simulatePtb = withRedactedErrors(async function simulatePtb(symbol:string,usd:number,slippage:number=50,options?:{atomicDepositPtb?:boolean;recipient?:string}){
+export const simulatePtb = withRedactedErrors(async function simulatePtb(symbol:string,usd:number,slippage:number=50,
+            options?:{atomicDepositPtb?:boolean;recipient?:string}){
     const {owner,target}=guard({symbol,usd,target:await resolveTarget(symbol)},{...defaults,maxSlippageBps:slippage},[])
     const amountRaw=BigInt(Math.floor(usd*1e9/await fetchKucoinMidPrice('SUI-USDT')))
     const coinIn=SUI_TOKEN.coinType,coinOut=target.coinType
@@ -138,8 +125,10 @@ export const simulatePtb = withRedactedErrors(async function simulatePtb(symbol:
     const minOutRaw=quote.coinOutRaw*BigInt(10000-slippage)/10000n
     if(!quote.completeRoute||quote.coinOutRaw<=0n||!quote.protocols.length)throw Error('invalid_aggregator_quote')
     const recipient=options?.atomicDepositPtb?assertValidLiveDepositAddress(options.recipient??'0x'+'0'.repeat(60)+'dead',owner):owner
-    const result=await executeSui({kind:'swap',owner,recipient,completeRoute:quote.completeRoute,coinIn,coinOut,amountRaw,minOutRaw,poolId:quote.poolId,protocols:quote.protocols,funding:'addressBalance'},createSuiAdapter(),false)
-    return {state:'simulated',...(options?.atomicDepositPtb?{mode:'atomic-swap-transfer',recipient}:{}),protocols:quote.protocols,symbol,usd,owner,coinIn,coinOut,amountRaw,minOutRaw,poolId:quote.poolId,
+    const result=await executeSui({kind:'swap',owner,recipient,completeRoute:quote.completeRoute,coinIn,coinOut,
+            amountRaw,minOutRaw,poolId:quote.poolId,protocols:quote.protocols,funding:'addressBalance'},createSuiAdapter(),false)
+    return {state:'simulated',...(options?.atomicDepositPtb?{mode:'atomic-swap-transfer',recipient}:{}),
+            protocols:quote.protocols,symbol,usd,owner,coinIn,coinOut,amountRaw,minOutRaw,poolId:quote.poolId,
         simulation:{success:true,digest:result.digest,gasEffects:result.gasEffects,balanceChanges:result.balanceChanges,
             funding:"addressBalance",protocols:quote.protocols,outputRaw:result.output,gasMist:result.gas,quotedOutRaw:quote.coinOutRaw,slippageBps:slippage}}
 });
@@ -156,7 +145,8 @@ function appendSwap(tx: Transaction, i: Swap, poolId: string, type: string, bala
     if(pair[+!forward]!==normalizeCoinType(i.coinIn)||pair[+forward]!==normalizeCoinType(i.coinOut))throw Error('pool_identity')
     const pool=CETUS_CLMM_V16_PACKAGE_ID+'::pool::'
     const objects=[tx.object(CETUS_GLOBAL_CONFIG_ID),tx.object(poolId)]
-    const [a,b,receipt]=tx.moveCall({target:pool+'flash_swap',typeArguments:pair,arguments:[...objects,tx.pure.bool(forward),tx.pure.bool(true),amount,tx.pure.u128(forward?4295048016n:CETUS_MAX_SQRT_PRICE_X64),tx.object('0x6')]})
+    const [a,b,receipt]=tx.moveCall({target:pool+'flash_swap',typeArguments:pair,arguments:[...objects,
+            tx.pure.bool(forward),tx.pure.bool(true),amount,tx.pure.u128(forward?4295048016n:CETUS_MAX_SQRT_PRICE_X64),tx.object('0x6')]})
     const out=forward?b:a
     tx.moveCall({target:'0x2::balance::destroy_zero',typeArguments:input,arguments:[forward?a:b]})
     const due=tx.moveCall({target:pool+'swap_pay_amount',typeArguments:pair,arguments:[receipt]})
@@ -169,66 +159,9 @@ function appendSwap(tx: Transaction, i: Swap, poolId: string, type: string, bala
     return {out,forward}
 }
 
-export const MAX_GAS_MIST = 100_000_000n;
-const aftermathFeeReceiver = normalizeSuiId('0x1fb0c0a6790860fc83c8f26f6fa089868ad94de9468348f98dfb4cdf89a53777');
 
-export function verifyEffects(intent: Swap, e: Effects) {
-    const gas = e.gasEffects?.netRaw;
-    if (!e.success || typeof gas !== 'bigint' || gas > MAX_GAS_MIST || gas < -MAX_GAS_MIST) throw Error('invalid effects');
-    const owner = normalizeSuiId(intent.owner), recipient = normalizeSuiId(intent.recipient);
-    const balances = new Map<string, Map<string, bigint>>();
-    for (const change of e.balanceChanges) {
-        const address = normalizeSuiId(change.owner);
-        const coin = normalizeCoinType(change.coinType);
-        const coins = balances.get(address) ?? new Map<string, bigint>();
-        coins.set(coin, (coins.get(coin) ?? 0n) + change.amount);
-        balances.set(address, coins);
-    }
-    const delta = (address: string, type: string) => balances.get(address)?.get(normalizeCoinType(type)) ?? 0n;
-    const isInSui = canonicalCoinTypeMatches(intent.coinIn, SUI_TOKEN.coinType);
-    if (!isInSui && !canonicalCoinTypeMatches(intent.coinOut, SUI_TOKEN.coinType)) {
-        const ownerSui = delta(owner, SUI_TOKEN.coinType);
-        if (ownerSui < -MAX_GAS_MIST || ownerSui !== -gas) throw Error('invalid effects');
-    }
-    if (delta(owner, intent.coinIn) !== -intent.amountRaw - (isInSui ? gas : 0n))
-        throw Error('invalid effects');
-    let output = delta(recipient, intent.coinOut);
-    if (intent.kind === 'transfer') {
-        if (owner === recipient || !canonicalCoinTypeMatches(intent.coinIn, intent.coinOut)
-            || output !== intent.amountRaw || (!isInSui && delta(owner, SUI_TOKEN.coinType) !== -gas))
-            throw Error('invalid effects');
-    } else if (owner === recipient && canonicalCoinTypeMatches(intent.coinOut, SUI_TOKEN.coinType)) {
-        output += gas;
-    }
-    if(intent.kind==='swap'&&owner!==recipient){
-        const sui=canonicalCoinTypeMatches(intent.coinOut,SUI_TOKEN.coinType)
-        if((!sui||!isInSui)&&delta(owner,intent.coinOut)!==(sui?-gas:0n))throw Error('invalid effects')
-    }
-    if (output < intent.minOutRaw) throw Error('invalid effects');
-
-    // The minimum check above makes output the larger fee basis.
-    for (const [address, coins] of balances) {
-        for (const [coin, amount] of coins) {
-            const isOutput = canonicalCoinTypeMatches(coin, intent.coinOut);
-            const isSui = canonicalCoinTypeMatches(coin, SUI_TOKEN.coinType);
-            if (address === owner) {
-                if (amount < 0n && !isOutput && !isSui && !canonicalCoinTypeMatches(coin, intent.coinIn))
-                    throw Error('invalid effects');
-            } else if (amount > 0n) {
-                if (address === recipient) {
-                    if (!isOutput) throw Error('invalid effects');
-                    continue;
-                }
-                const basis = isSui && isInSui ? intent.amountRaw : output;
-                if (address !== aftermathFeeReceiver || !(isOutput || (isSui && isInSui)) || amount * 500n > basis)
-                    throw Error('invalid effects');
-            }
-        }
-    }
-    return { output, gas, digest: e.digest, gasEffects: e.gasEffects, balanceChanges: e.balanceChanges };
-}
-
-export const simulateTransferPtb = withRedactedErrors(async function simulateTransferPtb(usd: number = 1, recipient: string = '0x000000000000000000000000000000000000000000000000000000000000dead') {
+export const simulateTransferPtb = withRedactedErrors(async function simulateTransferPtb(usd: number = 1,
+            recipient: string = '0x000000000000000000000000000000000000000000000000000000000000dead') {
     const {owner} = loadPolicy();
     if (!Number.isFinite(usd) || usd <= 0) throw Error('invalid_limits');
     recipient = normalizeSuiId(recipient);

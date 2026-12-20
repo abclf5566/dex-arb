@@ -3,7 +3,8 @@ import { dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { LedgerRecord } from './types.ts';
 export const defaultLedger = 'ledger/kucoin-sui-exec.jsonl';
-export const tradeId = (path:number,symbol:string,usd:number,bucket=Math.floor(Date.now()/60000)) => createHash('sha256').update(JSON.stringify([path,symbol,usd,bucket])).digest('hex').slice(0, 24);
+export const tradeId = (path:number,symbol:string,usd:number,bucket=Math.floor(Date.now()/60000)) =>
+    createHash('sha256').update(JSON.stringify([path,symbol,usd,bucket])).digest('hex').slice(0, 24);
 export const clientOid = (id: string, step: string) => id + '-' + step;
 
 export function appendTransition(record: LedgerRecord, path = defaultLedger) {
@@ -27,11 +28,14 @@ export function loadRecords(path = defaultLedger): LedgerRecord[] {
 }
 export const latestStates = (rows: LedgerRecord[]) => new Map(rows.map(r => [r.tradeId, r]));
 export const hasTrade = (rows: LedgerRecord[], id: string) => latestStates(rows).has(id);
-export const inFlight = (rows: LedgerRecord[]) => [...latestStates(rows).values()].filter(r => !r.dryRun && !['settled', 'failed', 'aborted'].includes(r.state));
+export const inFlight = (rows: LedgerRecord[],path?:1|2) =>
+    [...latestStates(rows).values()].filter(r => (!path||r.path===path) && !r.dryRun && !['settled', 'failed', 'aborted'].includes(r.state));
 const day = (at: number) => Math.floor((at + 28800000) / 86400000);
 
-export function riskStats(rows: LedgerRecord[], now = Date.now()) {
-    if(inFlight(rows).length || [...latestStates(rows).values()].some(r=>!r.dryRun&&r.state==="failed"&&r.realizedUsd===undefined)) throw Error("manual_reconcile_required");
+export const hasManualReconcile=(rows:LedgerRecord[])=>[...latestStates(rows.filter(r=>!r.dryRun)).values()].some(r=>
+    r.state==="manual_reconcile_required"||r.state==="failed"&&r.realizedUsd===undefined)
+export function riskStats(rows:LedgerRecord[],now=Date.now(),options?:{path?:1|2;ignoreActiveInFlight?:boolean}){
+    if(hasManualReconcile(rows)||!options?.ignoreActiveInFlight&&inFlight(rows,options?.path).length) throw Error("manual_reconcile_required")
     let dailyPnl = 0, failures = 0;
     for (const r of [...latestStates(rows).values()].sort((a, b) => a.at - b.at)) {
         if (r.dryRun)

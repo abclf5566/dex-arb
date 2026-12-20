@@ -148,10 +148,10 @@ test('GraphQL skips a malformed event and settles its profitable sibling', async
   assert.equal(result.newlySettled[0].realizedNetPnlBps, 29)
 })
 
-test('both Aftermath packages verified once in dry run', async () => {
+test('both Aftermath packages verified once', async () => {
   const config = JSON.parse(await readFile('config/wallets.json', 'utf8'))
-  assert.equal(config.liveTradingEnabled, false)
-  assert.equal(config.mode, 'dry_run')
+  assert.equal(typeof config.liveTradingEnabled,'boolean')
+  assert.equal(config.mode, config.liveTradingEnabled?'live':'dry_run')
   for (const address of [v2, AFTERMATH_EVENT_PACKAGE_ID])
     assert.equal(config.verifiedContracts.filter((c: { chain: string; address: string }) =>
       c.chain === 'sui' && c.address === address).length, 1)

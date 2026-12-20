@@ -3,38 +3,46 @@ import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
 import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, SUI_TOKEN, canonicalCoinTypeMatches, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import { validateTokenGate, prepareBuy, evaluatePath1, evaluatePath2 } from '../../strategies/kucoin-sui-arb/calculator.ts';
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
-import { defaultLedger, riskStats } from './ledger.ts';
+import { defaultLedger, hasManualReconcile,riskStats } from './ledger.ts';
 import type { KucoinSuiExecConfig, LedgerRecord, Path1Request } from './types.ts';
 export const DEFAULT_KUCOIN_SUI_EXEC_CONFIG: KucoinSuiExecConfig = Object.freeze({
-    atomicDepositPtb:false, disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50, maxSlippageBps: 50, maxDailyLossUsd: 5, maxConsecutiveFailures: 2,
+    atomicDepositPtb:false, disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50,
+            maxSlippageBps: 50, maxDailyLossUsd: 5, maxConsecutiveFailures: 2,
     whitelistedSuiAddress: normalizeSuiHexAddress('0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07'),
     kucoinProxyUrl: 'socks5h://127.0.0.1:10808', ledgerPath: defaultLedger
 });
 
 export const EXCLUDED_BASE_SYMBOLS = Object.freeze(['SUI', 'USDC'] as const);
-export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecord[]) {
+export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecord[],path?:1|2) {
+    if(hasManualReconcile(rows))throw Error("manual_reconcile_required")
     if (EXCLUDED_BASE_SYMBOLS.some(symbol => symbol === r.symbol)) throw Error('unsupported_live_symbol');
-    if (![r.usd, c.maxTradeUsd, c.maxDailyLossUsd, c.maxConsecutiveFailures].every(x => Number.isFinite(x) && x > 0) || r.usd > Math.min(100, c.maxTradeUsd) || !Number.isFinite(c.minEdgeBps) || c.minEdgeBps < 10 || !Number.isInteger(c.maxSlippageBps) || c.maxSlippageBps < 1 || c.maxSlippageBps > 200 || c.minEdgeBps > 10000)
+    if (![r.usd, c.maxTradeUsd, c.maxDailyLossUsd, c.maxConsecutiveFailures].every(x => Number.isFinite(x) &&
+            x > 0) || r.usd > Math.min(100, c.maxTradeUsd) || !Number.isFinite(c.minEdgeBps) || c.minEdgeBps < 10 ||
+            !Number.isInteger(c.maxSlippageBps) || c.maxSlippageBps < 1 || c.maxSlippageBps > 200 || c.minEdgeBps > 10000)
         throw Error('invalid_limits');
     if (c.disableCircuitBreaker !== true) {
-        const { dailyPnl, failures } = riskStats(rows);
+        const { dailyPnl, failures } = riskStats(rows,Date.now(),{path});
         if (dailyPnl <= -c.maxDailyLossUsd || failures >= c.maxConsecutiveFailures) throw Error('breaker');
     }
     const owner = normalizeSuiHexAddress(c.whitelistedSuiAddress);
     if (r.address !== undefined && normalizeSuiHexAddress(r.address) !== owner)
         throw Error('destination');
     const target = r.target ?? KUCOIN_SUI_TARGETS.find(t => t.symbol === r.symbol);
-    if (!target || target.symbol !== r.symbol || !/^[A-Z0-9]+$/.test(r.symbol) || target.kucoinCurrency !== r.symbol || target.kucoinSymbol !== r.symbol + '-USDT' ||
+    if (!target || target.symbol !== r.symbol || !/^[A-Z0-9]+$/.test(r.symbol) || target.kucoinCurrency !== r.symbol ||
+            target.kucoinSymbol !== r.symbol + '-USDT' ||
         !Number.isInteger(target.decimals) || target.decimals < 0 || target.decimals > 18 || normalizeSuiCoinType(target.coinType) !== target.coinType ||
-        !verifyTokenIdentity("sui", target, {...target, coinType:r.coinType ?? target.coinType}).ok || !canonicalCoinTypeMatches(r.coinType ?? target.coinType, target.coinType))
+        !verifyTokenIdentity("sui", target, {...target, coinType:r.coinType ?? target.coinType}).ok ||
+            !canonicalCoinTypeMatches(r.coinType ?? target.coinType, target.coinType))
         throw Error('identity');
     return { target, owner };
 }
 
-export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecord[], overrides: Partial<typeof clients> = {}) {
-    const { target: t, owner } = guard(r, c, rows);
+export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: Path1Request, c: KucoinSuiExecConfig,
+            rows: LedgerRecord[], overrides: Partial<typeof clients> = {}) {
+    const { target: t, owner } = guard(r, c, rows,path);
     const api = { ...clients, ...overrides };
-    const [chain, info, book, mid] = await Promise.all([api.fetchKucoinCurrencySui(t.kucoinCurrency), api.fetchKucoinSymbol(t.kucoinSymbol), api.fetchKucoinOrderbook(t.kucoinSymbol), api.fetchKucoinMidPrice('SUI-USDT')]);
+    const [chain, info, book, mid] = await Promise.all([api.fetchKucoinCurrencySui(t.kucoinCurrency),
+            api.fetchKucoinSymbol(t.kucoinSymbol), api.fetchKucoinOrderbook(t.kucoinSymbol), api.fetchKucoinMidPrice('SUI-USDT')]);
     const gate = validateTokenGate(t, chain, info);
     if (!chain || !gate.ok || !verifyTokenIdentity('sui',t,{...t,coinType:chain.contractAddress}).ok)
         throw Error('token_gate');
@@ -71,9 +79,10 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
 
 import {readFileSync} from 'node:fs'
 import {verifyTokenIdentity,validateTransferDestination} from '../../rules/ironRules.ts'
-export function loadPolicy(){
-    const read=(path:string)=>JSON.parse(readFileSync(new URL(path,import.meta.url),'utf8'))
-    const w=read('../../../config/wallets.json'), b=read('../../bots/executor/bot.config.json'), r=read('../../../config/rules.json')
+export function loadPolicy(paths?:{wallets:string;executor:string;rules:string}){
+    const read=(path:string)=>JSON.parse(readFileSync(paths?path:new URL(path,import.meta.url),'utf8'))
+    const w=read(paths?.wallets??'../../../config/wallets.json'), b=read(paths?.executor??'../../bots/executor/bot.config.json'),
+            r=read(paths?.rules??'../../../config/rules.json')
     const wallet=w.wallets.find((x:{walletId:string})=>x.walletId==='sui-test-01')
     const reserve=wallet.gasReserveSui??0.5
     if(!Number.isFinite(reserve)||reserve<0.5) throw Error('invalid_reserve')

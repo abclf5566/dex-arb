@@ -14,6 +14,7 @@ import { scan } from './scanner.ts'
 import type { ScanCycleReport, VenuePairEvaluation } from './types.ts'
 
 export interface ClosedLoopOptions {
+  configPaths?: Parameters<typeof preflightSuiPlan>[2]
   scanFn?: typeof scan
   simulateFn?: typeof simulateAddressBalancePtb
   minTvlUsd?: number
@@ -59,7 +60,7 @@ export async function runClosedLoopCycle(options: ClosedLoopOptions = {}): Promi
     bestSpreadBps: best('grossSpreadBps'), bestNetProfitBps: best('netProfitBps'),
     candidates: [], errors: [...report.errors]
   }
-  const config = loadWalletsConfig()
+  const config = loadWalletsConfig(options.configPaths?.wallets)
   const wallet = config.wallets.find(w => w.walletId === 'sui-test-01' && w.chain === 'sui')
   if (!wallet) throw new Error('wallet_not_found')
   const { publicAddress, walletId } = wallet
@@ -107,7 +108,7 @@ export async function runClosedLoopCycle(options: ClosedLoopOptions = {}): Promi
         walletId, strategyId, baseCoinType, coinTypes: built.metadata.coinTypes, contractAddresses,
         amountUsdt: amountBase * (isSui ? price : 1), plannedSuiSpend: isSui ? amountBase : 0,
         estimatedGasSui: simulation.gasCostSui ?? 0
-      }, { ledger, usdtPerBase: { SUI: price, USDC: 1 } })
+      }, { ledger, usdtPerBase: { SUI: price, USDC: 1 } },options.configPaths)
       candidate.preflight = preflight
       candidate.reasons = [...new Set([...candidate.reasons, ...preflight.reasons])]
       candidate.dryRunApproved = preflight.ok && !candidate.reasons.length

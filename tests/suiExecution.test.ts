@@ -1,3 +1,4 @@
+import {dryPaths} from './dryPaths.ts'
 import { SUI, USDC, WAL, USDSUI, DEEP, CETUS } from "../src/scanners/sui/tokensAndSpec.ts";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -132,8 +133,8 @@ for (const mode of ["arb","swap","confirmed swap"]) test(mode+" signs and record
 test("public execution ignores injected switches",async()=>{
   const {configs,deps,request,swap}=fixture();
   const injected={...deps,...configs};
-  assert.equal((await live(request,injected)).reason,"live_trading_disabled");
-  assert.equal((await liveSwap(swap,injected)).reason,"live_trading_disabled");
+  assert.equal((await executeSuiPtbLiveWithPaths(request,injected,dryPaths())).reason,"live_trading_disabled");
+  assert.equal((await executeReplenishmentWithPaths(swap,injected,dryPaths())).reason,"live_trading_disabled");
 });
 
 test("inactive and missing status",async()=>{

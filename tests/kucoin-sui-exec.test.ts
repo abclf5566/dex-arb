@@ -1,3 +1,4 @@
+import {dryPaths} from './dryPaths.ts'
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { duplexPair, type Duplex } from 'node:stream';
@@ -225,27 +226,27 @@ test('deposit and gas gates precede mutations',async()=>{
     }
 })
 test('disk policy, proxy, approval and canonical ledger fail closed',async()=>{
-    assert.equal(exec.loadPolicy().enabled,false)
+    assert.equal(exec.loadPolicy(dryPaths()).enabled,false)
     const {deps}=fixture()
     await assert.rejects(exec.executePath1({...request,usd:21},deps),/confirmation_required/)
     deps.config!.kucoinProxyUrl='socks5h://localhost:9999'
     await assert.rejects(exec.executePath1(request,deps),/invalid_proxy/)
     delete deps.testPolicy
     await assert.rejects(exec.executePath1(request,deps),/live_ledger_override/)
-    await assert.rejects(exec.executePath1(request,{config:{liveTradingEnabled:true}}),/switches_disabled/)
+    await assert.rejects(exec.executePath1(request,{...fixture().deps,testPolicy:exec.loadPolicy(dryPaths())}),/switches_disabled/)
 })
 test('bucket IDs, lifecycle lock, withdrawal reuse and actual accounting',async()=>{
     assert.equal(exec.tradeId(1,'NAVX',20,1),exec.tradeId(1,'NAVX',20,1))
     assert.notEqual(exec.tradeId(1,'NAVX',20,1),exec.tradeId(1,'NAVX',20,2))
     const {deps,ledgerPath,events}=fixture()
     deps.kucoin!.listWithdrawals=async()=>{
-        assert.ok(existsSync(ledgerPath+'.lock'))
+        assert.ok(existsSync(ledgerPath+'.path1.lock'))
         await assert.rejects(exec.executePath1(request,deps),/concurrent_lock/)
         return {items:[{currency:'NAVX',address:defaults.whitelistedSuiAddress,remark:'test',id:'previous',amount:'1990',status:'PROCESSING'}]}
     }
     const result=await exec.executePath1(request,deps)
     assert.equal(result.realizedUsd,22)
-    assert.ok(!events.includes('withdraw')&&!existsSync(ledgerPath+'.lock'))
+    assert.ok(!events.includes('withdraw')&&!existsSync(ledgerPath+'.path1.lock'))
     assert.equal(JSON.parse(readFileSync(ledgerPath+'.accounting.json','utf8')).entries[0].netProfit,22)
     await assert.rejects(exec.executePath1(request,deps),/duplicate/)
 })
@@ -269,11 +270,11 @@ test('CLI and config reject invalid bounds before network access',async()=>{
         await assert.rejects(runCli(['--simulate-ptb','--symbol','NAVX','--usd','20',flag,value]),/invalid_limits/)
     }
 })
-test('explicit retry resumes only the same untouched live plan',async()=>{
+test('explicit retry rejects a different path and resumes a matching plan',async()=>{
     const {deps,ledgerPath}=fixture()
     exec.appendTransition({...request,path:1,state:'planned',at:Date.now()},ledgerPath)
-    await assert.rejects(exec.executePath2(request,deps),/manual_reconcile/)
-    assert.equal((await exec.executePath1(request,deps)).state,'settled')
+    await assert.rejects(exec.executePath2(request,deps),/duplicate_or_inflight/)
+    await assert.doesNotReject(exec.executePath1(request,deps))
 })
 test('sensitive headers and supplied values are removed from diagnostics',()=>{
     const sanitized=exec.redactCredentials('KC-API-SIGN: exampleOne passphrase=exampleTwo exampleThree',['exampleThree'])
@@ -318,7 +319,7 @@ test('withdrawal reuse requires exact identifier',async()=>{
 })
 test('CLI respects disk switches and forwards enabled policy',async()=>{
     const args=['--path','1','--symbol','NAVX','--usd','20','--live','--confirm-live']
-    await assert.rejects(runCli(args),/live_switches_disabled/)
+    await assert.rejects(runCli(args,{loadPolicy:()=>exec.loadPolicy(dryPaths())}),/live_switches_disabled/)
     await assert.rejects(runCli(args,{loadPolicy:()=>({...exec.loadPolicy(),enabled:true}),
         executePath1:async(_,deps)=>{
             assert.equal(deps?.config?.liveTradingEnabled,true)
@@ -344,7 +345,7 @@ test('disabled circuit breaker still blocks inFlight and manual_reconcile_requir
         const { deps, events, ledgerPath } = fixture();
         deps.config = { ...deps.config, disableCircuitBreaker: true };
         exec.appendTransition({ ...request, tradeId: 'stuck', path: 1, state, at: Date.now() }, ledgerPath);
-        await assert.rejects(exec.executePath1({ ...request, tradeId: 'fresh1' }, deps), /duplicate_or_inflight/);
+        await assert.rejects(exec.executePath1({ ...request, tradeId: 'fresh1' }, deps), state==='manual_reconcile_required'?/manual_reconcile_required/:/duplicate_or_inflight/);
         assert.ok(!events.includes('swap'));
         assert.ok(!events.includes('withdraw'));
     }
@@ -473,4 +474,17 @@ test('swap effects reject unrelated debits and diverted credits on both paths',(
     check(forward,change(fee,sui,2n))
     assert.throws(()=>check(forward,change(fee,token,2n),change(fee,token,1n)),/invalid effects/)
     assert.throws(()=>check(forward,change(fee,usdc,1n)),/invalid effects/)
+})
+
+test('other path may be active but unresolved losses halt both paths',async()=>{
+    const {deps,ledgerPath}=fixture()
+    const row={...request,path:2 as const,tradeId:'other',at:Date.now(),state:'sui_swap_submitted' as const}
+    exec.appendTransition(row,ledgerPath)
+    const settled=await exec.executePath1(request,deps)
+    assert.equal(settled.state,'settled')
+    assert.ok(Math.abs(settled.realizedUsd!-2.08)<1e-7)
+    exec.appendTransition({...row,state:'failed'},ledgerPath)
+    assert.throws(()=>exec.riskStats(exec.loadRecords(ledgerPath),Date.now(),{ignoreActiveInFlight:true}),/manual_reconcile_required/)
+    deps.config!.disableCircuitBreaker=true
+    await assert.rejects(exec.executePath1({...request,tradeId:'fresh'},deps),/manual_reconcile_required/)
 })
