@@ -11,6 +11,7 @@
     "sim:sui-lst-afsui": "node scripts/sim-sui-lst-afsui.ts",
     "scan:sui-lst": "node src/scanners/sui-lst/cli.ts",
     "scan:solana": "node src/scanners/solana/cli.ts",
+    "scan:solana-lst": "node scripts/scan-solana-lst.ts",
     "watch:solana": "node scripts/watch-solana-loop.ts",
     "scan:sui": "node src/scanners/sui/cli.ts",
     "watch:sui": "node scripts/watch-sui-loop.ts",
