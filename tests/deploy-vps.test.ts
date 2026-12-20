@@ -1,7 +1,7 @@
 import test, {type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync, spawnSync} from 'node:child_process'
-import {existsSync, mkdirSync, readlinkSync, symlinkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs'
+import {lstatSync, chmodSync, renameSync, existsSync, mkdirSync, readlinkSync, symlinkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 
@@ -47,7 +47,7 @@ test('dry run checks a detached revision, cleans up and stays offline',t=>{
     const r=run(sha,'--dry-run')
     assert.equal(r.status,0,r.stderr)
     for(const step of ['git archive --format=tar.gz '+sha,'lightsail-kucoin-tokyo','/opt/dex-arb/releases/',
-        '/opt/dex-arb/shared/{config,ledger,.env}','/opt/dex-arb/current','npm ci --omit=dev','watch_tick','rollback'])
+        '/opt/dex-arb/shared/config/{wallets.json,rules.json,bot.config.json}','/opt/dex-arb/current','npm ci --omit=dev','watch_tick','rollback'])
         assert.ok(r.stdout.includes(step),step)
     assert.equal(log('checks'),'ci\nrun check\n')
     assert.equal(log('calls'),'')
@@ -63,6 +63,7 @@ for(const mode of ['status','rollback']) test(mode+' uses the Tokyo host through
     assert.ok(calls.includes("'"+mode+"'"))
     assert.match(calls,mode==='status'?/systemctl status --no-pager/:/systemctl restart/)
     assert.match(calls,/watch_tick/)
+    if(mode==='status') assert.ok(calls.includes('watch_tick -n 1 || true'))
     assert.equal(log('checks'),'')
 })
 
@@ -72,14 +73,37 @@ test('physical hook and Tokyo watch service',()=>{
     assert.match(readFileSync(hook,'utf8'),/^npm run check$/m)
     const unit=readFileSync('deploy/dex-arb-watch.service','utf8')
     for(const field of ['Restart=always','RestartSec=5','/opt/dex-arb/current','/opt/dex-arb/shared/.env',
-        'KUCOIN_PROXY=direct','--proxy direct','--watch']) assert.ok(unit.includes(field))
+        'KUCOIN_PROXY=direct','User=ubuntu','Group=ubuntu','StartLimitIntervalSec=300','StartLimitBurst=5',
+        'ExecStart=/usr/bin/node /opt/dex-arb/current/scripts/exec-kucoin-sui.ts --watch $WATCH_ARGS']) assert.ok(unit.includes(field))
+    assert.match(unit,/^Environment="WATCH_ARGS=.* --dry-run"$/m)
+    assert.ok(unit.indexOf('EnvironmentFile=-/opt/dex-arb/shared/watch.env') >
+        unit.indexOf('EnvironmentFile=/opt/dex-arb/shared/.env'))
+    assert.doesNotMatch(readFileSync('scripts/deploy-vps.sh','utf8'),/watch\.env|\.service\.d|rm -rf .*?app\/config/)
     assert.doesNotMatch(unit,/socks5h:|--ledger/)
 })
 
-test('missing heartbeat restores current and restarts the previous release',t=>{
-    const {cwd,options,put,log,run}=repo(t)
+const wallet=join('config','wallets.json')
+const rules=join('config','rules.json')
+const bot=join('config','bot.config.json')
+const executor=join('src/bots/executor','bot.config.json')
+
+function remote(t:TestContext){
+    const fixture=repo(t)
+    const {cwd,options,put}=fixture
     const root=join(cwd,'app')
     Object.assign(options.env,{VPS_APP_ROOT:root})
+    put('ssh',String.raw`#!/bin/bash
+set -eu
+cmd=${'$'}{2//\/etc\/systemd\/system/$HOME}
+exec /bin/bash -c "$cmd"`)
+    const shared=join(root,'shared')
+    for(const dir of ['config','ledger']) mkdirSync(join(shared,dir),{recursive:true})
+    for(const file of [wallet,rules,bot,'.env']) writeFileSync(join(shared,file),'fixture',{mode:0o600})
+    return {...fixture,root,shared}
+}
+
+test('missing heartbeat restores current and restarts the previous release',t=>{
+    const {root,put,log,run}=remote(t)
     for(const sha of ['aaaaaaa','bbbbbbb']){
         mkdirSync(join(root,'releases',sha,'deploy'),{recursive:true})
         put('app/releases/'+sha+'/deploy/dex-arb-watch.service','test unit')
@@ -87,10 +111,6 @@ test('missing heartbeat restores current and restarts the previous release',t=>{
     const old=join(root,'releases/aaaaaaa')
     symlinkSync(old,join(root,'current'))
     put('dex-arb-watch.service','test unit')
-    put('ssh',String.raw`#!/bin/bash
-set -eu
-cmd=${'$'}{2//\/etc\/systemd\/system/$HOME}
-exec /bin/bash -c "$cmd"`)
     put('sudo','#!/bin/sh\n[ "$1" = systemctl ] || exit 1\nexec "$@"')
     put('systemctl',`#!/bin/sh
 case "$1" in
@@ -104,4 +124,81 @@ esac`)
     assert.equal(readlinkSync(join(root,'current')),old)
     assert.equal(log('restarts'),root+'/releases/bbbbbbb\n'+old+'\n')
     assert.match(log('queries'),/_SYSTEMD_INVOCATION_ID=new-invocation/)
+})
+
+test('invalid hosts fail before SSH',t=>{
+    const {options,run,log}=repo(t)
+    for(const host of ['-oProxyCommand=touch pwned','-proxy','bad;host','a b']){
+        Object.assign(options.env,{VPS_SSH_HOST:host})
+        const result=run('--status')
+        assert.equal(result.status,1)
+        assert.match(result.stderr,/VPS_SSH_HOST/)
+    }
+    assert.equal(log('calls'),'')
+})
+
+test('status tolerates missing shared files and empty journal',t=>{
+    const {root,shared,put,run}=remote(t)
+    mkdirSync(join(root,'releases'))
+    rmSync(join(shared,'.env'))
+    put('systemctl','#!/bin/sh\nexit 0')
+    put('journalctl','#!/bin/sh\nexit 1')
+    assert.equal(run('--status').status,0)
+})
+
+test('deploy validates shared inputs and preserves versioned config and overrides',t=>{
+    const {cwd,root,shared,put,git,log,options}=remote(t)
+    for(const dir of ['scripts','config','src/bots/executor','deploy','dex-arb-watch.service.d'])
+        mkdirSync(join(cwd,dir),{recursive:true})
+    const script='scripts/deploy-vps.sh'
+    for(const file of [script,'deploy/dex-arb-watch.service']) put(file,readFileSync(file,'utf8'))
+    const run=(...args:string[])=>spawnSync(join(cwd,script),args,options)
+    const configs=['config/chains.json','config/roadmap.json']
+    for(const file of [...configs,executor,'package.json','package-lock.json']) put(file,JSON.stringify(file))
+    git('add','scripts','config','src','deploy','package*.json')
+    git('commit','-qm','release')
+    put('sudo','#!/bin/sh\nexec "$@"')
+    put('systemctl','#!/bin/sh\necho invocation')
+    put('journalctl',`#!/bin/sh
+echo '{"event":"watch_tick"}'`)
+    const overrides=['app/shared/watch.env','dex-arb-watch.service.d/override.conf']
+    for(const file of overrides) put(file,'custom')
+    const current=join(root,'current')
+    const old=join(root,'releases/aaaaaaa')
+    mkdirSync(old,{recursive:true})
+    symlinkSync(old,current)
+    function rejected(file:string){
+        for(const args of [[],['--rollback','aaaaaaa']]){
+            const result=run(...args)
+            assert.notEqual(result.status,0)
+            assert.ok(result.stderr.includes(join(shared,file)),result.stderr)
+            assert.equal(readlinkSync(current),old)
+        }
+    }
+    for(const file of ['.env',wallet,rules,bot,'ledger']){
+        const path=join(shared,file)
+        renameSync(path,path+'.bak')
+        rejected(file)
+        if(file===wallet || file==='.env'){
+            symlinkSync(path+'.bak',path)
+            rejected(file)
+            rmSync(path)
+            chmodSync(path+'.bak',0o644)
+        }
+        renameSync(path+'.bak',path)
+        if(file===wallet || file==='.env'){
+            rejected(file)
+            chmodSync(path,0o600)
+        }
+    }
+    const result=run()
+    assert.equal(result.status,0,result.stderr)
+    assert.equal(readlinkSync(current),join(root,'releases',git('rev-parse','--short','HEAD')))
+    for(const file of configs){
+        assert.ok(lstatSync(join(current,file)).isFile())
+        assert.equal(readFileSync(join(current,file),'utf8'),JSON.stringify(file))
+    }
+    for(const file of [wallet,rules,executor,'ledger','.env'])
+        assert.equal(readlinkSync(join(current,file)),join(shared,file===executor?bot:file))
+    for(const file of overrides) assert.equal(log(file),'custom')
 })

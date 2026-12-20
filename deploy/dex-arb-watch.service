@@ -2,12 +2,18 @@
 Description=KuCoin Sui watch (Tokyo)
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
+User=ubuntu
+Group=ubuntu
 WorkingDirectory=/opt/dex-arb/current
 EnvironmentFile=/opt/dex-arb/shared/.env
 Environment=KUCOIN_PROXY=direct
-ExecStart=/usr/bin/env node scripts/exec-kucoin-sui.ts --watch --symbols ALL --paths 1,2 --usd 10 --interval-sec 10 --dry-run --proxy direct
+Environment="WATCH_ARGS=--symbols ALL --paths 1,2 --usd 10 --interval-sec 5 --concurrency 6 --dry-run"
+EnvironmentFile=-/opt/dex-arb/shared/watch.env
+ExecStart=/usr/bin/node /opt/dex-arb/current/scripts/exec-kucoin-sui.ts --watch $WATCH_ARGS
 Restart=always
 RestartSec=5
 TimeoutStopSec=120

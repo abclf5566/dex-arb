@@ -36,6 +36,11 @@ npm run exec:kucoin-sui -- --watch --symbols ALL --paths 1,2 --usd 50 --interval
 
 ## RM-013 第一階段｜版本與執行環境
 
+- 版本內的 `config/wallets.json`、`config/rules.json`、`src/bots/executor/bot.config.json` 依序連結至 `/opt/dex-arb/shared/config/{wallets.json,rules.json,bot.config.json}`，保留版本內的 `config/chains.json` 與 `config/roadmap.json`。
+- 部署與回復前確認三個共享檔及 `shared/ledger` 目錄齊全，`shared/.env` 與 `shared/config/wallets.json` 必須是一般檔案，禁止符號連結，權限須為 `chmod 600`。查詢狀態時即使沒有心跳紀錄也能完成。
+- 服務以 `User=ubuntu`、`Group=ubuntu` 執行，300 秒內最多啟動 5 次。`WATCH_ARGS` 預設含 `--dry-run`。實盤參數可在 `/opt/dex-arb/shared/watch.env` 設定 `WATCH_ARGS=...`，或使用 systemd 的 `/etc/systemd/system/dex-arb-watch.service.d/override.conf`。部署不覆寫這兩個檔案。
+- 連線前驗證 `VPS_SSH_HOST`，只允許英數字與 `._@-`，首字元不可為 `-`。
+
 `engine.ts` 保留兩條路徑的交易順序與風控。`engineHelpers.ts` 集中處理整數單位、委託上限、內轉入帳、輪詢、快照及記帳。路徑鎖每 10 秒更新，超過 60 秒才可回收；更新與釋放前比對 inode。
 
 本機預設使用 `socks5h://127.0.0.1:10808`，連線失敗不會改走直連。東京 VPS（13.114.119.8）以 `--proxy direct` 或 `KUCOIN_PROXY=direct` 指定 HTTPS 直連，命令列優先。單筆與監控共用此設定。

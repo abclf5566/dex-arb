@@ -34,6 +34,11 @@ Verification results: <八項結果、型別錯誤數、測試通過數與人工
 
 ## RM-013 第一階段｜發布前後
 
+- [ ] 版本內的 `config/wallets.json`、`config/rules.json`、`src/bots/executor/bot.config.json` 依序連結至 `/opt/dex-arb/shared/config/{wallets.json,rules.json,bot.config.json}`，保留版本內的 `config/chains.json` 與 `config/roadmap.json`。
+- [ ] 部署與回復前確認三個共享檔及 `shared/ledger` 目錄齊全，`shared/.env` 與 `shared/config/wallets.json` 必須是一般檔案，禁止符號連結，權限須為 `chmod 600`。查詢狀態時即使沒有心跳紀錄也能完成。
+- [ ] 服務以 `User=ubuntu`、`Group=ubuntu` 執行，300 秒內最多啟動 5 次。`WATCH_ARGS` 預設含 `--dry-run`。實盤參數可在 `/opt/dex-arb/shared/watch.env` 設定 `WATCH_ARGS=...`，或使用 systemd 的 `/etc/systemd/system/dex-arb-watch.service.d/override.conf`。部署不覆寫這兩個檔案。
+- [ ] 連線前驗證 `VPS_SSH_HOST`，只允許英數字與 `._@-`，首字元不可為 `-`。
+
 - [ ] 每份工作副本執行一次 `git config core.hooksPath .githooks`，確認提交前的 `npm run check` 失敗會阻擋提交。
 - [ ] 複核 `engineHelpers.ts` 的路徑鎖、快照與帳務測試，確認測試不依賴實盤設定。
 - [ ] 確認東京 VPS（13.114.119.8）使用 `--proxy direct` 或 `KUCOIN_PROXY=direct`，本機保留 SOCKS5 預設值。

@@ -27,6 +27,11 @@ tests/*.test.ts                  自動化測試
 
 ## RM-013 第一階段｜提交與東京部署
 
+- 版本內的 `config/wallets.json`、`config/rules.json`、`src/bots/executor/bot.config.json` 依序連結至 `/opt/dex-arb/shared/config/{wallets.json,rules.json,bot.config.json}`，保留版本內的 `config/chains.json` 與 `config/roadmap.json`。
+- 部署與回復前確認三個共享檔及 `shared/ledger` 目錄齊全，`shared/.env` 與 `shared/config/wallets.json` 必須是一般檔案，禁止符號連結，權限須為 `chmod 600`。查詢狀態時即使沒有心跳紀錄也能完成。
+- 服務以 `User=ubuntu`、`Group=ubuntu` 執行，300 秒內最多啟動 5 次。`WATCH_ARGS` 預設含 `--dry-run`。實盤參數可在 `/opt/dex-arb/shared/watch.env` 設定 `WATCH_ARGS=...`，或使用 systemd 的 `/etc/systemd/system/dex-arb-watch.service.d/override.conf`。部署不覆寫這兩個檔案。
+- 連線前驗證 `VPS_SSH_HOST`，只允許英數字與 `._@-`，首字元不可為 `-`。
+
 每份工作副本執行一次 `git config core.hooksPath .githooks`。之後每次提交前會執行 `npm run check`，失敗時會中止提交。修正後重新提交。
 
 `engine.ts` 負責雙向交易流程，鎖定、輪詢、快照及記帳由 `engineHelpers.ts` 處理。本機預設經 SOCKS5 連線，東京 VPS（13.114.119.8）以 `--proxy direct` 或 `KUCOIN_PROXY=direct` 直連 KuCoin。

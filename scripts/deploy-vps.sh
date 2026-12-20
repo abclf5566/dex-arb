@@ -9,6 +9,7 @@ mode=deploy
 dry=false
 ref=
 die() { echo "$*" >&2; exit 1; }
+[[ $host =~ ^[a-zA-Z0-9._@-]+$ && $host != -* ]] || die "Invalid VPS_SSH_HOST"
 case ${1:-} in
     --status) mode=status; shift ;;
     --rollback) mode=rollback; shift ;;
@@ -44,7 +45,7 @@ if [[ $mode == deploy ]]; then
         cat <<PLAN
 git archive --format=tar.gz $FULL_SHA | ssh $host
 Extract into $root/releases/$ref and run npm ci --omit=dev
-Link $root/shared/{config,ledger,.env} into release
+Link $root/shared/config/{wallets.json,rules.json,bot.config.json}, $root/shared/ledger and $root/shared/.env into release
 Sync $service and atomically swap $root/current
 systemctl restart $service
 Check active status and fresh watch_tick within ${timeout}s, automatic rollback on failure
@@ -62,12 +63,23 @@ remote_main() {
         readlink -f "$current" || true
         ls -1t "$releases"
         systemctl status --no-pager "$service" || true
-        journalctl -u "$service" --no-pager -g watch_tick -n 1
+        journalctl -u "$service" --no-pager -g watch_tick -n 1 || true
         return
     fi
     mkdir -p "$releases"
     exec 9>"$root/.deploy.lock"
     flock -n 9
+    shared=$root/shared
+    for path in "$shared/.env" "$shared/config/wallets.json"; do
+        if [[ ! -f $path || -L $path || $(stat -c %a "$path") != 600 ]]; then
+            echo "$path must be a regular non-symlink file with mode 600" >&2
+            exit 1
+        fi
+    done
+    for path in "$shared/config/rules.json" "$shared/config/bot.config.json"; do
+        [[ -f $path ]] || { echo "Missing shared file: $path" >&2; exit 1; }
+    done
+    [[ -d $shared/ledger ]] || { echo "Missing directory: $shared/ledger" >&2; exit 1; }
     prev=$(readlink -e "$current" || true)
     stage=$(mktemp -d "$root/.stage.XXXXXXXX")
     trap 'rm -rf "$stage"' EXIT
@@ -77,10 +89,17 @@ remote_main() {
         tar -xzf - -C "$stage/app"
         [[ ! -e $target ]] || { echo "Release exists. Use --rollback $ref" >&2; exit 1; }
         (cd "$stage/app" && npm ci --omit=dev)
-        for name in config ledger .env; do
-            [[ -e $root/shared/$name ]]
-            rm -rf "$stage/app/$name"
-            ln -s "$root/shared/$name" "$stage/app/$name"
+        app=$stage/app
+        mkdir -p "$app/src/bots/executor"
+        rm -f "$app/config/wallets.json" "$app/config/rules.json" "$app/src/bots/executor/bot.config.json"
+        ln -sfn "$shared/config/wallets.json" "$app/config/wallets.json"
+        ln -sfn "$shared/config/rules.json" "$app/config/rules.json"
+        ln -sfn "$shared/config/bot.config.json" "$app/src/bots/executor/bot.config.json"
+        rm -rf "$app/ledger" "$app/.env"
+        ln -sfn "$shared/ledger" "$app/ledger"
+        ln -sfn "$shared/.env" "$app/.env"
+        for path in "$app/config/chains.json" "$app/config/roadmap.json"; do
+            [[ -f $path ]] || { echo "Missing release file: $path" >&2; exit 1; }
         done
         mv -T "$stage/app" "$target"
     elif [[ $ref ]]; then
