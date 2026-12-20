@@ -129,7 +129,7 @@ test('reject spoofed unstake event packages', () => {
 test('invalid profit context fails without profitability metrics', () => {
   for (const patch of [{ epochDurationHours: 0 }, { epochDurationHours: Infinity },
     { epochUnstakeFeeBps: NaN }, { epochUnstakeFeeBps: -1 }, { epochUnstakeFeeBps: 10000 }]) {
-    const result = parse(response, { ...input, exchangeRate: 1.2, ...patch })
+    const result = parse(response, { ...input, exchangeRate: 1.2, epochUnstakeFeeBps: 0, ...patch })
     assert.equal(result.ok, false)
     assert.equal(result.statusError, 'invalid_profit_context')
     assert.equal('actualAnnualizedAprPct' in result, false)
@@ -149,4 +149,16 @@ test('unrelated MoveAbort does not confirm slippage protection', async () => {
     },
   } })
   assert.equal(result.slippageGuardCheck?.abortedAsExpected, false)
+})
+
+test('a rate without an epoch fee fails closed', () => {
+  const result = parse(response, { ...input, exchangeRate: 1.2 })
+  assert.equal(result.ok, false)
+  assert.equal(result.statusError, 'invalid_profit_context')
+  assert.equal('actualNetProfitBps' in result, false)
+})
+
+test('Aftermath rewards fee exceeds an 8 bps discount', () => {
+  const result = parse(response, { ...input, exchangeRate: 10 / (9 * .9992), epochUnstakeFeeBps: 35.00365 })
+  assert.ok(result.ok && result.actualNetProfitBps! < 0)
 })

@@ -4,6 +4,7 @@ export type LstToken = typeof lstTokens[number]
 export interface OnChainLstRate {
   exchangeRate:number
   epochUnstakeFeeBps:number
+  feeModel?:string
   instantUnstakeFeeBps:number
 }
 export type LstDexQuote = VenueQuote

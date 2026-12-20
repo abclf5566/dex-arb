@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parseHaedalState, parseVoloState, parseAftermathState, decodeLittleEndianUint } from '../src/scanners/sui-lst/onchainRates.ts'
+import { computeAfsuiEffectiveEpochFeeBps, parseHaedalState, parseVoloState, parseAftermathState, decodeLittleEndianUint } from '../src/scanners/sui-lst/onchainRates.ts'
 import { evaluateLstDiscountOpportunity as evaluate } from '../src/scanners/sui-lst/netProfit.ts'
 import { lstTokens, validateLstTokenIdentity } from '../src/scanners/sui-lst/tokens.ts'
 import { appendScan } from '../src/scanners/sui-lst/scanner.ts'
@@ -12,8 +12,9 @@ import { getStrategyPluginById, getSuiStrategyPlugins } from '../src/strategies/
 import * as plugin from '../src/strategies/sui-lst-discount/index.ts'
 
 const ha = { pause_unstake: false, config: { service_fee: '1200' } }
-const vo = { manage: { paused: false }, fee_config: { unstake_fee_bps: '5' } }
-const af = { total_sui_amount: '110', protocol_config: { atomic_unstake_protocol_fee: { min_fee: '200000000000000' } } }
+const vo = { manage: { paused: false }, fee_config: { unstake_fee_bps: '3' } }
+const af = { total_sui_amount: '110', total_rewards_amount: '11', protocol_config: {
+  default_unstake_protocol_fee: { total_fee: '50000000000000000' }, atomic_unstake_protocol_fee: { min_fee: '200000000000000' } } }
 const safe = { obj: { total_supply: { value: '100' } } }
 
 test('Move returns and protocol fee scales', () => {
@@ -23,9 +24,9 @@ test('Move returns and protocol fee scales', () => {
   assert.equal(decodeLittleEndianUint(wide),1n<<120n)
   assert.throws(()=>decodeLittleEndianUint(new Uint8Array(7)))
   const rate = { exchangeRate: 1.1, epochUnstakeFeeBps: 0, instantUnstakeFeeBps: 12 }
-  assert.deepEqual(parseHaedalState(ha,1.1), rate)
-  assert.deepEqual(parseAftermathState(af,safe,1.1), {...rate,instantUnstakeFeeBps:2})
-  assert.deepEqual(parseVoloState(vo,1.1), {...rate,epochUnstakeFeeBps:5,instantUnstakeFeeBps:5})
+  assert.deepEqual(parseHaedalState(ha,1.1), {...rate,feeModel:'haedal_zero_epoch'})
+  assert.deepEqual(parseAftermathState(af,safe,1.1), {...rate,instantUnstakeFeeBps:2,epochUnstakeFeeBps:50,feeModel:'aftermath_rewards'})
+  assert.deepEqual(parseVoloState(vo,1.1), {...rate,epochUnstakeFeeBps:3,instantUnstakeFeeBps:3,feeModel:'volo_flat'})
 })
 
 test('invalid states and exchange rates fail closed', () => {
@@ -91,4 +92,32 @@ test('ledger appends one sanitized line per scan',async t=>{
   assert.equal(lines.length,2)
   assert.equal(JSON.parse(lines[0]).msg,'one\ntwo')
   assert.equal(JSON.parse(lines[1]).ok,true)
+})
+
+test('Aftermath reward share makes Path A negative at an 8 bps discount', () => {
+  // Sui Mainnet tx 48Ykk9U6TVJfUYag2KELV9t55j6v1SpZHXQUoT9Dscb3
+  const state = {...af,total_sui_amount:'1728428964473021',total_rewards_amount:'121002655619377'}
+  const vault = {obj:{total_supply:{value:'1602820258868661'}}}
+  const grossSui = 9_770_316_307_649
+  const actualCreditedSui = 9_736_116_631_420
+  const observedFeeBps = (grossSui - actualCreditedSui) / grossSui * 10000
+  const computed = computeAfsuiEffectiveEpochFeeBps(50000000000000000n, 121002655619377n, 1728428964473021n)
+  assert.ok(Math.abs(computed - observedFeeBps) < 0.001)
+  const {exchangeRate,epochUnstakeFeeBps} = parseAftermathState(state,vault,1.0783673059467191)
+  assert.equal(epochUnstakeFeeBps, computed)
+  assert.ok(Math.abs(epochUnstakeFeeBps - 35.003653) < 1e-6)
+  const result = evaluate({amountSuiIn:50,lstOut:50/(exchangeRate*.9992),exchangeRate,
+    epochUnstakeFeeBps,exitFeeBps:0})
+  const {netProfitBps} = result.protocolEpochUnstake
+  assert.ok(netProfitBps > -31 && netProfitBps < -27)
+})
+
+test('Aftermath requires valid rewards and default fee', () => {
+  for(const value of [undefined,-1,'1.5',' 1',true,{},'111'])
+    assert.throws(()=>parseAftermathState({...af,total_rewards_amount:value},safe,1.1))
+  assert.throws(()=>parseAftermathState({...af,total_sui_amount:0n},safe,1.1))
+  for(const value of [{}, {total_fee:'invalid'}, {total_fee:-1n}, {total_fee:1000000000000000001n}]){
+    const protocol_config = {...af.protocol_config,default_unstake_protocol_fee:value}
+    assert.throws(()=>parseAftermathState({...af,protocol_config},safe,1.1))
+  }
 })

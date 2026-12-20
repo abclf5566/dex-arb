@@ -136,6 +136,15 @@
       "startedAt": "2026-12-20T10:17:00+08:00",
       "completedAt": "2026-12-20T10:25:00+08:00",
       "notes": "完成 src/scanners/solana-lst/*、隔離策略外掛 src/strategies/solana-lst-discount/index.ts（alert_only, executionSupported: false）與 CLI scripts/scan-solana-lst.ts，全程僅用免費公開 Solana RPC 與免費 Jupiter lite-api，零簽名零廣播。主網實測（epoch 1119，剩餘 22.99h，SOL=9.76，10/20 USDT）：JitoSOL 折價 +6.30 bps（原生贖回費 10 bps → Path A -12.67/-8.19 bps）、bSOL 折價 +6.72 bps（贖回費 10 bps → Path A -12.25/-7.77 bps）、mSOL 折價 +14.00/+13.65 bps（Marinade 延遲贖回費 20 bps → Path A -14.97/-10.84 bps，僅 Path B 次級市場均值回歸理論值 +4.04/+6.67 bps，無無風險保底）。橫向對比 Sui afSUI（原生延遲贖回費 0 bps、24h epoch、實測 Path A 淨利 +4.33/+5.31 bps、年化 +15.81%/+19.40% APR），Solana LST 因 10–20 bps 原生贖回費與 ~48h epoch 鎖倉，折價被費率完全吞噬，不建議開設 24h 排程採樣，維持 alert_only 降權待命。"
+    },
+    {
+      "id": "RM-006D",
+      "title": "修正 Sui LST 真實贖回費率模型與三幣主網結算交易核對（afSUI / haSUI / vSUI）",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "startedAt": "2026-12-20T10:34:00+08:00",
+      "completedAt": "2026-12-20T10:42:00+08:00",
+      "notes": "核對三隻 Sui LST 主網真實結算交易實際 Coin<SUI> balanceChanges：(1) afSUI（主網 tx 48Ykk9U6TVJfUYag2KELV9t55j6v1SpZHXQUoT9Dscb3）事件 returned_sui_amount 為扣費前毛額 9,770,316,307,649 MIST，實收 9,736,116,631,420 MIST，實扣 35.003653 bps（精確吻合 default_unstake_protocol_fee.total_fee × total_rewards_amount / total_sui_amount，自動 crank 結算免 claim）；(2) haSUI（主網配對 tx GP3Zxf...→7YmxSA... 與 CmexUY...→4siCam...）確認跨 Epoch 贖回實扣確為 0.00 bps（零誤差），須獨立送出第二筆 claim 交易（銷毀 UnstakeTicket 具 ~0.000471 SUI 儲存退款）；(3) vSUI（主網獨立 tx CNmjMM...、4RLzz8...、GouVv2...）確認為單筆即時原子贖回，實扣確為 3.00 bps，零隱藏費。透過 Codex 修補 onchainRates.ts、afsuiAtomicPtb.ts（移除 epochUnstakeFeeBps=0 預設並強制 fail-closed）與回歸測試。修正後主網實測（Epoch 1347，10/20 USDT）：afSUI 折價 +5.95/+5.88 bps → 掃描器 Path A -36.83/-33.02 bps、PTB 實測淨利 -31.17/-30.19 bps（-113.8%/-110.2% APR）；haSUI 折價 +1.61 bps → Path A -6.15/-2.27 bps；vSUI 折價 +0.18/+0.17 bps → Path A -10.58/-6.71 bps。三隻 LST Path A 全數為負，建議正式對 Sui LST Path A 止損、維持 rm-006-sui-lst-30 暫停。"
     }
   ]
 }

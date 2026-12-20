@@ -29,6 +29,7 @@ async function main() {
   const rate = rates.get(AFSUI.coinType)
   if (!rate) throw Error('missing_rate')
   const { exchangeRate, epochUnstakeFeeBps } = rate
+  if (rate.feeModel !== 'aftermath_rewards') throw Error('invalid_fee_model')
   await mkdir(dirname(ledger), { recursive: true })
   for (const sizeUsdt of sizes) {
     try {
@@ -43,7 +44,7 @@ async function main() {
         checkSlippageAbort: values['check-slippage-abort'],
       })
       const record = {
-        timestamp: new Date().toISOString(), sizeUsdt, suiPriceUsdc, exchangeRate, epochUnstakeFeeBps,
+        timestamp: new Date().toISOString(), sizeUsdt, suiPriceUsdc, exchangeRate, epochUnstakeFeeBps, feeModel: rate.feeModel,
         quoteVenue: quote.venue, expectedAfsuiOut, slippageBps, ...result,
       }
       const json = JSON.stringify(record, (_, v) => typeof v === 'bigint' ? String(v) : v)

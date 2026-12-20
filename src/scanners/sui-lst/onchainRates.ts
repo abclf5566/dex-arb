@@ -11,26 +11,47 @@ function uint(value:unknown){
     !Number.isFinite(Number(value))) throw Error('Invalid unsigned field')
   return Number(value)
 }
-function rate(exchangeRate:number, instant:number, epoch=0):OnChainLstRate {
-  if(!Number.isFinite(exchangeRate)||exchangeRate<1||exchangeRate>2||!(instant>=0&&instant<10000))
+function uintBigInt(value:unknown):bigint {
+  if((typeof value!=='string' && typeof value!=='number' && typeof value!=='bigint') ||
+    (typeof value==='number' && !Number.isSafeInteger(value)) || !/^\d+$/.test(String(value)))
+    throw Error('Invalid unsigned integer')
+  return BigInt(value)
+}
+
+export function computeAfsuiEffectiveEpochFeeBps(totalFeeRaw: bigint, totalRewardsAmount: bigint, totalSuiAmount: bigint): number {
+  const scale=10n**18n
+  if(totalSuiAmount<=0n || totalRewardsAmount<0n || totalRewardsAmount>totalSuiAmount ||
+    totalFeeRaw<0n || totalFeeRaw>scale) throw Error('Invalid Aftermath fee inputs')
+  // Keep the reward share and fee product exact until conversion to fractional bps.
+  const bps=Number(totalRewardsAmount*totalFeeRaw*10000n/totalSuiAmount)/1e18
+  if(!Number.isFinite(bps) || bps<0 || bps>=10000) throw Error('Invalid Aftermath fee')
+  return bps
+}
+
+function rate(exchangeRate:number, instant:number, epoch:number, feeModel:string):OnChainLstRate {
+  if(!Number.isFinite(exchangeRate)||exchangeRate<1||exchangeRate>2||!(instant>=0&&instant<10000)||
+    !(epoch>=0&&epoch<10000))
     throw Error('Invalid rate or fee')
-  return {exchangeRate,instantUnstakeFeeBps:instant,epochUnstakeFeeBps:epoch}
+  return {exchangeRate,instantUnstakeFeeBps:instant,epochUnstakeFeeBps:epoch,feeModel}
 }
 export function parseHaedalState(state:unknown,view:number){
   if(field(state,'pause_unstake')!==false) throw Error('Unstake unavailable')
-  return rate(view,uint(field(state,'config.service_fee'))/100)
+  return rate(view,uint(field(state,'config.service_fee'))/100,0,'haedal_zero_epoch')
 }
 export function parseVoloState(state:unknown,view:number){
   if(field(state,'manage.paused')!==false) throw Error('Pool unavailable')
   const fee=uint(field(state,'fee_config.unstake_fee_bps'))
-  return rate(view,fee,fee)
+  return rate(view,fee,fee,'volo_flat')
 }
 export function parseAftermathState(state:unknown,safe:unknown,view:number){
-  const amount=uint(field(state,'total_sui_amount'))
+  const amount=uintBigInt(field(state,'total_sui_amount'))
+  const rewards=uintBigInt(field(state,'total_rewards_amount'))
+  const fee=uintBigInt(field(state,'protocol_config.default_unstake_protocol_fee.total_fee'))
+  const epoch=computeAfsuiEffectiveEpochFeeBps(fee,rewards,amount)
   const supply=uint(field(safe,'obj.total_supply.value'))
-  if(!amount||!supply||Math.abs(view/(amount/supply)-1)>.005000000000001)
+  if(!amount||!supply||Math.abs(view/(Number(amount)/supply)-1)>.005000000000001)
     throw Error('Vault rate mismatch')
-  return rate(view,uint(field(state,'protocol_config.atomic_unstake_protocol_fee.min_fee'))/1e14)
+  return rate(view,uint(field(state,'protocol_config.atomic_unstake_protocol_fee.min_fee'))/1e14,epoch,'aftermath_rewards')
 }
 export function decodeLittleEndianUint(bytes:Uint8Array){
   if(bytes.length!==8 && bytes.length!==16) throw Error('Invalid integer width')

@@ -180,9 +180,9 @@ export function parseAfsuiSimulationResponse(result: Response, context: Context)
   } catch { return fail('requester_mismatch') }
 
   const success = { ok: true, gasUsed, unstakeRequestedEvent }
-  const { exchangeRate, epochUnstakeFeeBps = 0, epochDurationHours = 24 } = context
+  const { exchangeRate, epochUnstakeFeeBps, epochDurationHours = 24 } = context
   if (exchangeRate === undefined || !Number.isFinite(exchangeRate) || exchangeRate < 1 || exchangeRate > 2) return success
-  if (!Number.isFinite(epochUnstakeFeeBps) || epochUnstakeFeeBps < 0 || epochUnstakeFeeBps >= 10000 ||
+  if (epochUnstakeFeeBps === undefined || !Number.isFinite(epochUnstakeFeeBps) || epochUnstakeFeeBps < 0 || epochUnstakeFeeBps >= 10000 ||
       !Number.isFinite(epochDurationHours) || epochDurationHours <= 0)
     return fail('invalid_profit_context')
   const amountSui = Number(context.amountSuiRaw) / 1e9
