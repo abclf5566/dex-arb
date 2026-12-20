@@ -191,6 +191,15 @@
       "startedAt": "2026-12-20T12:33:00+08:00",
       "completedAt": "2026-12-20T12:42:00+08:00",
       "notes": "純唯讀零 Key 實測（全程 liveTradingEnabled=false、零簽名零廣播、嚴格透過 Sui Mainnet GraphQL 核對 canonical coinType 與 decimals），判定 GO（條件式小額試點）：(1) KuCoin 公開 REST API 全免 Key 直通（HTTP 200，241–534ms，無地域封鎖，gw-ratelimit-limit=2000，/api/v2/symbols 精確暴露 feeCategory Class A 10bps / B 20bps / C 30bps）；(2) 全站共 30 個 Sui 鏈幣種，其中 18 個現貨交易中且 Sui 充提雙開（全數通過 GraphQL 驗證，confirms=1，提幣費 USD 0.26–0.93），另有 2 個充提維護陷阱（ARTFI 雙關、XMN 禁充）與 10 個下架／無現貨幣種已過濾；(3) Top 5 黃金標的（含 24h 1m K 線對齊與 4 輪即時 L2 盤口 vs Aftermath/Cetus 實測）：#1 NAVX（Class B 20bps，Cetus liq USD 85.8k／KuCoin 24hVol USD 37.6k，605 根 K 線有 326 根 >=100bps／252 根雙邊有量／73 根 >=300bps／max 906bps，存活中位 2m 最長 162m；連續 4 輪逾 6 分鐘實測 DirB 買 DEX→賣 KuCoin 全程淨正：$20 +75.1～+176.4 bps、$50 +59.9～+91.5 bps、$100 +44.0～+56.0 bps）、#2 MMT（Class A 10bps，總量 USD 726k/24h，987 根有 223 根 >=100bps／113 根雙邊有量／67 根 >=200bps，存活 1–14m，突發波動型）、#3 TRUTH（Class C 30bps，Bluefin liq USD 904k／KuCoin USD 161k，967 根有 713 根 >=100bps／215 根有量，3 輪實測有 2 輪 DirA 淨正 +21.9～+23.5 bps @ $20）、#4 LOFI（Class C 30bps，18 根有量 >=100bps，第 3 輪 DirB $20 +7.0 bps）、#5 TURBOS（Class C 30bps，89 根有量 >=100bps，限 $20–$30）；另 DMC 即時 DirA 連續 4 輪達 +146.4 bps @ $20 但日量僅 USD 179 列觀察；(4) 模式與資金建議：模式 2A（KuCoin 提幣→DEX 賣）在 $20–$50 被 USD 0.28–0.93 提幣費吃穿不建議；模式 2B（DEX 買→免手續費充 KuCoin 賣，confirms=1，累積 $200+ 再批次提 USDC 花 $0.50）於 $100–$150 即可試點主攻 NAVX/MMT DirB；模式 1（雙邊預存同時對沖）消除充幣等待風險、穩抓 70%+ 勝率，建議啟動資金 $200–$300（$20–$30/筆）。"
+    },
+    {
+      "id": "RM-012B",
+      "title": "KuCoin ↔ Sui DEX 雙路徑純唯讀紙上訊號監控與延遲勝率模擬器（src/strategies/kucoin-sui-arb）",
+      "status": "done",
+      "priority": 1,
+      "owner": "鏈上套利研究員",
+      "targetDir": "src/strategies/kucoin-sui-arb",
+      "notes": "純唯讀（零 KuCoin API Key、零簽名廣播、liveTradingEnabled=false）。實作 Path 2（DirB：SUI→Sui DEX→免手續費充 KuCoin→賣 L2 Bid，並輸出不含／含 25 bps 批次提 USDC 回補攤提雙口徑與 T0→T+30s/T+60s 延遲結算勝率模擬）與 Path 1（DirA：KuCoin USDT 買→扣除即時 withdrawalMinFee 提幣→Sui DEX 換回 SUI，精確輸出 $20/$50/$100 損平門檻與留存 SUI／回沖 USDT 雙口徑，嚴格拒單虧損訊號）。Top 5 標的（NAVX/MMT/TRUTH/LOFI/TURBOS）全數以 KuCoin /api/v3/currencies + Sui Mainnet GraphQL 實時核對 canonical coinType、decimals 與 isDepositEnabled && isWithdrawEnabled fail-closed 硬門檻；CLI 為 npm run scan:kucoin-sui（支援 --once 與 --rounds/--interval-sec/--delay-sec/--min-edge-bps/--sizes），獨立寫入 ledger/kucoin-sui-paper.jsonl。通過 npm run check（4/4 硬檢查 + tsc --noEmit + 15/15 測試）與 interrogate 壓力審查（修正超大 TURBOS 數量 BigInt 轉換、單輪共用 L2 快照、DEX 協議追蹤、空盤口防呆、--once 免等延遲及 run_summary 寫入）。2026-12-20 14:46–14:50 UTC+8 實盤 6 輪（含 --once 共 7 輪、105 筆 Path 2 + 105 筆 Path 1）官方門檻（>=+50 bps）紙上實測：NAVX $20 盤中最高觸及 +44.6 bps（距門檻差 5.4 bps），0 筆達 >=+50 bps、0 筆 Path 1 獲利（$20/$50/$100 損平門檻實測：NAVX 180/84/52 bps、TURBOS 250/118/74 bps、TRUTH 296/136/83 bps、LOFI 404/180/105 bps、MMT 484/200/105 bps），fail-closed 零誤放；另以 --min-edge-bps=-100 實測 T+30s/T+60s 延遲結算管線（LOFI/MMT $20 共 2 訊號 4 筆結算，T+30s 平均滑點漂移 0.00 bps、T+60s +5.52 bps），確認即時盤口重抓與帳本紀錄正常運作。"
     }
   ]
 }

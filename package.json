@@ -8,6 +8,7 @@
     "node": ">=18"
   },
   "scripts": {
+    "scan:kucoin-sui": "node scripts/scan-kucoin-sui.ts",
     "settle:sui-lst-afsui": "node scripts/settle-sui-lst-afsui.ts",
     "sim:sui-lst-afsui": "node scripts/sim-sui-lst-afsui.ts",
     "scan:sui-lst": "node src/scanners/sui-lst/cli.ts",

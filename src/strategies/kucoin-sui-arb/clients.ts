@@ -1,0 +1,43 @@
+import type { KucoinChainStatus, KucoinSymbolInfo, L2Orderbook, AftermathQuote } from './types.ts'
+
+async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(10000) })
+  if (!response.ok) throw Error('HTTP ' + response.status)
+  return response.json()
+}
+async function kucoin<T>(path: string) {
+  const result = await request<{ code: string; data: T }>('https://api.kucoin.com/api/' + path)
+  if (result.code !== '200000' || !result.data) throw Error('KuCoin request failed')
+  return result.data
+}
+export async function fetchKucoinCurrencySui(currency: string) {
+  const data = await kucoin<{ chains: KucoinChainStatus[] }>('v3/currencies/' + encodeURIComponent(currency))
+  return data.chains.find(c => c.chainId?.toLowerCase() === 'sui') ?? null
+}
+export function fetchKucoinSymbol(symbol: string) {
+  return kucoin<KucoinSymbolInfo>('v2/symbols/' + encodeURIComponent(symbol))
+}
+function book(symbol: string, depth: number) {
+  return kucoin<L2Orderbook>('v1/market/orderbook/level2_' + depth + '?symbol=' + encodeURIComponent(symbol))
+}
+export function fetchKucoinOrderbook(symbol: string) { return book(symbol, 100) }
+export async function fetchKucoinMidPrice(symbol: string) {
+  const { asks, bids } = await book(symbol, 20)
+  const bid = Number(bids?.[0]?.[0]), ask = Number(asks?.[0]?.[0])
+  if (!(bid > 0 && ask >= bid && Number.isFinite(ask))) throw Error('Invalid midpoint')
+  return (bid + ask) / 2
+}
+export async function fetchAftermathQuote(coinInType: string, coinOutType: string, coinInRaw: bigint): Promise<AftermathQuote> {
+  if (coinInRaw <= 0n) throw Error('Invalid input')
+  const data = await request<{ coinOut: { amount: string }; routes?: { paths: { protocolName: string }[] }[] }>('https://aftermath.finance/api/router/trade-route', {
+
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ coinInType, coinOutType, coinInAmount: String(coinInRaw) + 'n' })
+  })
+  const amount = data?.coinOut?.amount
+  if (typeof amount !== 'string' || !/^[0-9]+n?$/.test(amount)) throw Error('Invalid Aftermath quote')
+  const coinOutRaw = BigInt(amount.replace(/n$/, ''))
+  const protocols = new Set((data.routes ?? []).flatMap(r => r.paths.map(p => p.protocolName)).filter(p => typeof p === 'string'))
+  return { coinOutRaw, protocols: [...protocols] }
+}
