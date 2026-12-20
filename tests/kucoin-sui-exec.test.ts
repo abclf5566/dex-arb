@@ -440,3 +440,37 @@ test('atomic path 1 rechecks reserve after withdrawal',async()=>{
     assert.equal(result.reason,'insufficient_sui_gas_reserve')
     assert.ok(events.includes('withdraw')&&!events.includes('simulate'))
 })
+
+test('swap effects reject unrelated debits and diverted credits on both paths',()=>{
+    const {owner,coinIn:sui,coinOut:token}=atomic
+    const attacker='0x'+'a'.repeat(64)
+    const usdc='0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC'
+    const change=(owner:string,coinType:string,amount:bigint)=>({owner,coinType,amount})
+    const drain=change(owner,usdc,-1000n)
+    const theft=change(attacker,sui,50n)
+    const forward={...atomic,recipient:owner,amountRaw:1000n,minOutRaw:995n}
+    const reverse={...forward,coinIn:token,coinOut:sui}
+    function check(i:exec.Swap,...extra:ReturnType<typeof change>[]){
+        const gas=1n
+        return exec.verifyEffects(i,{success:true,gasEffects:{netRaw:gas},balanceChanges:[
+            change(owner,i.coinIn,-i.amountRaw-(i.coinIn===sui?gas:0n)),
+            change(i.recipient,i.coinOut,i.minOutRaw+(i.coinOut===sui?gas+50n:5n)),...extra]})
+    }
+    for(const [intent,attacks] of [
+        [forward,[[drain]]],
+        [reverse,[[theft],[drain],[theft,drain],[change(attacker,token,1n)]]],
+        [atomic,[[drain],[change(attacker,token,5n)],[change(remote,usdc,1n)]]]
+    ] as const){
+        check(intent)
+        for(const extras of attacks)assert.throws(()=>check(intent,...extras),/invalid effects/)
+    }
+    const cross={...forward,coinIn:usdc}
+    check(cross,change(owner,sui,-2n),change(owner,sui,1n))
+    assert.throws(()=>check(cross),/invalid effects/)
+    assert.throws(()=>check(cross,change(owner,sui,-2n)),/invalid effects/)
+    const fee='0x1fb0c0a6790860fc83c8f26f6fa089868ad94de9468348f98dfb4cdf89a53777'
+    check(forward,change(fee,token,2n))
+    check(forward,change(fee,sui,2n))
+    assert.throws(()=>check(forward,change(fee,token,2n),change(fee,token,1n)),/invalid effects/)
+    assert.throws(()=>check(forward,change(fee,usdc,1n)),/invalid effects/)
+})

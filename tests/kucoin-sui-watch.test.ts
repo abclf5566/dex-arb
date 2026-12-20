@@ -166,3 +166,12 @@ test('zero and failed quotes count as missing routes',async()=>{
     await runWatchLoop(o,d)
     assert.equal(JSON.parse(logs.at(-1)!).skippedNoRoute,2)
 })
+
+test('watch without max-ticks continues until stopped',async()=>{
+    const {o,d}=fixture()
+    let stop=()=>{}, sleeps=0
+    d.registerSignals=fn=>{stop=fn}
+    d.sleep=async()=>{if(++sleeps===12)stop()}
+    const result=await runCli(['--watch','--paths','1','--usd','100','--ledger',o.ledgerPath],d)
+    assert.ok('ticks' in result && result.ticks>=12)
+})

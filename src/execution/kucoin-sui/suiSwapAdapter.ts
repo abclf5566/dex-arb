@@ -169,14 +169,27 @@ function appendSwap(tx: Transaction, i: Swap, poolId: string, type: string, bala
     return {out,forward}
 }
 
+export const MAX_GAS_MIST = 100_000_000n;
+const aftermathFeeReceiver = normalizeSuiId('0x1fb0c0a6790860fc83c8f26f6fa089868ad94de9468348f98dfb4cdf89a53777');
+
 export function verifyEffects(intent: Swap, e: Effects) {
     const gas = e.gasEffects?.netRaw;
-    if (!e.success || typeof gas !== 'bigint') throw Error('invalid effects');
+    if (!e.success || typeof gas !== 'bigint' || gas > MAX_GAS_MIST || gas < -MAX_GAS_MIST) throw Error('invalid effects');
     const owner = normalizeSuiId(intent.owner), recipient = normalizeSuiId(intent.recipient);
-    const delta = (address: string, type: string) => e.balanceChanges
-        .filter(x => normalizeSuiId(x.owner) === address && canonicalCoinTypeMatches(x.coinType, type))
-        .reduce((n, x) => n + x.amount, 0n);
+    const balances = new Map<string, Map<string, bigint>>();
+    for (const change of e.balanceChanges) {
+        const address = normalizeSuiId(change.owner);
+        const coin = normalizeCoinType(change.coinType);
+        const coins = balances.get(address) ?? new Map<string, bigint>();
+        coins.set(coin, (coins.get(coin) ?? 0n) + change.amount);
+        balances.set(address, coins);
+    }
+    const delta = (address: string, type: string) => balances.get(address)?.get(normalizeCoinType(type)) ?? 0n;
     const isInSui = canonicalCoinTypeMatches(intent.coinIn, SUI_TOKEN.coinType);
+    if (!isInSui && !canonicalCoinTypeMatches(intent.coinOut, SUI_TOKEN.coinType)) {
+        const ownerSui = delta(owner, SUI_TOKEN.coinType);
+        if (ownerSui < -MAX_GAS_MIST || ownerSui !== -gas) throw Error('invalid effects');
+    }
     if (delta(owner, intent.coinIn) !== -intent.amountRaw - (isInSui ? gas : 0n))
         throw Error('invalid effects');
     let output = delta(recipient, intent.coinOut);
@@ -192,6 +205,26 @@ export function verifyEffects(intent: Swap, e: Effects) {
         if((!sui||!isInSui)&&delta(owner,intent.coinOut)!==(sui?-gas:0n))throw Error('invalid effects')
     }
     if (output < intent.minOutRaw) throw Error('invalid effects');
+
+    // The minimum check above makes output the larger fee basis.
+    for (const [address, coins] of balances) {
+        for (const [coin, amount] of coins) {
+            const isOutput = canonicalCoinTypeMatches(coin, intent.coinOut);
+            const isSui = canonicalCoinTypeMatches(coin, SUI_TOKEN.coinType);
+            if (address === owner) {
+                if (amount < 0n && !isOutput && !isSui && !canonicalCoinTypeMatches(coin, intent.coinIn))
+                    throw Error('invalid effects');
+            } else if (amount > 0n) {
+                if (address === recipient) {
+                    if (!isOutput) throw Error('invalid effects');
+                    continue;
+                }
+                const basis = isSui && isInSui ? intent.amountRaw : output;
+                if (address !== aftermathFeeReceiver || !(isOutput || (isSui && isInSui)) || amount * 500n > basis)
+                    throw Error('invalid effects');
+            }
+        }
+    }
     return { output, gas, digest: e.digest, gasEffects: e.gasEffects, balanceChanges: e.balanceChanges };
 }
 
