@@ -10,7 +10,7 @@ export interface KucoinChainStatus {
 export interface KucoinSymbolInfo { enableTrading: boolean; feeCategory: number }
 export type Levels = readonly (readonly (number | string)[])[]
 export interface L2Orderbook { asks: Levels; bids: Levels }
-export interface AftermathQuote { coinOutRaw: bigint; protocols: string[] }
+export interface AftermathQuote { poolId?: string; coinOutRaw: bigint; protocols: string[] }
 export type GateResult = { ok: true; takerFeeBps: number } | { ok: false; blockReason: string }
 export interface TradeInput { dexProtocols?: string[]; token: string; tradeSizeUsd: number; suiPriceUsd: number; gate: GateResult }
 export interface Path2Input extends TradeInput { bids: Levels; tokenOutDex: number; minEdgeBps?: number }

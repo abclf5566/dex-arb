@@ -11,7 +11,7 @@ export interface Credentials {
 }
 
 export function redactCredentials(text: string, sensitiveValues: readonly string[]) {
-    return [...sensitiveValues].filter(Boolean).sort((a, b) => b.length - a.length).reduce((s, v) => s.replaceAll(v, '[redacted]'), text);
+    return [...sensitiveValues].filter(Boolean).sort((a, b) => b.length - a.length).reduce((s, v) => s.replaceAll(v, '[redacted]'), text).replace(/(KC-API-[A-Z-]+|KUCOIN_API_[A-Z_]+|apiSecret|apiKey|secret|passphrase|signature|privateKey)["\s:=]+[^",\s}]+/gi,"[redacted]").replace(/sui(?:priv)key1[a-z0-9]+/gi,"[redacted]");
 }
 
 export function signKucoinV2Request(c: Credentials, timestamp: string, method: string, path: string, body = '') {
@@ -34,7 +34,7 @@ export function createKucoinPrivateClient(options: {
     proxyUrl?: string;
     whitelistedSuiAddress?: string;
 } = {}) {
-    const transport = options.transport ?? createSocks5HttpsTransport(options.proxyUrl ?? process.env.KUCOIN_PROXY_URL ?? defaults.kucoinProxyUrl);
+    const transport = options.transport ?? createSocks5HttpsTransport(options.proxyUrl ?? defaults.kucoinProxyUrl);
     async function call<T>(path: string, input?: object, lookup = false): Promise<T> {
         try {
             const c = options.credentials ?? {
@@ -60,6 +60,7 @@ export function createKucoinPrivateClient(options: {
             currency: string;
             type: AccountType;
             available: string;
+            balance?: string;
         }[]>('/api/v1/accounts' + query({ currency, type })),
         innerTransfer: (x: {
             clientOid: string;
@@ -103,7 +104,7 @@ export function createKucoinPrivateClient(options: {
         },
         listWithdrawals: (currency?: string, startAt?: number) => call<{
             items: {
-                id: string;
+                id: string; address?: string; currency?: string; createdAt?: number; clientOid?: string; remark?: string;
                 status: string;
                 amount: string;
             }[];

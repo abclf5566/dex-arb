@@ -7,12 +7,12 @@ import type { KucoinSuiExecConfig, LedgerRecord, Path1Request } from './types.ts
 export const DEFAULT_KUCOIN_SUI_EXEC_CONFIG: KucoinSuiExecConfig = Object.freeze({
     liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50, maxSlippageBps: 50, maxDailyLossUsd: 5, maxConsecutiveFailures: 2,
     whitelistedSuiAddress: normalizeSuiHexAddress('0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07'),
-    kucoinProxyUrl: process.env.KUCOIN_PROXY_URL ?? 'socks5h://127.0.0.1:10808', ledgerPath: defaultLedger
+    kucoinProxyUrl: 'socks5h://127.0.0.1:10808', ledgerPath: defaultLedger
 });
 
 export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecord[]) {
     const { dailyPnl, failures } = riskStats(rows);
-    if (![r.usd, c.maxTradeUsd, c.maxDailyLossUsd, c.maxConsecutiveFailures].every(x => Number.isFinite(x) && x > 0) || r.usd > Math.min(100, c.maxTradeUsd) || !Number.isFinite(c.minEdgeBps) || c.minEdgeBps < 0 || !Number.isInteger(c.maxSlippageBps) || c.maxSlippageBps < 0 || c.maxSlippageBps >= 10000)
+    if (![r.usd, c.maxTradeUsd, c.maxDailyLossUsd, c.maxConsecutiveFailures].every(x => Number.isFinite(x) && x > 0) || r.usd > Math.min(100, c.maxTradeUsd) || !Number.isFinite(c.minEdgeBps) || c.minEdgeBps < 10 || !Number.isInteger(c.maxSlippageBps) || c.maxSlippageBps < 1 || c.maxSlippageBps > 200 || c.minEdgeBps > 10000)
         throw Error('invalid_limits');
     if (dailyPnl <= -c.maxDailyLossUsd || failures >= c.maxConsecutiveFailures)
         throw Error('breaker');
@@ -20,7 +20,7 @@ export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecor
     if (r.address !== undefined && normalizeSuiHexAddress(r.address) !== owner)
         throw Error('destination');
     const target = KUCOIN_SUI_TARGETS.find(t => t.symbol === r.symbol);
-    if (!target || !canonicalCoinTypeMatches(r.coinType ?? target.coinType, target.coinType))
+    if (!target || !verifyTokenIdentity("sui", target, {...target, coinType:r.coinType ?? target.coinType}).ok || !canonicalCoinTypeMatches(r.coinType ?? target.coinType, target.coinType))
         throw Error('identity');
     return { target, owner };
 }
@@ -30,7 +30,7 @@ export async function verify(path: 1 | 2, r: Path1Request, c: KucoinSuiExecConfi
     const api = { ...clients, ...overrides };
     const [chain, info, book, mid] = await Promise.all([api.fetchKucoinCurrencySui(t.kucoinCurrency), api.fetchKucoinSymbol(t.kucoinSymbol), api.fetchKucoinOrderbook(t.kucoinSymbol), api.fetchKucoinMidPrice('SUI-USDT')]);
     const gate = validateTokenGate(t, chain, info);
-    if (!chain || !gate.ok)
+    if (!chain || !gate.ok || !verifyTokenIdentity('sui',t,{...t,coinType:chain.contractAddress}).ok)
         throw Error('token_gate');
     const min = Number(chain.withdrawalMinSize), fee = Number(chain.withdrawalMinFee);
     if (![chain.withdrawalMinSize, chain.withdrawalMinFee].every(x => typeof x === 'number' || typeof x === 'string' && x.trim().length)
@@ -61,4 +61,24 @@ export async function verify(path: 1 | 2, r: Path1Request, c: KucoinSuiExecConfi
     if (!Number.isFinite(edge) || edge < c.minEdgeBps || !Number.isFinite(slip) || slip > c.maxSlippageBps || !(price > 0))
         throw Error('edge_or_slippage');
     return { takerFeeBps: gate.takerFeeBps, tick, lot, t, owner, mid, min, fee, price, edge, amount, coinIn, coinOut, quote };
+}
+
+import {readFileSync} from 'node:fs'
+import {verifyTokenIdentity,validateTransferDestination} from '../../rules/ironRules.ts'
+export function loadPolicy(){
+    const read=(path:string)=>JSON.parse(readFileSync(new URL(path,import.meta.url),'utf8'))
+    const w=read('../../../config/wallets.json'), b=read('../../bots/executor/bot.config.json'), r=read('../../../config/rules.json')
+    const wallet=w.wallets.find((x:{walletId:string})=>x.walletId==='sui-test-01')
+    const reserve=wallet.gasReserveSui??0.5
+    if(!Number.isFinite(reserve)||reserve<0.5) throw Error('invalid_reserve')
+    return {enabled:[w,b,r].every(x=>x.liveTradingEnabled===true)&&w.mode==='live'&&b.mode==='live'&&wallet.enabled===true,
+        owner:normalizeSuiHexAddress(wallet.publicAddress),reserve:BigInt(Math.ceil(reserve*1e9)),
+        cap:Math.min(20,r.maxAutoExecuteUsdt,b.maxAutoExecuteUsdt),approved:w.approvedExternalAddresses as {chain:string,address:string}[]}
+}
+export function assertDepositAddress(address:string,approved=loadPolicy().approved){
+    if(validateTransferDestination({chain:'sui',toAddress:address,approvedExternalAddresses:approved}).destinationType!=='approved_external')
+        throw Error('deposit_address_not_whitelisted')
+}
+export function assertGasReserve(balance:bigint,spend:bigint,reserve=loadPolicy().reserve){
+    if(balance<reserve+spend) throw Error('insufficient_sui_gas_reserve')
 }

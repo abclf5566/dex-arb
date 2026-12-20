@@ -21,6 +21,7 @@ export interface Path1Request {
     coinType?: string;
     dryRun?: boolean;
     tradeId?: string;
+    confirmed?: boolean;
 }
 export type Path2Request = Path1Request;
 
@@ -33,6 +34,7 @@ export interface LedgerRecord {
     at: number;
     state: Path1State | Path2State;
     reason?: string;
+    before?:Record<string,string>; after?:Record<string,string>;
     realizedUsd?: number;
     realizedBps?: number;
     reference?: string;
@@ -77,6 +79,7 @@ export interface Swap {
     minOutRaw: bigint;
     funding: 'addressBalance';
     protocols: string[];
+    poolId?: string;
 }
 
 export interface Effects {
@@ -84,6 +87,9 @@ export interface Effects {
     digest?: string;
     gasEffects: {
         netRaw: bigint;
+        computationCost?: bigint;
+        storageCost?: bigint;
+        storageRebate?: bigint;
     };
     balanceChanges: {
         owner: string;

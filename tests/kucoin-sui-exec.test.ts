@@ -41,8 +41,9 @@ function fixture(first = true, prior = false) {
     };
     let reads = 0;
     const deps: exec.Dependencies = {
+        testPolicy:{...exec.loadPolicy(),enabled:true,approved:[{chain:"sui",address}]},
         config: { ledgerPath, liveTradingEnabled: true }, intervalMs: 0, publicClients,
-        balance: async () => { events.push('balance'); return 10n ** 22n + (++reads > 2 ? 1930540999999n : 0n); },
+        balance: async (_,type) => { if(type===SUI_TOKEN.coinType)return 100000000000n+(events.includes('swap')?11000000000n:0n); events.push('balance'); return 10n ** 22n + (++reads > 2 ? 1930540999999n : 0n); },
         sui: {
             build: async (x) => {
                 intent = x;
@@ -52,7 +53,9 @@ function fixture(first = true, prior = false) {
             }, simulateTransaction: async () => { events.push('simulate'); return effects(); }, signAndExecute: async () => { events.push(intent.kind); return effects(); }
         },
         kucoin: {
-            getAccounts: async () => { events.push('accounts'); return [{ type: 'main', currency: 'USDT', available: '100' }, { type: 'trade', currency: 'USDT', available: '0' }]; },
+            getAccounts: async (currency) => {
+                if(currency==='NAVX')return [{currency,type:first?'main':'trade',available:events.some(x=>x.includes('-tok '))?'2200':'0'}]
+                return [{ type: 'main', currency: 'USDT', available: '100' }, { type: 'trade', currency: 'USDT', available: events.includes('test-in-usdt 20')&&!events.includes('buy')?'20':'0' }]; },
             innerTransfer: async (x) => { events.push(x.clientOid + ' ' + x.amount); return { orderId: 'transfer' }; },
             getOrderByClientOid: async () => { events.push('lookup'); return prior ? order : null; },
             placeOrder: async (x) => {
@@ -164,7 +167,7 @@ test('live buy, funding, withdrawal, one-unit receipt shortfall and settlement',
     const result = await exec.executePath1(request, deps);
     assert.equal(result.state, 'settled');
     assert.ok(result.realizedUsd! > 0);
-    assert.deepEqual(events, ['accounts', 'test-in-usdt 20', 'lookup', 'buy', 'test-out-tok 1990', 'balance', 'withdraw', 'balance', 'balance', 'simulate', 'swap']);
+    assert.deepEqual(events.filter(x=>x!=='balance'), ['test-in-usdt 20', 'lookup', 'buy', 'test-out-tok 1990', 'withdraw', 'simulate', 'swap']);
     assert.deepEqual(exec.loadRecords(ledgerPath).at(-1), result);
 });
 test('existing order and failed simulation require reconciliation', async () => {
@@ -182,5 +185,96 @@ test('insufficient funds stop before mutation', async () => {
 test('live reverse swap, transfer, credit and sell', async () => {
     const { deps, events } = fixture(false);
     assert.equal((await exec.executePath2(request, deps)).state, 'settled');
-    assert.deepEqual(events, ['simulate', 'swap', 'simulate', 'transfer', 'credit', 'test-p2-in-tok 2200', 'lookup', 'sell']);
+    assert.deepEqual(events.filter(x=>x!=='balance'), ['simulate', 'swap', 'simulate', 'transfer', 'credit', 'test-p2-in-tok 2200', 'lookup', 'sell']);
 });
+
+import {existsSync,readFileSync} from 'node:fs'
+import {runCli} from '../scripts/exec-kucoin-sui.ts'
+test('real Cetus commands verify both pool types and guard output without gas splits',()=>{
+    const i:exec.Swap={owner:defaults.whitelistedSuiAddress,recipient:defaults.whitelistedSuiAddress,
+        coinIn:SUI_TOKEN.coinType,coinOut:target.coinType,amountRaw:100n,minOutRaw:71n,
+        funding:'addressBalance',kind:'swap',protocols:['Cetus']}
+    const type='0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb::pool::Pool<'+i.coinIn+', '+i.coinOut+'>'
+    const data=exec.buildPtb(i,[],'0x123',type).getData()
+    const calls=data.commands.map(c=>c.MoveCall?.function)
+    assert.deepEqual(calls.slice(0,10),['redeem_funds','flash_swap','destroy_zero','swap_pay_amount','split','zero','repay_flash_swap','send_funds','split','join'])
+    assert.ok(JSON.stringify(data).includes('FundsWithdrawal'))
+    assert.ok(!JSON.stringify(data).includes('GasCoin'))
+    assert.ok(data.inputs.some(x=>x.Pure?.bytes==='RwAAAAAAAAA='))
+    assert.throws(()=>exec.buildPtb(i,[],'0x123',type.replace(i.coinOut,i.coinIn)))
+    const reverse=exec.buildPtb({...i,coinIn:i.coinOut,coinOut:i.coinIn},['0x123','0x456'],'0x789',type).getData()
+    assert.deepEqual(reverse.commands.slice(0,2).map(x=>x.$kind),['MergeCoins','SplitCoins'])
+})
+test('SDK effects normalize owners and clamp rebates',()=>{
+    const tx={status:{success:true},effects:{gasUsed:{computationCost:'1',storageCost:'2',storageRebate:'4'}},
+        balanceChanges:[{address:'0x1',coinType:'0x2::sui::SUI',amount:'-10'}]}
+    const e=exec.parseEffects({$kind:'Transaction',Transaction:tx})
+    assert.deepEqual(e.gasEffects,{netRaw:0n,computationCost:1n,storageCost:2n,storageRebate:4n})
+    assert.equal(e.balanceChanges[0].coinType,SUI_TOKEN.coinType)
+    assert.equal(e.balanceChanges[0].owner.length,66)
+    assert.equal(exec.parseEffects({$kind:'FailedTransaction',FailedTransaction:tx}).success,false)
+})
+test('deposit and gas gates precede mutations',async()=>{
+    for(const gas of [true,false]){
+        const {deps,events}=fixture(false)
+        if(gas)deps.balance=async()=>500000000n
+        else deps.testPolicy!.approved=[]
+        assert.equal((await exec.executePath2(request,deps)).reason,gas?'insufficient_sui_gas_reserve':'deposit_address_not_whitelisted')
+        assert.ok(!events.includes('simulate'))
+    }
+})
+test('disk policy, proxy, approval and canonical ledger fail closed',async()=>{
+    assert.equal(exec.loadPolicy().enabled,false)
+    const {deps}=fixture()
+    await assert.rejects(exec.executePath1({...request,usd:21},deps),/confirmation_required/)
+    deps.config!.kucoinProxyUrl='socks5h://localhost:9999'
+    await assert.rejects(exec.executePath1(request,deps),/invalid_proxy/)
+    delete deps.testPolicy
+    await assert.rejects(exec.executePath1(request,deps),/live_ledger_override/)
+    await assert.rejects(exec.executePath1(request,{config:{liveTradingEnabled:true}}),/switches_disabled/)
+})
+test('bucket IDs, lifecycle lock, withdrawal reuse and actual accounting',async()=>{
+    assert.equal(exec.tradeId(1,'NAVX',20,1),exec.tradeId(1,'NAVX',20,1))
+    assert.notEqual(exec.tradeId(1,'NAVX',20,1),exec.tradeId(1,'NAVX',20,2))
+    const {deps,ledgerPath,events}=fixture()
+    deps.kucoin!.listWithdrawals=async()=>{
+        assert.ok(existsSync(ledgerPath+'.lock'))
+        await assert.rejects(exec.executePath1(request,deps),/concurrent_lock/)
+        return {items:[{currency:'NAVX',address:defaults.whitelistedSuiAddress,id:'previous',amount:'1990',status:'PROCESSING'}]}
+    }
+    const result=await exec.executePath1(request,deps)
+    assert.equal(result.realizedUsd,22)
+    assert.ok(!events.includes('withdraw')&&!existsSync(ledgerPath+'.lock'))
+    assert.equal(JSON.parse(readFileSync(ledgerPath+'.accounting.json','utf8')).entries[0].netProfit,22)
+    await assert.rejects(exec.executePath1(request,deps),/duplicate/)
+})
+test('missing internal credit records loss and blocks all later trades',async()=>{
+    const {deps,ledgerPath}=fixture()
+    deps.kucoin!.innerTransfer=async()=>({orderId:'ignored'})
+    const result=await exec.executePath1(request,deps)
+    assert.equal(result.reason,'inner_transfer_not_credited')
+    assert.equal(result.realizedUsd,-20)
+    assert.throws(()=>exec.riskStats(exec.loadRecords(ledgerPath)),/manual_reconcile/)
+    assert.equal(JSON.parse(readFileSync(ledgerPath+'.accounting.json','utf8')).entries[0].status,'failed')
+})
+test('CLI and config reject invalid bounds before network access',async()=>{
+    for(const [maxSlippageBps,minEdgeBps] of [[1,10],[200,10000],[50,10.5]])
+        assert.doesNotThrow(()=>exec.guard(request,{...defaults,maxSlippageBps,minEdgeBps},[]))
+    for(const [key,flag,values] of [
+        ['minEdgeBps','--min-edge-bps',['Infinity','9','10001']],
+        ['maxSlippageBps','--max-slippage-bps',['0','1.2','201']]
+    ] as const) for(const value of values){
+        assert.throws(()=>exec.guard(request,{...defaults,[key]:Number(value)},[]),/invalid_limits/)
+        await assert.rejects(runCli(['--simulate-ptb','--symbol','NAVX','--usd','20',flag,value]),/invalid_limits/)
+    }
+})
+test('explicit retry resumes only the same untouched live plan',async()=>{
+    const {deps,ledgerPath}=fixture()
+    exec.appendTransition({...request,path:1,state:'planned',at:Date.now()},ledgerPath)
+    await assert.rejects(exec.executePath2(request,deps),/manual_reconcile/)
+    assert.equal((await exec.executePath1(request,deps)).state,'settled')
+})
+test('sensitive headers and supplied values are removed from diagnostics',()=>{
+    const sanitized=exec.redactCredentials('KC-API-SIGN: exampleOne passphrase=exampleTwo exampleThree',['exampleThree'])
+    assert.doesNotMatch(sanitized,/example/)
+})

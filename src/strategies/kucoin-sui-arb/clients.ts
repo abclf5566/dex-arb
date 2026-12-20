@@ -29,7 +29,7 @@ export async function fetchKucoinMidPrice(symbol: string) {
 }
 export async function fetchAftermathQuote(coinInType: string, coinOutType: string, coinInRaw: bigint): Promise<AftermathQuote> {
   if (coinInRaw <= 0n) throw Error('Invalid input')
-  const data = await request<{ coinOut: { amount: string }; routes?: { paths: { protocolName: string }[] }[] }>('https://aftermath.finance/api/router/trade-route', {
+  const data = await request<{ coinOut: { amount: string }; routes?: { portion:number; paths: { poolId:string; protocolName: string }[] }[] }>('https://aftermath.finance/api/router/trade-route', {
 
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -39,5 +39,6 @@ export async function fetchAftermathQuote(coinInType: string, coinOutType: strin
   if (typeof amount !== 'string' || !/^[0-9]+n?$/.test(amount)) throw Error('Invalid Aftermath quote')
   const coinOutRaw = BigInt(amount.replace(/n$/, ''))
   const protocols = new Set((data.routes ?? []).flatMap(r => r.paths.map(p => p.protocolName)).filter(p => typeof p === 'string'))
-  return { coinOutRaw, protocols: [...protocols] }
+  const poolId=data.routes?.filter(r=>r.paths.length===1&&r.paths[0].protocolName==="Cetus").sort((a,b)=>Number(b.portion)-Number(a.portion))[0]?.paths[0].poolId
+  return { coinOutRaw, protocols: [...protocols], ...(poolId?{poolId}:{}) }
 }

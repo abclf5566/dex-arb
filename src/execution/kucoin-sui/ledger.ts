@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { LedgerRecord } from './types.ts';
 export const defaultLedger = 'ledger/kucoin-sui-exec.jsonl';
-export const tradeId = (...parts: (number | string)[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24);
+export const tradeId = (path:number,symbol:string,usd:number,bucket=Math.floor(Date.now()/60000)) => createHash('sha256').update(JSON.stringify([path,symbol,usd,bucket])).digest('hex').slice(0, 24);
 export const clientOid = (id: string, step: string) => id + '-' + step;
 
 export function appendTransition(record: LedgerRecord, path = defaultLedger) {
@@ -31,6 +31,7 @@ export const inFlight = (rows: LedgerRecord[]) => [...latestStates(rows).values(
 const day = (at: number) => Math.floor((at + 28800000) / 86400000);
 
 export function riskStats(rows: LedgerRecord[], now = Date.now()) {
+    if(inFlight(rows).length || [...latestStates(rows).values()].some(r=>!r.dryRun&&r.state==="failed"&&r.realizedUsd===undefined)) throw Error("manual_reconcile_required");
     let dailyPnl = 0, failures = 0;
     for (const r of [...latestStates(rows).values()].sort((a, b) => a.at - b.at)) {
         if (r.dryRun)
