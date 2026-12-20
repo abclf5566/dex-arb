@@ -109,3 +109,69 @@ test('gate requires plugins, wallet coverage and TypeScript-only trees', async t
   wallet('wallets', 'reference_only')
   assert.equal(await strategies(root), false)
 })
+
+import { docsAndRoadmapSync, moduleSizeAndReadability, archiveBoundary, liveConfigIndependentTests } from '../scripts/verify-hard-gates.ts'
+
+function fixture(t: import('node:test').TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'gate-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const dir of ['src/sub', 'scripts', 'tests', 'config', 'docs']) mkdirSync(join(root, dir), { recursive: true })
+  return { root, put: (path: string, data: string) => writeFileSync(join(root, path), data) }
+}
+
+test('documentation and roadmap must be present and current', t => {
+  const { root, put } = fixture(t)
+  assert.equal(docsAndRoadmapSync(root), false)
+  put('docs/ARCHITECTURE.md', 'guide')
+  put('docs/REVIEW_CHECKLIST.md', 'review')
+  put('config/roadmap.json', '{}')
+  put('README.md', 'current')
+  assert.ok(docsAndRoadmapSync(root))
+  for (const bad of ['old.MJS', 'Dry-run  Only']) {
+    put('README.md', bad)
+    assert.equal(docsAndRoadmapSync(root), false)
+  }
+  put('README.md', 'current')
+  put('docs/ARCHITECTURE.md', '  ')
+  assert.equal(docsAndRoadmapSync(root), false)
+  put('docs/ARCHITECTURE.md', 'guide')
+  for (const bad of ['{', 'null', '[]']) {
+    put('config/roadmap.json', bad)
+    assert.equal(docsAndRoadmapSync(root), false)
+  }
+})
+
+test('source size boundaries and exceptions', t => {
+  const { root, put } = fixture(t)
+  const line = 'x'.repeat(160)
+  put('src/sub/a.ts', (line + '\r\n').repeat(300))
+  assert.ok(moduleSizeAndReadability(root))
+  put('src/sub/a.ts', ' //'+line+'\n/*'+line+'\n *'+line+'\nhttps://'+line)
+  assert.ok(moduleSizeAndReadability(root))
+  for (const bad of [line+'x', 'x\n'.repeat(301)]) {
+    put('src/sub/a.ts', bad)
+    assert.equal(moduleSizeAndReadability(root), false)
+  }
+})
+
+test('archive imports blocked across active trees', t => {
+  const { root, put } = fixture(t)
+  put('src/sub/a.ts', "import '../archiveTools/a.ts'")
+  assert.ok(archiveBoundary(root))
+  for (const bad of ["export * from '../archive/a'", "import('archive/a')", "require('../../archive')", "import '../archive/a'"]) {
+    put('scripts/a.ts', bad)
+    assert.equal(archiveBoundary(root), false)
+  }
+})
+
+test('tests use isolated configuration', t => {
+  const { root, put } = fixture(t)
+  put('tests/dryPaths.ts', ['config', 'wallets.json'].join('/'))
+  put('tests/a.test.ts', 'assert.equal(mock.liveTradingEnabled, false)')
+  assert.ok(liveConfigIndependentTests(root))
+  for (const bad of [['config', 'wallets.json'].join('/'), ['src/bots/executor', 'bot.config.json'].join('/'),
+    "read('config/" + "rules.json'); assert.equal(r.liveTradingEnabled, false)"]) {
+    put('tests/a.test.ts', bad)
+    assert.equal(liveConfigIndependentTests(root), false)
+  }
+})

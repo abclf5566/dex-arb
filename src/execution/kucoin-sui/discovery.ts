@@ -40,7 +40,8 @@ export const discoverKucoinSuiTargets = withRedactedErrors(async function discov
     for(const {currency:symbol,chains} of currencies){
         const kucoinSymbol=symbol+'-USDT'
         if(!valid(symbol)||!active.has(kucoinSymbol)||symbols!=='ALL'&&!symbols.includes(symbol)) continue
-        const chain=chains?.find(x=>x.chainId?.toLowerCase()==='sui'&&x.isDepositEnabled===true&&x.isWithdrawEnabled===true&&normalizeSuiCoinType(x.contractAddress))
+        const chain=chains?.find(x=>x.chainId?.toLowerCase()==='sui'
+            &&x.isDepositEnabled===true&&x.isWithdrawEnabled===true&&normalizeSuiCoinType(x.contractAddress))
         if(!chain) continue
         const coinType=normalizeSuiCoinType(chain.contractAddress)
         let decimals=decimalsCache.get(coinType)

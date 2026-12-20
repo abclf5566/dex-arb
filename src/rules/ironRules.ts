@@ -1,16 +1,8 @@
-// Iron rules enforced in code for the DEX arbitrage team.
-// Pure functions, no I/O, no secrets.
 import { readFileSync } from "node:fs";
-
 const rulesUrl = new URL("../../config/rules.json", import.meta.url);
 export const RULES: Readonly<typeof import("../../config/rules.json")> = Object.freeze(JSON.parse(readFileSync(rulesUrl, "utf8")));
-
 export const SUPPORTED_CHAINS = Object.freeze(["solana", "sui", "kaspa"]);
-
-// ---------- Token identity ----------
-
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]+$/;
-
 function base58DecodeLength(str: string) {
   const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
   let bytes = [0];
@@ -35,12 +27,10 @@ function base58DecodeLength(str: string) {
   const significant = bytes.length === 1 && bytes[0] === 0 ? 0 : bytes.length;
   return leadingZeros + significant;
 }
-
 const SUI_COIN_TYPE_RE = /^0x[0-9a-fA-F]{1,64}::[A-Za-z_][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*$/;
 import { isChecksummedAddress } from "./eip55.ts";
 export { isChecksummedAddress };
 const L1_ID = /^(kcc20|krc20):[0-9a-fA-F]{64}$/;
-
 export function isValidCanonicalId(chain: string, id: unknown) {
   if (typeof id !== "string" || id.length === 0) return false;
   if (/PLACEHOLDER/i.test(id)) return false;
@@ -172,7 +162,8 @@ function listHas(chain: string | undefined, list: Address[], addr: string) {
   });
 }
 
-export function validateTransferDestination({ toAddress, chain, approvedExternalAddresses = [], verifiedContracts = [], ownWalletAddresses = [] }: TransferInput = {}) {
+export function validateTransferDestination({ toAddress,
+     chain, approvedExternalAddresses = [], verifiedContracts = [], ownWalletAddresses = [] }: TransferInput = {}) {
   const c = typeof chain === "string" ? chain.toLowerCase() : undefined;
   const addr = normAddr(c, toAddress);
   if (!addr) return { allowed: false, reasons: ["missing_destination"] };
@@ -184,7 +175,9 @@ export function validateTransferDestination({ toAddress, chain, approvedExternal
 
 // ---------- Secret redaction ----------
 
-const SENSITIVE_KEY_RE = /(private[-_ ]?key|priv[-_ ]?key|mnemonic|seed[-_ ]?phrase|seedphrase|secret[-_ ]?key|signing[-_ ]?key|keypair|key[-_ ]?pair|keystore|wallet[-_ ]?secret)/i;
+const SENSITIVE_KEY_RE = new RegExp(
+  "(private[-_ ]?key|priv[-_ ]?key|mnemonic|seed[-_ ]?phrase|seedphrase|secret[-_ ]?key|signing[-_ ]?key" +
+  "|keypair|key[-_ ]?pair|keystore|wallet[-_ ]?secret)", "i");
 export const REDACTED = "[REDACTED]";
 
 export function redactSensitiveData<T>(value: T, seen?: WeakMap<object, unknown>): T;
@@ -248,83 +241,7 @@ export interface TransferInput extends AddressLists {
   toAddress?: string;
 }
 
-export type CircuitBreakerConfig = typeof RULES.circuitBreaker;
-type TimeInput = number | string | Date;
-interface BreakerOptions {
-  now?: TimeInput;
-  walletId?: string;
-  config?: Partial<CircuitBreakerConfig>;
-  manualResetAt?: TimeInput;
-  checkGlobal?: boolean;
-}
-
-function epoch(value: unknown): number {
-  if (value instanceof Date) return value.getTime();
-  if (typeof value === "number") return new Date(value).getTime();
-  return typeof value === "string" ? Date.parse(value) : NaN;
-}
-
-export function evaluateCircuitBreaker(history: readonly unknown[], options: BreakerOptions = {}) {
-  const thresholds = { ...RULES.circuitBreaker, ...options.config };
-  const now = options.now === undefined ? Date.now() : epoch(options.now);
-  const reset = epoch(options.manualResetAt);
-
-  function evaluate(scope: "wallet" | "global") {
-    const reasons = new Set<string>();
-    const trip = (code: string) => reasons.add(scope + ":circuit_breaker_" + code);
-    const trades: { time: number; pnl: number }[] = [];
-    if (thresholds.enabled) {
-      if (!Number.isFinite(now)) trip("invalid_now");
-      else if (!Array.isArray(history)) trip("invalid_history");
-      else for (const item of history as readonly unknown[]) {
-        const row = (item ?? {}) as Record<string, unknown>;
-        if (scope === "wallet" && row.walletId !== options.walletId) continue;
-        if (row.status !== undefined && row.status !== "confirmed") continue;
-        const time = epoch(row.timestamp ?? row.recordedAt ?? row.completedAt);
-        if (!Number.isFinite(time)) trip("invalid_timestamp");
-        else if (time > now + 60000) trip("future_timestamp");
-        const raw = Object.hasOwn(row, "netPnlUsdt") ? row.netPnlUsdt :
-          Object.hasOwn(row, "netDelta") ? row.netDelta : row.netProfitUsdt;
-        const pnl = typeof raw === "string" && raw.trim() ? Number(raw) : raw;
-        if (typeof pnl !== "number" || !Number.isFinite(pnl)) trip("invalid_pnl");
-        else if (time <= now) trades.push({ time, pnl });
-      }
-    }
-
-    // Stable sort preserves input order for simultaneous fills.
-    trades.sort((a, b) => a.time - b.time);
-    let consecutiveLosses = 0;
-    for (const trade of trades) consecutiveLosses = trade.pnl < 0 ? consecutiveLosses + 1 : 0;
-    function windowStats(minutes: number) {
-      const rows = trades.filter(t => t.time > now - minutes * 60000);
-      return { count: rows.length, loss: Math.max(0, -rows.reduce((sum, t) => sum + t.pnl, 0)) };
-    }
-    const hourly = windowStats(thresholds.hourlyWindowMinutes);
-    const daily = windowStats(thresholds.dailyWindowMinutes);
-    const metrics = {
-      consecutiveLosses, hourlyLossUsdt: hourly.loss, dailyLossUsdt: daily.loss,
-      window1hTrades: hourly.count, window24hTrades: daily.count,
-    };
-    const last = trades.at(-1);
-    if (thresholds.enabled && Number.isFinite(now) && Array.isArray(history)) {
-      if (last && consecutiveLosses >= thresholds.maxConsecutiveLosses &&
-          (thresholds.requiresManualResetAfterTrip
-            ? !(reset >= last.time && reset <= now)
-            : now - last.time < thresholds.cooldownMinutes * 60000)) trip("consecutive_losses");
-      if (hourly.loss >= thresholds.maxHourlyLossUsdt) trip("hourly_loss_limit");
-      if (daily.loss >= thresholds.maxDailyLossUsdt) trip("daily_loss_limit");
-    }
-    return { scope, ...(scope === "wallet" && { walletId: options.walletId }),
-      tripped: reasons.size > 0, reasons: [...reasons], metrics };
-  }
-
-  const scopes = [];
-  if (options.walletId !== undefined) scopes.push(evaluate("wallet"));
-  if (!scopes.length || (options.checkGlobal ?? thresholds.checkGlobal)) scopes.push(evaluate("global"));
-  const reasons = scopes.flatMap(s => s.reasons);
-  return { tripped: reasons.length > 0, reasons, scopes, metrics: scopes[0].metrics, thresholds, evaluatedAt: now };
-}
-
+export * from "./circuitBreaker.ts"
 export function sanitizeLogRecord(value: unknown): unknown {
   return JSON.parse(safeStringify(value), (key, item: unknown) =>
     /secret|password|authorization|api[-_]?key|access[-_]?token|^seed$/i.test(key) ? REDACTED : item)

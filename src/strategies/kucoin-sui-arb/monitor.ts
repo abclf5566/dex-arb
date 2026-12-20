@@ -1,10 +1,11 @@
+import { evaluatePath1Quote, evaluatePath2Quote, prepareBuy, validateTokenGate } from './evaluator.ts'
 import { appendFileSync, mkdirSync, lstatSync, readFileSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import * as api from './clients.ts'
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN, toRawUnits } from './tokens.ts'
-import { aggregatePaperLatencySummary, evaluatePath1, evaluatePath2, evaluatePath2Settlement, prepareBuy, validateTokenGate } from './calculator.ts'
+import { aggregatePaperLatencySummary, evaluatePath2Settlement } from './calculator.ts'
 import type { MonitorOptions, ScanRoundResult, PaperSignalRecord, PaperLatencyCheck } from './types.ts'
 
 const unavailable = () => null
@@ -24,14 +25,15 @@ async function scan(options: MonitorOptions, record: (signal: PaperSignalRecord,
   const round: ScanRoundResult = { suiPriceUsd, usdcPriceUsd, path1: [], path2: [] }
   await Promise.all(KUCOIN_SUI_TARGETS.map(async target => {
     const { symbol: token, kucoinSymbol: symbol } = target
-    const [chain, info] = await Promise.all([api.fetchKucoinCurrencySui(target.kucoinCurrency).catch(unavailable), api.fetchKucoinSymbol(symbol).catch(unavailable)])
+    const [chain, info] = await Promise.all([api.fetchKucoinCurrencySui(target.kucoinCurrency).catch(unavailable),
+         api.fetchKucoinSymbol(symbol).catch(unavailable)])
     const gate = validateTokenGate(target, chain, info)
     const book = gate.ok ? await api.fetchKucoinOrderbook(symbol).catch(unavailable) : null
     for (const tradeSizeUsd of options.sizes ?? [20, 50, 100]) {
       const common = { token, tradeSizeUsd, gate, suiPriceUsd: suiPriceUsd ?? 0 }
       const forward = gate.ok && suiPriceUsd ? await quote(SUI_TOKEN, target, tradeSizeUsd / suiPriceUsd) : null
       const signal = {
-        ...evaluatePath2({ ...common, tokenOutDex: forward?.amountOut ?? 0, dexProtocols: forward?.protocols, bids: book?.bids ?? [], minEdgeBps: options.minEdgeBps }),
+        ...evaluatePath2Quote({ ...common, dexProtocols: forward?.protocols, bids: book?.bids ?? [], minEdgeBps: options.minEdgeBps }, forward?.amountOut ?? 0),
         checkedAt: new Date().toISOString(),
         signalId: randomUUID()
       }
@@ -45,7 +47,7 @@ async function scan(options: MonitorOptions, record: (signal: PaperSignalRecord,
       }
       const buy = prepareBuy(input)
       const reverse = buy.status === 'ok' ? await quote(target, SUI_TOKEN, buy.netTokenToDex) : null
-      round.path1.push(evaluatePath1({ ...input, dexSuiOut: reverse?.amountOut ?? 0, dexProtocols: reverse?.protocols }))
+      round.path1.push(evaluatePath1Quote({ ...input, dexProtocols: reverse?.protocols }, reverse?.amountOut ?? 0))
     }
   }))
   return round

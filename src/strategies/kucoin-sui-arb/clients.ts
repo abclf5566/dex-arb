@@ -39,7 +39,8 @@ export async function fetchAftermathQuote(coinInType: string, coinOutType: strin
   if (typeof amount !== 'string' || !/^[0-9]+n?$/.test(amount)) throw Error('Invalid Aftermath quote')
   const coinOutRaw = BigInt(amount.replace(/n$/, ''))
   const protocols = new Set((data.routes ?? []).flatMap(r => r.paths.map(p => p.protocolName)).filter(p => typeof p === 'string'))
-  const poolId=data.routes?.filter(r=>r.paths.length===1&&r.paths[0].protocolName==="Cetus").sort((a,b)=>Number(b.portion)-Number(a.portion))[0]?.paths[0].poolId
+  const poolId=data.routes?.filter(r=>r.paths.length===1
+      &&r.paths[0].protocolName==="Cetus").sort((a,b)=>Number(b.portion)-Number(a.portion))[0]?.paths[0].poolId
   if (coinOutRaw <= 0n) throw Error("Invalid Aftermath quote")
   return { completeRoute:data, coinOutRaw, protocols: [...protocols], ...(poolId?{poolId}:{}) }
 }

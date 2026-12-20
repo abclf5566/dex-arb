@@ -1,5 +1,6 @@
 import { canonicalCoinTypeMatches, SUI_GAS_SUI, REBALANCE_AMORTIZATION_BPS, SUI_USDT_TAKER_FEE_BPS } from './tokens.ts'
-import type { KucoinChainStatus, KucoinSymbolInfo, Levels, GateResult, BuyInput, Path2Input, Path2Evaluation, PaperLatencyCheck, Path1Evaluation } from './types.ts'
+import type { KucoinChainStatus, KucoinSymbolInfo, Levels,
+     GateResult, BuyInput, Path2Input, Path2Evaluation, PaperLatencyCheck, Path1Evaluation } from './types.ts'
 
 export function kucoinTakerFeeBpsFromCategory(category: number) {
   return [1, 2, 3].includes(category) ? category * 10 : null

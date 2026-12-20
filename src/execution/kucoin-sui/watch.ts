@@ -7,7 +7,7 @@ import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { executePath1, executePath2 } from './engine.ts'
 import { createSuiAdapter } from './suiSwapAdapter.ts'
-import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from './riskGuard.ts'
+import { availableSuiSwapMist, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from './riskGuard.ts'
 import {scan} from './watchScanner.ts'
 import {readBalance} from './suiSwapAdapter.ts'
 import {createKucoinPrivateClient} from './kucoinPrivateClient.ts'
@@ -119,7 +119,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const available=d.getPoolAvailableUsd??(async(path:Path,price:number)=>{
         if(!live)return usd
         const policy=(d.loadPolicy??loadPolicy)()
-        if(path===2)return Number(await readBalance(policy.owner,SUI_TOKEN.coinType)-policy.reserve-100000000n)*price/1e9
+        if(path===2)return Number(availableSuiSwapMist(await readBalance(policy.owner,SUI_TOKEN.coinType),policy.reserve))*price/1e9
         const client=createKucoinPrivateClient({proxyUrl:config.kucoinProxyUrl,whitelistedSuiAddress:policy.owner})
         return (await client.getAccounts('USDT')).filter(a=>a.currency==='USDT'&&['main','trade'].includes(a.type))
             .reduce((n,a)=>n+Number(a.available),0)

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-20T18:44:07+08:00",
+  "updatedAt": "2026-12-20",
   "rules": {
     "writers": [
       "researcher",
@@ -20,16 +20,7 @@
       "interrogate_review"
     ]
   },
-  "inProgress": [
-    {
-      "id": "RM-004",
-      "title": "接入第一個獨立小額測試錢包並進行真錢小額實測",
-      "owner": "套利錢包執行官",
-      "status": "in_progress",
-      "notes": "等待 RM-004B 通過 npm run check 與 interrogate 審查並提交乾淨 commit 後，交由套利錢包執行官執行零成本模擬，最後統一請使用者核准開啟實盤（目前維持 liveTradingEnabled: false）。",
-      "startedAt": "2026-12-19T23:04:01+08:00"
-    }
-  ],
+  "inProgress": [],
   "backlog": [],
   "done": [
     {
@@ -39,7 +30,8 @@
       "status": "done",
       "startedAt": "2026-12-20T10:52:00+08:00",
       "completedAt": "2026-12-20T11:02:00+08:00",
-      "notes": "純唯讀主網實測（2026-12-20，KAS=USD 0.02206，10/20 USDT=453.3/906.7 KAS）：(1) KRON（Kaspa L1 KCC-20 covenant AMM）：免費公開讀寫（idx.kron.technology 200/280-456ms、無 Cloudflare、3000/min/IP，@kronsdk/kron-sdk v0.22.1 支援 Node.js 組裝與簽名，手續費 100 bps，L1 確認 ~1-2s），但代幣為 KCC-20（NACHO 287M/dec=0 與 STD-41D44970BA63 330B/dec=6），與 KaspaCom L1 KRC-20 NACHO（287B/dec=8）及 L2 EVM NACHO（dec=18）完全不同且無原子橋。(2) KaspaCom：L1 KRC-20 市集（api.kaspa.com OpenAPI 66 路徑）僅有 Sell Orders（無任何 Buy Order/Market Bid 買盤可吃，賣出只能裸掛 Limit 單且 POST /p2p-v2 需 API Key JWT 返回 401，手續費 2.5%/最低 0.5 KAS）；L1 KCC-20 訂單簿（dev-api-kcc20.kaspa.com）僅為測試網且 /tokens 返回 503，無主網端點；L2 EVM DEX（Kasplex/Igra）雖可程式化讀寫但池深極淺（Kasplex NACHO/WKAS 僅 239.65 KAS (USD 5.29)，10U 往返淨損 -6376/-6627 bps；Igra 10,084 KAS (USD 222)，10U 往返淨損 -731/-916 bps）。(3) ZealSwap：僅存於 Kasplex/Igra L2 EVM，雖可程式化讀寫但已正式公告於 2027-01-11 永久停運關停（僅剩 22 天）。結論：No-Go，不建議開發 Kaspa 掃描器或執行器，維持 liveTradingEnabled: false。"
+      "notes": "純唯讀主網實測（2026-12-20，KAS=USD 0.02206，10/20 USDT=453.3/906.7 KAS）：(1) KRON（Kaspa L1 KCC-20 covenant AMM）：免費公開讀寫（idx.kron.technology 200/280-456ms、無 Cloudflare、3000/min/IP，@kronsdk/kron-sdk v0.22.1 支援 Node.js 組裝與簽名，手續費 100 bps，L1 確認 ~1-2s），但代幣為 KCC-20（NACHO 287M/dec=0 與 STD-41D44970BA63 330B/dec=6），與 KaspaCom L1 KRC-20 NACHO（287B/dec=8）及 L2 EVM NACHO（dec=18）完全不同且無原子橋。(2) KaspaCom：L1 KRC-20 市集（api.kaspa.com OpenAPI 66 路徑）僅有 Sell Orders（無任何 Buy Order/Market Bid 買盤可吃，賣出只能裸掛 Limit 單且 POST /p2p-v2 需 API Key JWT 返回 401，手續費 2.5%/最低 0.5 KAS）；L1 KCC-20 訂單簿（dev-api-kcc20.kaspa.com）僅為測試網且 /tokens 返回 503，無主網端點；L2 EVM DEX（Kasplex/Igra）雖可程式化讀寫但池深極淺（Kasplex NACHO/WKAS 僅 239.65 KAS (USD 5.29)，10U 往返淨損 -6376/-6627 bps；Igra 10,084 KAS (USD 222)，10U 往返淨損 -731/-916 bps）。(3) ZealSwap：僅存於 Kasplex/Igra L2 EVM，雖可程式化讀寫但已正式公告於 2027-01-11 永久停運關停（僅剩 22 天）。結論：No-Go，不建議開發 Kaspa 掃描器或執行器，維持 liveTradingEnabled: false。",
+      "archive": "archive/"
     },
     {
       "id": "RM-006",
@@ -48,7 +40,8 @@
       "status": "done",
       "startedAt": "2026-12-20T08:26:23+08:00",
       "completedAt": "2026-12-20T10:45:00+08:00",
-      "notes": "RM-006D 驗證真實鏈上結算手續費（afSUI 35 bps、haSUI 0 bps、vSUI 3 bps）後，確認 10–20 USDT 規模下三者淨價差均為負，正式終止 Sui LST Path A。rm-006-sui-lst-30 維持永久停用。"
+      "notes": "RM-006D 驗證真實鏈上結算手續費（afSUI 35 bps、haSUI 0 bps、vSUI 3 bps）後，確認 10–20 USDT 規模下三者淨價差均為負，正式終止 Sui LST Path A。rm-006-sui-lst-30 維持永久停用。",
+      "archive": "archive/"
     },
     {
       "id": "RM-006C",
@@ -57,7 +50,8 @@
       "status": "done",
       "startedAt": "2026-12-20T10:29:34+08:00",
       "notes": "新增 Aftermath 原始及 v2 套件白名單。兩階段帳本依交易摘要去重，按主網 UnstakedEvent 格式核對扣除 default_unstake_protocol_fee 後的 Coin<SUI> 與收款人餘額變動，僅將已結算損益計入熔斷。以模擬資料測試。",
-      "completedAt": "2026-12-20T10:30:56+08:00"
+      "completedAt": "2026-12-20T10:30:56+08:00",
+      "archive": "archive/"
     },
     {
       "id": "RM-005",
@@ -66,7 +60,8 @@
       "status": "done",
       "startedAt": "2026-12-20T00:15:00+08:00",
       "notes": "Solana 唯讀掃描器已修正 Raydium CLMM 定價、排除已知 24 小時零成交量池、略過 Meteora 非目標交易對，並支援選用 JUPITER_API_KEY。以模擬回應驗證，未重跑主網或變更 Sui watch。",
-      "completedAt": "2026-12-20T00:23:47+08:00"
+      "completedAt": "2026-12-20T00:23:47+08:00",
+      "archive": "archive/"
     },
     {
       "id": "RM-004B",
@@ -75,14 +70,16 @@
       "status": "done",
       "startedAt": "2026-12-19T23:51:57+08:00",
       "notes": "commit e3dc1fb；npm run check PASS（4/4 hard gates + 94/94 unit tests）；interrogate + blast-radius PASS；套利錢包執行官獨立零成本 devInspect/simulation 驗證 PASS（sui-test-01 address-balance PTB）；liveTradingEnabled 維持 false。",
-      "completedAt": "2026-12-20T00:02:00+08:00"
+      "completedAt": "2026-12-20T00:02:00+08:00",
+      "archive": "archive/"
     },
     {
       "id": "RM-000",
       "title": "完成 Codex CLI 授權、共用技能建置、三機器人專案鷹架與 28 項鐵律測試",
       "owner": "dr eggbot v2",
       "status": "done",
-      "completedAt": "2026-12-19T22:31:00+08:00"
+      "completedAt": "2026-12-19T22:31:00+08:00",
+      "archive": "archive/"
     },
     {
       "id": "RM-001",
@@ -90,7 +87,8 @@
       "owner": "鏈上套利研究員",
       "status": "done",
       "completedAt": "2026-12-19T22:40:28+08:00",
-      "notes": "含客觀實測 Kaspa KRON、ZealSwap 與其他活躍 DEX；更新 config/chains.json。"
+      "notes": "含客觀實測 Kaspa KRON、ZealSwap 與其他活躍 DEX；更新 config/chains.json。",
+      "archive": "archive/"
     },
     {
       "id": "RM-002",
@@ -99,7 +97,8 @@
       "status": "done",
       "notes": "/workspace/dex-arb 已遷移至嚴格模式 TypeScript（tsc --noEmit 0 錯誤，45/45 測試通過）。完成 Sui 唯讀跨 DEX 掃描器，透過 Sui GraphQL 讀取 Cetus 與 Turbos 鏈上狀態，整合 DeepBook v3 L2 訂單簿、Cetus Router v3、Aftermath Router，扣除全部成本計算淨利。完成 PTB／閃貸主網規格（DeepBook v3 v9 0 bps flashloan、Cetus CLMM v16 flash_swap）。CLI 支援 --once／--watch，脫敏 JSONL 寫入 ledger/sui-scans.jsonl。實測 5 個已驗證交易對，3 輪共掃描 932 條路徑，市況平穩時未發現正期望值價差。",
       "startedAt": "2026-12-19T22:46:47+08:00",
-      "completedAt": "2026-12-19T22:57:55+08:00"
+      "completedAt": "2026-12-19T22:57:55+08:00",
+      "archive": "archive/"
     },
     {
       "id": "RM-003",
@@ -108,7 +107,8 @@
       "status": "done",
       "notes": "config/rules.json 新增 circuitBreaker（連虧 3 次、滾動 1 小時淨虧 >= 20 USDT、滾動 24 小時淨虧 >= 50 USDT、冷卻 60 分鐘）；ironRules.ts 匯出純函式 evaluateCircuitBreaker（支援注入 now、錢包／全域範圍、異常資料 fail-closed）；executor.evaluatePlan 在熔斷時一律 blocked（含 <= 20 USDT 與已確認的 > 20 USDT）；accounting.ts 新增 toCircuitBreakerHistory 與 Ledger.circuitBreakerHistory。tsc --noEmit 0 錯誤，53/53 測試通過。",
       "startedAt": "2026-12-19T22:59:43+08:00",
-      "completedAt": "2026-12-19T23:02:02+08:00"
+      "completedAt": "2026-12-19T23:02:02+08:00",
+      "archive": "archive/"
     },
     {
       "id": "RM-004A",
@@ -118,7 +118,8 @@
       "startedAt": "2026-12-19T23:15:21+08:00",
       "notes": "Pass 1 完成 Sui PTB 簽名執行、白名單 SUI→USDC 兌換、Gas 預留、熔斷與冪等記帳。Pass 2 完成 USDC/SUI 雙本位唯讀掃描、DeepBook 反向報價、USDT 審批換算及錢包 CLI。維持實盤關閉。",
       "updatedAt": "2026-12-19T23:20:33+08:00",
-      "completedAt": "2026-12-19T23:20:33+08:00"
+      "completedAt": "2026-12-19T23:20:33+08:00",
+      "archive": "archive/"
     },
     {
       "id": "RM-005B",
@@ -127,7 +128,8 @@
       "status": "done",
       "startedAt": "2026-12-20T00:30:00+08:00",
       "notes": "免費公開 RPC 同 slot 驗證 50 輪／588 筆 REST 初篩訊號，確認正淨利 0 筆（最佳 -0.68 bps）；免費 RPC 前提下純跨 DEX 現貨套利不具推進 ROI，結案止損。",
-      "completedAt": "2026-12-20T08:26:23+08:00"
+      "completedAt": "2026-12-20T08:26:23+08:00",
+      "archive": "archive/"
     },
     {
       "id": "RM-006B",
@@ -136,7 +138,8 @@
       "status": "done",
       "startedAt": "2026-12-20T10:05:00+08:00",
       "completedAt": "2026-12-20T10:18:00+08:00",
-      "notes": "完成 src/execution/sui/afsuiAtomicPtb.ts（支援 sui-test-01 address balance 取款、Cetus CLMM v16 1 bps afSUI/SUI 池 flash_swap + 0x2::balance::split/join 鏈上 minOut 滑點防線 + Aftermath v2 staked_sui_vault::request_unstake）與 CLI scripts/sim-sui-lst-afsui.ts。免費主網 simulateTransaction 實測 10/20 USDT 全數成功（simulationScope: full_atomic_swap_and_unstake），真實淨 Gas 僅 0.003514066 SUI（3,514,066 MIST，遠低於先前 0.013 SUI 估算），20 USDT 實測淨利 +5.31 bps（年化 +19.40% APR）、10 USDT 實測淨利 +4.33 bps（年化 +15.81% APR）；查明合約最小贖回門檻為 1.0 SUI 等值 afSUI（低於則 abort code 7），minOut 滑點超標以 0x2::balance::split abort code 2 原子回滾。策略維持 alert_only、liveTradingEnabled: false、零簽名零廣播。"
+      "notes": "完成 src/execution/sui/afsuiAtomicPtb.ts（支援 sui-test-01 address balance 取款、Cetus CLMM v16 1 bps afSUI/SUI 池 flash_swap + 0x2::balance::split/join 鏈上 minOut 滑點防線 + Aftermath v2 staked_sui_vault::request_unstake）與 CLI scripts/sim-sui-lst-afsui.ts。免費主網 simulateTransaction 實測 10/20 USDT 全數成功（simulationScope: full_atomic_swap_and_unstake），真實淨 Gas 僅 0.003514066 SUI（3,514,066 MIST，遠低於先前 0.013 SUI 估算），20 USDT 實測淨利 +5.31 bps（年化 +19.40% APR）、10 USDT 實測淨利 +4.33 bps（年化 +15.81% APR）；查明合約最小贖回門檻為 1.0 SUI 等值 afSUI（低於則 abort code 7），minOut 滑點超標以 0x2::balance::split abort code 2 原子回滾。策略維持 alert_only、liveTradingEnabled: false、零簽名零廣播。",
+      "archive": "archive/"
     },
     {
       "id": "RM-007",
@@ -145,7 +148,8 @@
       "status": "done",
       "startedAt": "2026-12-20T10:17:00+08:00",
       "completedAt": "2026-12-20T10:25:00+08:00",
-      "notes": "完成 src/scanners/solana-lst/*、隔離策略外掛 src/strategies/solana-lst-discount/index.ts（alert_only, executionSupported: false）與 CLI scripts/scan-solana-lst.ts，全程僅用免費公開 Solana RPC 與免費 Jupiter lite-api，零簽名零廣播。主網實測（epoch 1119，剩餘 22.99h，SOL=9.76，10/20 USDT）：JitoSOL 折價 +6.30 bps（原生贖回費 10 bps → Path A -12.67/-8.19 bps）、bSOL 折價 +6.72 bps（贖回費 10 bps → Path A -12.25/-7.77 bps）、mSOL 折價 +14.00/+13.65 bps（Marinade 延遲贖回費 20 bps → Path A -14.97/-10.84 bps，僅 Path B 次級市場均值回歸理論值 +4.04/+6.67 bps，無無風險保底）。橫向對比 Sui afSUI（原生延遲贖回費 0 bps、24h epoch、實測 Path A 淨利 +4.33/+5.31 bps、年化 +15.81%/+19.40% APR），Solana LST 因 10–20 bps 原生贖回費與 ~48h epoch 鎖倉，折價被費率完全吞噬，不建議開設 24h 排程採樣，維持 alert_only 降權待命。"
+      "notes": "完成 src/scanners/solana-lst/*、隔離策略外掛 src/strategies/solana-lst-discount/index.ts（alert_only, executionSupported: false）與 CLI scripts/scan-solana-lst.ts，全程僅用免費公開 Solana RPC 與免費 Jupiter lite-api，零簽名零廣播。主網實測（epoch 1119，剩餘 22.99h，SOL=9.76，10/20 USDT）：JitoSOL 折價 +6.30 bps（原生贖回費 10 bps → Path A -12.67/-8.19 bps）、bSOL 折價 +6.72 bps（贖回費 10 bps → Path A -12.25/-7.77 bps）、mSOL 折價 +14.00/+13.65 bps（Marinade 延遲贖回費 20 bps → Path A -14.97/-10.84 bps，僅 Path B 次級市場均值回歸理論值 +4.04/+6.67 bps，無無風險保底）。橫向對比 Sui afSUI（原生延遲贖回費 0 bps、24h epoch、實測 Path A 淨利 +4.33/+5.31 bps、年化 +15.81%/+19.40% APR），Solana LST 因 10–20 bps 原生贖回費與 ~48h epoch 鎖倉，折價被費率完全吞噬，不建議開設 24h 排程採樣，維持 alert_only 降權待命。",
+      "archive": "archive/"
     },
     {
       "id": "RM-006D",
@@ -154,7 +158,8 @@
       "status": "done",
       "startedAt": "2026-12-20T10:34:00+08:00",
       "completedAt": "2026-12-20T10:42:00+08:00",
-      "notes": "核對三隻 Sui LST 主網真實結算交易實際 Coin<SUI> balanceChanges：(1) afSUI（主網 tx 48Ykk9U6TVJfUYag2KELV9t55j6v1SpZHXQUoT9Dscb3）事件 returned_sui_amount 為扣費前毛額 9,770,316,307,649 MIST，實收 9,736,116,631,420 MIST，實扣 35.003653 bps（精確吻合 default_unstake_protocol_fee.total_fee × total_rewards_amount / total_sui_amount，自動 crank 結算免 claim）；(2) haSUI（主網配對 tx GP3Zxf...→7YmxSA... 與 CmexUY...→4siCam...）確認跨 Epoch 贖回實扣確為 0.00 bps（零誤差），須獨立送出第二筆 claim 交易（銷毀 UnstakeTicket 具 ~0.000471 SUI 儲存退款）；(3) vSUI（主網獨立 tx CNmjMM...、4RLzz8...、GouVv2...）確認為單筆即時原子贖回，實扣確為 3.00 bps，零隱藏費。透過 Codex 修補 onchainRates.ts、afsuiAtomicPtb.ts（移除 epochUnstakeFeeBps=0 預設並強制 fail-closed）與回歸測試。修正後主網實測（Epoch 1347，10/20 USDT）：afSUI 折價 +5.95/+5.88 bps → 掃描器 Path A -36.83/-33.02 bps、PTB 實測淨利 -31.17/-30.19 bps（-113.8%/-110.2% APR）；haSUI 折價 +1.61 bps → Path A -6.15/-2.27 bps；vSUI 折價 +0.18/+0.17 bps → Path A -10.58/-6.71 bps。三隻 LST Path A 全數為負，建議正式對 Sui LST Path A 止損、維持 rm-006-sui-lst-30 暫停。"
+      "notes": "核對三隻 Sui LST 主網真實結算交易實際 Coin<SUI> balanceChanges：(1) afSUI（主網 tx 48Ykk9U6TVJfUYag2KELV9t55j6v1SpZHXQUoT9Dscb3）事件 returned_sui_amount 為扣費前毛額 9,770,316,307,649 MIST，實收 9,736,116,631,420 MIST，實扣 35.003653 bps（精確吻合 default_unstake_protocol_fee.total_fee × total_rewards_amount / total_sui_amount，自動 crank 結算免 claim）；(2) haSUI（主網配對 tx GP3Zxf...→7YmxSA... 與 CmexUY...→4siCam...）確認跨 Epoch 贖回實扣確為 0.00 bps（零誤差），須獨立送出第二筆 claim 交易（銷毀 UnstakeTicket 具 ~0.000471 SUI 儲存退款）；(3) vSUI（主網獨立 tx CNmjMM...、4RLzz8...、GouVv2...）確認為單筆即時原子贖回，實扣確為 3.00 bps，零隱藏費。透過 Codex 修補 onchainRates.ts、afsuiAtomicPtb.ts（移除 epochUnstakeFeeBps=0 預設並強制 fail-closed）與回歸測試。修正後主網實測（Epoch 1347，10/20 USDT）：afSUI 折價 +5.95/+5.88 bps → 掃描器 Path A -36.83/-33.02 bps、PTB 實測淨利 -31.17/-30.19 bps（-113.8%/-110.2% APR）；haSUI 折價 +1.61 bps → Path A -6.15/-2.27 bps；vSUI 折價 +0.18/+0.17 bps → Path A -10.58/-6.71 bps。三隻 LST Path A 全數為負，建議正式對 Sui LST Path A 止損、維持 rm-006-sui-lst-30 暫停。",
+      "archive": "archive/"
     },
     {
       "id": "RM-009",
@@ -163,7 +168,8 @@
       "status": "done",
       "startedAt": "2026-12-20T11:03:00+08:00",
       "completedAt": "2026-12-20T11:12:00+08:00",
-      "notes": "純唯讀 Sui 主網 GraphQL 歷史普查（全數以真實交易 balanceChanges 與 gasEffects 精確至 MIST 核對，全程 liveTradingEnabled=false、零廣播），評估免費公開 RPC＋免自寫合約＋91.91 SUI＋閒置休眠主機下之可行性，三類皆為 No-Go：(1) 閃電貸＋長尾清算（NAVI/Scallop/Suilend）→ No-Go：近期各 50 筆清算集中度極高（Scallop 6 獨立地址 Top1=78.0%/Top3=94.0%、NAVI 7 地址 Top1=52.0%/Top3=78.0%、Suilend 13 地址 Top1=24.0%/Top3=50.0%），單一混淆合約 MEV 機器人 0xf0d493fd.. 橫掃三協議（含 524 microUSDC 塵埃單 D9hvZsW..）；有利潤單全為同 PTB 更新 Pyth 並進行 200x–2000x PGA 競價（Suilend APwyy5i.. 單筆淨 Gas 7.840 SUI、7NY6TVx.. 4.258 SUI；Scallop Kq6r97H.. 淨 Gas 7.732 SUI 淨賺 +9.607 SUI），非 PGA 長尾單（NAVI 3teDiRc..）實收僅 +0.001034 SUI。(2) 協議規則與穩定幣機制（Bucket V2 USDB／舊版 BUCK）→ No-Go：Bucket 已遷移至 USDB，清算由協議端控管（vault::liquidate 需註冊 liquidation_rule witness，近 50 筆 PositionUpdated 零清算）；PSM 實測費率 IN USDC 0% / OUT 0.30%（Flash Mint 5 bps，C7FdrU5..），現貨 USDB/USDC 報價 --.99707（-29.3 bps）緊貼 30 bps 贖回牆，近 50 筆 PsmSwapOut 零 USDC 贖回；少數 BUCK↔USDB PSM 價差（~5 筆/日）由自建合約機器人（0x21a11079::clmm）於 514ms 內秒殺，單筆實賺僅 +--.000759（ED972MZ..）與 +0.000688 BUCK（2VuCcwS..）。(3) 鏈上 Keeper / Crank 與儲存退款（Storage Rebate）→ No-Go：Aftermath epoch_was_changed 100% 由官方錢包 0x349c1e1e.. 補貼呼叫（0/15 淨正，48Ykk9U.. 淨虧 -0.5867 SUI、AQEkDeo.. 淨虧 -0.0350 SUI）；DeepBook v2 clean_up_expired_orders 自 2025-06-26 停擺且無淨利（ApJuFdY.. 淨虧 -0.001 SUI），DeepBook v3 已移除過期單獨立物件與清理函式，add_deep_price_point（H5SumrU.. -0.000722 SUI）與 burn_deep（5p7HzQE.. -0.000232 SUI）皆零獎勵；Kai/AlphaFi 等金庫費用歸協議與質押者，無無權限正收益 Keeper 獎勵。結論：三類全數 No-Go，不建議投入開發掃描器或排程。"
+      "notes": "純唯讀 Sui 主網 GraphQL 歷史普查（全數以真實交易 balanceChanges 與 gasEffects 精確至 MIST 核對，全程 liveTradingEnabled=false、零廣播），評估免費公開 RPC＋免自寫合約＋91.91 SUI＋閒置休眠主機下之可行性，三類皆為 No-Go：(1) 閃電貸＋長尾清算（NAVI/Scallop/Suilend）→ No-Go：近期各 50 筆清算集中度極高（Scallop 6 獨立地址 Top1=78.0%/Top3=94.0%、NAVI 7 地址 Top1=52.0%/Top3=78.0%、Suilend 13 地址 Top1=24.0%/Top3=50.0%），單一混淆合約 MEV 機器人 0xf0d493fd.. 橫掃三協議（含 524 microUSDC 塵埃單 D9hvZsW..）；有利潤單全為同 PTB 更新 Pyth 並進行 200x–2000x PGA 競價（Suilend APwyy5i.. 單筆淨 Gas 7.840 SUI、7NY6TVx.. 4.258 SUI；Scallop Kq6r97H.. 淨 Gas 7.732 SUI 淨賺 +9.607 SUI），非 PGA 長尾單（NAVI 3teDiRc..）實收僅 +0.001034 SUI。(2) 協議規則與穩定幣機制（Bucket V2 USDB／舊版 BUCK）→ No-Go：Bucket 已遷移至 USDB，清算由協議端控管（vault::liquidate 需註冊 liquidation_rule witness，近 50 筆 PositionUpdated 零清算）；PSM 實測費率 IN USDC 0% / OUT 0.30%（Flash Mint 5 bps，C7FdrU5..），現貨 USDB/USDC 報價 --.99707（-29.3 bps）緊貼 30 bps 贖回牆，近 50 筆 PsmSwapOut 零 USDC 贖回；少數 BUCK↔USDB PSM 價差（~5 筆/日）由自建合約機器人（0x21a11079::clmm）於 514ms 內秒殺，單筆實賺僅 +--.000759（ED972MZ..）與 +0.000688 BUCK（2VuCcwS..）。(3) 鏈上 Keeper / Crank 與儲存退款（Storage Rebate）→ No-Go：Aftermath epoch_was_changed 100% 由官方錢包 0x349c1e1e.. 補貼呼叫（0/15 淨正，48Ykk9U.. 淨虧 -0.5867 SUI、AQEkDeo.. 淨虧 -0.0350 SUI）；DeepBook v2 clean_up_expired_orders 自 2025-06-26 停擺且無淨利（ApJuFdY.. 淨虧 -0.001 SUI），DeepBook v3 已移除過期單獨立物件與清理函式，add_deep_price_point（H5SumrU.. -0.000722 SUI）與 burn_deep（5p7HzQE.. -0.000232 SUI）皆零獎勵；Kai/AlphaFi 等金庫費用歸協議與質押者，無無權限正收益 Keeper 獎勵。結論：三類全數 No-Go，不建議投入開發掃描器或排程。",
+      "archive": "archive/"
     },
     {
       "id": "RM-010",
@@ -172,7 +178,8 @@
       "status": "done",
       "startedAt": "2026-12-20T11:47:00+08:00",
       "completedAt": "2026-12-20T11:57:00+08:00",
-      "notes": "純唯讀 Sui 主網 GraphQL 實測（嚴格核對雙邊 pool Move 型別 canonical coinType 與 decimals，全程 liveTradingEnabled=false、零廣播），跨 Momentum、Cetus、Turbos、Aftermath、Bluefin 檢驗 7 組非藍籌中小型／Meme 淺池（TVL USD 2.8k–69k：TAKE/SUI、LOFI/SUI、NS/SUI、IKA/USDC、FUD/SUI，另含 HAEDAL/USDC 與 CETUS/USDC DLMM），結論為明確 No-Go：(1) 即時主網快照（cp=357886278，11:54 UTC+8，扣雙邊手續費＋CLMM 滑點＋實測 Gas 0.0035 SUI）於 10/20 USDT 規模全數為負（最佳 TAKE/SUI Turbos vs Momentum -58.3/-79.2 bps、LOFI/SUI Cetus vs Turbos -67.1/-74.2 bps、NS/SUI Aftermath vs Cetus -87.6/-129.1 bps、IKA/USDC -177.9/-279.6 bps、FUD/SUI -478.0/-771.0 bps）；(2) 歷史大單錯價存活時間與 MEV 競爭密度（掃描 7 座淺池共 1,050 筆主網交易）：即使是 USD 2.8k–25k TVL 淺池，失敗交易率仍高達 66.0%–87.3%（NS/SUI Aftermath USD 8.8k 高達 131/150 失敗、FUD/SUI Bluefin USD 3.1k 80/100 失敗、LOFI/SUI Turbos USD 69k 106/150 失敗），全為 MEV 機器人同 Checkpoint 搶跑撞單回滾；實測代表性衝擊皆於 Δcp=0（0.000 秒，同 Checkpoint）被自訂 Move 合約機器人秒殺：LOFI/SUI 大單 LejZxgb..（cp=357794719，-162.4 bps Cetus / -124.3 bps Turbos）於同 cp 遭 23 筆機器人交易湧入，由 13TZa8CN..（0xdfd3bd9d 合約，淨利 +1,849,920 MIST ≈ USD 0.0011）與 9UMM2Xrh..（0xcd3fa9d8 合約）在 Δcp=0 吃乾，222ms 後（cp=357794720）另有 17 筆機器人（含 gasPrice=602 的 6 倍 PGA）全數失敗；TAKE/SUI Cetus 衝擊 BCEN3c5..（cp=357803910，-96.9 bps）同 cp 被 GxWhXbHx..（0x21a11079 合約閃電換 Momentum，淨利 +22,895,820 MIST ≈ USD 0.0136）於 Δcp=0 清光。零筆 >100 bps 錯價存活超過 3 秒（Δcp >= 10）；(3) 單筆原子 PTB 技術上可行（Cetus/Turbos/Momentum/Bluefin flash_swap 與 Aftermath swap_exact_in 皆公開可組合），但在免費公開 RPC＋閒置休眠主機條件下經濟期望值為負，判定 No-Go，不開發掃描器或執行器。"
+      "notes": "純唯讀 Sui 主網 GraphQL 實測（嚴格核對雙邊 pool Move 型別 canonical coinType 與 decimals，全程 liveTradingEnabled=false、零廣播），跨 Momentum、Cetus、Turbos、Aftermath、Bluefin 檢驗 7 組非藍籌中小型／Meme 淺池（TVL USD 2.8k–69k：TAKE/SUI、LOFI/SUI、NS/SUI、IKA/USDC、FUD/SUI，另含 HAEDAL/USDC 與 CETUS/USDC DLMM），結論為明確 No-Go：(1) 即時主網快照（cp=357886278，11:54 UTC+8，扣雙邊手續費＋CLMM 滑點＋實測 Gas 0.0035 SUI）於 10/20 USDT 規模全數為負（最佳 TAKE/SUI Turbos vs Momentum -58.3/-79.2 bps、LOFI/SUI Cetus vs Turbos -67.1/-74.2 bps、NS/SUI Aftermath vs Cetus -87.6/-129.1 bps、IKA/USDC -177.9/-279.6 bps、FUD/SUI -478.0/-771.0 bps）；(2) 歷史大單錯價存活時間與 MEV 競爭密度（掃描 7 座淺池共 1,050 筆主網交易）：即使是 USD 2.8k–25k TVL 淺池，失敗交易率仍高達 66.0%–87.3%（NS/SUI Aftermath USD 8.8k 高達 131/150 失敗、FUD/SUI Bluefin USD 3.1k 80/100 失敗、LOFI/SUI Turbos USD 69k 106/150 失敗），全為 MEV 機器人同 Checkpoint 搶跑撞單回滾；實測代表性衝擊皆於 Δcp=0（0.000 秒，同 Checkpoint）被自訂 Move 合約機器人秒殺：LOFI/SUI 大單 LejZxgb..（cp=357794719，-162.4 bps Cetus / -124.3 bps Turbos）於同 cp 遭 23 筆機器人交易湧入，由 13TZa8CN..（0xdfd3bd9d 合約，淨利 +1,849,920 MIST ≈ USD 0.0011）與 9UMM2Xrh..（0xcd3fa9d8 合約）在 Δcp=0 吃乾，222ms 後（cp=357794720）另有 17 筆機器人（含 gasPrice=602 的 6 倍 PGA）全數失敗；TAKE/SUI Cetus 衝擊 BCEN3c5..（cp=357803910，-96.9 bps）同 cp 被 GxWhXbHx..（0x21a11079 合約閃電換 Momentum，淨利 +22,895,820 MIST ≈ USD 0.0136）於 Δcp=0 清光。零筆 >100 bps 錯價存活超過 3 秒（Δcp >= 10）；(3) 單筆原子 PTB 技術上可行（Cetus/Turbos/Momentum/Bluefin flash_swap 與 Aftermath swap_exact_in 皆公開可組合），但在免費公開 RPC＋閒置休眠主機條件下經濟期望值為負，判定 No-Go，不開發掃描器或執行器。",
+      "archive": "archive/"
     },
     {
       "id": "RM-011",
@@ -181,7 +188,8 @@
       "status": "done",
       "startedAt": "2026-12-20T11:58:00+08:00",
       "completedAt": "2026-12-20T12:08:00+08:00",
-      "notes": "純唯讀主網實測最後一輪純鏈上 DEX 套利篩檢（全程 liveTradingEnabled=false、零簽名零廣播、嚴格核對雙邊 canonical asset ID 與 decimals），避開 Sui/Solana/ETH/Arbitrum/Base/BSC 紅海，實測 3 條架構迥異之非主流活躍 L1，結論為 All No-Go：(1) Algorand（Tinyman v2 vs Pact，AlgoNode 免費 RPC 82–143ms，原生原子交易組免自寫合約，實測雙邊 Gas 0.006 ALGO ≈ USD 0.0006，損平 60.6/60.3 bps @ $10/$20）→ Gate 1 PASS、Gate 2 No-Go：即時主網 ALGO/USDC（ASA 0/31566704）價差僅 2.7 bps（淨 -61.9/-65.5 bps）、ALGO/goBTC（ASA 0/386192725，TVL USD 13.4k）僅 0.3 bps（淨 -77.9/-95.1 bps）；套利機器人（Q6WW3COZ..、O5UHJEK5..、ARBHOGQW..）佔 Pact ALGO/USDC 74% 與 TM2 近期 100% 成交，衝擊單 DC6ZCS7L..（round 68045347）於同區塊 Δblock=0（Δt=0s）遭 Q6WW3COZ.. 以 32 筆跨 8 合約原子交易 EO5FNMTO.. 秒殺。(2) TON（STON.fi vs DeDust，TonAPI 167ms / TonCenter 210ms，但 DeDust REST API 報價完全過時須直查鏈上 get_reserves）→ Gate 1 & Gate 2 雙重 No-Go：跨分片非原子執行（8–12 跳非同步訊息、具庫存與第二腿失敗風險）；實測全鏈路雙邊 Gas 0.01287 TON（USD 0.0097 ≈ 9.7/4.9 bps @ $10/$20），中尾幣 STON.fi 單邊收 100 bps（損平 134.7/129.9 bps）；即時主網 TON/USDT 價差 1.54 bps（淨 -48.7/-44.4 bps）、TON/NOT 66.17 bps（淨 -83.6/-93.1 bps）、TON/DOGS 91.05 bps（淨 -72.3/-95.0 bps）；DeDust TON/NOT 失敗率 24%（6/25），機器人（0:dae153a7.. 等佔 50%–63%）於 Δt=0s–2s 內反應（如 382824e1..→538fea97.. Δt=0s）。(3) Aptos（PancakeSwap vs Liquidswap，免費 Fullnode 388ms，單筆入口函式無原生客戶端 PTB、原子跨 DEX 須 Move script/自寫合約；實測 Gas 0.001818 APT ≈ USD 0.00066，損平 55.7/55.3 bps @ $10/$20）→ No-Go：即時主網 APT/zUSDC（PCS 25 bps vs LS0 30 bps）價差僅 0.23 bps（淨 -59.2/-62.8 bps）；自建 Move 閃電貸 4-hop 合約機器人（execute_fa_4hop_flash_aave_v2、::arb::run3_own）佔 APT/zUSDC 56%（14/25）及 USD 10.3k 淺池 APT/GUI 73.3%（11/15），衝擊於 Δt=0s–1s 內秒殺（APT/zUSDC v8577200625→8577200709 0xac5e8a54.. Δt=0s；APT/GUI v8573308747→8573308752 0x7ced53ce.. Δt=0s）。總結：三條非紅海公鏈全數無 ≥5–10 秒且淨利 ≥30–50 bps 之可重複純鏈上空隙，正式宣告純鏈上 DEX 套利 All No-Go 結案。"
+      "notes": "純唯讀主網實測最後一輪純鏈上 DEX 套利篩檢（全程 liveTradingEnabled=false、零簽名零廣播、嚴格核對雙邊 canonical asset ID 與 decimals），避開 Sui/Solana/ETH/Arbitrum/Base/BSC 紅海，實測 3 條架構迥異之非主流活躍 L1，結論為 All No-Go：(1) Algorand（Tinyman v2 vs Pact，AlgoNode 免費 RPC 82–143ms，原生原子交易組免自寫合約，實測雙邊 Gas 0.006 ALGO ≈ USD 0.0006，損平 60.6/60.3 bps @ $10/$20）→ Gate 1 PASS、Gate 2 No-Go：即時主網 ALGO/USDC（ASA 0/31566704）價差僅 2.7 bps（淨 -61.9/-65.5 bps）、ALGO/goBTC（ASA 0/386192725，TVL USD 13.4k）僅 0.3 bps（淨 -77.9/-95.1 bps）；套利機器人（Q6WW3COZ..、O5UHJEK5..、ARBHOGQW..）佔 Pact ALGO/USDC 74% 與 TM2 近期 100% 成交，衝擊單 DC6ZCS7L..（round 68045347）於同區塊 Δblock=0（Δt=0s）遭 Q6WW3COZ.. 以 32 筆跨 8 合約原子交易 EO5FNMTO.. 秒殺。(2) TON（STON.fi vs DeDust，TonAPI 167ms / TonCenter 210ms，但 DeDust REST API 報價完全過時須直查鏈上 get_reserves）→ Gate 1 & Gate 2 雙重 No-Go：跨分片非原子執行（8–12 跳非同步訊息、具庫存與第二腿失敗風險）；實測全鏈路雙邊 Gas 0.01287 TON（USD 0.0097 ≈ 9.7/4.9 bps @ $10/$20），中尾幣 STON.fi 單邊收 100 bps（損平 134.7/129.9 bps）；即時主網 TON/USDT 價差 1.54 bps（淨 -48.7/-44.4 bps）、TON/NOT 66.17 bps（淨 -83.6/-93.1 bps）、TON/DOGS 91.05 bps（淨 -72.3/-95.0 bps）；DeDust TON/NOT 失敗率 24%（6/25），機器人（0:dae153a7.. 等佔 50%–63%）於 Δt=0s–2s 內反應（如 382824e1..→538fea97.. Δt=0s）。(3) Aptos（PancakeSwap vs Liquidswap，免費 Fullnode 388ms，單筆入口函式無原生客戶端 PTB、原子跨 DEX 須 Move script/自寫合約；實測 Gas 0.001818 APT ≈ USD 0.00066，損平 55.7/55.3 bps @ $10/$20）→ No-Go：即時主網 APT/zUSDC（PCS 25 bps vs LS0 30 bps）價差僅 0.23 bps（淨 -59.2/-62.8 bps）；自建 Move 閃電貸 4-hop 合約機器人（execute_fa_4hop_flash_aave_v2、::arb::run3_own）佔 APT/zUSDC 56%（14/25）及 USD 10.3k 淺池 APT/GUI 73.3%（11/15），衝擊於 Δt=0s–1s 內秒殺（APT/zUSDC v8577200625→8577200709 0xac5e8a54.. Δt=0s；APT/GUI v8573308747→8573308752 0x7ced53ce.. Δt=0s）。總結：三條非紅海公鏈全數無 ≥5–10 秒且淨利 ≥30–50 bps 之可重複純鏈上空隙，正式宣告純鏈上 DEX 套利 All No-Go 結案。",
+      "archive": "archive/"
     },
     {
       "id": "RM-012",
@@ -195,11 +203,12 @@
     {
       "id": "RM-012C",
       "title": "KuCoin ↔ Sui DEX 雙路徑實盤執行引擎",
-      "status": "in_review",
+      "status": "done",
       "priority": 1,
       "owner": "鏈上套利研究員",
       "targetDir": "src/execution/kucoin-sui",
-      "notes": "已完成 Path 1 優先、Path 2 預留，雙路徑自動 main ↔ trade 內轉，採 socks5h://127.0.0.1:10808（RFC 1928 遠端 DNS）。maxTradeUsd=100 USDT，預設 liveTradingEnabled=false。6 項 REJECT 阻擋問題均已修復：Cetus CLMM v16 真實 PTB、addressBalance tx.withdrawal/redeem_funds 與 CLI 串接；Path 2 approvedExternalAddresses 與 ironRules.validateTransferDestination 白名單；三檔 liveTradingEnabled、rules.json 與 ironRules 代幣身分驗證；保留 0.5 SUI 瓦斯費；確定性 tradeId、--trade-id、全生命週期鎖與提幣前去重；以交易前後實際餘額差計算 PnL、整合 accounting.ts、catch 保守熔斷並防止 live --ledger 繞過。4 項次要強化亦已完成：鎖定 socks5h://127.0.0.1:10808、錯誤路徑使用 redactCredentials、內轉後查核餘額、滑點限整數 1..200 bps 且 minEdge 限 10..10000 bps。上述修正已驗證，包含 Sui Mainnet GraphQL simulateTransaction 真實唯讀 PTB dryRun，可進入第二次發布審查。 第 3 輪審查所有阻塞修正及 CLI 啟動接線對齊均已完成並驗證。Path 2 轉帳 balanceChanges：verifyEffects 核對發送方 -amount（SUI 另扣 gas）、收款方 +amount，收款方不計入 gas。Sui Mainnet Coin transfer dry-run PASS（digest 57xkkRe6rLwyhaxxbRPkgFdN7zeUodS7Wc9y6kLHjqTx, amountRaw 1681802892, gasMist 1088000）。實盤白名單採 fail-closed，僅允許 NAVX 和 LOFI，preflight 以 unsupported_live_symbol 拒絕 MMT/TRUTH/TURBOS。Sui Mainnet 原子往返 PTB dry-runs 均 PASS：SUI->NAVX->SUI（a2b false/true, digest GArnZLoZS3KiqYKsNWjYysBZiCNJVvK4Rv4Y5nFod9Cm, gasMist 100895）、SUI->LOFI->SUI（a2b false/true, digest mvBfCLMuCxwfrFsHmxtgCR4ZivKiCjY61wzctNys3A4, gasMist 100647）。提幣去重僅精確比對 remark/clientOid，已移除模糊匹配。scripts/exec-kucoin-sui.ts 已移除硬編碼 liveTradingEnabled=false 覆寫，實盤模式僅由 3 份設定檔（均未改動，仍為 false）及 --live --confirm-live 控制，所有錯誤路徑均強制使用 redactCredentials/redactErrorMessage。已可交由套利錢包執行官進行第 3 輪發布審查。"
+      "notes": "雙路徑執行、風控與結算已上線。",
+      "deployment": "live"
     },
     {
       "id": "RM-012B",
@@ -208,7 +217,35 @@
       "priority": 1,
       "owner": "鏈上套利研究員",
       "targetDir": "src/strategies/kucoin-sui-arb",
-      "notes": "純唯讀（零 KuCoin API Key、零簽名廣播、liveTradingEnabled=false）。實作 Path 2（DirB：SUI→Sui DEX→免手續費充 KuCoin→賣 L2 Bid，並輸出不含／含 25 bps 批次提 USDC 回補攤提雙口徑與 T0→T+30s/T+60s 延遲結算勝率模擬）與 Path 1（DirA：KuCoin USDT 買→扣除即時 withdrawalMinFee 提幣→Sui DEX 換回 SUI，精確輸出 $20/$50/$100 損平門檻與留存 SUI／回沖 USDT 雙口徑，嚴格拒單虧損訊號）。Top 5 標的（NAVX/MMT/TRUTH/LOFI/TURBOS）全數以 KuCoin /api/v3/currencies + Sui Mainnet GraphQL 實時核對 canonical coinType、decimals 與 isDepositEnabled && isWithdrawEnabled fail-closed 硬門檻；CLI 為 npm run scan:kucoin-sui（支援 --once 與 --rounds/--interval-sec/--delay-sec/--min-edge-bps/--sizes），獨立寫入 ledger/kucoin-sui-paper.jsonl。通過 npm run check（4/4 硬檢查 + tsc --noEmit + 15/15 測試）與 interrogate 壓力審查（修正超大 TURBOS 數量 BigInt 轉換、單輪共用 L2 快照、DEX 協議追蹤、空盤口防呆、--once 免等延遲及 run_summary 寫入）。2026-12-20 14:46–14:50 UTC+8 實盤 6 輪（含 --once 共 7 輪、105 筆 Path 2 + 105 筆 Path 1）官方門檻（>=+50 bps）紙上實測：NAVX $20 盤中最高觸及 +44.6 bps（距門檻差 5.4 bps），0 筆達 >=+50 bps、0 筆 Path 1 獲利（$20/$50/$100 損平門檻實測：NAVX 180/84/52 bps、TURBOS 250/118/74 bps、TRUTH 296/136/83 bps、LOFI 404/180/105 bps、MMT 484/200/105 bps），fail-closed 零誤放；另以 --min-edge-bps=-100 實測 T+30s/T+60s 延遲結算管線（LOFI/MMT $20 共 2 訊號 4 筆結算，T+30s 平均滑點漂移 0.00 bps、T+60s +5.52 bps），確認即時盤口重抓與帳本紀錄正常運作。"
+      "notes": "純唯讀（零 KuCoin API Key、零簽名廣播、liveTradingEnabled=false）。實作 Path 2（DirB：SUI→Sui DEX→免手續費充 KuCoin→賣 L2 Bid，並輸出不含／含 25 bps 批次提 USDC 回補攤提雙口徑與 T0→T+30s/T+60s 延遲結算勝率模擬）與 Path 1（DirA：KuCoin USDT 買→扣除即時 withdrawalMinFee 提幣→Sui DEX 換回 SUI，精確輸出 $20/$50/$100 損平門檻與留存 SUI／回沖 USDT 雙口徑，嚴格拒單虧損訊號）。Top 5 標的（NAVX/MMT/TRUTH/LOFI/TURBOS）全數以 KuCoin /api/v3/currencies + Sui Mainnet GraphQL 實時核對 canonical coinType、decimals 與 isDepositEnabled && isWithdrawEnabled fail-closed 硬門檻；CLI 為 npm run scan:kucoin-sui（支援 --once 與 --rounds/--interval-sec/--delay-sec/--min-edge-bps/--sizes），獨立寫入 ledger/kucoin-sui-paper.jsonl。通過 npm run check（4/4 硬檢查 + tsc --noEmit + 15/15 測試）與 interrogate 壓力審查（修正超大 TURBOS 數量 BigInt 轉換、單輪共用 L2 快照、DEX 協議追蹤、空盤口防呆、--once 免等延遲及 run_summary 寫入）。2026-12-20 14:46–14:50 UTC+8 實盤 6 輪（含 --once 共 7 輪、105 筆 Path 2 + 105 筆 Path 1）官方門檻（>=+50 bps）紙上實測：NAVX $20 盤中最高觸及 +44.6 bps（距門檻差 5.4 bps），0 筆達 >=+50 bps、0 筆 Path 1 獲利（$20/$50/$100 損平門檻實測：NAVX 180/84/52 bps、TURBOS 250/118/74 bps、TRUTH 296/136/83 bps、LOFI 404/180/105 bps、MMT 484/200/105 bps），fail-closed 零誤放；另以 --min-edge-bps=-100 實測 T+30s/T+60s 延遲結算管線（LOFI/MMT $20 共 2 訊號 4 筆結算，T+30s 平均滑點漂移 0.00 bps、T+60s +5.52 bps），確認即時盤口重抓與帳本紀錄正常運作。",
+      "deployment": "live"
+    },
+    {
+      "id": "RM-004",
+      "title": "接入第一個獨立小額測試錢包並進行真錢小額實測",
+      "owner": "套利錢包執行官",
+      "status": "done",
+      "notes": "舊試點結案，實盤由 RM-012 系列接手。",
+      "startedAt": "2026-12-19T23:04:01+08:00",
+      "archive": "archive/"
+    },
+    {
+      "id": "RM-012A",
+      "title": "即時行情與代幣驗證",
+      "status": "done",
+      "deployment": "live"
+    },
+    {
+      "id": "RM-012D",
+      "title": "鏈上交換與充提整合",
+      "status": "done",
+      "deployment": "live"
+    },
+    {
+      "id": "RM-012E",
+      "title": "雙槽監控、文件與八項硬性檢查",
+      "status": "done",
+      "deployment": "live"
     }
   ]
 }

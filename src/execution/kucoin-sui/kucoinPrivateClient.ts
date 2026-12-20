@@ -11,13 +11,16 @@ export interface Credentials {
 }
 
 export function redactCredentials(text: string, sensitiveValues: readonly string[]) {
-    return [...sensitiveValues].filter(Boolean).sort((a, b) => b.length - a.length).reduce((s, v) => s.replaceAll(v, '[redacted]'), text).replace(/(KC-API-[A-Z-]+|KUCOIN_API_[A-Z_]+|apiSecret|apiKey|secret|passphrase|signature|privateKey)["\s:=]+[^",\s}]+/gi,"[redacted]").replace(/sui(?:priv)key1[a-z0-9]+/gi,"[redacted]");
+    return [...sensitiveValues].filter(Boolean).sort((a, b) => b.length - a.length).reduce((s, v) => s.replaceAll(v, '[redacted]'), text)
+        .replace(/(KC-API-[A-Z-]+|KUCOIN_API_[A-Z_]+|apiSecret|apiKey|secret|passphrase|signature|privateKey)["\s:=]+[^",\s}]+/gi,"[redacted]")
+        .replace(/sui(?:priv)key1[a-z0-9]+/gi,"[redacted]");
 }
 
 export function signKucoinV2Request(c: Credentials, timestamp: string, method: string, path: string, body = '') {
     const mac = (s: string) => createHmac('sha256', c.apiSecret).update(s).digest('base64');
     return {
-        'KC-API-KEY': c.apiKey, 'KC-API-SIGN': mac(timestamp + method.toUpperCase() + path + body), 'KC-API-TIMESTAMP': timestamp, 'KC-API-PASSPHRASE': mac(c.passphrase), 'KC-API-KEY-VERSION': '2'
+        'KC-API-KEY': c.apiKey, 'KC-API-SIGN': mac(timestamp + method.toUpperCase() + path + body),
+             'KC-API-TIMESTAMP': timestamp, 'KC-API-PASSPHRASE': mac(c.passphrase), 'KC-API-KEY-VERSION': '2'
     };
 }
 function query(params: Record<string, string | number | undefined>) {
@@ -43,7 +46,8 @@ export function createKucoinPrivateClient(options: {
             if (!c.apiKey || !c.apiSecret || !c.passphrase)
                 throw Error();
             const method = input ? 'POST' : 'GET', body = input ? JSON.stringify(input) : '';
-            const response = await transport(method, path, { 'Content-Type': 'application/json', ...signKucoinV2Request(c, String(Date.now()), method, path, body) }, body);
+            const response = await transport(method, path,
+                 { 'Content-Type': 'application/json', ...signKucoinV2Request(c, String(Date.now()), method, path, body) }, body);
             const result = JSON.parse(response.body);
             if (lookup && result.code === '400100' && /^order (does not exist|not exist)\.?$/i.test(result.msg))
                 return null as T;
@@ -92,7 +96,8 @@ export function createKucoinPrivateClient(options: {
             chain: string;
             remark?: string;
         }) => {
-            if (x.chain.toLowerCase() !== 'sui' || normalizeSuiHexAddress(x.address) !== normalizeSuiHexAddress(options.whitelistedSuiAddress ?? defaults.whitelistedSuiAddress))
+            if (x.chain.toLowerCase() !== 'sui' ||
+                normalizeSuiHexAddress(x.address) !== normalizeSuiHexAddress(options.whitelistedSuiAddress ?? defaults.whitelistedSuiAddress))
                 throw Error('invalid destination');
             return call<{
                 withdrawalId: string;

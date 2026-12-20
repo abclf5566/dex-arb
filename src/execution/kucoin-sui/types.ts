@@ -13,8 +13,10 @@ export interface KucoinSuiExecConfig {
     ledgerPath: string;
 }
 type Common = 'planned' | 'sui_swap_submitted' | 'settled' | 'aborted' | 'failed' | 'manual_reconcile_required';
-export type Path1State = Common | 'kucoin_transfer_pending' | 'kucoin_order_placed' | 'kucoin_order_filled' | 'kucoin_withdraw_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
-export type Path2State = Common | 'sui_swap_confirmed' | 'sui_deposit_submitted' | 'kucoin_deposit_credited' | 'kucoin_sell_transfer_pending' | 'kucoin_sell_submitted';
+export type Path1State = Common | 'kucoin_transfer_pending'
+     | 'kucoin_order_placed' | 'kucoin_order_filled' | 'kucoin_withdraw_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
+export type Path2State = Common | 'sui_swap_confirmed' | 'sui_deposit_submitted'
+     | 'kucoin_deposit_credited' | 'kucoin_sell_transfer_pending' | 'kucoin_sell_submitted';
 
 export interface ResolvedSuiTarget { symbol: string; coinType: string; decimals: number; kucoinCurrency: string; kucoinSymbol: string }
 export interface Path1Request {

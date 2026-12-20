@@ -6,7 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import { SUI_TOKEN } from "../../strategies/kucoin-sui-arb/tokens.ts";
-import { loadPolicy, assertValidLiveDepositAddress, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
+import { SUI_GAS_BUFFER_MIST,
+    loadPolicy, assertValidLiveDepositAddress, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
 import { loadRecords, appendTransition, tradeId, clientOid, inFlight, hasManualReconcile, hasTrade } from './ledger.ts';
 import { createKucoinPrivateClient, type KucoinPrivateClient } from './kucoinPrivateClient.ts';
 import { createSuiAdapter, executeSui, pollReceipt, readBalance } from './suiSwapAdapter.ts';
@@ -101,7 +102,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             simulateTransaction:bytes=>backend.simulateTransaction(bytes),
             signAndExecute:async bytes=>{
                 assertLock()
-                await gas(path===2&&!transferredInput?amount+100000000n:0n)
+                await gas(path===2&&!transferredInput?amount:0n)
                 return backend.signAndExecute(bytes)
             }
         }
@@ -151,7 +152,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             return fill;
         }
         async function swap(input: bigint, recipient:string=owner) {
-            await gas(path===2?input+100000000n:0n)
+            await gas(path===2?input:0n)
             const denominator = amount * 10000n;
             const minOutRaw = (quote.coinOutRaw * input * BigInt(10000 - c.maxSlippageBps) + denominator - 1n) / denominator;
             pending = true;
@@ -162,7 +163,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             }, adapter!, true);
         }
         const balance=deps.balance??readBalance
-        const gas=async(spend=0n)=>assertGasReserve(await balance(owner,SUI_TOKEN.coinType),spend+100000000n,policy.reserve)
+        const gas=async(spend=0n)=>assertGasReserve(await balance(owner,SUI_TOKEN.coinType),spend+SUI_GAS_BUFFER_MIST,policy.reserve)
         async function move(x:Parameters<typeof k.innerTransfer>[0]){
             const available=async()=>raw((await k.getAccounts(x.currency)).find(a=>a.currency===x.currency&&a.type===x.to)?.available??'0',18)
             const required=await available()+raw(x.amount,18)
@@ -208,7 +209,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         }
         try {
             before=await snapshot()
-            await gas(path===2&&!transferredInput?amount+100000000n:0n)
+            await gas(path===2&&!transferredInput?amount:0n)
             if (path === 1) {
                 let suiRecipient=owner
                 if(atomicDepositPtb){

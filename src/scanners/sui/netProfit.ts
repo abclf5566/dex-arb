@@ -27,12 +27,14 @@ export function evaluateRoundTripArbitrage({ leg1: a, leg2: b, gasCostSui, suiPr
     const netProfitBase = expectedEndingBase - s;
     const gross = a.spotRate && b.spotRate ? s * a.spotRate * b.spotRate : null;
     const venueAFeeBase = a.feeBps === undefined ? null : (gross ?? s) * a.feeBps / 10000;
-    const venueBFeeBase = b.feeBps === undefined ? null : (gross !== null && venueAFeeBase !== null ? gross - venueAFeeBase : b.amountIn * (b.spotRate ?? b.amountOut / b.amountIn)) * b.feeBps / 10000;
+    const venueBFeeBase = b.feeBps === undefined ? null : (gross !== null
+         && venueAFeeBase !== null ? gross - venueAFeeBase : b.amountIn * (b.spotRate ?? b.amountOut / b.amountIn)) * b.feeBps / 10000;
     return { ...result, breakdown: {
             baseAssetSymbol: a.tokenIn.symbol, baseCoinType: a.tokenIn.coinType,
             usdtPerBase: rate, startingUsdt, netProfitUsdt: netProfitBase * rate,
             startingBase: s, expectedEndingBase, grossSpreadBps: gross === null ? null : (gross / s - 1) * 10000,
-            venueAFeeBase, venueBFeeBase, priceImpactBase: gross === null || venueAFeeBase === null || venueBFeeBase === null ? null : gross - venueAFeeBase - venueBFeeBase - b.amountOut,
+            venueAFeeBase, venueBFeeBase, priceImpactBase: gross === null
+                 || venueAFeeBase === null || venueBFeeBase === null ? null : gross - venueAFeeBase - venueBFeeBase - b.amountOut,
             flashLoanFeeBase, gasCostSui, gasCostBase, slippageBufferBase, totalCostBase: gross === null ? null : gross - expectedEndingBase,
             netProfitBase, netProfitBps: netProfitBase / s * 10000, profitable: expectedEndingBase > s,
             approvalGate: evaluateTradeApproval({ amountUsdt: startingUsdt }).autoExecute ? 'auto_execute' : 'requires_user_confirmation' } };

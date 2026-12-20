@@ -488,3 +488,43 @@ test('other path may be active but unresolved losses halt both paths',async()=>{
     deps.config!.disableCircuitBreaker=true
     await assert.rejects(exec.executePath1({...request,tradeId:'fresh'},deps),/manual_reconcile_required/)
 })
+
+import {availableSuiSwapMist,SUI_GAS_BUFFER_MIST,assertGasReserve} from '../src/execution/kucoin-sui/riskGuard.ts'
+test('Path 2 settles at the full available SUI balance',async()=>{
+    const {deps}=fixture(false)
+    const reserve=deps.testPolicy!.reserve
+    const balance=reserve+SUI_GAS_BUFFER_MIST+10_000_000_000n
+    const input=availableSuiSwapMist(balance,reserve)
+    assert.equal(input,10_000_000_000n)
+    assert.equal(availableSuiSwapMist(reserve,reserve),0n)
+    assertGasReserve(balance,input+SUI_GAS_BUFFER_MIST,reserve)
+    const read=deps.balance!
+    deps.balance=async(owner,type)=>type===SUI_TOKEN.coinType?balance:read(owner,type)
+    const usd=Number(input)/1e9*await publicClients.fetchKucoinMidPrice()
+    assert.equal((await exec.executePath2({...request,usd},deps)).state,'settled')
+})
+
+test('live SUI calls serialize from build through signing completion',async()=>{
+    const trace:string[]=[]
+    const owner=defaults.whitelistedSuiAddress
+    function run(id:number){
+        const adapter=fixture(false).deps.sui!
+        async function step(name:string){
+            trace.push(id+name)
+            await new Promise(resolve=>setTimeout(resolve,2))
+        }
+        return exec.executeSui({owner,recipient:owner,coinIn:SUI_TOKEN.coinType,coinOut:target.coinType,
+            amountRaw:100n,minOutRaw:71n,funding:'addressBalance',kind:'swap',protocols:['Cetus']},{
+            async build(i){await step('build');return adapter.build(i)},
+            async simulateTransaction(b){await step('simulate');return adapter.simulateTransaction(b)},
+            async signAndExecute(b){
+                await step('sign')
+                const result=await adapter.signAndExecute(b)
+                trace.push(id+'done')
+                return result
+            }
+        },true)
+    }
+    await Promise.all([run(1),run(2)])
+    assert.deepEqual(trace,['1build','1simulate','1sign','1done','2build','2simulate','2sign','2done'])
+})

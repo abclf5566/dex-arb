@@ -1,7 +1,7 @@
 import { withRedactedErrors } from './kucoinPrivateClient.ts';
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
-import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, SUI_TOKEN, canonicalCoinTypeMatches, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
-import { validateTokenGate, prepareBuy, evaluatePath1, evaluatePath2 } from '../../strategies/kucoin-sui-arb/calculator.ts';
+import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
+import { validateTokenGate, prepareQuote, evaluateQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts';
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { defaultLedger, hasManualReconcile,riskStats } from './ledger.ts';
 import type { KucoinSuiExecConfig, LedgerRecord, Path1Request } from './types.ts';
@@ -58,20 +58,13 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     const input = {
         gate, token: t.symbol, tradeSizeUsd: r.usd, suiPriceUsd: mid, ...book, withdrawalMinFeeTokens: fee, withdrawalMinSize: min
     };
-    const buy = prepareBuy(input);
-    const first = path === 1;
-    if (first && (buy.status !== 'ok' || buy.netTokenToDex < min))
-        throw Error('withdrawal_min');
-    const amount = first && buy.status === 'ok' ? toRawUnits(buy.netTokenToDex, t.decimals) : toRawUnits(r.usd / mid, 9);
-    const [coinIn, coinOut] = first ? [t.coinType, SUI_TOKEN.coinType] : [SUI_TOKEN.coinType, t.coinType];
+    const request = prepareQuote(input, t, path);
+    if (!request) throw Error('withdrawal_min');
+    const { coinIn, coinOut, amount } = request;
     const quote = await api.fetchAftermathQuote(coinIn, coinOut, amount);
-    const out = Number(quote.coinOutRaw) / 10 ** (first ? 9 : t.decimals);
-    const result = first ? evaluatePath1({ ...input, dexSuiOut: out }) : evaluatePath2({ ...input, tokenOutDex: out });
-    if (result.status !== 'ok')
-        throw Error('quote');
-    const edge = 'netProfitBpsRaw' in result ? result.netProfitBpsRaw : result.netProfitUsdRoundTripUsdt / r.usd * 10000;
-    const price = Number((first ? book.asks : book.bids)[0][0]);
-    const slip = ('kucoinBidVwap' in result ? 1 - result.kucoinBidVwap / price : result.kucoinAskVwap / price - 1) * 10000;
+    const result = evaluateQuote(input, t, path, quote.coinOutRaw);
+    if (!result) throw Error('quote');
+    const { edge, price, slippageBps: slip } = result;
     if (!Number.isFinite(edge) || edge < c.minEdgeBps || !Number.isFinite(slip) || slip > c.maxSlippageBps || !(price > 0))
         throw Error('edge_or_slippage');
     return { takerFeeBps: gate.takerFeeBps, tick, lot, t, owner, mid, min, fee, price, edge, amount, coinIn, coinOut, quote };
@@ -102,4 +95,10 @@ export function assertValidLiveDepositAddress(address:string, owner:string){
     const normalized = normalizeSuiHexAddress(address)
     if(BigInt(normalized)===0n || normalized===normalizeSuiHexAddress(owner)) throw Error('invalid_deposit_address')
     return normalized
+}
+
+export const SUI_GAS_BUFFER_MIST = 100_000_000n
+export function availableSuiSwapMist(balanceMist: bigint, reserveMist: bigint): bigint {
+    const available = balanceMist - reserveMist - SUI_GAS_BUFFER_MIST
+    return available > 0n ? available : 0n
 }

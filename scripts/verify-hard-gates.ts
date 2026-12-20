@@ -118,6 +118,52 @@ export async function strategies(root = '.') {
   return ok
 }
 
+export function docsAndRoadmapSync(root = '.') {
+  const read = (path: string) => readFileSync(join(root, path), 'utf8')
+  try {
+    const roadmap: unknown = JSON.parse(read('config/roadmap.json'))
+    return roadmap !== null && typeof roadmap === 'object' && !Array.isArray(roadmap) &&
+      ['docs/ARCHITECTURE.md', 'docs/REVIEW_CHECKLIST.md'].every(path => read(path).trim().length > 0) &&
+      !/\.mjs\b|dry-run\s+only/i.test(read('README.md'))
+  } catch { return false }
+}
+
+function inspect(root: string, dirs: string[], suffix: string, valid: (text: string) => boolean) {
+  try {
+    for (const dir of dirs) {
+      for (const path of files(join(root, dir))) {
+        if (path.endsWith(suffix) && !valid(readFileSync(path, 'utf8'))) {
+          console.error('Gate violation', path)
+          return false
+        }
+      }
+    }
+    return true
+  } catch { return false }
+}
+
+export function moduleSizeAndReadability(root = '.') {
+  return inspect(root, ['src'], '.ts', text => {
+    const lines = text.split(/\r\n?|\n/)
+    if (lines.at(-1) === '') lines.pop()
+    return lines.length <= 300 && lines.every(line =>
+      line.length <= 160 || /^\s*(?:\/\/|\/\*|\*)|https?:\/\//.test(line))
+  })
+}
+
+export function archiveBoundary(root = '.') {
+  const retired = /\b(?:from\s*|import\s*\(?|require\s*\()\s*['"`](?:[^'"`]*\/)?archive(?:\/|['"`])/
+  return inspect(root, ['src', 'scripts'], '', text => !retired.test(text))
+}
+
+export function liveConfigIndependentTests(root = '.') {
+  return inspect(root, ['tests'], '.test.ts', text => {
+    if (/config\/wallets\.json|src\/bots\/executor\/bot\.config\.json/.test(text)) return false
+    return !/config\/rules\.json/.test(text) ||
+      !/liveTradingEnabled['"\]]*\s*(?:===?|,)\s*false\b|false\s*(?:===?|,)\s*[\w.]*liveTradingEnabled|assert(?:\.ok)?\(\s*![\w.]*liveTradingEnabled/.test(text)
+  })
+}
+
 function checkRules() {
   const r = config('rules')
   return r.matchByTokenNameAllowed === false && r.maxAutoExecuteUsdt === 20 &&
@@ -128,6 +174,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   for (const [name, check] of [
     ['Secret hygiene', hygiene], ['Chain config integrity', chains],
     ['Strategy isolation', strategies], ['Rules config', checkRules],
+    ["Docs & Roadmap sync", docsAndRoadmapSync], ["Module size & readability", moduleSizeAndReadability],
+    ["Archive boundary", archiveBoundary], ["Live-config-independent tests", liveConfigIndependentTests],
   ] as const) {
     let ok = false
     try { ok = await check() } catch { /* Avoid printing sensitive exception data. */ }

@@ -48,7 +48,8 @@ export function evaluatePlan(plan: Plan, opts: AddressLists & {
 
   let transfer = null;
   if (plan.transfer) {
-    transfer = validateTransferDestination({ ...plan.transfer, chain: plan.transfer.chain ?? plan.chain, approvedExternalAddresses, verifiedContracts, ownWalletAddresses });
+    transfer = validateTransferDestination({ ...plan.transfer,
+         chain: plan.transfer.chain ?? plan.chain, approvedExternalAddresses, verifiedContracts, ownWalletAddresses });
     if (!transfer.allowed) reasons.push("transfer_blocked", ...transfer.reasons);
   }
 

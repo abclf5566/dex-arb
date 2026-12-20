@@ -225,3 +225,21 @@ test('busy second path leaves first free to dispatch a resized trade next tick',
     assert.deepEqual(sizes,[100,17.25])
     assert.match(logs.join(''),/watch_skip_balance/)
 })
+
+import {scan} from '../src/execution/kucoin-sui/watchScanner.ts'
+import * as clients from '../src/strategies/kucoin-sui-arb/clients.ts'
+for(const missing of ['chain','info']){
+    test('scan retries missing '+missing+' metadata on the next tick',async()=>{
+        const mock=fixture().d.publicClients!
+        let chains=0,infos=0
+        const api={...clients,...mock,
+            fetchKucoinCurrencySui:async(s:string)=>++chains===1&&missing==='chain'?null:mock.fetchKucoinCurrencySui!(s),
+            fetchKucoinSymbol:async(s:string)=>++infos===1&&missing==='info'?null:mock.fetchKucoinSymbol!(s)}
+        const cache=new Map()
+        const tick=()=>scan([targets[0]],[1],100,50,api as typeof clients,new AbortController().signal,cache,1)
+        assert.equal((await tick()).best,undefined)
+        assert.equal(cache.size,0)
+        assert.equal((await tick()).winnerByPath[1]?.target.symbol,targets[0].symbol)
+        assert.deepEqual([chains,infos,cache.size],[2,2,1])
+    })
+}

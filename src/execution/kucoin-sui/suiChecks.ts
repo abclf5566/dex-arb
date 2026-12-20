@@ -28,7 +28,7 @@ export const pollReceipt = withRedactedErrors(async function pollReceipt(read: (
     throw Error('receipt timeout');
 });
 
-import {normalizeCoinType,normalizeSuiId} from '../sui/afsuiAtomicPtb.ts'
+import {normalizeCoinType,normalizeSuiId} from './suiPtbBuilder.ts'
 export const MAX_GAS_MIST = 100_000_000n;
 const aftermathFeeReceiver = normalizeSuiId('0x1fb0c0a6790860fc83c8f26f6fa089868ad94de9468348f98dfb4cdf89a53777');
 

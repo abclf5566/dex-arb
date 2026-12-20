@@ -10,7 +10,8 @@ export const spec: SuiPtbFlashLoanSpec = {
         latestPackageId: '0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd', version: 16,
         flashSwapFunctions: ['pool::flash_swap', 'pool::swap_pay_amount', 'pool::repay_flash_swap'], extraFlashLoanFeeBps: 0 },
     turbos: { originalPackageId: '0x91bfbc386a41afcfd9b2533058d7e915a1d3829089cc268ff4333d54d6339ca1' },
-    invariant: 'In one PTB settle vault::FlashLoan or FlashSwapReceipt (standard pool fee), then enforce endingBase > startingBase + gasBuffer or abort atomically with zero unilateral inventory.'
+    invariant: 'In one PTB settle vault::FlashLoan or FlashSwapReceipt (standard pool fee), ' +
+        'then enforce endingBase > startingBase + gasBuffer or abort atomically with zero unilateral inventory.'
 };
 function token(symbol: string, address: string, decimals: number): SuiToken {
     return { symbol, coinType: '0x' + address.padStart(64, '0') + '::' + symbol.toLowerCase() + '::' + symbol, decimals };
