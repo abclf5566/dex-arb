@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-20T00:23:47+08:00",
+  "updatedAt": "2026-12-20T08:26:23+08:00",
   "rules": {
     "writers": [
       "researcher",
@@ -22,20 +22,20 @@
   },
   "inProgress": [
     {
-      "id": "RM-005B",
-      "title": "Solana 同 slot 即時報價驗證與 3 小時連續唯讀觀測",
-      "owner": "鏈上套利研究員",
-      "status": "in_progress",
-      "startedAt": "2026-12-20T00:30:00+08:00",
-      "notes": "並行驗證 Jupiter 雙腿報價與 slot 差距，連續 3 小時唯讀記錄淨利與誤報，維持 liveTradingEnabled: false。"
-    },
-    {
       "id": "RM-004",
       "title": "接入第一個獨立小額測試錢包並進行真錢小額實測",
       "owner": "套利錢包執行官",
       "status": "in_progress",
       "notes": "等待 RM-004B 通過 npm run check 與 interrogate 審查並提交乾淨 commit 後，交由套利錢包執行官執行零成本模擬，最後統一請使用者核准開啟實盤（目前維持 liveTradingEnabled: false）。",
       "startedAt": "2026-12-19T23:04:01+08:00"
+    },
+    {
+      "id": "RM-006",
+      "title": "Sui LST 折價修復唯讀掃描器（haSUI / afSUI / vSUI ↔ SUI）",
+      "owner": "鏈上套利研究員",
+      "status": "in_progress",
+      "startedAt": "2026-12-20T08:26:23+08:00",
+      "notes": "免費 GraphQL 驗證鏈上匯率，以等值 10–20 USDT 的 SUI 取得 DEX 報價，計算 epoch 解質押與二級市場回歸雙路徑淨利，支援 Routine --once CLI，liveTradingEnabled: false。"
     }
   ],
   "backlog": [],
@@ -100,6 +100,15 @@
       "notes": "Pass 1 完成 Sui PTB 簽名執行、白名單 SUI→USDC 兌換、Gas 預留、熔斷與冪等記帳。Pass 2 完成 USDC/SUI 雙本位唯讀掃描、DeepBook 反向報價、USDT 審批換算及錢包 CLI。維持實盤關閉。",
       "updatedAt": "2026-12-19T23:20:33+08:00",
       "completedAt": "2026-12-19T23:20:33+08:00"
+    },
+    {
+      "id": "RM-005B",
+      "title": "Solana 同 slot 即時報價驗證與 3 小時連續唯讀觀測",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "startedAt": "2026-12-20T00:30:00+08:00",
+      "notes": "免費公開 RPC 同 slot 驗證 50 輪／588 筆 REST 初篩訊號，確認正淨利 0 筆（最佳 -0.68 bps）；免費 RPC 前提下純跨 DEX 現貨套利不具推進 ROI，結案止損。",
+      "completedAt": "2026-12-20T08:26:23+08:00"
     }
   ]
 }

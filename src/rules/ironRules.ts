@@ -324,3 +324,8 @@ export function evaluateCircuitBreaker(history: readonly unknown[], options: Bre
   const reasons = scopes.flatMap(s => s.reasons);
   return { tripped: reasons.length > 0, reasons, scopes, metrics: scopes[0].metrics, thresholds, evaluatedAt: now };
 }
+
+export function sanitizeLogRecord(value: unknown): unknown {
+  return JSON.parse(safeStringify(value), (key, item: unknown) =>
+    /secret|password|authorization|api[-_]?key|access[-_]?token|^seed$/i.test(key) ? REDACTED : item)
+}
