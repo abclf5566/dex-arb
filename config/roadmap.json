@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-20T08:26:23+08:00",
+  "updatedAt": "2026-12-20T10:30:56+08:00",
   "rules": {
     "writers": [
       "researcher",
@@ -40,6 +40,15 @@
   ],
   "backlog": [],
   "done": [
+    {
+      "id": "RM-006C",
+      "title": "afSUI 跨 epoch 贖回結算",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "startedAt": "2026-12-20T10:29:34+08:00",
+      "notes": "新增 Aftermath 原始及 v2 套件白名單。兩階段帳本依交易摘要去重，按主網 UnstakedEvent 格式核對扣除 default_unstake_protocol_fee 後的 Coin<SUI> 與收款人餘額變動，僅將已結算損益計入熔斷。以模擬資料測試。",
+      "completedAt": "2026-12-20T10:30:56+08:00"
+    },
     {
       "id": "RM-005",
       "title": "Solana 唯讀跨 DEX 價差掃描器與 Sui 池噪清理／長尾可行性評估",

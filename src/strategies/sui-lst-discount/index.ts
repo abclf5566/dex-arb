@@ -24,3 +24,8 @@ export function buildPlan(input: Parameters<typeof evaluate>[0]) {
 }
 export const buildArbitragePtb = strategyBuilder(id, baseAsset.coinType, ptbFundingSource)
 export { buildAfsuiBuyAndUnstakePtb, simulateAfsuiBuyAndUnstake } from '../../execution/sui/afsuiAtomicPtb.ts'
+
+export {
+  loadAfsuiSettlementLedger, recordPendingAfsuiUnstake,
+  reconcilePendingAfsuiSettlements, toAfsuiCircuitBreakerHistory,
+} from '../../execution/sui/afsuiEpochSettlement.ts'
