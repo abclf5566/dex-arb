@@ -6,13 +6,15 @@ import type { Swap, SuiAdapter, Effects } from './types.ts';
 export const readBalance = withRedactedErrors(async function readBalance(address: string, type: string) {
     const res = await fetch('https://graphql.mainnet.sui.io/graphql', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-            query: 'query($address:SuiAddress!,$type:String!){address(address:$address){balance(type:$type){totalBalance}}}', variables: { address, type }
+            query: 'query($address:SuiAddress!,$type:String!){address(address:$address){balance(coinType:$type){totalBalance}}}', variables: { address, type }
         }), signal: AbortSignal.timeout(10000)
     });
     const json = await res.json();
     const value = json.data?.address?.balance?.totalBalance;
-    if (!res.ok || json.errors || typeof value !== 'string' || !/^\d+$/.test(value))
-        throw Error('balance unavailable');
+    if (!res.ok || json.errors || typeof value !== 'string' || !/^\d+$/.test(value)) {
+        const code = json.errors?.[0]?.extensions?.code ?? json.errors?.[0]?.message?.slice(0, 60);
+        throw Error('balance unavailable (status=' + res.status + (code ? ', code=' + String(code).slice(0, 60) : '') + ')');
+    }
     return BigInt(value);
 });
 

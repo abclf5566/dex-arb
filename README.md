@@ -35,6 +35,8 @@ tests/*.test.ts                  自動化測試
 
 每份工作副本執行一次 `git config core.hooksPath .githooks`。之後每次提交前會執行 `npm run check`，失敗時會中止提交。修正後重新提交。
 
+`suiChecks.ts` 的 `readBalance()` 以 Sui GraphQL `balance(coinType:)` 查詢餘額，失敗時在 `balance unavailable` 後附上 HTTP 狀態碼與 GraphQL 錯誤碼。`engine.ts` 在任何下單、內轉、提幣或鏈上交易送出前（`pending === false`）若發生唯讀前置失敗，一律記為 `aborted`，不記虧損、不寫入 `manual_reconcile_required`；副作用開始後（`pending === true`）的失敗仍記為 `manual_reconcile_required` 並寫入 `failed` 核算。
+
 `engine.ts` 負責雙向交易流程，鎖定、輪詢、快照及記帳由 `engineHelpers.ts` 處理。本機預設經 SOCKS5 連線，東京 VPS（13.114.119.8）以 `--proxy direct` 或 `KUCOIN_PROXY=direct` 直連 KuCoin。
 
 | 指令 | 用途 |

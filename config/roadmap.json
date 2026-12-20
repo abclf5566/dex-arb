@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-20",
+  "updatedAt": "2026-12-21",
   "rules": {
     "writers": [
       "researcher",
@@ -23,6 +23,14 @@
   "inProgress": [],
   "backlog": [],
   "done": [
+    {
+      "id": "RM-013-HF1",
+      "title": "熱修補：Sui GraphQL 餘額查詢欄位與唯讀前置失敗記為 aborted",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "readBalance() 改用 balance(coinType:)，失敗訊息附 HTTP 狀態碼與 GraphQL 錯誤碼。engine.ts 在 pending === false 的唯讀前置失敗一律記為 aborted，不記假虧損、不觸發 manual_reconcile_required；pending === true 的失敗維持 manual_reconcile_required 與 failed 核算。待套利錢包執行官複審，未部署。",
+      "deployment": "pending"
+    },
     {
       "id": "RM-008",
       "title": "Kaspa 自動化接口真實性實測（KRON / KaspaCom / ZealSwap）",

@@ -205,7 +205,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         catch(error) {
             const message=redactErrorMessage(error)
             const reason=['invalid_deposit_address','insufficient_sui_gas_reserve','inner_transfer_not_credited'].includes(message)?message:'execution_failed'
-            if(!pending&&reason!=='execution_failed')return record('aborted',{reason})
+            if(!pending)return record('aborted',{reason})
             const failure=record('manual_reconcile_required',{reason,realizedUsd:loss,realizedBps:loss/r.usd*10000})
             recordAccounting(file,'failed',id,r.usd,r.usd+loss)
             return failure

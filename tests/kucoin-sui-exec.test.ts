@@ -543,3 +543,53 @@ test('CLI accepts explicit direct egress and rejects arbitrary proxies', async (
     deps.config!.kucoinProxyUrl = DIRECT_KUCOIN_PROXY
     assert.equal((await exec.executePath1(request,deps)).state,'settled')
 })
+
+test('readBalance queries balance(coinType:) and summarizes GraphQL failures', async (t) => {
+    const bodies: string[] = []
+    let reply: { status: number, body: unknown } = { status: 200, body: { data: { address: { balance: { totalBalance: '90227348867' } } } } }
+    t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
+        bodies.push(String(init?.body))
+        return new Response(JSON.stringify(reply.body), { status: reply.status })
+    })
+    const owner = defaults.whitelistedSuiAddress
+    assert.equal(await exec.readBalance(owner, SUI_TOKEN.coinType), 90227348867n)
+    assert.equal(bodies.length, 1)
+    assert.ok(bodies[0].includes('balance(coinType:'))
+    assert.ok(!bodies[0].includes('balance(type:'))
+    assert.equal(JSON.parse(bodies[0]).variables.type, SUI_TOKEN.coinType)
+    reply = { status: 200, body: { errors: [{ message: 'Unknown argument "type"', extensions: { code: 'GRAPHQL_VALIDATION_FAILED' } }] } }
+    await assert.rejects(exec.readBalance(owner, SUI_TOKEN.coinType), { message: 'balance unavailable (status=200, code=GRAPHQL_VALIDATION_FAILED)' })
+    reply = { status: 200, body: { errors: [{ message: 'x'.repeat(80) }] } }
+    await assert.rejects(exec.readBalance(owner, SUI_TOKEN.coinType), { message: 'balance unavailable (status=200, code=' + 'x'.repeat(60) + ')' })
+    reply = { status: 503, body: {} }
+    await assert.rejects(exec.readBalance(owner, SUI_TOKEN.coinType), { message: 'balance unavailable (status=503)' })
+})
+
+for (const [path, run] of [[1, exec.executePath1], [2, exec.executePath2]] as const) {
+    test('Path ' + path + ' read-only preflight balance failure aborts without fake loss', async () => {
+        const { deps, events, ledgerPath } = fixture(path === 1)
+        const healthy = deps.balance
+        deps.balance = async () => { throw Error('balance unavailable (status=200, code=GRAPHQL_VALIDATION_FAILED)') }
+        const result = await run({ ...request, tradeId: 'preflight' + path }, deps)
+        assert.equal(result.state, 'aborted')
+        assert.equal(result.reason, 'execution_failed')
+        assert.equal(result.realizedUsd, undefined)
+        const rows = exec.loadRecords(ledgerPath)
+        assert.deepEqual(rows.map(row => row.state), ['planned', 'aborted'])
+        assert.ok(!rows.some(row => row.realizedUsd !== undefined && row.realizedUsd < 0))
+        assert.ok(!existsSync(ledgerPath + '.accounting.json'))
+        assert.deepEqual(events, [])
+        const next = await run(request, { ...deps, balance: healthy })
+        assert.equal(next.state, 'settled')
+    })
+}
+
+test('failure after a side effect starts still requires reconciliation and records the loss', async () => {
+    const { deps, ledgerPath } = fixture()
+    deps.kucoin!.placeOrder = async () => { throw Error('order rejected') }
+    const result = await exec.executePath1(request, deps)
+    assert.equal(result.state, 'manual_reconcile_required')
+    assert.equal(result.realizedUsd, -request.usd)
+    assert.equal(JSON.parse(readFileSync(ledgerPath + '.accounting.json', 'utf8')).entries[0].status, 'failed')
+    await assert.rejects(exec.executePath2({ ...request, tradeId: 'next' }, deps), /manual_reconcile_required/)
+})

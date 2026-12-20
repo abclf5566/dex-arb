@@ -21,7 +21,9 @@ KuCoin `/api/v3/currencies` 動態更新代幣資料，預設快取 20 分鐘，
 
 `watch.ts` 以固定週期觸發 `watchScanner.ts` 並行掃描，預設每輪逾時 30 秒。依可用餘額動態縮放金額，預留在途資金。`engine.ts` 在背景非同步結算，充提約需 83–90 秒，期間 Path 1 的 KuCoin USDT 槽與 Path 2 的 Sui SUI 槽可並行，互不等待。
 
-KuCoin 私有請求走 `socks5h://127.0.0.1:10808`。至少保留 0.5 SUI 支付 gas。簽名前以 `simulateTransaction` 模擬，`verifyEffects()` 逐筆核對全部 `balanceChanges`，資料缺漏或異常即拒絕。卡單觸發 `manual_reconcile_required` 時停止派單並人工對帳。日誌禁止記錄任何密鑰或簽名憑證。
+KuCoin 私有請求走 `socks5h://127.0.0.1:10808`。至少保留 0.5 SUI 支付 gas。簽名前以 `simulateTransaction` 模擬，`verifyEffects()` 逐筆核對全部 `balanceChanges`，資料缺漏或異常即拒絕。卡單觸發 `manual_reconcile_required` 時停止派單並人工對帳。
+
+`readBalance()` 以 Sui Mainnet GraphQL `address.balance(coinType:)` 讀取餘額；失敗時錯誤訊息保留 `balance unavailable` 前綴，並附上 HTTP 狀態碼與 GraphQL 錯誤碼（若有）。`engine.ts` 以 `pending` 區分副作用是否已開始：`order()`、`swap()` 與 Path 1 的 USDT 內轉都在送出寫入請求前才設 `pending = true`。`pending === false` 時的任何失敗都只寫入 `aborted`，不記 `realizedUsd`，也不寫入核算檔；`pending === true` 時的失敗仍寫入 `manual_reconcile_required` 與 `failed` 核算，並阻擋後續交易。日誌禁止記錄任何密鑰或簽名憑證。
 
 ## 操作
 
