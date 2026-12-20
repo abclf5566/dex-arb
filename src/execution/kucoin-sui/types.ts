@@ -1,0 +1,103 @@
+
+export interface KucoinSuiExecConfig {
+    liveTradingEnabled: boolean;
+    maxTradeUsd: number;
+    minEdgeBps: number;
+    maxSlippageBps: number;
+    maxDailyLossUsd: number;
+    maxConsecutiveFailures: number;
+    whitelistedSuiAddress: string;
+    kucoinProxyUrl: string;
+    ledgerPath: string;
+}
+type Common = 'planned' | 'sui_swap_submitted' | 'settled' | 'aborted' | 'failed' | 'manual_reconcile_required';
+export type Path1State = Common | 'kucoin_transfer_pending' | 'kucoin_order_placed' | 'kucoin_order_filled' | 'kucoin_withdraw_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
+export type Path2State = Common | 'sui_swap_confirmed' | 'sui_deposit_submitted' | 'kucoin_deposit_credited' | 'kucoin_sell_transfer_pending' | 'kucoin_sell_submitted';
+
+export interface Path1Request {
+    symbol: string;
+    usd: number;
+    address?: string;
+    coinType?: string;
+    dryRun?: boolean;
+    tradeId?: string;
+}
+export type Path2Request = Path1Request;
+
+export interface LedgerRecord {
+    tradeId: string;
+    path: 1 | 2;
+    symbol: string;
+    usd: number;
+    dryRun: boolean;
+    at: number;
+    state: Path1State | Path2State;
+    reason?: string;
+    realizedUsd?: number;
+    realizedBps?: number;
+    reference?: string;
+    edgeBps?: number;
+}
+export type Path1Result = LedgerRecord & {
+    path: 1;
+    state: Path1State;
+};
+export type Path2Result = LedgerRecord & {
+    path: 2;
+    state: Path2State;
+};
+export type AccountType = 'main' | 'trade';
+
+export interface Order {
+    id: string;
+    isActive: boolean;
+    dealSize: string;
+    dealFunds: string;
+    fee: string;
+    feeCurrency: string;
+    symbol: string;
+    side: string;
+}
+
+export interface Deposit {
+    walletTxId: string;
+    status: string;
+    amount: string;
+    currency: string;
+    address: string;
+}
+
+export interface Swap {
+    kind: 'swap' | 'transfer';
+    owner: string;
+    recipient: string;
+    coinIn: string;
+    coinOut: string;
+    amountRaw: bigint;
+    minOutRaw: bigint;
+    funding: 'addressBalance';
+    protocols: string[];
+}
+
+export interface Effects {
+    success: boolean;
+    digest?: string;
+    gasEffects: {
+        netRaw: bigint;
+    };
+    balanceChanges: {
+        owner: string;
+        coinType: string;
+        amount: bigint;
+    }[];
+}
+
+export interface SuiAdapter {
+    build: (intent: Swap) => Promise<{
+        bytes: Uint8Array;
+        onChainMinOutRaw: bigint;
+        funding: 'addressBalance';
+    }>;
+    simulateTransaction: (bytes: Uint8Array) => Promise<Effects>;
+    signAndExecute: (bytes: Uint8Array) => Promise<Effects>;
+}

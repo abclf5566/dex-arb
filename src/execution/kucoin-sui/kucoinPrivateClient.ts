@@ -1,0 +1,122 @@
+import { createHmac } from 'node:crypto';
+import { createSocks5HttpsTransport, type Transport } from './socks5Https.ts';
+import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts';
+import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
+import type { Order, AccountType, Deposit } from './types.ts';
+
+export interface Credentials {
+    apiKey: string;
+    apiSecret: string;
+    passphrase: string;
+}
+
+export function redactCredentials(text: string, sensitiveValues: readonly string[]) {
+    return [...sensitiveValues].filter(Boolean).sort((a, b) => b.length - a.length).reduce((s, v) => s.replaceAll(v, '[redacted]'), text);
+}
+
+export function signKucoinV2Request(c: Credentials, timestamp: string, method: string, path: string, body = '') {
+    const mac = (s: string) => createHmac('sha256', c.apiSecret).update(s).digest('base64');
+    return {
+        'KC-API-KEY': c.apiKey, 'KC-API-SIGN': mac(timestamp + method.toUpperCase() + path + body), 'KC-API-TIMESTAMP': timestamp, 'KC-API-PASSPHRASE': mac(c.passphrase), 'KC-API-KEY-VERSION': '2'
+    };
+}
+function query(params: Record<string, string | number | undefined>) {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(params))
+        if (v !== undefined)
+            q.set(k, String(v));
+    return q.size ? '?' + q : '';
+}
+
+export function createKucoinPrivateClient(options: {
+    credentials?: Credentials;
+    transport?: Transport;
+    proxyUrl?: string;
+    whitelistedSuiAddress?: string;
+} = {}) {
+    const transport = options.transport ?? createSocks5HttpsTransport(options.proxyUrl ?? process.env.KUCOIN_PROXY_URL ?? defaults.kucoinProxyUrl);
+    async function call<T>(path: string, input?: object, lookup = false): Promise<T> {
+        try {
+            const c = options.credentials ?? {
+                apiKey: process.env.KUCOIN_API_KEY!, apiSecret: process.env.KUCOIN_API_SECRET!, passphrase: process.env.KUCOIN_API_PASSPHRASE!
+            };
+            if (!c.apiKey || !c.apiSecret || !c.passphrase)
+                throw Error();
+            const method = input ? 'POST' : 'GET', body = input ? JSON.stringify(input) : '';
+            const response = await transport(method, path, { 'Content-Type': 'application/json', ...signKucoinV2Request(c, String(Date.now()), method, path, body) }, body);
+            const result = JSON.parse(response.body);
+            if (lookup && result.code === '400100' && /^order (does not exist|not exist)\.?$/i.test(result.msg))
+                return null as T;
+            if (response.status !== 200 || result.code !== '200000' || result.data == null && !lookup)
+                throw Error();
+            return result.data;
+        }
+        catch {
+            throw Error('KuCoin request failed');
+        }
+    }
+    return {
+        getAccounts: (currency?: string, type?: AccountType) => call<{
+            currency: string;
+            type: AccountType;
+            available: string;
+        }[]>('/api/v1/accounts' + query({ currency, type })),
+        innerTransfer: (x: {
+            clientOid: string;
+            currency: string;
+            from: AccountType;
+            to: AccountType;
+            amount: string;
+        }) => call<{
+            orderId: string;
+        }>('/api/v2/accounts/inner-transfer', x),
+        placeOrder: (x: {
+            clientOid: string;
+            side: 'buy' | 'sell';
+            symbol: string;
+            type: 'limit' | 'market';
+            funds?: string;
+            size?: string;
+            price?: string;
+            timeInForce?: string;
+        }) => call<{
+            orderId: string;
+        }>('/api/v1/orders', x),
+        getOrder: (id: string) => call<Order>('/api/v1/orders/' + encodeURIComponent(id)),
+        getOrderByClientOid: (id: string) => call<Order | null>('/api/v1/order/client-order/' + encodeURIComponent(id), undefined, true),
+        submitWithdrawal: (x: {
+            currency: string;
+            address: string;
+            amount: string;
+            chain: string;
+            remark?: string;
+        }) => {
+            if (x.chain.toLowerCase() !== 'sui' || normalizeSuiHexAddress(x.address) !== normalizeSuiHexAddress(options.whitelistedSuiAddress ?? defaults.whitelistedSuiAddress))
+                throw Error('invalid destination');
+            return call<{
+                withdrawalId: string;
+            }>('/api/v3/withdrawals', {
+                currency: x.currency, toAddress: x.address, amount: x.amount,
+                withdrawType: 'ADDRESS', chain: 'sui', isInner: false, feeDeductType: 'INTERNAL',
+                ...(x.remark ? { remark: x.remark } : {})
+            });
+        },
+        listWithdrawals: (currency?: string, startAt?: number) => call<{
+            items: {
+                id: string;
+                status: string;
+                amount: string;
+            }[];
+        }>('/api/v1/withdrawals' + query({ currency, startAt })),
+        getDepositAddress: (currency: string, chain: string) => call<{
+            address: string;
+            chain: string;
+            currency: string;
+            memo?: string | null;
+        }[]>('/api/v2/deposit-addresses' + query({ currency, chain })),
+        listDeposits: (currency?: string, startAt?: number) => call<{
+            items: Deposit[];
+        }>('/api/v1/deposits' + query({ currency, startAt }))
+    };
+}
+export type KucoinPrivateClient = ReturnType<typeof createKucoinPrivateClient>;

@@ -193,6 +193,15 @@
       "notes": "純唯讀零 Key 實測（全程 liveTradingEnabled=false、零簽名零廣播、嚴格透過 Sui Mainnet GraphQL 核對 canonical coinType 與 decimals），判定 GO（條件式小額試點）：(1) KuCoin 公開 REST API 全免 Key 直通（HTTP 200，241–534ms，無地域封鎖，gw-ratelimit-limit=2000，/api/v2/symbols 精確暴露 feeCategory Class A 10bps / B 20bps / C 30bps）；(2) 全站共 30 個 Sui 鏈幣種，其中 18 個現貨交易中且 Sui 充提雙開（全數通過 GraphQL 驗證，confirms=1，提幣費 USD 0.26–0.93），另有 2 個充提維護陷阱（ARTFI 雙關、XMN 禁充）與 10 個下架／無現貨幣種已過濾；(3) Top 5 黃金標的（含 24h 1m K 線對齊與 4 輪即時 L2 盤口 vs Aftermath/Cetus 實測）：#1 NAVX（Class B 20bps，Cetus liq USD 85.8k／KuCoin 24hVol USD 37.6k，605 根 K 線有 326 根 >=100bps／252 根雙邊有量／73 根 >=300bps／max 906bps，存活中位 2m 最長 162m；連續 4 輪逾 6 分鐘實測 DirB 買 DEX→賣 KuCoin 全程淨正：$20 +75.1～+176.4 bps、$50 +59.9～+91.5 bps、$100 +44.0～+56.0 bps）、#2 MMT（Class A 10bps，總量 USD 726k/24h，987 根有 223 根 >=100bps／113 根雙邊有量／67 根 >=200bps，存活 1–14m，突發波動型）、#3 TRUTH（Class C 30bps，Bluefin liq USD 904k／KuCoin USD 161k，967 根有 713 根 >=100bps／215 根有量，3 輪實測有 2 輪 DirA 淨正 +21.9～+23.5 bps @ $20）、#4 LOFI（Class C 30bps，18 根有量 >=100bps，第 3 輪 DirB $20 +7.0 bps）、#5 TURBOS（Class C 30bps，89 根有量 >=100bps，限 $20–$30）；另 DMC 即時 DirA 連續 4 輪達 +146.4 bps @ $20 但日量僅 USD 179 列觀察；(4) 模式與資金建議：模式 2A（KuCoin 提幣→DEX 賣）在 $20–$50 被 USD 0.28–0.93 提幣費吃穿不建議；模式 2B（DEX 買→免手續費充 KuCoin 賣，confirms=1，累積 $200+ 再批次提 USDC 花 $0.50）於 $100–$150 即可試點主攻 NAVX/MMT DirB；模式 1（雙邊預存同時對沖）消除充幣等待風險、穩抓 70%+ 勝率，建議啟動資金 $200–$300（$20–$30/筆）。"
     },
     {
+      "id": "RM-012C",
+      "title": "KuCoin ↔ Sui DEX 雙路徑實盤執行引擎",
+      "status": "in_review",
+      "priority": 1,
+      "owner": "鏈上套利研究員",
+      "targetDir": "src/execution/kucoin-sui",
+      "notes": "已完成 Path 1 優先、Path 2 預留，雙路徑自動 main ↔ trade 內轉，採 socks5h://127.0.0.1:10808（RFC 1928 遠端 DNS）。maxTradeUsd=100 USDT，預設 liveTradingEnabled=false。已完成完整單元測試及 interrogate 審查修正。rm-012b-kucoin-sui-12 已暫停，等待套利錢包執行官獨立發布審查。"
+    },
+    {
       "id": "RM-012B",
       "title": "KuCoin ↔ Sui DEX 雙路徑純唯讀紙上訊號監控與延遲勝率模擬器（src/strategies/kucoin-sui-arb）",
       "status": "done",
