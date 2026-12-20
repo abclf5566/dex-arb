@@ -7,6 +7,7 @@ import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { executePath1, executePath2 } from './engine.ts'
 import { createSuiAdapter } from './suiSwapAdapter.ts'
+import { DIRECT_KUCOIN_PROXY } from './socks5Https.ts'
 import { availableSuiSwapMist, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from './riskGuard.ts'
 import {scan} from './watchScanner.ts'
 import {readBalance} from './suiSwapAdapter.ts'
@@ -18,6 +19,7 @@ import type { ResolvedSuiTarget as Target } from './types.ts'
 type Symbols = 'ALL' | string[]
 type Path = 1 | 2
 export interface WatchOptions {
+    kucoinProxyUrl?: string
     concurrency?:number
     tickTimeoutMs?:number
     atomicDepositPtb?: boolean
@@ -92,7 +94,10 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     validate(symbols)
     if(!Number.isFinite(usd)||usd<=0||usd>100||maxTicks!==undefined&&(!Number.isSafeInteger(maxTicks)||maxTicks<1)) throw Error('invalid_arguments')
     if(live&&ledgerPath!==defaults.ledgerPath) throw Error('live_ledger_override_forbidden')
-    const config={...defaults,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,minEdgeBps,maxSlippageBps,ledgerPath,disableCircuitBreaker}
+    const kucoinProxyUrl = o.kucoinProxyUrl ?? defaults.kucoinProxyUrl
+    if (kucoinProxyUrl !== defaults.kucoinProxyUrl && kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
+    const config={...defaults,kucoinProxyUrl,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,
+        minEdgeBps,maxSlippageBps,ledgerPath,disableCircuitBreaker}
     const now=d.now??Date.now
     const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),event,...data}))
     const controller=new AbortController()

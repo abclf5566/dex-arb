@@ -1,3 +1,4 @@
+import { DIRECT_KUCOIN_PROXY } from '../src/execution/kucoin-sui/socks5Https.ts'
 import { parseArgs } from 'node:util';
 import { runWatchLoop, type WatchDeps, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, createSuiAdapter, executePath1, executePath2, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/kucoin-sui/index.ts';
 import {pathToFileURL} from 'node:url'
@@ -6,11 +7,13 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
         const { values: v } = parseArgs({
             args, options: {
-                concurrency:str,'tick-timeout-sec':str,
+                proxy:str, concurrency:str,'tick-timeout-sec':str,
                 'atomic-deposit-ptb': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str, 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
                 'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'trade-id': str, 'confirm-over-limit': flag, path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag, live: flag, 'confirm-live': flag
             }
         });
+        const kucoinProxyUrl = v.proxy ?? process.env.KUCOIN_PROXY ?? defaults.kucoinProxyUrl
+        if (kucoinProxyUrl !== defaults.kucoinProxyUrl && kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
         if(v.live && v.ledger!==undefined && v.ledger!==defaults.ledgerPath)throw Error('live_ledger_override_forbidden')
         const simulations = [v['simulate-ptb'], v['simulate-transfer'], v['simulate-roundtrip']].filter(Boolean).length
         if (simulations > 1 || (simulations && v.live)) throw Error('invalid_arguments')
@@ -19,7 +22,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
             if ((deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
         }
         const config = {
-            ...defaults, atomicDepositPtb:v['atomic-deposit-ptb']===true, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? defaults.ledgerPath
+            ...defaults, kucoinProxyUrl, atomicDepositPtb:v['atomic-deposit-ptb']===true, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? defaults.ledgerPath
         };
         if(!Number.isFinite(config.minEdgeBps)||config.minEdgeBps < 10||config.minEdgeBps>10000||!Number.isInteger(config.maxSlippageBps)||config.maxSlippageBps < 1||config.maxSlippageBps > 200)throw Error('invalid_limits')
         if (v.watch) {
@@ -51,6 +54,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) try {
 }
 catch (err) {
     const message = redactErrorMessage(err)
-    console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_concurrency','invalid_tick_timeout','invalid_refresh_interval','invalid_deposit_address','invalid_interval','invalid_cooldown','invalid_symbols','invalid_paths','watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required','live_switches_disabled'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
+    console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_proxy','invalid_concurrency','invalid_tick_timeout','invalid_refresh_interval','invalid_deposit_address','invalid_interval','invalid_cooldown','invalid_symbols','invalid_paths','watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required','live_switches_disabled'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
     process.exitCode = 1;
 }

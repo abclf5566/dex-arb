@@ -1,12 +1,14 @@
-import {mkdtempSync,readFileSync,writeFileSync} from 'node:fs'
+import {mkdtempSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
+import {DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults} from '../src/execution/kucoin-sui/riskGuard.ts'
+
 export function dryPaths(){
     const dir=mkdtempSync(tmpdir()+'/dry-')
-    function copy(file:string){
-        const dest=dir+'/'+file.split('/').at(-1)
-        const data=JSON.parse(readFileSync(file,'utf8'))
-        writeFileSync(dest,JSON.stringify({...data,mode:'dry_run',liveTradingEnabled:false}))
+    function fixture(name:string, fields = {}){
+        const dest=dir+'/'+name+'.json'
+        writeFileSync(dest,JSON.stringify({mode:'dry_run',liveTradingEnabled:false,maxAutoExecuteUsdt:20,...fields}))
         return dest
     }
-    return {wallets:copy('config/wallets.json'),executor:copy('src/bots/executor/bot.config.json'),rules:copy('config/rules.json')}
+    const wallet={walletId:'sui-test-01',publicAddress:defaults.whitelistedSuiAddress,enabled:true,chain:'sui'}
+    return {wallets:fixture('wallets',{wallets:[wallet],approvedExternalAddresses:[]}),executor:fixture('executor'),rules:fixture('rules')}
 }

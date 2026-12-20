@@ -4,11 +4,32 @@ import { Ed25519Keypair } from "@mysten/sui/keypairs/ed25519";
 import { Secp256k1Keypair } from "@mysten/sui/keypairs/secp256k1";
 import { Secp256r1Keypair } from "@mysten/sui/keypairs/secp256r1";
 
-type FileShape = typeof import("../../../config/wallets.json");
-export type WalletConfigFile = Omit<FileShape, "approvedExternalAddresses"> & {
-  approvedExternalAddresses: {chain:string; address:string}[];
-};
-export type SuiWalletConfig = FileShape["wallets"][number];
+export interface SuiWalletConfig {
+  chain: string
+  walletId: string
+  enabled: boolean
+  publicAddress: string
+  signingKey: {envVarName: string}
+  strategies: string[]
+  gasReserveSui: number
+  maxTestTradeUsdt: number
+}
+
+export interface WalletConfigFile {
+  liveTradingEnabled: boolean
+  wallets: SuiWalletConfig[]
+  strategies: {
+    chain: string
+    strategyId: string
+    status?: string
+    baseCoinType: string
+    baseAsset: string
+    requiresUsdtPerBase?: boolean
+    maxTradeUsdt: number
+  }[]
+  verifiedContracts: {chain:string; address:string}[]
+  approvedExternalAddresses: {chain:string; address:string}[]
+}
 export type Env = Record<string, string | undefined>;
 
 export function loadWalletsConfig(filePath: string | URL = new URL("../../../config/wallets.json", import.meta.url)): WalletConfigFile {

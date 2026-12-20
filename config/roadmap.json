@@ -246,6 +246,13 @@
       "title": "雙槽監控、文件與八項硬性檢查",
       "status": "done",
       "deployment": "live"
+    },
+    {
+      "id": "RM-013",
+      "title": "第一階段：提交前檢查、交易引擎拆分、東京直連與不可變版本部署",
+      "phase": 1,
+      "status": "done",
+      "deployment": "pending"
     }
   ]
 }

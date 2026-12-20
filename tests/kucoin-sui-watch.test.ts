@@ -1,3 +1,4 @@
+import {dryPaths} from './dryPaths.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
@@ -68,7 +69,7 @@ test('production launch forwards live options',async()=>{
     const {d}=fixture()
     d.lockPath=mkdtempSync(tmpdir()+'/watch-')+'/lock'
     d.getPoolAvailableUsd=async()=>100
-    d.loadPolicy=()=>({...loadPolicy(),enabled:true,approved:[]})
+    d.loadPolicy=()=>({...loadPolicy(dryPaths()),enabled:true,approved:[]})
     let forwarded:unknown
     d.executePath2=async(r,{config:c}={})=>{
         forwarded=[r.confirmed,r.usd,c?.minEdgeBps,c?.liveTradingEnabled,r.dryRun,c?.disableCircuitBreaker]
@@ -151,12 +152,12 @@ test('atomic watch forwards CLI options and always stops on execution conflicts'
         const {o,d}=fixture()
         let forwarded=false
         d.executePath1=async(r,deps)=>{
-            forwarded=r.atomicDepositPtb===true&&deps?.config?.atomicDepositPtb===true
+            forwarded=r.atomicDepositPtb===true&&deps?.config?.atomicDepositPtb===true&&deps.config.kucoinProxyUrl==='direct'
             if(throws)throw Error('duplicate_or_inflight')
             return {...record,path:1,state:'manual_reconcile_required',reason:'execution_failed'}
         }
         const result=await runCli(['--watch','--paths','1','--usd','100','--max-ticks','1','--ledger',o.ledgerPath,
-            '--atomic-deposit-ptb','--disable-circuit-breaker'],d)
+            '--proxy','direct','--atomic-deposit-ptb','--disable-circuit-breaker'],d)
         assert.ok(forwarded)
         assert.ok('exitCode' in result&&result.exitCode===2)
     }

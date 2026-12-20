@@ -1,0 +1,19 @@
+[Unit]
+Description=KuCoin Sui watch (Tokyo)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/dex-arb/current
+EnvironmentFile=/opt/dex-arb/shared/.env
+Environment=KUCOIN_PROXY=direct
+ExecStart=/usr/bin/env node scripts/exec-kucoin-sui.ts --watch --symbols ALL --paths 1,2 --usd 10 --interval-sec 10 --dry-run --proxy direct
+Restart=always
+RestartSec=5
+TimeoutStopSec=120
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dex-arb-watch
+
+[Install]
+WantedBy=multi-user.target

@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { createSocks5HttpsTransport, type Transport } from './socks5Https.ts';
+import { createKucoinHttpsTransport, type Transport } from './socks5Https.ts';
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts';
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import type { Order, AccountType, Deposit } from './types.ts';
@@ -37,7 +37,7 @@ export function createKucoinPrivateClient(options: {
     proxyUrl?: string;
     whitelistedSuiAddress?: string;
 } = {}) {
-    const transport = options.transport ?? createSocks5HttpsTransport(options.proxyUrl ?? defaults.kucoinProxyUrl);
+    const transport = options.transport ?? createKucoinHttpsTransport(options.proxyUrl ?? defaults.kucoinProxyUrl);
     async function call<T>(path: string, input?: object, lookup = false): Promise<T> {
         try {
             const c = options.credentials ?? {

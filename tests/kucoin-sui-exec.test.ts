@@ -42,7 +42,7 @@ function fixture(first = true, prior = false) {
     };
     let reads = 0;
     const deps: exec.Dependencies = {
-        testPolicy:{...exec.loadPolicy(),enabled:true,approved:[]},
+        testPolicy:{...exec.loadPolicy(dryPaths()),enabled:true,approved:[]},
         config: { ledgerPath, liveTradingEnabled: true }, intervalMs: 0, publicClients,
         balance: async (_,type) => { if(type===SUI_TOKEN.coinType)return 100000000000n+(events.includes('swap')?11000000000n:0n); events.push('balance'); return 10n ** 22n + (++reads > 2 ? 1930540999999n : 0n); },
         sui: {
@@ -320,7 +320,7 @@ test('withdrawal reuse requires exact identifier',async()=>{
 test('CLI respects disk switches and forwards enabled policy',async()=>{
     const args=['--path','1','--symbol','NAVX','--usd','20','--live','--confirm-live']
     await assert.rejects(runCli(args,{loadPolicy:()=>exec.loadPolicy(dryPaths())}),/live_switches_disabled/)
-    await assert.rejects(runCli(args,{loadPolicy:()=>({...exec.loadPolicy(),enabled:true}),
+    await assert.rejects(runCli(args,{loadPolicy:()=>({...exec.loadPolicy(dryPaths()),enabled:true}),
         executePath1:async(_,deps)=>{
             assert.equal(deps?.config?.liveTradingEnabled,true)
             throw Error('mock executor')
@@ -527,4 +527,19 @@ test('live SUI calls serialize from build through signing completion',async()=>{
     }
     await Promise.all([run(1),run(2)])
     assert.deepEqual(trace,['1build','1simulate','1sign','1done','2build','2simulate','2sign','2done'])
+})
+
+import { DIRECT_KUCOIN_PROXY } from '../src/execution/kucoin-sui/socks5Https.ts'
+test('CLI accepts explicit direct egress and rejects arbitrary proxies', async () => {
+    const args = ['--path','1','--symbol','NAVX','--usd','10','--proxy']
+    await assert.rejects(runCli([...args,'https://example.invalid']), /invalid_proxy/)
+    await assert.rejects(runCli([...args,'direct'], {
+        executePath1: async (_, deps) => {
+            assert.equal(deps?.config?.kucoinProxyUrl, DIRECT_KUCOIN_PROXY)
+            throw Error('mock executor')
+        }
+    }), /mock executor/)
+    const {deps} = fixture()
+    deps.config!.kucoinProxyUrl = DIRECT_KUCOIN_PROXY
+    assert.equal((await exec.executePath1(request,deps)).state,'settled')
 })

@@ -58,23 +58,28 @@ export type Transport = (method: string, path: string, headers: Record<string, s
     body: string;
 }>;
 
-export function createSocks5HttpsTransport(proxy: string, timeout = 10000): Transport {
+function transport(proxy: string | null, timeout = 10000): Transport {
     return async (method, path, headers, body) => {
         const host = 'api.kucoin.com';
-        const socket = await openSocks5Tunnel(proxy, host, 443, timeout);
+        const socket = proxy === null ? undefined : await openSocks5Tunnel(proxy, host, 443, timeout);
         return new Promise((resolve, reject) => {
             const agent = new https.Agent();
-            agent.createConnection = () => tls.connect({ socket, servername: host, rejectUnauthorized: true });
+            if (socket) agent.createConnection = () => tls.connect({ socket, servername: host, rejectUnauthorized: true });
             const timer = setTimeout(fail, timeout);
-            function fail() { clearTimeout(timer); socket.destroy(); agent.destroy(); reject(Error('HTTPS failure')); }
+            function fail() { clearTimeout(timer); socket?.destroy(); agent.destroy(); reject(Error('HTTPS failure')); }
             try {
-                https.request({ agent, host, path, method, headers: { ...headers, 'Content-Length': Buffer.byteLength(body) } }, res => {
-                    let data = '';
-                    res.setEncoding('utf8').on('error', fail).on('data', chunk => { data += chunk; if (data.length > 4000000)
-                        fail(); }).on('end', () => {
+                https.request({ agent, rejectUnauthorized: true, host, path, method,
+                    headers: { ...headers, 'Content-Length': Buffer.byteLength(body) } }, res => {
+                    const chunks: Buffer[] = [];
+                    let bytes = 0;
+                    res.on('error', fail).on('data', (chunk: Buffer) => {
+                        bytes += chunk.length;
+                        if (bytes > 4000000) return fail();
+                        chunks.push(chunk);
+                    }).on('end', () => {
                         clearTimeout(timer);
                         agent.destroy();
-                        resolve({ status: res.statusCode ?? 0, headers: res.headers, body: data });
+                        resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') });
                     });
                 }).on('error', fail).end(body);
             }
@@ -83,4 +88,15 @@ export function createSocks5HttpsTransport(proxy: string, timeout = 10000): Tran
             }
         });
     };
+}
+
+export const DIRECT_KUCOIN_PROXY = 'direct'
+export function createDirectHttpsTransport(timeout = 10000): Transport {
+    return transport(null, timeout)
+}
+export function createSocks5HttpsTransport(proxy: string, timeout = 10000): Transport {
+    return transport(proxy, timeout)
+}
+export function createKucoinHttpsTransport(proxy: string, timeout = 10000): Transport {
+    return proxy === DIRECT_KUCOIN_PROXY ? createDirectHttpsTransport(timeout) : createSocks5HttpsTransport(proxy, timeout)
 }

@@ -22,8 +22,15 @@ import {
 } from "../../rules/ironRules.ts";
 import { Ledger, toCircuitBreakerHistory } from "../../ledger/accounting.ts";
 
-export const config: typeof import("./bot.config.json") = JSON.parse(readFileSync(new URL("./bot.config.json", import.meta.url), "utf8"));
-
+let cached: {botId:string;mode:string;liveTradingEnabled:boolean} | undefined
+function readConfig() {
+  return cached ??= JSON.parse(readFileSync(new URL("./bot.config.json", import.meta.url), "utf8"))
+}
+export const config = {
+  get botId(): string { return readConfig().botId },
+  get mode(): string { return readConfig().mode },
+  get liveTradingEnabled(): boolean { return readConfig().liveTradingEnabled },
+}
 /**
  * Evaluate a proposed arbitrage round against all iron rules. Does NOT execute anything.
  * plan: { walletId, strategyId, chain, amountUsdt, tokenOnDexA, tokenOnDexB, isNewStrategy, isNewPool,
@@ -88,13 +95,17 @@ export function executeLive(): {executed:false; refused:true; reason:string};
 export function executeLive(...args:LiveArgs): ReturnType<typeof executeSuiPtbLive>;
 export function executeLive(...args:[]|LiveArgs) {
   if (args.length) return executeSuiPtbLive(...args);
+  return scaffoldRefusal(RULES.liveTradingEnabled === true && config.liveTradingEnabled === true)
+}
+
+export function scaffoldRefusal(enabled:boolean): {executed:false; refused:true; reason:string} {
   return {
     executed: false,
     refused: true,
-    reason: RULES.liveTradingEnabled === true && config.liveTradingEnabled === true
+    reason: enabled
       ? "live_execution_not_implemented_in_scaffold"
       : "live_trading_disabled_until_configured_and_approved_by_user",
-  };
+  } as const;
 }
 
 /** Record a dry-run result in the idempotent ledger. */

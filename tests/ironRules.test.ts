@@ -10,7 +10,7 @@ import {
   redactSensitiveData,
   safeStringify,
 } from "../src/rules/ironRules.ts";
-import { evaluatePlan, executeLive } from "../src/bots/executor/index.ts";
+import { evaluatePlan, scaffoldRefusal } from "../src/bots/executor/index.ts";
 import { Coordinator } from "../src/bots/coordinator/index.ts";
 import { proposeStrategy } from "../src/bots/researcher/index.ts";
 
@@ -198,7 +198,7 @@ test("executor gates > 20 USDT until user confirms", () => {
 });
 
 test("executor refuses live execution", () => {
-  const r = executeLive();
+  const r = scaffoldRefusal(true);
   assert.equal(r.executed, false);
   assert.equal(r.refused, true);
 });

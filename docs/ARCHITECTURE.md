@@ -5,7 +5,7 @@
 | 責任 | 模組 |
 | --- | --- |
 | 行情、報價與訊號 | `src/strategies/kucoin-sui-arb/{index,types,tokens,clients,calculator,evaluator,monitor}.ts` |
-| 探索、交易與監控 | `src/execution/kucoin-sui/{index,types,discovery,engine,kucoinPrivateClient,ledger,riskGuard,socks5Https,suiChecks,suiPtbBuilder,suiSimulation,suiSwapAdapter,watch,watchScanner}.ts` |
+| 探索、交易與監控 | `src/execution/kucoin-sui/{index,types,discovery,engine,engineHelpers,kucoinPrivateClient,ledger,riskGuard,socks5Https,suiChecks,suiPtbBuilder,suiSimulation,suiSwapAdapter,watch,watchScanner}.ts` |
 | 規則與核算 | `src/rules/{ironRules,circuitBreaker,eip55}.ts`、`src/ledger/accounting.ts` |
 | 操作入口 | `scripts/{exec-kucoin-sui,scan-kucoin-sui,verify-hard-gates}.ts` |
 | 已退役 | `archive/` 僅供封存，禁止匯入 |
@@ -33,3 +33,15 @@ npm run exec:kucoin-sui -- --watch --symbols ALL --paths 1,2 --usd 50 --interval
 ```
 
 以 Ctrl+C 或向 Node 程序送 SIGTERM 停止，等候程序釋放 `ledger/kucoin-sui-exec.jsonl.watch.lock`。若鎖仍在，先核對 PID 與未結訂單，勿直接刪鎖。用 `tail -n 50 ledger/kucoin-sui-watch.log ledger/kucoin-sui-exec.jsonl` 比對監控事件與交易狀態。
+
+## RM-013 第一階段｜版本與執行環境
+
+`engine.ts` 保留兩條路徑的交易順序與風控。`engineHelpers.ts` 集中處理整數單位、委託上限、內轉入帳、輪詢、快照及記帳。路徑鎖每 10 秒更新，超過 60 秒才可回收；更新與釋放前比對 inode。
+
+本機預設使用 `socks5h://127.0.0.1:10808`，連線失敗不會改走直連。東京 VPS（13.114.119.8）以 `--proxy direct` 或 `KUCOIN_PROXY=direct` 指定 HTTPS 直連，命令列優先。單筆與監控共用此設定。
+
+1. 每份工作副本先執行 `git config core.hooksPath .githooks`。提交與部署均執行 `npm run check`。部署要求已追蹤檔案及暫存區乾淨，指定其他提交時另建暫時工作樹安裝依賴並檢查。
+2. 主機預先安裝 Node.js 24、npm 與 systemd，準備 `/opt/dex-arb/shared/{config,ledger,.env}`。部署帳號須能管理服務、讀取日誌及寫入應用程式目錄。預設值為 `VPS_SSH_HOST=lightsail-kucoin-tokyo`、`VPS_APP_ROOT=/opt/dex-arb`、`VPS_SERVICE=dex-arb-watch.service`、`HEARTBEAT_TIMEOUT_SEC=45`。
+3. 以 `scripts/deploy-vps.sh [commit-ish] --dry-run` 預覽，移除 `--dry-run` 才傳送 Git 封存檔。暫存目錄執行 `npm ci --omit=dev`，連結共享檔案後移至 `releases/<short-sha>`。既有版本不覆寫。服務檔有異動時更新並重新載入 systemd。
+4. 原子切換 `current` 後重啟服務。預設帳本 `ledger/kucoin-sui-exec.jsonl` 經連結寫入共享目錄。服務須為 active，且本次 systemd 啟動識別碼的日誌須出現 `watch_tick`。逾時會切回原版本並重啟；首次部署無舊版時停止服務。
+5. 用 `scripts/deploy-vps.sh --status` 檢視結果。用 `scripts/deploy-vps.sh --rollback [release-sha]` 切換至既有版本，省略版本時優先使用 `previous`。回復後同樣檢查心跳。

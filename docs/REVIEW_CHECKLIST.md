@@ -31,3 +31,11 @@ Docs & roadmap sync: <同步內容>
 Archive status: <封存項目與引用檢查結果>
 Verification results: <八項結果、型別錯誤數、測試通過數與人工複核結果>
 ```
+
+## RM-013 第一階段｜發布前後
+
+- [ ] 每份工作副本執行一次 `git config core.hooksPath .githooks`，確認提交前的 `npm run check` 失敗會阻擋提交。
+- [ ] 複核 `engineHelpers.ts` 的路徑鎖、快照與帳務測試，確認測試不依賴實盤設定。
+- [ ] 確認東京 VPS（13.114.119.8）使用 `--proxy direct` 或 `KUCOIN_PROXY=direct`，本機保留 SOCKS5 預設值。
+- [ ] 確認共享目錄及服務預演參數，執行 `scripts/deploy-vps.sh [commit-ish] --dry-run`，核對版本後才移除預覽旗標部署。
+- [ ] 以 `scripts/deploy-vps.sh --status` 核對 `current`、服務狀態與新 `watch_tick`。若自動回復，確認舊版已重啟；手動回復使用 `scripts/deploy-vps.sh --rollback [release-sha]`。
