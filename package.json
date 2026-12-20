@@ -8,6 +8,7 @@
     "node": ">=18"
   },
   "scripts": {
+    "sim:sui-lst-afsui": "node scripts/sim-sui-lst-afsui.ts",
     "scan:sui-lst": "node src/scanners/sui-lst/cli.ts",
     "scan:solana": "node src/scanners/solana/cli.ts",
     "watch:solana": "node scripts/watch-solana-loop.ts",

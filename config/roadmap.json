@@ -109,6 +109,15 @@
       "startedAt": "2026-12-20T00:30:00+08:00",
       "notes": "免費公開 RPC 同 slot 驗證 50 輪／588 筆 REST 初篩訊號，確認正淨利 0 筆（最佳 -0.68 bps）；免費 RPC 前提下純跨 DEX 現貨套利不具推進 ROI，結案止損。",
       "completedAt": "2026-12-20T08:26:23+08:00"
+    },
+    {
+      "id": "RM-006B",
+      "title": "Sui afSUI 完整原子 PTB（Cetus CLMM v16 買入 + Aftermath request_unstake）與免費主網模擬器",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "startedAt": "2026-12-20T10:05:00+08:00",
+      "completedAt": "2026-12-20T10:18:00+08:00",
+      "notes": "完成 src/execution/sui/afsuiAtomicPtb.ts（支援 sui-test-01 address balance 取款、Cetus CLMM v16 1 bps afSUI/SUI 池 flash_swap + 0x2::balance::split/join 鏈上 minOut 滑點防線 + Aftermath v2 staked_sui_vault::request_unstake）與 CLI scripts/sim-sui-lst-afsui.ts。免費主網 simulateTransaction 實測 10/20 USDT 全數成功（simulationScope: full_atomic_swap_and_unstake），真實淨 Gas 僅 0.003514066 SUI（3,514,066 MIST，遠低於先前 0.013 SUI 估算），20 USDT 實測淨利 +5.31 bps（年化 +19.40% APR）、10 USDT 實測淨利 +4.33 bps（年化 +15.81% APR）；查明合約最小贖回門檻為 1.0 SUI 等值 afSUI（低於則 abort code 7），minOut 滑點超標以 0x2::balance::split abort code 2 原子回滾。策略維持 alert_only、liveTradingEnabled: false、零簽名零廣播。"
     }
   ]
 }
