@@ -27,6 +27,7 @@ tests/*.test.ts                  自動化測試
 
 ## RM-013 第一階段｜提交與東京部署
 
+- `scripts/exec-kucoin-sui.ts` 比對 `import.meta.url` 與 `process.argv[1]` 的實際路徑（realpath），透過 `/opt/dex-arb/current` 符號連結啟動也會執行 `runCli()`。每次部署或回復都執行 `systemctl enable`，讓服務在 VPS 重開機後自動啟動。
 - 版本內的 `config/wallets.json`、`config/rules.json`、`src/bots/executor/bot.config.json` 依序連結至 `/opt/dex-arb/shared/config/{wallets.json,rules.json,bot.config.json}`，保留版本內的 `config/chains.json` 與 `config/roadmap.json`。
 - 部署與回復前確認三個共享檔及 `shared/ledger` 目錄齊全，`shared/.env` 與 `shared/config/wallets.json` 必須是一般檔案，禁止符號連結，權限須為 `chmod 600`。查詢狀態時即使沒有心跳紀錄也能完成。
 - 服務以 `User=ubuntu`、`Group=ubuntu` 執行，300 秒內最多啟動 5 次。`WATCH_ARGS` 預設含 `--dry-run`。實盤參數可在 `/opt/dex-arb/shared/watch.env` 設定 `WATCH_ARGS=...`，或使用 systemd 的 `/etc/systemd/system/dex-arb-watch.service.d/override.conf`。部署不覆寫這兩個檔案。

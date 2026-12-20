@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { DIRECT_KUCOIN_PROXY } from '../src/execution/kucoin-sui/socks5Https.ts'
 import { parseArgs } from 'node:util';
 import { runWatchLoop, type WatchDeps, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, createSuiAdapter, executePath1, executePath2, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/kucoin-sui/index.ts';
@@ -45,7 +46,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         throw Error(redactErrorMessage(err))
     }
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) try {
+if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href) try {
     const result=await runCli(process.argv.slice(2))
     console.log(JSON.stringify(result,(_,x)=>typeof x==='bigint'?String(x):x));
     if ('exitCode' in result && typeof result.exitCode === 'number') process.exitCode = result.exitCode

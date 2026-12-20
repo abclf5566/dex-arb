@@ -5,6 +5,22 @@ import {lstatSync, chmodSync, renameSync, existsSync, mkdirSync, readlinkSync, s
 import {join,resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 
+test('executor rejects invalid flags through current and direct paths',t=>{
+    const cwd=mkdtempSync(join(tmpdir(),'executor-'))
+    t.after(()=>rmSync(cwd,{recursive:true,force:true}))
+    const current=join(cwd,'current')
+    symlinkSync(resolve('.'),current,'dir')
+    for(const root of [current,resolve('.')]){
+        const script=join(root,'scripts/exec-kucoin-sui.ts')
+        const result=spawnSync(process.execPath,[script,'--bogus-flag'],{
+            cwd,stdio:['ignore','pipe','pipe'],encoding:'utf8',env:{PATH:process.env.PATH,HOME:cwd}
+        })
+        assert.ifError(result.error)
+        assert.equal(result.status,1,script+' '+result.stderr)
+        assert.match(result.stdout,/"state":"aborted"/,result.stderr)
+    }
+})
+
 function repo(t:TestContext) {
     const cwd=mkdtempSync(join(tmpdir(),'deploy-'))
     t.after(()=>rmSync(cwd,{recursive:true,force:true}))
@@ -113,6 +129,7 @@ test('missing heartbeat restores current and restarts the previous release',t=>{
     put('dex-arb-watch.service','test unit')
     put('sudo','#!/bin/sh\n[ "$1" = systemctl ] || exit 1\nexec "$@"')
     put('systemctl',`#!/bin/sh
+echo "$*" >> "$HOME/systemctl-calls"
 case "$1" in
     restart) readlink "$HOME/app/current" >> "$HOME/restarts" ;;
     show) echo new-invocation ;;
@@ -121,6 +138,7 @@ esac`)
     const r=run('--rollback','bbbbbbb')
     assert.equal(r.status,1,r.stderr)
     assert.match(r.stderr,/automatic rollback/)
+    assert.match(log('systemctl-calls'),/^enable dex-arb-watch\.service$/m)
     assert.equal(readlinkSync(join(root,'current')),old)
     assert.equal(log('restarts'),root+'/releases/bbbbbbb\n'+old+'\n')
     assert.match(log('queries'),/_SYSTEMD_INVOCATION_ID=new-invocation/)
@@ -158,7 +176,7 @@ test('deploy validates shared inputs and preserves versioned config and override
     git('add','scripts','config','src','deploy','package*.json')
     git('commit','-qm','release')
     put('sudo','#!/bin/sh\nexec "$@"')
-    put('systemctl','#!/bin/sh\necho invocation')
+    put('systemctl','#!/bin/sh\necho "$*" >> "$HOME/systemctl-calls"\necho invocation')
     put('journalctl',`#!/bin/sh
 echo '{"event":"watch_tick"}'`)
     const overrides=['app/shared/watch.env','dex-arb-watch.service.d/override.conf']
@@ -193,6 +211,7 @@ echo '{"event":"watch_tick"}'`)
     }
     const result=run()
     assert.equal(result.status,0,result.stderr)
+    assert.match(log('systemctl-calls'),/^enable dex-arb-watch\.service$/m)
     assert.equal(readlinkSync(current),join(root,'releases',git('rev-parse','--short','HEAD')))
     for(const file of configs){
         assert.ok(lstatSync(join(current,file)).isFile())

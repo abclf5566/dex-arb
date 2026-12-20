@@ -130,6 +130,7 @@ remote_main() {
         sudo install -m 644 "$stage/unit" "$unit"
         sudo systemctl daemon-reload
     fi
+    sudo systemctl enable "$service"
     healthy() {
         sudo systemctl restart "$service" || return 1
         local end=$((SECONDS+timeout)) invocation

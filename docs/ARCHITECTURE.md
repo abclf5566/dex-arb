@@ -36,6 +36,7 @@ npm run exec:kucoin-sui -- --watch --symbols ALL --paths 1,2 --usd 50 --interval
 
 ## RM-013 第一階段｜版本與執行環境
 
+- `scripts/exec-kucoin-sui.ts` 比對 `import.meta.url` 與 `process.argv[1]` 的實際路徑（realpath），透過 `/opt/dex-arb/current` 符號連結啟動也會執行 `runCli()`。每次部署或回復都執行 `systemctl enable`，讓服務在 VPS 重開機後自動啟動。
 - 版本內的 `config/wallets.json`、`config/rules.json`、`src/bots/executor/bot.config.json` 依序連結至 `/opt/dex-arb/shared/config/{wallets.json,rules.json,bot.config.json}`，保留版本內的 `config/chains.json` 與 `config/roadmap.json`。
 - 部署與回復前確認三個共享檔及 `shared/ledger` 目錄齊全，`shared/.env` 與 `shared/config/wallets.json` 必須是一般檔案，禁止符號連結，權限須為 `chmod 600`。查詢狀態時即使沒有心跳紀錄也能完成。
 - 服務以 `User=ubuntu`、`Group=ubuntu` 執行，300 秒內最多啟動 5 次。`WATCH_ARGS` 預設含 `--dry-run`。實盤參數可在 `/opt/dex-arb/shared/watch.env` 設定 `WATCH_ARGS=...`，或使用 systemd 的 `/etc/systemd/system/dex-arb-watch.service.d/override.conf`。部署不覆寫這兩個檔案。
@@ -47,6 +48,6 @@ npm run exec:kucoin-sui -- --watch --symbols ALL --paths 1,2 --usd 50 --interval
 
 1. 每份工作副本先執行 `git config core.hooksPath .githooks`。提交與部署均執行 `npm run check`。部署要求已追蹤檔案及暫存區乾淨，指定其他提交時另建暫時工作樹安裝依賴並檢查。
 2. 主機預先安裝 Node.js 24、npm 與 systemd，準備 `/opt/dex-arb/shared/{config,ledger,.env}`。部署帳號須能管理服務、讀取日誌及寫入應用程式目錄。預設值為 `VPS_SSH_HOST=lightsail-kucoin-tokyo`、`VPS_APP_ROOT=/opt/dex-arb`、`VPS_SERVICE=dex-arb-watch.service`、`HEARTBEAT_TIMEOUT_SEC=45`。
-3. 以 `scripts/deploy-vps.sh [commit-ish] --dry-run` 預覽，移除 `--dry-run` 才傳送 Git 封存檔。暫存目錄執行 `npm ci --omit=dev`，連結共享檔案後移至 `releases/<short-sha>`。既有版本不覆寫。服務檔有異動時更新並重新載入 systemd。
+3. 以 `scripts/deploy-vps.sh [commit-ish] --dry-run` 預覽，移除 `--dry-run` 才傳送 Git 封存檔。暫存目錄執行 `npm ci --omit=dev`，連結共享檔案後移至 `releases/<short-sha>`。既有版本不覆寫。服務檔有異動時更新並重新載入 systemd。同步完成後執行 `systemctl enable` 啟用服務。
 4. 原子切換 `current` 後重啟服務。預設帳本 `ledger/kucoin-sui-exec.jsonl` 經連結寫入共享目錄。服務須為 active，且本次 systemd 啟動識別碼的日誌須出現 `watch_tick`。逾時會切回原版本並重啟；首次部署無舊版時停止服務。
 5. 用 `scripts/deploy-vps.sh --status` 檢視結果。用 `scripts/deploy-vps.sh --rollback [release-sha]` 切換至既有版本，省略版本時優先使用 `previous`。回復後同樣檢查心跳。
