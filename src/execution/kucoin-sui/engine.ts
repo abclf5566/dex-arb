@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import { SUI_TOKEN } from "../../strategies/kucoin-sui-arb/tokens.ts";
-import { loadPolicy, assertDepositAddress, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
+import { loadPolicy, assertValidLiveDepositAddress, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
 import { loadRecords, appendTransition, tradeId, clientOid, inFlight, hasTrade } from './ledger.ts';
 import { createKucoinPrivateClient, type KucoinPrivateClient } from './kucoinPrivateClient.ts';
 import { createSuiAdapter, executeSui, pollReceipt, readBalance } from './suiSwapAdapter.ts';
@@ -23,6 +23,7 @@ export interface Dependencies {
     intervalMs?: number;
 }
 function decimal(n: bigint, d: number) {
+    if (d === 0) return String(n)
     const s = n.toString().padStart(d + 1, '0');
     return (s.slice(0, -d) + '.' + s.slice(-d)).replace(/0+$/, '').replace(/\.$/, '');
 }
@@ -57,7 +58,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             last.path===path && last.symbol===r.symbol && last.usd===r.usd
         const rows = resume ? history.filter(row=>row.tradeId!==id) : history
         guard(r, c, rows);
-        if (!/^[a-zA-Z0-9_-]{1,30}$/.test(id) || hasTrade(rows, id) || inFlight(rows).length)
+        if (!/^[a-zA-Z0-9_-]{1,30}$/.test(id) || hasTrade(rows, id) || (c.disableCircuitBreaker !== true && inFlight(rows).length))
             throw Error('duplicate_or_inflight');
         return rows;
     }
@@ -226,12 +227,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 return await settle(result.digest!,result.gas)
             }
             const destination = (await k.getDepositAddress(currency, 'sui')).find(x => x.chain?.toLowerCase() === 'sui' && x.currency === currency && (x.memo == null || x.memo === ''));
-            if (!destination || !/^0x[\da-f]{64}$/i.test(destination.address))
-                throw Error();
-            const recipient = normalizeSuiHexAddress(destination.address);
-            assertDepositAddress(recipient,policy.approved)
-            if (recipient === owner || BigInt(recipient) === 0n)
-                throw Error();
+            const recipient = assertValidLiveDepositAddress(destination?.address ?? '', owner)
             const result = await swap(amount);
             transferredInput=true
             record('sui_swap_confirmed', { reference: result.digest });
@@ -255,7 +251,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         }
         catch(error) {
             const message=redactErrorMessage(error)
-            const reason=['deposit_address_not_whitelisted','insufficient_sui_gas_reserve','inner_transfer_not_credited'].includes(message)?message:'execution_failed'
+            const reason=['invalid_deposit_address','insufficient_sui_gas_reserve','inner_transfer_not_credited'].includes(message)?message:'execution_failed'
             if(!pending&&reason!=='execution_failed')return record('aborted',{reason})
             const failure=record('manual_reconcile_required',{reason,realizedUsd:loss,realizedBps:loss/r.usd*10000})
             account('failed',id,r.usd,r.usd+loss)

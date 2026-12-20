@@ -1,0 +1,142 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { runCli } from '../scripts/exec-kucoin-sui.ts'
+import { discoverKucoinSuiTargets, runWatchLoop, loadPolicy, type WatchDeps, type WatchOptions } from '../src/execution/kucoin-sui/index.ts'
+import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
+
+const targets=[KUCOIN_SUI_TARGETS[0],KUCOIN_SUI_TARGETS[3]]
+const chain={chainId:'sui',isDepositEnabled:true,isWithdrawEnabled:true,withdrawalMinFee:'1',withdrawalMinSize:'2'}
+const record={tradeId:'test',symbol:'NAVX',usd:100,dryRun:false,at:Date.now(),state:'planned' as const}
+function fixture(){
+    const logs:string[]=[], calls:string[]=[], sleeps:number[]=[]
+    const o:WatchOptions={ledgerPath:mkdtempSync(tmpdir()+'/watch-')+'/ledger',maxTicks:1,paths:[1],usd:100,
+        minEdgeBps:50,maxSlippageBps:50,live:false,confirmOverLimit:false,disableCircuitBreaker:false}
+    const d:WatchDeps={
+        discoverTargets:async()=>targets,
+        publicClients:{
+            fetchKucoinCurrencySui:async s=>({...chain,contractAddress:targets.find(t=>t.symbol===s)!.coinType}),
+            fetchKucoinSymbol:async()=>({enableTrading:true,feeCategory:1}),
+            fetchKucoinOrderbook:async()=>({asks:[[1,10000]],bids:[[1,10000]]}),
+            fetchKucoinMidPrice:async()=>1,
+            fetchAftermathQuote:async input=>({poolId:'pool',protocols:['Cetus'],coinOutRaw:
+                (input===SUI_TOKEN.coinType?130n:input===targets[1].coinType?110n:105n)*1000000000n})
+        },
+        executePath1:async r=>{calls.push('1'+r.symbol);return {...record,path:1}},
+        executePath2:async r=>{calls.push('2'+r.symbol);return {...record,path:2}},
+        sleep:async ms=>{sleeps.push(ms)},log:s=>logs.push(s)
+    }
+    return {o,d,logs,calls,sleeps}
+}
+test('watch flags fail closed',async()=>{
+    for(const [key,value,error] of [['interval-sec','4','interval'],['refresh-tokens-min','0','refresh_interval'],
+        ['cooldown-sec','NaN','cooldown'],['paths','2,1','paths'],['symbols','SUI','symbols']]){
+        await assert.rejects(runCli(['--watch','--usd','100','--'+key,value]),new RegExp('invalid_'+error))
+    }
+})
+test('exclusive lock and cleanup',async()=>{
+    const {o,d}=fixture()
+    let blocked=false
+    d.discoverTargets=async()=>{
+        await assert.rejects(runWatchLoop(o,d),/watch_daemon_already_running/)
+        blocked=true
+        return []
+    }
+    await runWatchLoop(o,d)
+    assert.ok(blocked&&!existsSync(o.ledgerPath+'.watch.lock'))
+})
+test('idle scan stays public',async()=>{
+    const {o,d,logs,calls}=fixture()
+    d.createSuiAdapter=()=>{calls.push('adapter');throw Error()}
+    await runWatchLoop({...o,minEdgeBps:5000},d)
+    assert.deepEqual(calls,[])
+    assert.equal(JSON.parse(logs[1]).bestSymbol,'LOFI')
+})
+test('only best trade then cooldown',async()=>{
+    const {o,d,calls,sleeps}=fixture()
+    await runWatchLoop(o,d)
+    assert.deepEqual(calls,['1LOFI'])
+    assert.deepEqual(sleeps,[30000])
+})
+test('both paths compete without static approvals',async()=>{
+    const {o,d,calls}=fixture()
+    await runWatchLoop({...o,paths:[1,2]},d)
+    assert.deepEqual(calls,['2NAVX'])
+})
+test('production launch forwards live options',async()=>{
+    const {d}=fixture()
+    d.loadPolicy=()=>({...loadPolicy(),enabled:true,approved:[]})
+    let forwarded:unknown
+    d.executePath2=async(r,{config:c}={})=>{
+        forwarded=[r.confirmed,r.usd,c?.minEdgeBps,c?.liveTradingEnabled,r.dryRun,c?.disableCircuitBreaker]
+        return {...record,path:2}
+    }
+    await runCli('--watch --interval-sec 10 --symbols NAVX,LOFI --paths 1,2 --usd 100 --min-edge-bps 50 --live --confirm-live --confirm-over-limit --disable-circuit-breaker --max-ticks 1'.split(' '),d)
+    assert.deepEqual(forwarded,[true,100,50,true,false,true])
+})
+test('historical and current breakers and explicit bypass',async()=>{
+    for(const states of [['settled'],['failed','failed'],['manual_reconcile_required']]){
+        const {o,d,logs}=fixture()
+        writeFileSync(o.ledgerPath,states.map((state,i)=>JSON.stringify({...record,state,tradeId:String(i),realizedUsd:state==='settled'?-5:0})+'\n').join(''))
+        const halted=await runWatchLoop(o,d)
+        assert.equal(halted.exitCode,2)
+        assert.equal(halted.ticks,0)
+        d.executePath1=async()=>({...record,path:1,state:'failed'})
+        assert.equal((await runWatchLoop({...o,disableCircuitBreaker:true},d)).exitCode,0)
+        assert.match(logs.at(-1)!,/watch_warning/)
+        writeFileSync(o.ledgerPath,'')
+        assert.equal((await runWatchLoop(o,d)).exitCode,2)
+    }
+})
+test('discovery caches metadata and refresh replaces disabled markets',async()=>{
+    const {o,d,logs}=fixture()
+    let now=0,metadata=0,refreshes=0
+    const decimalsCache=new Map<string,number>()
+    const symbols=['NAVX','LOFI','SUI','USDC']
+    const request:typeof fetch=async url=>{
+        if(String(url).includes('graphql')){
+            metadata++
+            return Response.json({data:{coinMetadata:{decimals:9}}})
+        }
+        const data=String(url).endsWith('symbols')?symbols.map(s=>({symbol:s+'-USDT',enableTrading:true})):
+            symbols.map((currency,i)=>({currency,chains:[{...chain,contractAddress:targets[i%2].coinType,isDepositEnabled:i>=2||i===Number(now>=1200000)}]}))
+        return Response.json({data,code:'200000'})
+    }
+    d.discoverTargets=async symbols=>{
+        refreshes++
+        return discoverKucoinSuiTargets({fetch:request,decimalsCache,symbols})
+    }
+    d.now=()=>now
+    d.sleep=async()=>{now+=1200000}
+    d.publicClients!.fetchAftermathQuote=async()=>({coinOutRaw:1n,protocols:[]})
+    await runWatchLoop({...o,maxTicks:3},d)
+    assert.equal(refreshes,3)
+    assert.equal(metadata,2)
+    assert.deepEqual(JSON.parse(logs[2]).added,['LOFI'])
+    assert.deepEqual(JSON.parse(logs[2]).removed,['NAVX'])
+    assert.equal(JSON.parse(logs[1]).skippedNoCetus,1)
+    assert.equal(JSON.parse(logs[0]).count,1)
+})
+test('redacted capped backoff',async()=>{
+    const {o,d,sleeps,logs}=fixture()
+    d.publicClients!.fetchKucoinMidPrice=async()=>{throw Error('apiKey=samplevalue')}
+    await runWatchLoop({...o,maxTicks:4},d)
+    assert.deepEqual(sleeps,[20000,40000,60000,60000])
+    assert.doesNotMatch(logs.join(''),/samplevalue/)
+    assert.match(logs.join(''),/redacted/)
+})
+test('shutdown drains execution before unlocking',async()=>{
+    const {o,d,sleeps}=fixture()
+    let stop=()=>{},held=false
+    d.registerSignals=fn=>{stop=fn}
+    d.executePath1=async()=>{
+        stop()
+        await Promise.resolve()
+        held=existsSync(o.ledgerPath+'.watch.lock')
+        return {...record,path:1}
+    }
+    assert.deepEqual(await runWatchLoop({...o,maxTicks:3},d),{state:'stopped',exitCode:0,ticks:1,trades:1})
+    assert.ok(held&&!existsSync(o.ledgerPath+'.watch.lock'))
+    assert.deepEqual(sleeps,[])
+})

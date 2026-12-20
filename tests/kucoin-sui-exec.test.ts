@@ -41,7 +41,7 @@ function fixture(first = true, prior = false) {
     };
     let reads = 0;
     const deps: exec.Dependencies = {
-        testPolicy:{...exec.loadPolicy(),enabled:true,approved:[{chain:"sui",address}]},
+        testPolicy:{...exec.loadPolicy(),enabled:true,approved:[]},
         config: { ledgerPath, liveTradingEnabled: true }, intervalMs: 0, publicClients,
         balance: async (_,type) => { if(type===SUI_TOKEN.coinType)return 100000000000n+(events.includes('swap')?11000000000n:0n); events.push('balance'); return 10n ** 22n + (++reads > 2 ? 1930540999999n : 0n); },
         sui: {
@@ -215,11 +215,12 @@ test('SDK effects normalize owners and preserve signed rebates',()=>{
     assert.equal(exec.parseEffects({$kind:'FailedTransaction',FailedTransaction:tx}).success,false)
 })
 test('deposit and gas gates precede mutations',async()=>{
-    for(const gas of [true,false]){
+    for(const address of [undefined,'','bad','0x'+'0'.repeat(64),defaults.whitelistedSuiAddress]){
+        const gas=address===undefined
         const {deps,events}=fixture(false)
         if(gas)deps.balance=async()=>500000000n
-        else deps.testPolicy!.approved=[]
-        assert.equal((await exec.executePath2(request,deps)).reason,gas?'insufficient_sui_gas_reserve':'deposit_address_not_whitelisted')
+        else deps.kucoin!.getDepositAddress=async()=>[{currency:'NAVX',chain:'sui',memo:'',address}]
+        assert.equal((await exec.executePath2(request,deps)).reason,gas?'insufficient_sui_gas_reserve':'invalid_deposit_address')
         assert.ok(!events.includes('simulate'))
     }
 })
@@ -298,8 +299,13 @@ test('transfer verifies exact sender, gas and recipient deltas',()=>{
 })
 test('launch symbol restrictions',()=>{
     for(const symbol of ['NAVX','LOFI']) exec.guard({...request,symbol},defaults,[])
-    for(const symbol of ['MMT','TRUTH','TURBOS'])
+    for(const symbol of ['SUI','USDC'])
         assert.throws(()=>exec.guard({...request,symbol},defaults,[]),/unsupported_live_symbol/)
+    const dynamic = { ...target, symbol:'NEW', kucoinCurrency:'NEW', kucoinSymbol:'NEW-USDT' }
+    exec.guard({...request,symbol:'NEW',target:dynamic},defaults,[])
+    const rows: exec.LedgerRecord[] = [{...request,path:1,state:'settled',at:Date.now(),realizedUsd:-5}]
+    assert.throws(()=>exec.guard(request,defaults,rows),/breaker/)
+    exec.guard(request,{...defaults,disableCircuitBreaker:true},rows)
 })
 test('withdrawal reuse requires exact identifier',async()=>{
     for(const clientOid of ['test','other']){

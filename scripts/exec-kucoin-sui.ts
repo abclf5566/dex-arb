@@ -1,16 +1,12 @@
 import { parseArgs } from 'node:util';
-import { loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, createSuiAdapter, executePath1, executePath2, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/kucoin-sui/index.ts';
+import { runWatchLoop, type WatchDeps, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, createSuiAdapter, executePath1, executePath2, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/kucoin-sui/index.ts';
 import {pathToFileURL} from 'node:url'
-export async function runCli(args:string[], deps: {
-    loadPolicy?: typeof loadPolicy
-    executePath1?: typeof executePath1
-    executePath2?: typeof executePath2
-    createSuiAdapter?: typeof createSuiAdapter
-} = {}) {
+export async function runCli(args:string[], deps: WatchDeps = {}) {
     try {
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
         const { values: v } = parseArgs({
             args, options: {
+                watch: flag, 'refresh-tokens-min': str, 'interval-sec': str, 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
                 'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'trade-id': str, 'confirm-over-limit': flag, path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag, live: flag, 'confirm-live': flag
             }
         });
@@ -21,13 +17,22 @@ export async function runCli(args:string[], deps: {
             if (!v['confirm-live'] || v['dry-run']) throw Error('confirmation_required')
             if ((deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
         }
-        if (v['simulate-transfer']) return await simulateTransferPtb(Number(v.usd ?? 1))
-        if (!v.symbol || !v.usd || !simulations && !['1', '2'].includes(v.path ?? ''))
-            throw Error('invalid_arguments')
         const config = {
-            ...defaults, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? defaults.ledgerPath
+            ...defaults, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? defaults.ledgerPath
         };
         if(!Number.isFinite(config.minEdgeBps)||config.minEdgeBps < 10||config.minEdgeBps>10000||!Number.isInteger(config.maxSlippageBps)||config.maxSlippageBps < 1||config.maxSlippageBps > 200)throw Error('invalid_limits')
+        if (v.watch) {
+            if (simulations) throw Error('invalid_arguments')
+            const paths = v.paths ?? '1,2'
+            if (!['1','2','1,2'].includes(paths)) throw Error('invalid_paths')
+            return await runWatchLoop({ ...config, live: !!v.live, confirmOverLimit: v['confirm-over-limit'] === true,
+                usd: Number(v.usd), paths: paths.split(',').map(Number) as (1|2)[],
+                symbols: ! (v.symbols === undefined || v.symbols === 'ALL') ? v.symbols.split(',') : 'ALL',
+                refreshTokensMin: Number(v['refresh-tokens-min'] ?? 20), intervalSec: Number(v['interval-sec'] ?? 10), cooldownSec: Number(v['cooldown-sec'] ?? 30),
+                maxTicks: v['max-ticks'] === undefined ? undefined : Number(v['max-ticks']) }, deps)
+        }
+        if (v['simulate-transfer']) return await simulateTransferPtb(Number(v.usd ?? 1))
+        if (!v.symbol || !v.usd || !simulations && !['1','2'].includes(v.path ?? '')) throw Error('invalid_arguments')
         if (v['simulate-roundtrip']) return await simulateRoundTripPtb(v.symbol, Number(v.usd), config.maxSlippageBps)
         const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps):await (v.path === '1' ? deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],confirmed:v['confirm-over-limit'],dryRun: !v.live }, { config,sui:(deps.createSuiAdapter ?? createSuiAdapter)(v.live) });
         return result
@@ -38,11 +43,12 @@ export async function runCli(args:string[], deps: {
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) try {
     const result=await runCli(process.argv.slice(2))
     console.log(JSON.stringify(result,(_,x)=>typeof x==='bigint'?String(x):x));
-    if (!['planned', 'settled','simulated'].includes(result.state))
+    if ('exitCode' in result && typeof result.exitCode === 'number') process.exitCode = result.exitCode
+    else if (!['planned', 'settled','simulated'].includes(result.state))
         process.exitCode = 1;
 }
 catch (err) {
     const message = redactErrorMessage(err)
-    console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required','live_switches_disabled'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
+    console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_refresh_interval','invalid_deposit_address','invalid_interval','invalid_cooldown','invalid_symbols','invalid_paths','watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required','live_switches_disabled'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
     process.exitCode = 1;
 }
