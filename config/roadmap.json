@@ -24,6 +24,14 @@
   "backlog": [],
   "done": [
     {
+      "id": "RM-013-HF2",
+      "title": "依淨利動態調整滑價與 execution_error 診斷",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "verify 不再因委託簿 VWAP 滑價超過 maxSlippageBps 而拒單，仍保留 1000 bps 異常上限。淨利已扣除 VWAP 滑價。額外預算為 min(300, floor(edge × 0.7)) bps，兩腿平分，餘數歸 DEX，每腿最多 150 bps。KuCoin IOC 限價以 VWAP 加（買）或減（賣）kucoinExtraBps，再依 tick 向外取整。DEX minOut 使用 dexSlippageBps。execution_error 記錄 symbol、path、edgeBps、slippageBps、effectiveSlippageBps，最後一項為限價相對最佳價的總偏移。",
+      "deployment": "pending"
+    },
+    {
       "id": "RM-013-HF1",
       "title": "熱修補：Sui GraphQL 餘額查詢欄位與唯讀前置失敗記為 aborted",
       "owner": "鏈上套利研究員",

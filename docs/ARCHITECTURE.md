@@ -53,3 +53,10 @@ npm run exec:kucoin-sui -- --watch --symbols ALL --paths 1,2 --usd 50 --interval
 3. 以 `scripts/deploy-vps.sh [commit-ish] --dry-run` 預覽，移除 `--dry-run` 才傳送 Git 封存檔。暫存目錄執行 `npm ci --omit=dev`，連結共享檔案後移至 `releases/<short-sha>`。既有版本不覆寫。服務檔有異動時更新並重新載入 systemd。同步完成後執行 `systemctl enable` 啟用服務。
 4. 原子切換 `current` 後重啟服務。預設帳本 `ledger/kucoin-sui-exec.jsonl` 經連結寫入共享目錄。服務須為 active，且本次 systemd 啟動識別碼的日誌須出現 `watch_tick`。逾時會切回原版本並重啟；首次部署無舊版時停止服務。
 5. 用 `scripts/deploy-vps.sh --status` 檢視結果。用 `scripts/deploy-vps.sh --rollback [release-sha]` 切換至既有版本，省略版本時優先使用 `previous`。回復後同樣檢查心跳。
+
+## KuCoin–Sui 依淨利動態調整滑價
+
+verify 不再因委託簿 VWAP 滑價超過 maxSlippageBps 而拒單，仍保留 1000 bps 異常上限。
+淨利已扣除 VWAP 滑價。額外預算為 min(300, floor(edge × 0.7)) bps，兩腿平分，餘數歸 DEX，每腿最多 150 bps。
+KuCoin IOC 限價以 VWAP 加（買）或減（賣）kucoinExtraBps，再依 tick 向外取整。DEX minOut 使用 dexSlippageBps。
+execution_error 記錄 symbol、path、edgeBps、slippageBps、effectiveSlippageBps，最後一項為限價相對最佳價的總偏移。

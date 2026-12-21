@@ -56,7 +56,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const planned = record('planned', { edgeBps: plan.edge });
         if (dryRun)
             return planned;
-        const { t, owner, mid, min, fee, price, coinIn, coinOut, amount, quote } = plan;
+        const { t, owner, mid, min, fee, coinIn, coinOut, amount, quote } = plan;
         let transferredInput=false
         const backend = deps.sui ?? createSuiAdapter(true)
         const adapter:SuiAdapter={
@@ -79,7 +79,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const prior = await k.getOrderByClientOid(oid);
             if (prior !== null && !prior?.id)
                 throw Error();
-            const {cap, size} = orderBounds(price, buy, c.maxSlippageBps, plan.tick, plan.lot, r.usd, d, plan.takerFeeBps, tokens)
+            const {cap, size} = orderBounds(plan.kucoinLimitPrice, buy, 0, plan.tick, plan.lot, r.usd, d, plan.takerFeeBps, tokens)
             pending = true;
             record(buy ? 'kucoin_order_placed' : 'kucoin_sell_submitted', { reference: oid });
             assertLock()
@@ -100,7 +100,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         async function swap(input: bigint, recipient:string=owner) {
             await gas(path===2?input:0n)
             const denominator = amount * 10000n;
-            const minOutRaw = (quote.coinOutRaw * input * BigInt(10000 - c.maxSlippageBps) + denominator - 1n) / denominator;
+            const minOutRaw = (quote.coinOutRaw * input * BigInt(10000 - plan.dexSlippageBps) + denominator - 1n) / denominator;
             pending = true;
             record('sui_swap_submitted');
             return executeSui({

@@ -1,3 +1,4 @@
+import { computeDynamicSlippage, formatExecutionDiagnostics, MAX_ORDERBOOK_SLIPPAGE_BPS, HARD_EXEC_LEG_SLIPPAGE_CAP_BPS } from "./dynamicSlippage.ts"
 import { withRedactedErrors } from './kucoinPrivateClient.ts';
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
 import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
@@ -65,9 +66,13 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     const result = evaluateQuote(input, t, path, quote.coinOutRaw);
     if (!result) throw Error('quote');
     const { edge, price, slippageBps: slip } = result;
-    if (!Number.isFinite(edge) || edge < c.minEdgeBps || !Number.isFinite(slip) || slip > c.maxSlippageBps || !(price > 0))
-        throw Error('edge_or_slippage');
-    return { takerFeeBps: gate.takerFeeBps, tick, lot, t, owner, mid, min, fee, price, edge, amount, coinIn, coinOut, quote };
+    const dynamic = computeDynamicSlippage(path, price, slip, edge, tick)
+    const limit = MAX_ORDERBOOK_SLIPPAGE_BPS + HARD_EXEC_LEG_SLIPPAGE_CAP_BPS + Number(tick) / 1e10 / price * 10000
+    if (!Number.isFinite(edge) || edge < c.minEdgeBps || !Number.isFinite(slip) || slip > MAX_ORDERBOOK_SLIPPAGE_BPS || !(price > 0) ||
+        !(dynamic.kucoinLimitPrice > 0) || !(dynamic.kucoinLimitSlippageBps <= limit))
+        throw Error("edge_or_slippage" + formatExecutionDiagnostics({...dynamic, edgeBps:edge, slippageBps:slip}))
+    return { takerFeeBps: gate.takerFeeBps, tick, lot, t, owner, mid, min, fee, price, edge, amount, coinIn, coinOut, quote,
+        ...dynamic, slippageBps:slip };
 });
 
 import {readFileSync} from 'node:fs'

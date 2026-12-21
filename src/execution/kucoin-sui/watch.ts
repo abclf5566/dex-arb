@@ -1,3 +1,4 @@
+import {parseExecutionDiagnostics} from "./dynamicSlippage.ts"
 import {valid,validate,discoverKucoinSuiTargets} from './discovery.ts'
 export {discoverKucoinSuiTargets}
 import * as fs from 'node:fs'
@@ -202,7 +203,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     })().catch(e=>{
                         const reason=redactErrorMessage(e)
                         if(/manual_reconcile_required|duplicate_or_inflight/.test(reason)||!disableCircuitBreaker&&/breaker/.test(reason))halt(reason)
-                        log('execution_error',{reason})
+                        log('execution_error',{reason,path,symbol,...parseExecutionDiagnostics(reason)})
                     }).finally(()=>{
                         delete slot.active
                         delete slot.symbol

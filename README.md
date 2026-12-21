@@ -49,3 +49,10 @@ tests/*.test.ts                  自動化測試
 | `scripts/deploy-vps.sh --rollback <release-sha>` | 切至指定的既有版本 |
 
 部署採用不可變版本目錄，透過 `current` 原子切換。服務預設以 10 USDT 預演，重啟後若未收到新心跳，會自動切回上一版。首次部署前請依架構文件準備共享目錄。
+
+## KuCoin–Sui 依淨利動態調整滑價
+
+verify 不再因委託簿 VWAP 滑價超過 maxSlippageBps 而拒單，仍保留 1000 bps 異常上限。
+淨利已扣除 VWAP 滑價。額外預算為 min(300, floor(edge × 0.7)) bps，兩腿平分，餘數歸 DEX，每腿最多 150 bps。
+KuCoin IOC 限價以 VWAP 加（買）或減（賣）kucoinExtraBps，再依 tick 向外取整。DEX minOut 使用 dexSlippageBps。
+execution_error 記錄 symbol、path、edgeBps、slippageBps、effectiveSlippageBps，最後一項為限價相對最佳價的總偏移。

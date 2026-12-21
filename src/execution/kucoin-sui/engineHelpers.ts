@@ -117,7 +117,8 @@ export async function moveFunds(k: KucoinPrivateClient, assertLock: () => void, 
 export function orderBounds(price:number, buy:boolean, slippage:number, tick:bigint, lot:bigint,
     usd:number, d:number, takerFeeBps:number, tokens?:string) {
     const limit = price * (1 + (buy ? 1 : -1) * slippage / 10000);
-    const bound = BigInt((buy ? Math.floor : Math.ceil)(limit * 1e10));
+    // Zero slippage receives a snapped price. Recover its raw integer before directional tick rounding.
+    const bound = BigInt((slippage === 0 ? Math.round : buy ? Math.floor : Math.ceil)(limit * 1e10));
     const cap = (buy ? bound : bound + tick - 1n) / tick * tick;
     const effectiveBudgetRaw = toRawUnits(usd, 10 + d) * 10000n / BigInt(10000 + takerFeeBps);
     const size = tokens ?? decimal(effectiveBudgetRaw / cap / lot * lot, d);
