@@ -1,11 +1,11 @@
 import { redactErrorMessage, withRedactedErrors } from "./kucoinPrivateClient.ts";
 import { DIRECT_KUCOIN_PROXY } from './socks5Https.ts'
 import { decimal, raw, acquirePathLock, pollUntil, takeSnapshot, serializeSnapshot as serialize,
-    snapshotValueUsd, recordAccounting, moveFunds, orderBounds } from './engineHelpers.ts'
+    snapshotValueUsd, recordAccounting, moveFunds, orderBounds, resolveLiveDepositAddress } from './engineHelpers.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST,
-    loadPolicy, assertValidLiveDepositAddress, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
+    loadPolicy, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
 import { loadRecords, appendTransition, tradeId, clientOid, inFlight, hasManualReconcile, hasTrade } from './ledger.ts';
 import { createKucoinPrivateClient, type KucoinPrivateClient } from './kucoinPrivateClient.ts';
 import { createSuiAdapter, executeSui, pollReceipt, readBalance } from './suiSwapAdapter.ts';
@@ -139,8 +139,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             if (path === 1) {
                 let suiRecipient=owner
                 if(atomicDepositPtb){
-                    const dest=(await k.getDepositAddress('SUI','sui')).find(x=>x.currency==='SUI'&&x.chain?.toLowerCase()==='sui'&&!x.memo)
-                    suiRecipient=assertValidLiveDepositAddress(dest?.address??'',owner)
+                    suiRecipient = await resolveLiveDepositAddress(k, 'SUI', owner)
                 }
                 const accounts = await k.getAccounts('USDT');
                 const available = (type: string) => raw(accounts.find(x => x.type === type && x.currency === 'USDT')?.available ?? '0', 12);
@@ -181,9 +180,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 const spent=Number(fill.dealFunds)+(fill.feeCurrency==="USDT"?Number(fill.fee):0)
                 return await settle(result.digest!,result.gas,-spent,result.output)
             }
-            const destination = (await k.getDepositAddress(currency, 'sui')).find(x => x.chain?.toLowerCase() === 'sui' &&
-            x.currency === currency && (x.memo == null || x.memo === ''));
-            const recipient = assertValidLiveDepositAddress(destination?.address ?? '', owner)
+            const recipient = await resolveLiveDepositAddress(k, currency, owner)
             const result = await swap(amount,atomicDepositPtb?recipient:owner);
             transferredInput=true
             record('sui_swap_confirmed', { reference: result.digest });
@@ -197,23 +194,25 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             record('kucoin_deposit_credited', { reference: transfer.digest });
             record('kucoin_sell_transfer_pending');
             await move({ clientOid: clientOid(id, 'p2-in-tok'), currency, from: 'main', to: 'trade', amount: deposit.amount });
+            const expectedSellRaw = result.output / plan.lot * plan.lot;
+            if (expectedSellRaw <= 0n) throw Error('sell_size_below_lot');
             const fill = await order(false, deposit.amount);
-            if (raw(fill.dealSize, d) !== result.output || fill.feeCurrency !== 'USDT')
-                throw Error();
+            if (raw(fill.dealSize, d) !== expectedSellRaw || fill.feeCurrency !== 'USDT')
+                throw Error('sell_fill_mismatch');
             return await settle(transfer.digest!,result.gas+transfer.gas,Number(fill.dealFunds)-Number(fill.fee),-amount)
         }
         catch(error) {
             const message=redactErrorMessage(error)
-            const reason=['invalid_deposit_address','insufficient_sui_gas_reserve','inner_transfer_not_credited'].includes(message)?message:'execution_failed'
-            if(!pending)return record('aborted',{reason})
-            const failure=record('manual_reconcile_required',{reason,realizedUsd:loss,realizedBps:loss/r.usd*10000})
+            const known = ['invalid_deposit_address','deposit_address_missing','insufficient_sui_gas_reserve','inner_transfer_not_credited']
+            const reason = known.includes(message) ? message : 'execution_failed'
+            const info = message === reason ? {reason} : {reason, detail: message.slice(0, 160)}
+            if(!pending)return record('aborted',info)
+            const failure=record('manual_reconcile_required',{...info,realizedUsd:loss,realizedBps:loss/r.usd*10000})
             recordAccounting(file,'failed',id,r.usd,r.usd+loss)
             return failure
         }
     }
-    finally {
-        release()
-    }
+    finally { release() }
 }
 const safeRun = withRedactedErrors(run);
 export const executePath1 = (r: Path1Request, deps: Dependencies = {}) => safeRun(1, { ...r }, deps) as Promise<Path1Result>;

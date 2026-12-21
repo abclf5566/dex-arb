@@ -199,7 +199,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                             halt(state==='manual_reconcile_required'?state:reason)
                         }
                         slot.cooldownUntil=now()+cooldownSec*1000
-                        log(failed?'watch_warning':'watch_trade',{state,reason,path,symbol})
+                        log(failed?'watch_warning':'watch_trade',{state,reason,path,symbol,...(result.detail !== undefined ? {detail:result.detail} : {})})
                     })().catch(e=>{
                         const reason=redactErrorMessage(e)
                         if(/manual_reconcile_required|duplicate_or_inflight/.test(reason)||!disableCircuitBreaker&&/breaker/.test(reason))halt(reason)

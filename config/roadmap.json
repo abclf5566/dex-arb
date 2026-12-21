@@ -24,6 +24,14 @@
   "backlog": [],
   "done": [
     {
+      "id": "RM-013-HF3",
+      "title": "熱修補：KuCoin 查單不存在判定、Path 2 賣單 lot 取整、充幣地址自動建立、錯誤碼保留",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "辨識查無訂單、依交易單位向下取整、自動建立並驗證 Sui 充幣地址，保留遮蔽後的錯誤摘要。",
+      "deployment": "pending"
+    },
+    {
       "id": "RM-013-HF2",
       "title": "依淨利動態調整滑價與 execution_error 診斷",
       "owner": "鏈上套利研究員",

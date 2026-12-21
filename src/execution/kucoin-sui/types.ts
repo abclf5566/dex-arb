@@ -41,6 +41,7 @@ export interface LedgerRecord {
     at: number;
     state: Path1State | Path2State;
     reason?: string;
+    detail?: string;
     before?:Record<string,string>; after?:Record<string,string>;
     realizedUsd?: number;
     realizedBps?: number;

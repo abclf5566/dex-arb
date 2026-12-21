@@ -22,7 +22,7 @@ const publicClients = {
     fetchKucoinOrderbook: async () => ({ asks: [[.01, 100000]], bids: [[.0099, 100000]] }),
     fetchAftermathQuote: async (input: string) => ({ coinOutRaw: input === SUI_TOKEN.coinType ? 2200000000000n : 11000000000n, protocols: ['Cetus'] })
 };
-function fixture(first = true, prior = false) {
+function fixture(first = true, prior = false, output = 2200000000000n) {
     const events: string[] = [];
     const ledgerPath = mkdtempSync(tmpdir() + '/exec-') + '/test.jsonl';
     const address = '0x' + '1'.repeat(64);
@@ -33,7 +33,7 @@ function fixture(first = true, prior = false) {
             { owner: intent.owner, coinType: intent.coinIn, amount: -intent.amountRaw },
             { owner: intent.owner, coinType: SUI_TOKEN.coinType, amount: -1n },
             {
-                owner: intent.recipient, coinType: intent.coinOut, amount: intent.kind === 'transfer' ? intent.amountRaw : first ? 11000000000n : 2200000000000n
+                owner: intent.recipient, coinType: intent.coinOut, amount: intent.kind === 'transfer' ? intent.amountRaw : first ? 11000000000n : output
             }
         ]
     });
@@ -132,7 +132,7 @@ test('v2 signature, redaction and private destination enforcement', async () => 
         currency: 'NAVX', toAddress: address, amount: '1', chain: 'sui',
         withdrawType: 'ADDRESS', isInner: false, feeDeductType: 'INTERNAL'
     } });
-    await assert.rejects(client.getAccounts(), { message: 'KuCoin request failed' });
+    await assert.rejects(client.getAccounts(), { message: 'KuCoin request failed (' + '[redacted]'.repeat(3) + ')' });
 });
 test('limits, address, identity, Taipei daily loss and failure streak', () => {
     for (const usd of [20, 100])
@@ -397,13 +397,21 @@ for(const first of [true,false]){
         assert.throws(()=>exec.verifyEffects(i,effects),/invalid effects/)
     })
     const run=first?exec.executePath1:exec.executePath2
-    test('atomic credit and settlement '+run.name,async()=>{
+    for(const create of [false,true]) test('atomic credit and settlement '+run.name+' create='+create,async()=>{
         const {deps,events}=fixture(first)
         const k=deps.kucoin!,accounts=k.getAccounts,build=deps.sui!.build
         deps.sui!.build=async i=>{assert.equal(i.recipient,remote);return build(i)}
         k.getDepositAddress=async currency=>{
             events.push('destination')
             return [{currency,chain:'sui',address:remote,memo:''}]
+        }
+        if(create){
+            k.getDepositAddress=async()=>[]
+            k.createDepositAddress=async(currency,chain)=>{
+                assert.deepEqual([currency,chain],[first?"SUI":"NAVX","sui"])
+                events.push("destination")
+                return {address:remote,chainId:"SUI"}
+            }
         }
         if(first){
             const balance=deps.balance!
@@ -490,6 +498,13 @@ test('other path may be active but unresolved losses halt both paths',async()=>{
 })
 
 import {availableSuiSwapMist,SUI_GAS_BUFFER_MIST,assertGasReserve} from '../src/execution/kucoin-sui/riskGuard.ts'
+test('non-atomic Path 2 creates a missing deposit address and settles',async()=>{
+    const {deps}=fixture(false)
+    deps.kucoin!.getDepositAddress=async()=>[]
+    deps.kucoin!.createDepositAddress=async()=>({address:remote})
+    assert.equal((await exec.executePath2({...request,atomicDepositPtb:false},deps)).state,'settled')
+})
+
 test('Path 2 settles at the full available SUI balance',async()=>{
     const {deps}=fixture(false)
     const reserve=deps.testPolicy!.reserve
@@ -592,4 +607,39 @@ test('failure after a side effect starts still requires reconciliation and recor
     assert.equal(result.realizedUsd, -request.usd)
     assert.equal(JSON.parse(readFileSync(ledgerPath + '.accounting.json', 'utf8')).entries[0].status, 'failed')
     await assert.rejects(exec.executePath2({ ...request, tradeId: 'next' }, deps), /manual_reconcile_required/)
+})
+
+for (const dealSize of ['11433.8171','11433.8170']) test('sell lot '+dealSize, async()=>{
+    const amount='11433.81719292', output=11433817192920n
+    const {deps,events}=fixture(false,false,output)
+    deps.publicClients={...publicClients,fetchKucoinSymbol:async()=>({...await publicClients.fetchKucoinSymbol(),baseIncrement:'0.0001'}),
+        fetchAftermathQuote:async()=>({coinOutRaw:output,protocols:['Cetus']})}
+    const k=deps.kucoin!, get=k.getOrder, place=k.placeOrder, accounts=k.getAccounts
+    k.getAccounts=async c=>c==='NAVX'?[{currency:c,type:'trade',available:events.some(e=>e.includes('-tok '))?amount:'0'}]:accounts(c)
+    k.listDeposits=async()=>({items:[{walletTxId:'digest:0',currency:'NAVX',status:'SUCCESS',address:remote,amount}]})
+    let size
+    k.placeOrder=async x=>{size=x.size;return place(x)}
+    k.getOrder=async id=>({...await get(id),dealSize})
+    const result=await exec.executePath2(request,deps)
+    assert.equal(size,'11433.8171',JSON.stringify(result))
+    assert.equal(result.state,dealSize===size?'settled':'manual_reconcile_required')
+    if(dealSize!==size)assert.equal(result.detail,'sell_fill_mismatch')
+})
+test('missing address and KuCoin details',async()=>{
+    const summary='KuCoin request failed (status=200, code=400006, msg=Invalid request)'
+    for(const mode of ['absent','empty','throws','lookup','sell']){
+        const {deps,events}=fixture(false)
+        const k=deps.kucoin!, fail=async()=>{throw Error(summary)}
+        if(mode==='sell')k.placeOrder=fail
+        else k.getDepositAddress=mode==='lookup'?fail:async()=>[]
+        if(mode==='throws')k.createDepositAddress=fail
+        if(mode==='empty')k.createDepositAddress=async()=>({address:''})
+        const r=await exec.executePath2(request,deps)
+        assert.equal(r.state,mode==='sell'?'manual_reconcile_required':'aborted')
+        if(mode!=='sell')assert.deepEqual(events.filter(e=>e!=='balance'),[])
+        if(mode==='lookup'||mode==='sell'){
+            assert.equal(r.reason,'execution_failed')
+            assert.equal(r.detail,summary)
+        }else assert.equal(r.reason,'deposit_address_missing')
+    }
 })

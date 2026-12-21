@@ -39,25 +39,31 @@ export function createKucoinPrivateClient(options: {
 } = {}) {
     const transport = options.transport ?? createKucoinHttpsTransport(options.proxyUrl ?? defaults.kucoinProxyUrl);
     async function call<T>(path: string, input?: object, lookup = false): Promise<T> {
-        try {
-            const c = options.credentials ?? {
+        const c = options.credentials ?? {
                 apiKey: process.env.KUCOIN_API_KEY!, apiSecret: process.env.KUCOIN_API_SECRET!, passphrase: process.env.KUCOIN_API_PASSPHRASE!
             };
+        const values = Object.values(c);
+        let response, result;
+        try {
             if (!c.apiKey || !c.apiSecret || !c.passphrase)
                 throw Error();
             const method = input ? 'POST' : 'GET', body = input ? JSON.stringify(input) : '';
-            const response = await transport(method, path,
+            response = await transport(method, path,
                  { 'Content-Type': 'application/json', ...signKucoinV2Request(c, String(Date.now()), method, path, body) }, body);
-            const result = JSON.parse(response.body);
-            if (lookup && result.code === '400100' && /^order (does not exist|not exist)\.?$/i.test(result.msg))
-                return null as T;
-            if (response.status !== 200 || result.code !== '200000' || result.data == null && !lookup)
-                throw Error();
-            return result.data;
+            if (lookup && response.status === 404) return null as T;
+            const parsed = JSON.parse(response.body);
+            result = parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (err) {
+            throw Error(`KuCoin request failed (${redactErrorMessage(err, values).slice(0, 80)})`);
         }
-        catch {
-            throw Error('KuCoin request failed');
+        const code = String(result.code ?? ''), msg = redactErrorMessage(String(result.msg ?? ''), values);
+        const missing = /(^|\.)orderNotExist$|order[_\s]+(?:does[_\s]+)?not[_\s]+exist/i;
+        if (lookup && result.code === '400100' && missing.test(String(result.msg ?? ''))) return null as T;
+        if (response.status !== 200 || result.code !== '200000' || result.data == null && !lookup) {
+            const summary = `KuCoin request failed (status=${response.status}${code ? `, code=${code}` : ''}${msg ? `, msg=${msg.slice(0, 80)}` : ''})`;
+            throw Error(redactErrorMessage(summary, values));
         }
+        return result.data ?? null;
     }
     return {
         getAccounts: (currency?: string, type?: AccountType) => call<{
@@ -114,10 +120,13 @@ export function createKucoinPrivateClient(options: {
                 amount: string;
             }[];
         }>('/api/v1/withdrawals' + query({ currency, startAt })),
+        createDepositAddress: (currency: string, chain: string) => call<{
+            address: string; chain?: string; chainId?: string; currency?: string; memo?: string | null;
+        }>('/api/v1/deposit-addresses', { currency, chain }),
         getDepositAddress: (currency: string, chain: string) => call<{
             address: string;
-            chain: string;
-            currency: string;
+            chain?: string; chainId?: string;
+            currency?: string;
             memo?: string | null;
         }[]>('/api/v2/deposit-addresses' + query({ currency, chain })),
         listDeposits: (currency?: string, startAt?: number) => call<{
@@ -125,7 +134,8 @@ export function createKucoinPrivateClient(options: {
         }>('/api/v1/deposits' + query({ currency, startAt }))
     };
 }
-export type KucoinPrivateClient = ReturnType<typeof createKucoinPrivateClient>;
+type Client = ReturnType<typeof createKucoinPrivateClient>;
+export type KucoinPrivateClient = Omit<Client, 'createDepositAddress'> & Partial<Pick<Client, 'createDepositAddress'>>;
 
 export function redactErrorMessage(err: unknown, sensitiveValues: readonly string[] = []): string {
     const names = ['KUCOIN_API_KEY', 'KUCOIN_API_SECRET', 'KUCOIN_API_PASSPHRASE', 'SUI_ARB_TEST_01_PRIVATE_KEY'];

@@ -1,3 +1,4 @@
+import { assertValidLiveDepositAddress } from './riskGuard.ts'
 import { redactErrorMessage } from "./kucoinPrivateClient.ts";
 import {Ledger} from '../../ledger/accounting.ts'
 import { utimesSync, mkdirSync, rmdirSync, statSync } from 'node:fs';
@@ -121,8 +122,29 @@ export function orderBounds(price:number, buy:boolean, slippage:number, tick:big
     const bound = BigInt((slippage === 0 ? Math.round : buy ? Math.floor : Math.ceil)(limit * 1e10));
     const cap = (buy ? bound : bound + tick - 1n) / tick * tick;
     const effectiveBudgetRaw = toRawUnits(usd, 10 + d) * 10000n / BigInt(10000 + takerFeeBps);
-    const size = tokens ?? decimal(effectiveBudgetRaw / cap / lot * lot, d);
-    if (cap <= 0n || raw(size, d) <= 0n)
+    if (cap <= 0n) throw Error();
+    const sizeRaw = tokens !== undefined ? raw(tokens, d) / lot * lot : effectiveBudgetRaw / cap / lot * lot;
+    const size = decimal(sizeRaw, d);
+    if (sizeRaw <= 0n)
         throw Error();
     return { cap, size }
+}
+
+export async function resolveLiveDepositAddress(k: KucoinPrivateClient, currency: string, owner: string): Promise<string> {
+    const list = await k.getDepositAddress(currency, 'sui');
+    const entry = list.find(x => (x.chain?.toLowerCase() === 'sui' || x.chainId?.toLowerCase() === 'sui') &&
+        (!x.currency || x.currency === currency) && (x.memo == null || x.memo === ''));
+    if (entry) return assertValidLiveDepositAddress(entry.address, owner);
+    let address: string | undefined;
+    if (typeof k.createDepositAddress === 'function') {
+        try {
+            const created = await k.createDepositAddress(currency, 'sui');
+            if (created?.address && !created.memo && [created.chain, created.chainId].every(v => v == null || v.toLowerCase() === 'sui'))
+                address = created.address;
+        } catch {
+            throw Error('deposit_address_missing');
+        }
+    }
+    if (!address) throw Error('deposit_address_missing');
+    return assertValidLiveDepositAddress(address, owner);
 }
