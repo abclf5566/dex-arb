@@ -16,17 +16,24 @@ export function normalizeCoinType(coinType: string): string {
   if (!match) throw Error('invalid_coin_type')
   return normalizeSuiId(match[1]) + match[2]
 }
-export function buildPtb(i:Swap, coins:string[]=[], poolId='',type=''){
+
+function splitInputCoin(tx:Transaction, i:Swap, coins:string[], fromGas:boolean){
+    if(!fromGas && !coins.length) return
+    // The SDK can combine address funds and SUI objects in GasCoin. Referencing those objects again would collide.
+    const source=fromGas ? tx.gas : tx.object(coins[0])
+    if(!fromGas && coins.length>1) tx.mergeCoins(source,coins.slice(1).map(id=>tx.object(id)))
+    return tx.splitCoins(source,[tx.pure.u64(i.amountRaw)])[0]
+}
+
+export function buildPtb(i:Swap, coins:string[]=[], poolId='',type='',fromGas=false){
     const tx=new Transaction()
     tx.setSender(i.owner)
     tx.setGasBudget(100000000)
     const input=[i.coinIn],output=[i.coinOut]
-    const balance=coins.length?(()=>{
-        const [first,...rest]=coins.map(id=>tx.object(id))
-        if(rest.length)tx.mergeCoins(first,rest)
-        const [coin]=tx.splitCoins(first,[tx.pure.u64(i.amountRaw)])
-        return tx.moveCall({target:'0x2::coin::into_balance',typeArguments:input,arguments:[coin]})
-    })():tx.moveCall({target:'0x2::balance::redeem_funds',typeArguments:input,arguments:[tx.withdrawal({amount:i.amountRaw,type:i.coinIn})]})
+    const coin=splitInputCoin(tx,i,coins,fromGas)
+    const balance=coin
+        ? tx.moveCall({target:'0x2::coin::into_balance',typeArguments:input,arguments:[coin]})
+        : tx.moveCall({target:'0x2::balance::redeem_funds',typeArguments:input,arguments:[tx.withdrawal({amount:i.amountRaw,type:i.coinIn})]})
     const out=i.kind==='swap'
         ? appendSwap(tx,i,poolId,type,balance,tx.pure.u64(i.amountRaw)).out
         : balance
@@ -74,16 +81,10 @@ function normalizeCoinArg(arg:unknown):TransactionArgument{
     throw Error('invalid_aggregator_coin_out')
 }
 
-export function buildPrefixCoinInTx(i:Swap,coins:string[]):{tx:Transaction;coinInArg:TransactionArgument}{
+export function buildPrefixCoinInTx(i:Swap,coins:string[],fromGas=false):{tx:Transaction;coinInArg:TransactionArgument}{
     const tx=new Transaction()
     tx.setSender(i.owner)
-    if(coins.length){
-        const first=tx.object(coins[0])
-        if(coins.length>1)tx.mergeCoins(first,coins.slice(1).map(id=>tx.object(id)))
-        const [coinInArg]=tx.splitCoins(first,[tx.pure.u64(i.amountRaw)])
-        return {tx,coinInArg}
-    }
-    const coinInArg=tx.moveCall({target:'0x2::coin::redeem_funds',typeArguments:[i.coinIn],
+    const coinInArg=splitInputCoin(tx,i,coins,fromGas) ?? tx.moveCall({target:'0x2::coin::redeem_funds',typeArguments:[i.coinIn],
         arguments:[tx.withdrawal({amount:i.amountRaw,type:i.coinIn})]})
     return {tx,coinInArg}
 }
@@ -111,6 +112,7 @@ export type Route={coinOut?:{amount?:string}}
 interface TradeParams {
     intent:Swap
     coins?:string[]
+    fromGas?:boolean
     completeRoute:Route
     buildPrefixKind:(tx:Transaction)=>Promise<Uint8Array>
     addTrade?:typeof fetchAftermathAddTradeTx
@@ -133,7 +135,7 @@ export async function trade({intent,completeRoute,buildPrefixKind,addTrade=fetch
 }
 
 export async function buildAggregatorSwapPtb(params:TradeParams):Promise<Transaction>{
-    const {tx,out}=await trade(params,buildPrefixCoinInTx(params.intent,params.coins??[]))
+    const {tx,out}=await trade(params,buildPrefixCoinInTx(params.intent,params.coins??[],params.fromGas))
     appendMinOutAndDeliver(tx,params.intent,out)
     return tx
 }

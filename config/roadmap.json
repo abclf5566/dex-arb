@@ -24,6 +24,14 @@
   "backlog": [],
   "done": [
     {
+      "id": "RM-013-HF4",
+      "title": "SUI 輸入支援地址餘額與 Coin<SUI> 物件",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "優先使用地址餘額，不足時檢查總額與 gas 預算，再從 tx.gas 拆出交換或轉帳金額。",
+      "deployment": "pending"
+    },
+    {
       "id": "RM-013-HF3",
       "title": "熱修補：KuCoin 查單不存在判定、Path 2 賣單 lot 取整、充幣地址自動建立、錯誤碼保留",
       "owner": "鏈上套利研究員",

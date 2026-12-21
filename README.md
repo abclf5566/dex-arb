@@ -60,3 +60,7 @@ execution_error 記錄 symbol、path、edgeBps、slippageBps、effectiveSlippage
 ## RM-013-HF3
 
 KuCoin 查無訂單時回傳空值。Path 2 賣量向下取整至交易單位，成交不足仍須人工對帳。兩條路徑缺少 Sui 充幣地址時自動建立並驗證。執行紀錄與監看日誌保留遮蔽敏感資訊後的錯誤碼與摘要。
+
+## RM-013-HF4
+
+Path 2 交換與 SUI 轉帳優先使用 `addressBalance`。若地址餘額不足，可透過 `tx.gas` 合併使用地址餘額與 `Coin<SUI>`。此時總額須足以支付輸入金額並預留 0.1 SUI 的 gas 預算，否則在建構交易前回報 `insufficient_balance`。

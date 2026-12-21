@@ -2,10 +2,10 @@ import {type Route,buildPtb,buildAggregatorSwapPtb,normalizeCoinType,normalizeSu
 export {buildPtb,buildAggregatorSwapPtb}
 export * from './suiSimulation.ts'
 import { withRedactedErrors } from './kucoinPrivateClient.ts';
-import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts';
+import { SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import type { Swap, SuiAdapter, Effects } from './types.ts';
 
-import {verifyEffects,readBalance} from "./suiChecks.ts"
+import {verifyEffects,readBalance,readBalanceBreakdown,selectSuiFunding} from "./suiChecks.ts"
 export * from "./suiChecks.ts"
 let submissions=Promise.resolve()
 function serializeSuiSign<T>(submit:()=>Promise<T>){
@@ -59,7 +59,11 @@ export function createSuiAdapter(live=false):SuiAdapter{
         async build(i){
             const options={owner:i.owner,coinType:i.coinIn}
             const coins:string[]=[]
-            if(i.coinIn!==SUI_TOKEN.coinType){
+            let fromGas=false
+            if(canonicalCoinTypeMatches(i.coinIn,SUI_TOKEN.coinType)){
+                const balance=await readBalanceBreakdown(i.owner,i.coinIn)
+                fromGas=selectSuiFunding(balance,i.amountRaw)==='gas'
+            }else{
                 const address=await client.getBalance(options).then(x=>BigInt(x.balance.addressBalance)).catch(async()=>{
                     if(await readBalance(i.owner,i.coinIn)<i.amountRaw)throw Error("insufficient_balance")
                     return 0n
@@ -80,11 +84,11 @@ export function createSuiAdapter(live=false):SuiAdapter{
                 }
             }
             let tx:Transaction
-            if(i.kind==='transfer')tx=buildPtb(i,coins)
+            if(i.kind==='transfer')tx=buildPtb(i,coins,'','',fromGas)
             else {
                 const route=i.completeRoute as Route|undefined
                 const completeRoute=route?.coinOut?.amount?route:(await fetchAftermathQuote(i.coinIn,i.coinOut,i.amountRaw)).completeRoute as Route
-                tx=await buildAggregatorSwapPtb({intent:i,coins,completeRoute,buildPrefixKind:t=>t.build({client,onlyTransactionKind:true})})
+                tx=await buildAggregatorSwapPtb({intent:i,coins,fromGas,completeRoute,buildPrefixKind:t=>t.build({client,onlyTransactionKind:true})})
             }
             const bytes=await tx.build({client})
             return {bytes,onChainMinOutRaw:i.minOutRaw,funding:i.funding}

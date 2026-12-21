@@ -64,3 +64,9 @@ execution_error 記錄 symbol、path、edgeBps、slippageBps、effectiveSlippage
 ## RM-013-HF3
 
 KuCoin 查無訂單時回傳空值。Path 2 賣量向下取整至交易單位，成交不足仍須人工對帳。兩條路徑缺少 Sui 充幣地址時自動建立並驗證。執行紀錄與監看日誌保留遮蔽敏感資訊後的錯誤碼與摘要。
+
+## RM-013-HF4
+
+`createSuiAdapter().build()` 以 canonical `coinType` 辨識 SUI，透過 `readBalanceBreakdown()` 一次讀取總額、物件餘額與地址餘額。三欄都必須是十進位整數字串。地址餘額足夠時沿用 `tx.withdrawal`。否則須有正的 `coinBalance`，且總額至少為 `amountRaw + MAX_GAS_MIST`，未達門檻即拒絕建構交易。
+
+SDK 負責合併 gas 付款來源。Aftermath 交換與轉帳都以 `tx.splitCoins(tx.gas, …)` 拆出輸入金額，避免重複引用 gas 物件。交易意圖仍標記 `funding: 'addressBalance'`。實盤鎖涵蓋建構、模擬與簽送，`verifyEffects()` 仍要求持有人 SUI 淨變動等於 `-amountRaw - gas`。

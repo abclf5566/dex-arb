@@ -3,19 +3,35 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import type { Swap, SuiAdapter, Effects } from './types.ts';
 
-export const readBalance = withRedactedErrors(async function readBalance(address: string, type: string) {
+type BalanceBreakdown = { totalBalance: bigint; coinBalance: bigint; addressBalance: bigint };
+
+async function fetchBalance<K extends keyof BalanceBreakdown>(address: string, type: string, fields: K[]) {
+    const query = `query($address:SuiAddress!,$type:String!){address(address:$address){balance(coinType:$type){${fields.join(' ')}}}}`;
     const res = await fetch('https://graphql.mainnet.sui.io/graphql', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-            query: 'query($address:SuiAddress!,$type:String!){address(address:$address){balance(coinType:$type){totalBalance}}}', variables: { address, type }
+            query, variables: { address, type }
         }), signal: AbortSignal.timeout(10000)
     });
     const json = await res.json();
-    const value = json.data?.address?.balance?.totalBalance;
-    if (!res.ok || json.errors || typeof value !== 'string' || !/^\d+$/.test(value)) {
-        const code = json.errors?.[0]?.extensions?.code ?? json.errors?.[0]?.message?.slice(0, 60);
-        throw Error('balance unavailable (status=' + res.status + (code ? ', code=' + String(code).slice(0, 60) : '') + ')');
+    const balance = json?.data?.address?.balance;
+    const result = {} as Record<K, bigint>;
+    for (const field of fields) {
+        const value = balance?.[field];
+        if (!res.ok || json?.errors || typeof value !== 'string' || !/^\d+$/.test(value)) {
+            const code = json?.errors?.[0]?.extensions?.code ?? json?.errors?.[0]?.message?.slice(0, 60);
+            throw Error('balance unavailable (status=' + res.status + (code ? ', code=' + String(code).slice(0, 60) : '') + ')');
+        }
+        result[field] = BigInt(value);
     }
-    return BigInt(value);
+    return result;
+}
+
+export const readBalance = withRedactedErrors(async function readBalance(address: string, type: string) {
+    return (await fetchBalance(address, type, ['totalBalance'])).totalBalance;
+});
+
+export const readBalanceBreakdown = withRedactedErrors(async function readBalanceBreakdown(address: string, type: string) {
+    return fetchBalance(address, type, ['totalBalance', 'coinBalance', 'addressBalance']);
 });
 
 export const pollReceipt = withRedactedErrors(async function pollReceipt(read: () => Promise<bigint>, baseline: bigint,
@@ -32,6 +48,12 @@ export const pollReceipt = withRedactedErrors(async function pollReceipt(read: (
 
 import {normalizeCoinType,normalizeSuiId} from './suiPtbBuilder.ts'
 export const MAX_GAS_MIST = 100_000_000n;
+export function selectSuiFunding(b: BalanceBreakdown, amountRaw: bigint): 'addressBalance' | 'gas' {
+    if (b.addressBalance >= amountRaw) return 'addressBalance';
+    if (b.coinBalance > 0n && b.totalBalance >= amountRaw + MAX_GAS_MIST) return 'gas';
+    throw Error('insufficient_balance');
+}
+
 const aftermathFeeReceiver = normalizeSuiId('0x1fb0c0a6790860fc83c8f26f6fa089868ad94de9468348f98dfb4cdf89a53777');
 
 export function verifyEffects(intent: Swap, e: Effects) {
