@@ -64,3 +64,9 @@ KuCoin 查無訂單時回傳空值。Path 2 賣量向下取整至交易單位，
 ## RM-013-HF4
 
 Path 2 交換與 SUI 轉帳優先使用 `addressBalance`。若地址餘額不足，可透過 `tx.gas` 合併使用地址餘額與 `Coin<SUI>`。此時總額須足以支付輸入金額並預留 0.1 SUI 的 gas 預算，否則在建構交易前回報 `insufficient_balance`。
+
+## RM-013-HF5
+
+Path 2 在建構或模擬交易時失敗，會記為 `aborted`，不計入虧損，也不會停止派單。交換通過路徑鎖與 gas 檢查後，才在呼叫 `backend.signAndExecute` 前設定 `pending = true` 並記錄 `sui_swap_submitted`。`!transferredInput` 可避免非原子轉帳重複記錄交換。Path 1 已在 KuCoin 寫入後，或任一路徑開始簽送後，失敗仍須人工對帳（`manual_reconcile_required`）。
+
+`order()` 送出新單前先驗鎖，再設定 `pending`。若已查到同一筆委託，驗鎖前就保留 `pending = true`。Path 1 補足 USDT 差額的內轉也先驗鎖再設定 `pending`。錯誤明細 `detail` 遮蔽敏感資訊後最多保留 480 個字元。

@@ -70,3 +70,9 @@ KuCoin 查無訂單時回傳空值。Path 2 賣量向下取整至交易單位，
 `createSuiAdapter().build()` 以 canonical `coinType` 辨識 SUI，透過 `readBalanceBreakdown()` 一次讀取總額、物件餘額與地址餘額。三欄都必須是十進位整數字串。地址餘額足夠時沿用 `tx.withdrawal`。否則須有正的 `coinBalance`，且總額至少為 `amountRaw + MAX_GAS_MIST`，未達門檻即拒絕建構交易。
 
 SDK 負責合併 gas 付款來源。Aftermath 交換與轉帳都以 `tx.splitCoins(tx.gas, …)` 拆出輸入金額，避免重複引用 gas 物件。交易意圖仍標記 `funding: 'addressBalance'`。實盤鎖涵蓋建構、模擬與簽送，`verifyEffects()` 仍要求持有人 SUI 淨變動等於 `-amountRaw - gas`。
+
+## RM-013-HF5
+
+`swap()` 將交換送出紀錄延後至 `adapter.signAndExecute`。路徑鎖與 gas 檢查通過後，僅在 `!transferredInput` 時，於呼叫 `backend.signAndExecute` 前設定 `pending = true` 並記錄 `sui_swap_submitted`，避免 Path 2 分開轉帳時重複記錄。Path 2 建構或模擬失敗只記 `aborted`，不產生虧損紀錄，也不阻擋後續派單。Path 1 已在 KuCoin 寫入後，或任一路徑開始簽送後，失敗仍記 `manual_reconcile_required`。
+
+`order()` 對新單先驗鎖再設定 `pending`。若同一 `clientOid` 已有訂單，驗鎖前即設為 `true`。Path 1 補足 USDT 差額時，`moveFunds()` 讀取帳戶餘額後，透過回呼先驗鎖再設定 `pending`，隨即執行內轉。錯誤明細 `detail` 先遮蔽敏感資訊，再保留前 480 個字元。

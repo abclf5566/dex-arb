@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-21",
+  "updatedAt": "2026-12-22",
   "rules": {
     "writers": [
       "researcher",
@@ -24,12 +24,20 @@
   "backlog": [],
   "done": [
     {
+      "id": "RM-013-HF5",
+      "title": "修正簽送前 pending 誤鎖與錯誤摘要截斷",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "Path 2 簽送前建構或模擬失敗記為 aborted，不計虧損也不停止派單。新單與補足差額的內轉先驗鎖，已有委託或開始寫入後失敗仍須人工對帳。遮蔽後的錯誤摘要保留至 480 個字元。待套利錢包執行官複審及擁有者核准部署。",
+      "deployment": "pending"
+    },
+    {
       "id": "RM-013-HF4",
       "title": "SUI 輸入支援地址餘額與 Coin<SUI> 物件",
       "owner": "鏈上套利研究員",
       "status": "done",
       "notes": "優先使用地址餘額，不足時檢查總額與 gas 預算，再從 tx.gas 拆出交換或轉帳金額。",
-      "deployment": "pending"
+      "deployment": "live"
     },
     {
       "id": "RM-013-HF3",
@@ -37,7 +45,7 @@
       "owner": "鏈上套利研究員",
       "status": "done",
       "notes": "辨識查無訂單、依交易單位向下取整、自動建立並驗證 Sui 充幣地址，保留遮蔽後的錯誤摘要。",
-      "deployment": "pending"
+      "deployment": "live"
     },
     {
       "id": "RM-013-HF2",
@@ -45,15 +53,15 @@
       "owner": "鏈上套利研究員",
       "status": "done",
       "notes": "verify 不再因委託簿 VWAP 滑價超過 maxSlippageBps 而拒單，仍保留 1000 bps 異常上限。淨利已扣除 VWAP 滑價。額外預算為 min(300, floor(edge × 0.7)) bps，兩腿平分，餘數歸 DEX，每腿最多 150 bps。KuCoin IOC 限價以 VWAP 加（買）或減（賣）kucoinExtraBps，再依 tick 向外取整。DEX minOut 使用 dexSlippageBps。execution_error 記錄 symbol、path、edgeBps、slippageBps、effectiveSlippageBps，最後一項為限價相對最佳價的總偏移。",
-      "deployment": "pending"
+      "deployment": "live"
     },
     {
       "id": "RM-013-HF1",
       "title": "熱修補：Sui GraphQL 餘額查詢欄位與唯讀前置失敗記為 aborted",
       "owner": "鏈上套利研究員",
       "status": "done",
-      "notes": "readBalance() 改用 balance(coinType:)，失敗訊息附 HTTP 狀態碼與 GraphQL 錯誤碼。engine.ts 在 pending === false 的唯讀前置失敗一律記為 aborted，不記假虧損、不觸發 manual_reconcile_required；pending === true 的失敗維持 manual_reconcile_required 與 failed 核算。待套利錢包執行官複審，未部署。",
-      "deployment": "pending"
+      "notes": "readBalance() 改用 balance(coinType:)，失敗訊息附 HTTP 狀態碼與 GraphQL 錯誤碼。engine.ts 在 pending === false 的唯讀前置失敗一律記為 aborted，不記假虧損、不觸發 manual_reconcile_required；pending === true 的失敗維持 manual_reconcile_required 與 failed 核算。已部署至東京 VPS（lightsail-kucoin-tokyo）。",
+      "deployment": "live"
     },
     {
       "id": "RM-008",
@@ -285,7 +293,7 @@
       "title": "第一階段：提交前檢查、交易引擎拆分、東京直連與不可變版本部署",
       "phase": 1,
       "status": "done",
-      "deployment": "pending"
+      "deployment": "live"
     }
   ]
 }

@@ -65,6 +65,11 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             signAndExecute:async bytes=>{
                 assertLock()
                 await gas(path===2&&!transferredInput?amount:0n)
+                assertLock()
+                if (!transferredInput) {
+                    pending = true;
+                    record('sui_swap_submitted');
+                }
                 return backend.signAndExecute(bytes)
             }
         }
@@ -79,10 +84,11 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const prior = await k.getOrderByClientOid(oid);
             if (prior !== null && !prior?.id)
                 throw Error();
+            if (prior?.id) pending = true;
             const {cap, size} = orderBounds(plan.kucoinLimitPrice, buy, 0, plan.tick, plan.lot, r.usd, d, plan.takerFeeBps, tokens)
+            assertLock()
             pending = true;
             record(buy ? 'kucoin_order_placed' : 'kucoin_sell_submitted', { reference: oid });
-            assertLock()
             const orderId = prior?.id ?? (await k.placeOrder({ clientOid: oid, side, symbol, type: 'limit',
             timeInForce: 'IOC', size, price: decimal(cap, 10) })).orderId;
             const fill = await poll(async () => {
@@ -101,8 +107,6 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             await gas(path===2?input:0n)
             const denominator = amount * 10000n;
             const minOutRaw = (quote.coinOutRaw * input * BigInt(10000 - plan.dexSlippageBps) + denominator - 1n) / denominator;
-            pending = true;
-            record('sui_swap_submitted');
             return executeSui({
                 kind: 'swap', owner, recipient, completeRoute:input===amount?quote.completeRoute:undefined, coinIn,
             coinOut, amountRaw: input, minOutRaw, funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
@@ -147,9 +151,11 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 if (deficit > 0n) {
                     if (available('main') < deficit)
                         return record('aborted', { reason: 'insufficient_kucoin_usdt' });
-                    pending = true;
-                    record('kucoin_transfer_pending');
-                    await move({
+                    await moveFunds(k, () => {
+                        assertLock()
+                        pending = true;
+                        record('kucoin_transfer_pending');
+                    }, interval, {
                         clientOid: clientOid(id, 'in-usdt'), currency: 'USDT', from: 'main', to: 'trade', amount: decimal(deficit, 12)
                     });
                 }
@@ -205,7 +211,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const message=redactErrorMessage(error)
             const known = ['invalid_deposit_address','deposit_address_missing','insufficient_sui_gas_reserve','inner_transfer_not_credited']
             const reason = known.includes(message) ? message : 'execution_failed'
-            const info = message === reason ? {reason} : {reason, detail: message.slice(0, 160)}
+            const info = message === reason ? {reason} : {reason, detail: message.slice(0, 480)}
             if(!pending)return record('aborted',info)
             const failure=record('manual_reconcile_required',{...info,realizedUsd:loss,realizedBps:loss/r.usd*10000})
             recordAccounting(file,'failed',id,r.usd,r.usd+loss)
