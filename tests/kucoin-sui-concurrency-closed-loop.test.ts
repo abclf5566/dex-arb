@@ -364,7 +364,7 @@ test('closed-loop Path 2 independently rejects a plan one MIST above the authori
     assert.throws(() => assertClosedLoopPlan(cap, { mid: 2, amount: 1_000_000_001n }), /closed_loop_amount_mismatch/)
 })
 
-test('loss opt-in changes only the edge floor, with independent results per leg', async t => {
+test('loss opt-in permits negative edge with independent results per leg', async t => {
     const f = fixture(t)
     const clients = f.deps.publicClients
     const quote = clients.fetchAftermathQuote
@@ -438,13 +438,19 @@ test('transfer visibility failure records the transfer digest separately from th
     assert.ok(!f.events.includes('sell'))
 })
 
-test('loss opt-in permits an otherwise blocked mocked live swap with an isolated ledger', async t => {
+test('loss opt-in lowers the swap minimum while preserving negative edge on the isolated ledger', async t => {
     const f = fixture(t)
-    f.deps.publicClients.fetchAftermathQuote = async () => ({ coinOutRaw: 2_000_000n, protocols: ['Cetus'] })
+    const coinOutRaw = 2_000_000n
+    f.deps.publicClients.fetchAftermathQuote = async () => ({ coinOutRaw, protocols: ['Cetus'] })
+    const build = t.mock.method(f.adapter, 'build')
     const args = [...f.args, '--mode', 'path2', '--execute']
     assert.equal((await runClosedLoopTest(args, f.deps)).results[0].state, 'rejected')
     assert.equal(f.events.length, 0)
     const live = await runClosedLoopTest([...args, '--allow-loss-test'], f.deps)
     assert.equal(live.results[0].state, 'settled')
+    const swap = build.mock.calls[0].arguments[0]
+    assert.equal(swap.kind, 'swap')
+    assert.equal(swap.minOutRaw, 1_990_000n)
+    assert.ok(swap.minOutRaw < coinOutRaw)
     assert.ok(loadRecords(f.ledgerPath)[0].edgeBps! < 0)
 })

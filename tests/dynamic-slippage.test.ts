@@ -36,6 +36,29 @@ test('budget and outward tick rounding',()=>{
         assert.equal(Math.round(p.kucoinLimitPrice*1e10)%7000,0)
     }
 })
+test('closed-loop floor preserves larger budgets and respects both hard caps', () => {
+    for (const path of [1, 2] as const) {
+        const computeWithFloor = (edge: number, floor?: number) => compute(path, 1, 0, edge, 1n, floor)
+        const normal = computeWithFloor(-25)
+        assert.deepEqual(normal, computeWithFloor(-25, 0))
+        assert.deepEqual([normal.kucoinExtraBps, normal.dexSlippageBps, normal.extraBudgetBps], [0, 0, 0])
+        assert.deepEqual(computeWithFloor(347, 50), computeWithFloor(347))
+        for (const [floor, leg] of [[50, 50], [200, 150]]) {
+            const plan = computeWithFloor(-25, floor)
+            assert.deepEqual([plan.kucoinExtraBps, plan.dexSlippageBps, plan.extraBudgetBps], [leg, leg, leg * 2])
+        }
+    }
+})
+
+test('negative edge stays negative with loss opt-in and is rejected by normal verification', async () => {
+    const api = { ...publicClients, fetchAftermathQuote: async () => ({ coinOutRaw: 1_900_000_000_000n, protocols: ['Cetus'] }) }
+    const config = { ...defaults, maxSlippageBps: 200 }
+    await assert.rejects(exec.verify(2, request, config, [], api), /edge_or_slippage edgeBps=-/)
+    const plan = await exec.verify(2, request, config, [], api, true)
+    assert.ok(plan.edge < 0)
+    assert.deepEqual([plan.kucoinExtraBps, plan.dexSlippageBps, plan.extraBudgetBps], [150, 150, 300])
+})
+
 const verify=()=>exec.verify(1,request,defaults,[],publicClients)
 const vwap=20/(1000+10/.010243)
 test('verify uses net edge and retains diagnostics through redaction',async()=>{

@@ -3,7 +3,7 @@ import { assertClosedLoopPlan, consumeClosedLoopCapability, type ClosedLoopCapab
 import { createKucoinPrivateClient, type KucoinPrivateClient, isKucoinOrderNotFoundError, withRedactedErrors } from './kucoinPrivateClient.ts'
 import { DIRECT_KUCOIN_PROXY } from './socks5Https.ts'
 import { decimal, raw, fundUsdtTrade, matchesWithdrawal, acquirePathLock, pollUntil, takeSnapshot, serializeSnapshot as serialize,
-    assertIocMetadata, validOrderId, trackOrderFills, executionFailureInfo,
+    assertIocMetadata, validOrderId, trackOrderFills, executionFailureInfo, validateDepositAmount,
     snapshotValueUsd, recordAccounting, moveFunds, orderBounds, resolveLiveDepositAddress, matchesDepositDigest } from './engineHelpers.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
@@ -154,8 +154,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const deposit=await poll(async()=> (await k.listDeposits(currency,start)).items.find(x=>x.currency===currency&&
                 matchesDepositDigest(x.walletTxId, digest)&&
                 normalizeSuiHexAddress(x.address)===recipient&&x.status==='SUCCESS'))
-            if(raw(deposit.amount,decimals)!==output)throw Error('deposit_amount_mismatch')
-            return deposit
+            return validateDepositAmount(deposit.amount, output, decimals, plan.depositPrecision)
         }
         const snapshot = () => takeSnapshot(k, balance, owner, currency, t.coinType, path === 1 && !!atomicDepositPtb)
         let before:Awaited<ReturnType<typeof snapshot>>
@@ -193,7 +192,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 record('kucoin_order_filled', { reference: fill.id });
                 record('kucoin_withdraw_transfer_pending');
                 await move({ clientOid: clientOid(id, 'out-tok'), currency, from: 'trade', to: 'main', amount: quantity });
-                const read = () => (deps.balance ?? readBalance)(owner, t.coinType);
+                const read = () => balance(owner, t.coinType);
                 const baseline = await read();
                 const prior=(await k.listWithdrawals(currency,start)).items.find(x=>x.remark===id||x.clientOid===id)
                 if (prior && !matchesWithdrawal(prior, currency, owner, bought, d)) throw Error('withdrawal_mismatch');
@@ -205,12 +204,13 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 const delta = await pollReceipt(read, baseline, minAcceptedNet || 1n, timeout, interval);
                 record('withdrawal_confirmed_onchain');
                 const result=await swap(delta>bought?bought:delta,suiRecipient)
+                let creditedSui = result.output
                 if(atomicDepositPtb){
                     record('sui_swap_confirmed',{reference:result.digest})
-                    await credit('SUI',suiRecipient,result.digest!,result.output,9)
+                    creditedSui = (await credit('SUI', suiRecipient, result.digest!, result.output, SUI_TOKEN.decimals)).creditedRaw
                 }
                 const spent=Number(fill.dealFunds)+(fill.feeCurrency==="USDT"?Number(fill.fee):0)
-                return await settle(result.digest!,result.gas,-spent,result.output)
+                return await settle(result.digest!,result.gas,-spent,creditedSui)
             }
             const recipient = await resolveLiveDepositAddress(k, currency, owner)
             const result = await swap(amount,atomicDepositPtb?recipient:owner);
@@ -227,7 +227,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             record('kucoin_deposit_credited', { reference: transfer.digest });
             record('kucoin_sell_transfer_pending');
             await move({ clientOid: clientOid(id, 'p2-in-tok'), currency, from: 'main', to: 'trade', amount: deposit.amount });
-            if (result.output < plan.lot) throw Error('sell_size_below_lot');
+            if (deposit.creditedRaw < plan.lot) throw Error('sell_size_below_lot');
             const { fill } = await serializeUsdtTradeMutation(() => order(false, deposit.amount));
             if (!fill || fill.feeCurrency !== 'USDT')
                 throw Error('sell_fill_mismatch');

@@ -2,11 +2,13 @@ export const MAX_ORDERBOOK_SLIPPAGE_BPS = 1000
 export const HARD_EXEC_SLIPPAGE_CAP_BPS = 300
 export const HARD_EXEC_LEG_SLIPPAGE_CAP_BPS = 150
 
-export function computeDynamicSlippage(path:1|2, bestPrice:number, orderbookSlippageBps:number, edgeBps:number, tick:bigint) {
-    const extraBudgetBps = Math.min(HARD_EXEC_SLIPPAGE_CAP_BPS, Math.max(0, Math.floor(edgeBps * 0.7)))
-    const half = Math.floor(extraBudgetBps / 2)
-    const kucoinExtraBps = Math.min(HARD_EXEC_LEG_SLIPPAGE_CAP_BPS, half)
-    const dexSlippageBps = Math.min(HARD_EXEC_LEG_SLIPPAGE_CAP_BPS, extraBudgetBps - half)
+export function computeDynamicSlippage(path:1|2, bestPrice:number, orderbookSlippageBps:number, edgeBps:number, tick:bigint, minLegBps = 0) {
+    const budget = Math.min(HARD_EXEC_SLIPPAGE_CAP_BPS, Math.max(0, Math.floor(edgeBps * 0.7)))
+    const half = Math.floor(budget / 2)
+    const floor = minLegBps > 0 ? Math.min(HARD_EXEC_LEG_SLIPPAGE_CAP_BPS, Math.floor(minLegBps)) : 0
+    const kucoinExtraBps = Math.max(floor, Math.min(HARD_EXEC_LEG_SLIPPAGE_CAP_BPS, half))
+    const dexSlippageBps = Math.max(floor, Math.min(HARD_EXEC_LEG_SLIPPAGE_CAP_BPS, budget - half))
+    const extraBudgetBps = Math.min(HARD_EXEC_SLIPPAGE_CAP_BPS, kucoinExtraBps + dexSlippageBps)
     const slippageBps = Math.max(0, orderbookSlippageBps)
     const sign = path === 1 ? 1 : -1
     const vwap = bestPrice * (1 + sign * slippageBps / 10000)

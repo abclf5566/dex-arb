@@ -1,5 +1,6 @@
 import type * as calc from './calculator.ts'
 export interface KucoinChainStatus {
+  precision?: number
   chainId: string
   contractAddress: string
   isDepositEnabled: boolean

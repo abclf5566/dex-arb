@@ -95,3 +95,9 @@ npm run test:closed-loop -- --mode both --path1-symbol CETUS --path2-symbol DEEP
 - `--allow-loss-test` 會接受低於利潤門檻甚至負報酬的報價，可能虧損。此旗標不會啟動交易。每筆授權限指定交易識別碼、路徑、標的、金額與隔離帳本使用一次。正式交易仍強制最低門檻至少 10 bps。
 - 如簽送後等待 Sui 交易可見時逾時，請用 `manual_reconcile_required` 紀錄的 `reference` 查核鏈上交易。
 - `concurrencyGuards.ts` 在同一程序內互斥相同資產、預留錢包 SUI，並依序處理 USDT 補款與賣單。勿讓同一錢包同時由其他程序交易。任一路徑未成功時程序回傳非零狀態，重試前請先核對兩筆結果及帳本。
+
+## RM-013-HF8｜KuCoin 入帳精度與閉環滑價
+
+KuCoin 入帳精度低於鏈上精度時，只接受按該精度向下截斷的金額。例如鏈上送出 11.123456789 SUI，精度為 8 時只接受 11.12345678 SUI。精度缺漏、無效或不低於鏈上精度時，須全額相符。差額不符即轉人工對帳。
+
+小額閉環指定 `--allow-loss-test` 時，KuCoin IOC 額外滑價與 DEX 滑價各以 `maxSlippageBps`（預設 50 bps）為下限，每腿最多 150 bps。負淨利報價仍記錄原值。正式監控沿用原有淨利門檻與滑價公式。

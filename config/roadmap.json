@@ -24,6 +24,14 @@
   "backlog": [],
   "done": [
     {
+      "id": "RM-013-HF8",
+      "title": "KuCoin 入帳精度與小額閉環滑價修正",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "兩路徑按 KuCoin 精度嚴格核對向下截斷金額，以實收量核算或內轉賣出。僅 --allow-loss-test 對兩腿套用有上限的滑價下限，保留真實淨利，正式監控風控不變。僅離線驗證。",
+      "deployment": "pending"
+    },
+    {
       "id": "RM-013-HF7",
       "title": "雙路徑併發防護與受控小額閉環測試 CLI",
       "owner": "鏈上套利研究員",

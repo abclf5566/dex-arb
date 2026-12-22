@@ -111,6 +111,14 @@ Path 1 買單結束時，成交量、成交額與手續費須全為十進位零�
 
 監控掃描與 `verify()` 僅取委託簿的 `asks` 和 `bids`。閉環 Path 2 另以授權金額除以 SUI 中間價，核對交換輸入的 MIST 數量。
 
-僅明確指定 `--allow-loss-test` 才略過淨利門檻比較。資產身分、精度、充提、報價、滑價與模擬檢查不變。一般實盤仍禁止覆寫帳本，`guard()` 強制 `minEdgeBps >= 10`。
+僅明確指定 `--allow-loss-test` 才略過淨利門檻比較。資產身分、充提、報價、委託簿滑價上限與模擬檢查不變。一般實盤仍禁止覆寫帳本，`guard()` 強制 `minEdgeBps >= 10`。
 
 `src/rules/validation.ts` 提供不讀取磁碟政策的身分、目的地與遮蔽函式，`ironRules.ts` 保留原有匯出與授權邏輯。
+
+## RM-013-HF8｜KuCoin 入帳精度與閉環滑價
+
+`verify()` 取 KuCoin `/api/v3/currencies/{currency}` 的 `data.precision` 作為入帳精度。Path 1 僅在原子入帳時並行查詢 SUI，Path 2 沿用標的幣資料。鏈上單位仍依註冊表的 `decimals` 換算。
+
+當入帳精度為小於 `decimals` 的非負整數時，令 `unit = 10 ** (decimals - precision)`。以整數運算只接受 `creditedRaw === output / unit * unit`，其餘精度要求原始單位完全相等。少收、超收或格式錯誤皆記 `deposit_amount_mismatch` 並轉人工對帳。Path 1 併發核算採實收 SUI，Path 2 按實收量內轉、檢查最小交易單位並向下取整賣量。
+
+僅通過一次性授權且指定 `--allow-loss-test` 的小額閉環，才對 `kucoinExtraBps` 與 `dexSlippageBps` 各套用 `maxSlippageBps` 下限。每腿上限 150 bps，重算總預算上限 300 bps。負淨利時 DEX 仍有滑價空間，避免路由取整使交換低於原報價而觸發 MoveAbort。帳本保留實際 `edgeBps`。正式交易下限為零。

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as exec from '../src/execution/kucoin-sui/index.ts';
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts';
-import { decimal, raw } from '../src/execution/kucoin-sui/engineHelpers.ts';
+import { decimal, raw, validateDepositAmount } from '../src/execution/kucoin-sui/engineHelpers.ts';
+import { fetchKucoinCurrencySui } from '../src/strategies/kucoin-sui-arb/clients.ts';
 import { fixture, request, target } from './engineFixture.ts';
 
 const currency = target.kucoinCurrency;
@@ -193,6 +194,94 @@ test('Created deposit addresses reject invalid currency before submission', asyn
         assert.equal(result.reason, 'deposit_address_missing');
         assert.deepEqual(events, []);
     }
+});
+
+test('KuCoin uses the currency precision for the Sui network only', async t => {
+    let precision: unknown;
+    t.mock.method(globalThis, 'fetch', async () => Response.json({
+        code: '200000', data: { precision, chains: [{ chainId: 'other' }, { chainId: 'SUI', precision: 3 }] }
+    }));
+    for (precision of [8, 0, undefined, -1, 1.5, '8', null]) {
+        const chain = await fetchKucoinCurrencySui('SUI');
+        assert.equal(chain?.chainId, 'SUI');
+        assert.equal(chain?.precision, precision === 8 || precision === 0 ? precision : undefined);
+    }
+});
+
+test('P1 skips SUI metadata without atomic deposit, including a request override', async t => {
+    const { deps } = fixture(t, 1);
+    const api = deps.publicClients!;
+    const read = t.mock.fn(api.fetchKucoinCurrencySui!);
+    api.fetchKucoinCurrencySui = read;
+    const config = { ...exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG, atomicDepositPtb: true };
+    const plan = await exec.verify(1, { ...request, atomicDepositPtb: false }, config, [], api);
+    assert.equal(plan.depositPrecision, undefined);
+    assert.deepEqual(read.mock.calls.map(call => call.arguments), [[currency]]);
+});
+
+test('P1 atomic SUI credit requires the exact 8-place floor and uses it for overlapping PnL', async t => {
+    for (const amount of ['11.12345678', '11.12345677', '11.12345679', '11.123456789', '11.123456781']) {
+        const { deps, kucoin, address, ledgerPath, assertManual } = fixture(t, 1, 11_123_456_789n);
+        const fetchChain = deps.publicClients!.fetchKucoinCurrencySui!;
+        deps.publicClients!.fetchKucoinCurrencySui = async asset => ({
+            ...(await fetchChain(asset))!, precision: asset === 'SUI' ? 8 : 9
+        });
+        kucoin.getDepositAddress = async () => [{ currency: 'SUI', address, chain: 'sui' }];
+        kucoin.listDeposits = async () => ({ items: [{ currency: 'SUI', address, amount, status: 'SUCCESS', walletTxId: 'digest' }] });
+        exec.appendTransition({ ...request, tradeId: 'overlap', path: 2, state: 'planned', at: Date.now() }, ledgerPath);
+        const result = await exec.executePath1({ ...request, atomicDepositPtb: true }, deps);
+        if (amount === '11.12345678') {
+            assert.equal(result.state, 'settled', result.detail);
+            assert.equal(result.realizedUsd, -(19.9 + 0.02) + (11_123_456_780 - 1) * 2 / 1e9);
+        } else {
+            assertManual(result);
+            assert.equal(result.detail, 'deposit_amount_mismatch');
+        }
+    }
+});
+
+test('P2 moves and sells exactly the 8-place credit and rejects under- and over-credit before moving', async t => {
+    for (const amount of ['2200.12345678', '2200.12345677', '2200.12345679', '2200.123456789']) {
+        const { deps, kucoin, order, address, events, assertManual } = fixture(t, 2, 2_200_123_456_789n);
+        const chain = await deps.publicClients!.fetchKucoinCurrencySui!(currency);
+        deps.publicClients!.fetchKucoinCurrencySui = async () => ({ ...chain!, precision: 8 });
+        kucoin.listDeposits = async () => ({ items: [{ currency, address, amount, status: 'SUCCESS', walletTxId: 'digest' }] });
+        order.dealSize = amount;
+        const move = t.mock.method(kucoin, 'innerTransfer');
+        const place = t.mock.method(kucoin, 'placeOrder');
+        const result = await exec.executePath2(request, deps);
+        if (amount === '2200.12345678') {
+            assert.equal(result.state, 'settled', result.detail);
+            assert.equal(move.mock.calls[0].arguments[0].amount, amount);
+            assert.equal(place.mock.calls[0].arguments[0].size, amount);
+        } else {
+            assertManual(result);
+            assert.equal(result.detail, 'deposit_amount_mismatch');
+            assert.deepEqual(events, ['simulate', 'swap']);
+        }
+    }
+});
+
+test('P2 checks the lot against the credit even when the on-chain amount covers it', async t => {
+    const { deps, events, assertManual } = fixture(t, 2, 2_200_000_000_009n);
+    const chain = await deps.publicClients!.fetchKucoinCurrencySui!(currency);
+    deps.publicClients!.fetchKucoinCurrencySui = async () => ({ ...chain!, precision: 8 });
+    deps.publicClients!.fetchKucoinSymbol = async () => ({ enableTrading: true, feeCategory: 1, baseIncrement: '2200.000000005' });
+    const result = await exec.executePath2(request, deps);
+    assertManual(result);
+    assert.equal(result.detail, 'sell_size_below_lot');
+    assert.ok(!events.includes('sell'));
+});
+
+test('Six-decimal credits retain raw equality for missing, invalid, equal and higher precision', () => {
+    for (const precision of [undefined, -1, 2.5, 6, 8]) {
+        const check = (amount: string) => validateDepositAmount(amount, 1_234_567n, 6, precision);
+        assert.equal(check('1.234567').creditedRaw, 1_234_567n);
+        for (const amount of ['1.234566', '1.234568', '1.2345671', 'bad']) {
+            assert.throws(() => check(amount), /deposit_amount_mismatch/);
+        }
+    }
+    assert.equal(validateDepositAmount('1', 1_234_567n, 6, 0).creditedRaw, 1_000_000n);
 });
 
 test('P2 rejects a one-unit credit mismatch and sub-unit precision before moving funds', async t => {

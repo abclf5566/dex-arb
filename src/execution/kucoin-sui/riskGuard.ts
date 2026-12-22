@@ -42,8 +42,14 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
             rows: LedgerRecord[], overrides: Partial<typeof clients> = {}, allowNegativeEdge = false) {
     const { target: t, owner } = guard(r, c, rows,path);
     const api = { ...clients, ...overrides };
-    const [chain, info, book, mid] = await Promise.all([api.fetchKucoinCurrencySui(t.kucoinCurrency),
-            api.fetchKucoinSymbol(t.kucoinSymbol), api.fetchKucoinOrderbook(t.kucoinSymbol), api.fetchKucoinMidPrice('SUI-USDT')]);
+    const depositSui = path === 1 && (r.atomicDepositPtb ?? c.atomicDepositPtb)
+    const [chain, info, book, mid, suiChain] = await Promise.all([
+        api.fetchKucoinCurrencySui(t.kucoinCurrency), api.fetchKucoinSymbol(t.kucoinSymbol),
+        api.fetchKucoinOrderbook(t.kucoinSymbol), api.fetchKucoinMidPrice('SUI-USDT'),
+        depositSui ? api.fetchKucoinCurrencySui('SUI') : undefined
+    ]);
+    const precision = (path === 1 ? suiChain : chain)?.precision
+    const depositPrecision = precision !== undefined && Number.isInteger(precision) && precision >= 0 ? precision : undefined
     const gate = validateTokenGate(t, chain, info);
     if (!chain || !gate.ok || !verifyTokenIdentity('sui',t,{...t,coinType:chain.contractAddress}).ok)
         throw Error('token_gate');
@@ -67,14 +73,14 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     const result = evaluateQuote(input, t, path, quote.coinOutRaw);
     if (!result) throw Error('quote');
     const { edge, price, slippageBps: slip } = result;
-    const dynamic = computeDynamicSlippage(path, price, slip, edge, tick)
+    const dynamic = computeDynamicSlippage(path, price, slip, edge, tick, allowNegativeEdge === true ? c.maxSlippageBps : 0)
     const limit = MAX_ORDERBOOK_SLIPPAGE_BPS + HARD_EXEC_LEG_SLIPPAGE_CAP_BPS + Number(tick) / 1e10 / price * 10000
     if (!Number.isFinite(edge) || (allowNegativeEdge !== true && edge < c.minEdgeBps) ||
         !Number.isFinite(slip) || slip > MAX_ORDERBOOK_SLIPPAGE_BPS || !(price > 0) ||
         !(dynamic.kucoinLimitPrice > 0) || !(dynamic.kucoinLimitSlippageBps <= limit))
         throw Error("edge_or_slippage" + formatExecutionDiagnostics({...dynamic, edgeBps:edge, slippageBps:slip}))
     return { takerFeeBps: gate.takerFeeBps, tick, lot, t, owner, mid, min, fee, price, edge, amount, coinIn, coinOut, quote,
-        ...dynamic, slippageBps:slip };
+        ...dynamic, slippageBps:slip, depositPrecision };
 });
 
 import {readFileSync} from 'node:fs'

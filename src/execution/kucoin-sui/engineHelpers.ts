@@ -26,16 +26,23 @@ export function decimal(n: bigint, d: number) {
 }
 const isDecimal = (value: unknown): value is string => typeof value === 'string' && /^\d+(\.\d+)?$/.test(value);
 export function raw(value: string, d: number) {
-    if (!isDecimal(value))
-        throw Error();
+    if (!isDecimal(value)) throw Error();
     const [whole, f = ''] = value.split('.');
-    if (/[1-9]/.test(f.slice(d)))
-        throw Error();
+    if (/[1-9]/.test(f.slice(d))) throw Error();
     return BigInt(whole + f.padEnd(d, '0').slice(0, d));
 }
 
-export function acquirePathLock(lockPath: string) {
-    const lock = lockPath;
+export function validateDepositAmount(amount: string, output: bigint, decimals: number, precision?: number) {
+    const truncate = precision !== undefined && Number.isInteger(precision) && precision >= 0 && precision < decimals
+    const unit = truncate ? 10n ** BigInt(decimals - precision) : 1n
+    let creditedRaw: bigint
+    try { creditedRaw = raw(amount, decimals) }
+    catch { throw Error('deposit_amount_mismatch') }
+    if (creditedRaw !== output / unit * unit) throw Error('deposit_amount_mismatch')
+    return { amount, creditedRaw }
+}
+
+export function acquirePathLock(lock: string) {
     mkdirSync(dirname(lock), { recursive: true });
     const existing = statSync(lock, { throwIfNoEntry: false });
     if (existing) {

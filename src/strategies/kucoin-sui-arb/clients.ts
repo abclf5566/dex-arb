@@ -10,9 +10,14 @@ async function kucoin<T>(path: string) {
   if (result.code !== '200000' || !result.data) throw Error('KuCoin request failed')
   return result.data
 }
-export async function fetchKucoinCurrencySui(currency: string) {
-  const data = await kucoin<{ chains: KucoinChainStatus[] }>('v3/currencies/' + encodeURIComponent(currency))
-  return data.chains.find(c => c.chainId?.toLowerCase() === 'sui') ?? null
+export async function fetchKucoinCurrencySui(currency: string): Promise<KucoinChainStatus | null> {
+  const data = await kucoin<{ precision?: number; chains: KucoinChainStatus[] }>('v3/currencies/' + encodeURIComponent(currency))
+  const chain = data.chains.find(c => c.chainId?.toLowerCase() === 'sui')
+  if (!chain) return null
+  const { precision } = data
+  if (precision !== undefined && Number.isInteger(precision) && precision >= 0) chain.precision = precision
+  else delete chain.precision
+  return chain
 }
 export function fetchKucoinSymbol(symbol: string) {
   return kucoin<KucoinSymbolInfo>('v2/symbols/' + encodeURIComponent(symbol))

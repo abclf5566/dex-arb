@@ -10,7 +10,7 @@ import { KUCOIN_SUI_TARGETS, SUI_TOKEN, toRawUnits } from '../src/strategies/kuc
 export const target = KUCOIN_SUI_TARGETS[0];
 export const request = { symbol: target.symbol, usd: 20, dryRun: false, tradeId: 'boundary' };
 const output = toRawUnits(2200, target.decimals);
-export function fixture(t: TestContext, path: 1 | 2) {
+export function fixture(t: TestContext, path: 1 | 2, swapOutput = path === 1 ? 11_000_000_000n : output) {
     const dir = mkdtempSync(join(tmpdir(), 'engine-boundary-'));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const ledgerPath = join(dir, 'trades.jsonl');
@@ -29,7 +29,7 @@ export function fixture(t: TestContext, path: 1 | 2) {
         balanceChanges: [
             { owner: intent.owner, coinType: intent.coinIn, amount: -intent.amountRaw },
             { owner: intent.owner, coinType: SUI_TOKEN.coinType, amount: -1n },
-            { owner: intent.recipient, coinType: intent.coinOut, amount: intent.kind === 'transfer' ? intent.amountRaw : path === 1 ? 11000000000n : output }
+            { owner: intent.recipient, coinType: intent.coinOut, amount: intent.kind === 'transfer' ? intent.amountRaw : swapOutput }
         ]
     });
     const sui: exec.SuiAdapter = {
