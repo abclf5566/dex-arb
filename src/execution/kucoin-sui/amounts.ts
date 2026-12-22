@@ -72,7 +72,7 @@ function minimumDepositRaw(value: KucoinChainStatus['depositMinSize'], decimals:
 
 export function planOutput(path: 1 | 2, output: bigint, tokenDecimals: number, lot: bigint,
     chain?: KucoinChainStatus | null, minBaseSizeRaw = lot) {
-    if (path === 1 && chain === undefined) return { sellableRaw: output, requiredOutputRaw: 0n, depositPrecision: undefined }
+    if (path === 1 && chain === undefined) return { sellableRaw: output, requiredOutputRaw: 0n, depositPrecision: undefined, minimumOutputRaw: 0n }
     if (chain?.isDepositEnabled !== true) throw Error('sui_deposit_disabled')
     const decimals = path === 1 ? SUI_TOKEN.decimals : tokenDecimals
     const depositPrecision = currencyPrecision(chain.precision)
@@ -83,5 +83,9 @@ export function planOutput(path: 1 | 2, output: bigint, tokenDecimals: number, l
     const unit = depositUnit(decimals, depositPrecision)
     const requiredOutputRaw = (sellableRaw + unit - 1n) / unit * unit
     if (requiredOutputRaw < minimumDepositRaw(chain.depositMinSize, decimals)) throw Error('below_deposit_min_size')
-    return { sellableRaw, requiredOutputRaw, depositPrecision }
+    const floor = minBaseSizeRaw > lot ? minBaseSizeRaw : lot
+    const aligned = (floor + lot - 1n) / lot * lot
+    const depositMin = minimumDepositRaw(chain.depositMinSize, decimals)
+    const minimumOutputRaw = [(aligned + unit - 1n) / unit * unit, depositMin].reduce((a, b) => a > b ? a : b)
+    return { sellableRaw, requiredOutputRaw, depositPrecision, minimumOutputRaw }
 }

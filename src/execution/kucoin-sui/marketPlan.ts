@@ -73,5 +73,70 @@ export function planMarketQuote(quote: MarketQuote) {
     } else if (path === 2) {
         checkSellFunds(output.sellableRaw, target.decimals, dynamic.kucoinLimitPrice, rules.minFunds)
     }
-    return { ...rules, ...output, ...dynamic, ...result, suiSell }
+    const relaxed = relaxedOutputFloor({ path, context, target, outputRaw, output, receiving, chain: path === 2 ? chain : sui?.chain, minEdge, floor, edge,
+        limitPrice: suiSell?.limitPrice ?? dynamic.kucoinLimitPrice,
+        dexSlippageBps: dynamic.dexSlippageBps })
+    return { ...rules, ...output, ...dynamic, ...result, suiSell, requiredOutputRaw: relaxed }
+}
+
+interface RelaxInput {
+    path: 1 | 2
+    context: Parameters<typeof evaluateQuote>[0]
+    target: MarketQuote['target']
+    outputRaw: bigint
+    output: ReturnType<typeof planOutput>
+    receiving: MarketQuote['rules']
+    chain: KucoinChainStatus | null | undefined
+    minEdge: number
+    floor: number
+    edge: number
+    limitPrice: number
+    dexSlippageBps: number
+}
+
+// The quoted lot boundary is kept only while the next lower lot would fall below the edge threshold.
+function relaxedOutputFloor(q: RelaxInput) {
+    const { output, receiving: rules, floor } = q
+    const required = output.requiredOutputRaw
+    if (required <= 0n) return required
+    // Loss-test closed loops keep the full DEX slippage budget; only the minimum sellable output is enforced.
+    if (floor > 0) return output.minimumOutputRaw < required ? output.minimumOutputRaw : required
+    const bps = Math.min(9999, Math.max(0, Math.floor(q.dexSlippageBps)))
+    const slippageMin = q.outputRaw * BigInt(10000 - bps) / 10000n
+    if (slippageMin >= required || !(q.edge >= q.minEdge)) return required
+    const decimals = q.path === 1 ? SUI_TOKEN.decimals : q.target.decimals
+    let lowest = required
+    const creditFloor = (sellable: bigint) => planOutput(q.path, sellable, decimals, rules.lot, q.chain, rules.minSize)
+    const target = slippageMin > output.minimumOutputRaw ? slippageMin : output.minimumOutputRaw
+    const profitable = (sellable: bigint) => {
+        let candidate: ReturnType<typeof planOutput>
+        try { candidate = creditFloor(sellable) }
+        catch { return undefined }
+        const evaluated = evaluateQuote(q.context, q.target, q.path, candidate.sellableRaw)
+        if (!evaluated || !(evaluated.edge >= q.minEdge)) return undefined
+        try { checkSellFunds(candidate.sellableRaw, decimals, q.limitPrice, rules.minFunds) }
+        catch { return undefined }
+        return candidate
+    }
+    // Smallest lot count whose approved credit boundary drops to the slippage floor.
+    let span = 0n
+    let probe = output.sellableRaw
+    while (span <= 4096n && probe - rules.lot >= rules.lot && probe - rules.lot >= rules.minSize) {
+        probe -= rules.lot
+        span++
+        let candidate: ReturnType<typeof planOutput>
+        try { candidate = creditFloor(probe) }
+        catch { break }
+        if (candidate.requiredOutputRaw <= target) break
+    }
+    // Edge need not be monotonic in size, so scan downward only while every lower lot stays profitable.
+    if (span <= 4096n) {
+        for (let sellable = output.sellableRaw - rules.lot; span > 0n; sellable -= rules.lot, span--) {
+            const candidate = profitable(sellable)
+            if (!candidate) break
+            lowest = candidate.requiredOutputRaw
+            if (lowest <= target) break
+        }
+    }
+    return lowest < output.minimumOutputRaw ? output.minimumOutputRaw : lowest
 }

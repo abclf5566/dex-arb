@@ -24,6 +24,14 @@
   "backlog": [],
   "done": [
     {
+      "id": "RM-013-HF10",
+      "title": "Path 2 最小輸出保留 DEX 滑價空間",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "允許虧損的閉環測試以滑價下限作為鏈上最小輸出，僅受最低可賣量限制。正式模式只在較低交易單位仍達淨利門檻時下修邊界。僅離線與主網唯讀模擬驗證。",
+      "deployment": "pending"
+    },
+    {
       "id": "RM-013-HF9",
       "title": "原子 Path 1 完成 USDT → USDT 閉環",
       "owner": "鏈上套利研究員",

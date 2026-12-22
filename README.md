@@ -115,6 +115,10 @@ KuCoin 入帳須為正數，且等於鏈上全額或按幣種精度向下截斷�
 
 非原子 Path 2 若交換成交量低於下限，資產留在錢包，停止後續轉帳並記錄 `manual_reconcile_required`。請依 `reference` 查核交換摘要。
 
+## RM-013-HF10｜Path 2 最小輸出保留 DEX 滑價空間
+
+允許虧損的小額閉環測試不再把鏈上最小輸出提高到報價可賣量的交易單位邊界。最小輸出改取滑價下限與最低可賣量的較大值，最低可賣量同時滿足交易單位、`baseMinSize` 與最低入金額。正式交易只在較低交易單位的可賣量仍達 `minEdgeBps` 且通過最低委託金額時，才逐級下修該邊界；否則維持原邊界。
+
 ## RM-013-HF9｜原子 Path 1 完成 USDT → USDT 閉環
 
 啟用 `--atomic-deposit-ptb` 時，Path 1 在 KuCoin 用 USDT 買幣並提至 Sui，在同一筆 PTB 交換並將 SUI 送回 KuCoin。確認入帳後，只將符合交易單位的 SUI 從 main 轉至 trade，以 SUI-USDT IOC 限價單賣回 USDT。零頭留在 main。賣單未全額成交或手續費幣別不是 USDT 時，須人工對帳。

@@ -136,6 +136,10 @@ Path 1 僅在原子入帳時並行查詢 SUI，Path 2 沿用標的幣資料。�
 4. `swapMinOut()` 取滑價下限與 `ceil(requiredOutputRaw × input / plan.amount)` 的較大值。Path 1 以鏈上到帳增量與實際買入量的較小值作為輸入。IOC 按限價計算委託量，即使全數成交也可能少於報價輸入。若實際輸入高於預估淨量，下限也按比例提高。Path 2 使用完整報價輸入，保留原下限。僅 `allowNegativeEdge === true` 可套用閉環滑價預算下限，數量檢查一律保留。
 5. `verifyEffects()` 在模擬及成交後核對最低輸出。非原子 Path 2 在分開轉帳前再檢查一次。若成交輸出不足，資產留在錢包，記錄 `manual_reconcile_required`、`swap_output_below_minimum` 與交換摘要。到帳核對通過後才將去除多餘小數零的實收量從 main 內轉至 trade，並按交易單位向下取整賣出。
 
+## RM-013-HF10｜最小輸出與交易單位邊界
+
+`planOutput()` 另外回傳最低可賣輸出 `minimumOutputRaw`。`planMarketQuote()` 在 `allowNegativeEdge === true` 時，將 `requiredOutputRaw` 降為該最低可賣輸出，因此 `swapMinOut()` 保留完整 `dexSlippageBps`。正式模式從報價可賣量逐級減去一個交易單位，只有每一級的淨利基點仍達門檻且金額足夠時才採用較低邊界；超過 4096 個交易單位時維持原邊界。
+
 ## RM-013-HF9｜原子 Path 1 的 USDT 結算
 
 `atomicDepositPtb === true` 時，Path 1 先查驗 KuCoin 的 SUI 入金地址，再用 USDT 買入標的並提至 Sui。交換標的和把 SUI 轉至入金地址共用一筆 PTB。KuCoin 入帳、內轉與賣出各自需要確認。

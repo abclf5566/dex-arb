@@ -152,7 +152,7 @@ for (const path of [1, 2] as const) {
                 await assert.rejects(verify(path, atomic, config, [], api, true), /below_deposit_min_size/)
                 if (path === 1) assert.equal((await verify(1, request, config, [], api)).requiredOutputRaw, 0n)
             } else {
-                assert.equal((await verify(path, atomic, config, [], api)).requiredOutputRaw, boundary)
+                assert.equal((await verify(path, atomic, config, [], api)).requiredOutputRaw, path === 1 && depositMinSize == null ? 10_000_000_000n : boundary)
             }
         }
         assert.deepEqual(events, [])
