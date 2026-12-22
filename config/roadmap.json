@@ -24,6 +24,14 @@
   "backlog": [],
   "done": [
     {
+      "id": "RM-013-HF11",
+      "title": "KuCoin 429 退避重試與 watch 掃描節流",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "唯讀 GET 對 429/429001/429000 指數退避重試，寫入不重送；pollUntil 在期限內吸收暫時性 429；掃描限制 KuCoin 同時請求數，交易執行中且無可派單路徑時延後掃描。僅離線驗證。",
+      "deployment": "pending"
+    },
+    {
       "id": "RM-013-HF10.1",
       "title": "交換效果核對允許未用完的輸入零頭退回",
       "owner": "鏈上套利研究員",

@@ -1,15 +1,20 @@
 import { currencyPrecision } from './tokens.ts'
 import type { KucoinChainStatus, KucoinSymbolInfo, L2Orderbook, AftermathQuote } from './types.ts'
+import { isKucoinRateLimitError, withRateLimitRetry } from '../../execution/kucoin-sui/kucoinRateLimit.ts'
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(url, { ...options, signal: AbortSignal.timeout(10000) })
   if (!response.ok) throw Error('HTTP ' + response.status)
   return response.json()
 }
+// Public market-data GETs retry bounded times on 429 / 429000 / 429001.
 async function kucoin<T>(path: string) {
-  const result = await request<{ code: string; data: T }>('https://api.kucoin.com/api/' + path)
-  if (result.code !== '200000' || !result.data) throw Error('KuCoin request failed')
-  return result.data
+  return withRateLimitRetry(async () => {
+    const result = await request<{ code: string; data: T }>('https://api.kucoin.com/api/' + path)
+    if (result.code !== '200000' || !result.data)
+      throw Error('KuCoin request failed' + (result.code ? ' (code=' + result.code + ')' : ''))
+    return result.data
+  }, isKucoinRateLimitError)
 }
 export async function fetchKucoinCurrencySui(currency: string): Promise<KucoinChainStatus | null> {
   const data = await kucoin<{ precision?: number; chains: KucoinChainStatus[] }>('v3/currencies/' + encodeURIComponent(currency))

@@ -8,8 +8,21 @@ type MetadataCache=Map<string,[Awaited<ReturnType<typeof clients.fetchKucoinCurr
 type Candidate={target:Target;path:Path;edge:number}
 export async function scan(targets:Target[],paths:Path[],usd:number,threshold:number,api:typeof clients,
             signal:AbortSignal,cache:MetadataCache,concurrency:number,atomicDepositPtb=false){
+    // Bound simultaneous KuCoin GETs per tick to `concurrency`, including metadata pairs fetched together.
+    let active=0
+    const waiting:(()=>void)[]=[]
+    async function kucoin<T>(read:()=>Promise<T>):Promise<T>{
+        if(active>=concurrency) await new Promise<void>(resolve=>waiting.push(resolve))
+        else active++
+        try { return await read() }
+        finally {
+            const next=waiting.shift()
+            if(next) next()
+            else active--
+        }
+    }
     const [suiPriceUsd, sui] = await Promise.all([
-        api.fetchKucoinMidPrice('SUI-USDT'),
+        kucoin(()=>api.fetchKucoinMidPrice('SUI-USDT')),
         atomicDepositPtb && paths.includes(1) ? fetchSuiMarket(api).catch(() => undefined) : undefined
     ])
     let best:Candidate|undefined, cacheHits=0,cacheMisses=0, skippedNoRoute=0
@@ -24,8 +37,8 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         if(cached) cacheHits++
         else cacheMisses++
         const [[chain,info],book]=await Promise.all([
-            cached??Promise.all([api.fetchKucoinCurrencySui(symbol),api.fetchKucoinSymbol(kucoinSymbol)]),
-            api.fetchKucoinOrderbook(kucoinSymbol)])
+            cached??Promise.all([kucoin(()=>api.fetchKucoinCurrencySui(symbol)),kucoin(()=>api.fetchKucoinSymbol(kucoinSymbol))]),
+            kucoin(()=>api.fetchKucoinOrderbook(kucoinSymbol))])
         if(signal.aborted)return
         const gate=validateTokenGate(target,chain,info)
         if(!chain||!gate.ok||!verifyTokenIdentity('sui',target,{...target,coinType:chain.contractAddress}).ok) continue

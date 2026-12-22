@@ -1,5 +1,6 @@
 import { KUCOIN_SUI_TARGETS, normalizeSuiCoinType } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { withRedactedErrors } from './kucoinPrivateClient.ts'
+import { isKucoinRateLimitError, withRateLimitRetry } from './kucoinRateLimit.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
 
 type Symbols = 'ALL' | string[]
@@ -28,7 +29,7 @@ export const discoverKucoinSuiTargets = withRedactedErrors(async function discov
         return response.json()
     }
     async function list<T>(path:string):Promise<T[]> {
-        const data=await json('https://api.kucoin.com/api/'+path)
+        const data=await withRateLimitRetry(()=>json('https://api.kucoin.com/api/'+path),isKucoinRateLimitError)
         if(data.code!=='200000'||!Array.isArray(data.data)) throw Error('invalid_kucoin_response')
         return data.data
     }

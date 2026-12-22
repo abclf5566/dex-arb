@@ -136,6 +136,10 @@ Path 1 僅在原子入帳時並行查詢 SUI，Path 2 沿用標的幣資料。�
 4. `swapMinOut()` 取滑價下限與 `ceil(requiredOutputRaw × input / plan.amount)` 的較大值。Path 1 以鏈上到帳增量與實際買入量的較小值作為輸入。IOC 按限價計算委託量，即使全數成交也可能少於報價輸入。若實際輸入高於預估淨量，下限也按比例提高。Path 2 使用完整報價輸入，保留原下限。僅 `allowNegativeEdge === true` 可套用閉環滑價預算下限，數量檢查一律保留。
 5. `verifyEffects()` 在模擬及成交後核對最低輸出。非原子 Path 2 在分開轉帳前再檢查一次。若成交輸出不足，資產留在錢包，記錄 `manual_reconcile_required`、`swap_output_below_minimum` 與交換摘要。到帳核對通過後才將去除多餘小數零的實收量從 main 內轉至 trade，並按交易單位向下取整賣出。
 
+## RM-013-HF11｜KuCoin 限流處理
+
+`kucoinRateLimit.ts` 提供 `isKucoinRateLimitError()`、退避時間計算與唯讀請求重試。`kucoinPrivateClient.ts` 只對 `GET` 重試 429；`POST` 寫入維持 fail-closed。`engineHelpers.ts` 的 `pollUntil()` 捕捉 429 並在期限內退避續輪詢，`credit()`、提幣與訂單輪詢因此不會因單次 429 進入 `manual_reconcile_required`。`watchScanner.ts` 限制 KuCoin 同時請求數；`watch.ts` 在交易執行中且無可派單路徑時延後掃描。
+
 ## RM-013-HF10.1｜`verifyEffects()` 的輸入核對
 
 `suiChecks.ts` 計算 `spentIn = -(owner 的 coinIn 變化 + 輸入為 SUI 時的 gas)`。`kind === 'transfer'` 仍要求 `spentIn === amountRaw`。`kind === 'swap'` 允許 `0 < spentIn <= amountRaw`，以接受 DeepBook 路由退回的未用輸入零頭；超出輸入或沒有投入仍丟出 `invalid effects`。最小輸出檢查不變。兩路徑重疊時，Path 2 以計畫輸入量估算 SUI 支出，退回零頭不會被扣回，估算偏保守。

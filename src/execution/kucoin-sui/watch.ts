@@ -161,7 +161,12 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             let report:Awaited<ReturnType<typeof scan>>|undefined
             let period=intervalSec
             try {
-                if(!targets||now()-lastRefresh>=refreshTokensMin*60000){
+                // While a live trade is in flight and no slot can dispatch, skip KuCoin scanning to leave rate-limit headroom.
+            const activeSlots=slots.filter(s=>s.active).length
+            const dispatchable=paths.some(p=>!slots[p-1].active&&slots[p-1].cooldownUntil<=now())
+            if(targets&&activeSlots>0&&!dispatchable) log('scan_deferred_active_trade',{tick:ticks,activeSlots})
+            else {
+            if(!targets||now()-lastRefresh>=refreshTokensMin*60000){
                     const next=(await bounded(discover(symbols))).filter(t=>valid(t.symbol)&&(symbols==='ALL'||symbols.includes(t.symbol)))
                     const previous=(targets??[]).map(t=>t.symbol), current=next.map(t=>t.symbol)
                     targets=next
@@ -170,13 +175,15 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     log('tokens_refreshed',{count:current.length,added:current.filter(s=>!previous.includes(s)),
             removed:previous.filter(s=>!current.includes(s))})
                 }
-                report=await bounded(scan(targets,paths,usd,minEdgeBps,{...clients,...d.publicClients},abort,cache,concurrency,config.atomicDepositPtb))
+                const workers=activeSlots>0?Math.min(concurrency,2):concurrency
+            report=await bounded(scan(targets,paths,usd,minEdgeBps,{...clients,...d.publicClients},abort,cache,workers,config.atomicDepositPtb))
+            }
                 errors=0
                 const used=new Set<string>()
-                for(const {target,path} of Object.values(report.winnerByPath).sort((a,b)=>b.edge-a.edge)){
+                for(const {target,path} of Object.values(report?.winnerByPath??{}).sort((a,b)=>b.edge-a.edge)){
                     const slot=slots[path-1],symbol=target.symbol
                     if(abort.aborted||slot.active||slot.cooldownUntil>now()||used.has(symbol)||slots.some(s=>s.symbol===symbol))continue
-                    const pool=await bounded(available(path,report.suiPriceUsd))
+                    const pool=await bounded(available(path,report!.suiPriceUsd))
                     const size=Math.floor(Math.min(usd,pool-slot.reservedUsd)*100)/100
                     if(!Number.isFinite(pool)||size<Math.min(5,usd)){log('watch_skip_balance',{path,symbol});continue}
                     check()

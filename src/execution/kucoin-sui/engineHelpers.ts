@@ -4,6 +4,7 @@ import { decimal, raw } from './amounts.ts'
 export { decimal, raw, validateDepositAmount } from './amounts.ts'
 export { assertIocMetadata, orderBounds, trackOrderFills, validOrderId } from './kucoinOrder.ts'
 import { redactErrorMessage } from "./kucoinPrivateClient.ts";
+import { isKucoinRateLimitError, rateLimitBackoffMs, defaultSleep } from './kucoinRateLimit.ts';
 import { clientOid } from './ledger.ts'
 import {Ledger} from '../../ledger/accounting.ts'
 import { utimesSync, mkdirSync, rmdirSync, statSync } from 'node:fs';
@@ -55,13 +56,25 @@ export function acquirePathLock(lock: string) {
     return { assertLock, release, isLost: () => lost };
 }
 
-export async function pollUntil<T>(read: () => Promise<T | undefined>, timeout: number, interval: number) {
+// Transient KuCoin 429/429000/429001 reads back off exponentially inside the deadline instead of failing the trade.
+export async function pollUntil<T>(read: () => Promise<T | undefined>, timeout: number, interval: number,
+    sleep: (ms: number) => Promise<unknown> = defaultSleep) {
     const deadline = Date.now() + timeout;
+    let limited = 0;
     do {
-        const value = await read();
-        if (value !== undefined)
-            return value;
-        await delay(interval);
+        let wait = interval;
+        try {
+            const value = await read();
+            if (value !== undefined)
+                return value;
+            limited = 0;
+        } catch (error) {
+            if (!isKucoinRateLimitError(error)) throw error;
+            wait = rateLimitBackoffMs(limited++);
+        }
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        await sleep(Math.min(wait, remaining));
     } while (Date.now() < deadline);
     throw Error();
 }

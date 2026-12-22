@@ -3,6 +3,9 @@ import { createKucoinHttpsTransport, type Transport } from './socks5Https.ts';
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts';
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import type { Order, AccountType, Deposit } from './types.ts';
+import { isKucoinRateLimitError, rateLimitBackoffMs, retryAfterMs, defaultSleep, RATE_LIMIT_RETRIES }
+    from './kucoinRateLimit.ts';
+export { isKucoinRateLimitError } from './kucoinRateLimit.ts';
 
 export interface Credentials {
     apiKey: string;
@@ -51,36 +54,52 @@ export function createKucoinPrivateClient(options: {
     transport?: Transport;
     proxyUrl?: string;
     whitelistedSuiAddress?: string;
+    sleep?: (ms: number) => Promise<unknown>;
+    random?: () => number;
 } = {}) {
+    const sleep = options.sleep ?? defaultSleep, random = options.random ?? Math.random;
     const transport = options.transport ?? createKucoinHttpsTransport(options.proxyUrl ?? defaults.kucoinProxyUrl);
     async function call<T>(path: string, input?: object, lookup = false): Promise<T> {
         const c = options.credentials ?? {
                 apiKey: process.env.KUCOIN_API_KEY!, apiSecret: process.env.KUCOIN_API_SECRET!, passphrase: process.env.KUCOIN_API_PASSPHRASE!
             };
         const values = Object.values(c);
-        let response, result;
-        try {
-            if (!c.apiKey || !c.apiSecret || !c.passphrase)
-                throw Error();
-            const method = input ? 'POST' : 'GET', body = input ? JSON.stringify(input) : '';
-            response = await transport(method, path,
-                 { 'Content-Type': 'application/json', ...signKucoinV2Request(c, String(Date.now()), method, path, body) }, body);
-            if (lookup && response.status === 404) return null as T;
-            const parsed = JSON.parse(response.body);
-            result = parsed && typeof parsed === 'object' ? parsed : {};
-        } catch (err) {
-            if (response?.status === 404) throw new OrderNotFoundError('KuCoin request failed (status=404)');
-            throw Error(`KuCoin request failed (${redactErrorMessage(err, values).slice(0, 80)})`);
+        const method = input ? 'POST' : 'GET', body = input ? JSON.stringify(input) : '';
+        // Only idempotent reads are retried; writes (orders, withdrawals, transfers) fail closed on 429.
+        for (let attempt = 0; ; attempt++) {
+            const retry = method === 'GET' && attempt < RATE_LIMIT_RETRIES;
+            let response, result;
+            try {
+                if (!c.apiKey || !c.apiSecret || !c.passphrase)
+                    throw Error();
+                response = await transport(method, path,
+                    { 'Content-Type': 'application/json', ...signKucoinV2Request(c, String(Date.now()), method, path, body) }, body);
+                if (lookup && response.status === 404) return null as T;
+                const parsed = JSON.parse(response.body);
+                result = parsed && typeof parsed === 'object' ? parsed : {};
+            } catch (err) {
+                if (response?.status === 404) throw new OrderNotFoundError('KuCoin request failed (status=404)');
+                if (retry && isKucoinRateLimitError(err, response?.status)) {
+                    await sleep(rateLimitBackoffMs(attempt, retryAfterMs(response?.headers), random));
+                    continue;
+                }
+                throw Error(`KuCoin request failed (${redactErrorMessage(err, values).slice(0, 80)})`);
+            }
+            const missing = missingOrder(response.status, result.code, result.msg);
+            if (lookup && missing) return null as T;
+            const code = String(result.code ?? ''), msg = redactErrorMessage(String(result.msg ?? ''), values);
+            if (response.status !== 200 || result.code !== '200000' || result.data == null && !lookup) {
+                if (retry && isKucoinRateLimitError(msg, response.status, code)) {
+                    await sleep(rateLimitBackoffMs(attempt, retryAfterMs(response.headers), random));
+                    continue;
+                }
+                const summary = `KuCoin request failed (status=${response.status}${code ? `, code=${code}` : ''}` +
+                    `${msg ? `, msg=${msg.slice(0, 80)}` : ''})`;
+                const Failure = missing ? OrderNotFoundError : Error;
+                throw new Failure(redactErrorMessage(summary, values));
+            }
+            return result.data ?? null;
         }
-        const missing = missingOrder(response.status, result.code, result.msg);
-        if (lookup && missing) return null as T;
-        const code = String(result.code ?? ''), msg = redactErrorMessage(String(result.msg ?? ''), values);
-        if (response.status !== 200 || result.code !== '200000' || result.data == null && !lookup) {
-            const summary = `KuCoin request failed (status=${response.status}${code ? `, code=${code}` : ''}${msg ? `, msg=${msg.slice(0, 80)}` : ''})`;
-            const Failure = missing ? OrderNotFoundError : Error;
-            throw new Failure(redactErrorMessage(summary, values));
-        }
-        return result.data ?? null;
     }
     return {
         getAccounts: (currency?: string, type?: AccountType) => call<{
