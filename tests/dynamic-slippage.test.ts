@@ -99,8 +99,8 @@ test('live mocks observe IOC and DEX bounds',async()=>{
     assert.equal(price,p.kucoinLimitPrice)
     assert.ok(price>=vwap*(1+p.kucoinExtraBps/10000))
     assert.ok(swaps.length)
-    const den=p.amount*10000n
-    assert.equal(swaps[0].minOutRaw,(p.quote.coinOutRaw*swaps[0].amountRaw*BigInt(10000-p.dexSlippageBps)+den-1n)/den)
+    // HF12: the Path 1 unwind keeps the DEX buffer below the fresh quote taken for the actual receipt.
+    assert.equal(swaps[0].minOutRaw,p.quote.coinOutRaw*BigInt(10000-p.dexSlippageBps)/10000n)
 })
 test('watch reports rejection context',async()=>{
     const logs:string[]=[]

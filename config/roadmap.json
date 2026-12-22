@@ -24,6 +24,14 @@
   "backlog": [],
   "done": [
     {
+      "id": "RM-013-HF12",
+      "title": "Path 1 提幣到帳後的平倉滑價容忍",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "進場門檻不變；Path 1 到帳後以即時 Aftermath 路由交換，最低輸出放寬至進場報價下修最多 200 bps 且不低於最低可賣輸出；入帳後 IOC 賣回依即時買盤放寬限價，超過 200 bps 或買盤為空仍 fail-closed。僅離線驗證。",
+      "deployment": "pending"
+    },
+    {
       "id": "RM-013-HF11",
       "title": "KuCoin 429 退避重試與 watch 掃描節流",
       "owner": "鏈上套利研究員",

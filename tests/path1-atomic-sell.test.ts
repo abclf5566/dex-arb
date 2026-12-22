@@ -121,7 +121,9 @@ for (const [credit, size] of [['0.09', '0.1'], ['0.15', '0.2']]) {
         const api = deps.publicClients
         const symbol = api.fetchKucoinSymbol
         api.fetchKucoinSymbol = async s => s === 'SUI-USDT' ? { ...suiMarket, baseMinSize: size } : symbol(s)
-        api.fetchAftermathQuote = async () => ({ coinOutRaw: 3_056_950_444n, protocols: ['Cetus'] })
+        // The fresh post-withdrawal route is quoted for the actual receipt, so scale the fixture quote with its input.
+        api.fetchAftermathQuote = (async (...args: [string, string, bigint]) =>
+            ({ coinOutRaw: 3_056_950_444n * args[2] / 1_998_000_000n, protocols: ['Cetus'] })) as typeof api.fetchAftermathQuote
         const getOrder = kucoin.getOrder
         kucoin.getOrder = async id => ({ ...await getOrder(id), dealSize: '0.05', dealFunds: '0.05' })
         deps.balance = async (_, coin) => coin === sui ? 10_000_000_000n : events.includes('withdraw') ? 50_000_000n : 0n

@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict'
+import test, { type TestContext } from 'node:test'
+import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify,
+    type Dependencies, type Swap } from '../src/execution/kucoin-sui/index.ts'
+import { unwindFloor, unwindSellLimit, unwindSwap } from '../src/execution/kucoin-sui/unwindSlippage.ts'
+import { fixture, first, second, sui, address } from './closedLoopFixture.ts'
+
+const entryOut = 3_056_950_444n
+const planAmount = 1_998_000_000n
+const atomic = { ...first, atomicDepositPtb: true }
+const drift = (bps: number) => entryOut * BigInt(10000 - bps) / 10000n
+const route = (out: bigint) => ({ coinOut: { amount: out + 'n' }, tag: 'fresh-' + out })
+
+// Path 1 fixture whose Aftermath quote turns into a drifted fresh quote once the withdrawal lands on Sui.
+function setup(t: TestContext, driftBps: number, sellBidAfterCredit?: number) {
+    const f = fixture(t, entryOut, '3.05695044', 0.7)
+    const api = f.deps.publicClients
+    const quote = api.fetchAftermathQuote
+    let freshCalls = 0
+    api.fetchAftermathQuote = (async (...args: [string, string, bigint]) => {
+        if (args[1] !== sui || !f.events.includes('withdraw')) return (quote as (...a: unknown[]) => ReturnType<typeof quote>)(...args)
+        freshCalls++
+        const out = drift(driftBps) * args[2] / planAmount
+        return { coinOutRaw: out, protocols: ['Cetus'], completeRoute: route(out) }
+    }) as unknown as typeof api.fetchAftermathQuote
+    const book = api.fetchKucoinOrderbook
+    api.fetchKucoinOrderbook = async (s?: string) => s === 'SUI-USDT' && sellBidAfterCredit !== undefined &&
+        loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited')
+        ? { bids: [[sellBidAfterCredit, 100]], asks: [[sellBidAfterCredit + 0.01, 100]] } : book(s)
+    // Mirror suiPtbBuilder.trade(): the route quote must cover minOutRaw, and the simulated output follows the fresh quote.
+    const build = f.adapter.build
+    const intents: Swap[] = []
+    f.adapter.build = async i => {
+        intents.push(i)
+        const out = BigInt(String((i.completeRoute as { coinOut?: { amount?: string } })?.coinOut?.amount ?? entryOut).replace(/n$/, ''))
+        if (i.kind === 'swap' && out < i.minOutRaw) throw Error('slippage_exceeded')
+        return build(i)
+    }
+    const driftOutput = (e: Awaited<ReturnType<typeof f.adapter.simulateTransaction>>) => {
+        const i = intents.at(-1)!
+        const rt = i.completeRoute as { tag?: string } | undefined
+        if (i.kind !== 'swap' || !rt?.tag) return e
+        const out = BigInt(rt.tag.slice(6))
+        return { ...e, balanceChanges: e.balanceChanges.map(c => c.coinType === sui && c.owner === i.recipient ? { ...c, amount: out } : c) }
+    }
+    const simulate = f.adapter.simulateTransaction
+    f.adapter.simulateTransaction = async b => driftOutput(await simulate(b))
+    const sign = f.adapter.signAndExecute
+    f.adapter.signAndExecute = async b => driftOutput(await sign(b))
+    const deposits = f.kucoin.listDeposits
+    f.kucoin.listDeposits = async c => {
+        const list = await deposits(c)
+        const last = intents.filter(i => i.kind === 'swap').at(-1)?.completeRoute as { tag?: string } | undefined
+        if (c !== 'SUI' || !last?.tag) return list
+        const credit = (BigInt(last.tag.slice(6)) / 10n * 10n)
+        return { items: list.items.map(x => ({ ...x, amount: (Number(credit) / 1e9).toFixed(8) })) }
+    }
+    const sells = () => [...f.orders.values()].filter(x => x.side === 'sell')
+    return { ...f, intents, sells, freshCalls: () => freshCalls }
+}
+
+test('pre-entry Path 1 below minEdgeBps is still rejected before any funding', async t => {
+    const f = fixture(t, entryOut, '3.05695044', 0.62)
+    const plan = await verify(1, atomic, { ...defaults, liveTradingEnabled: true }, [], f.deps.publicClients).catch(e => e)
+    const result = await executePath1(atomic, f.deps).catch(e => e)
+    assert.ok(plan instanceof Error || plan.edge < defaults.minEdgeBps)
+    assert.match(String(result), /edge_or_slippage/)
+    assert.deepEqual(f.events, [])
+})
+
+for (const bps of [60, 100, 150, 195]) {
+    test('Path 1 post-withdrawal drift of ' + bps + ' bps completes with a fresh route and relaxed unwind floor', async t => {
+        const f = setup(t, bps)
+        const result = await executePath1(atomic, f.deps)
+        assert.equal(result.state, 'settled', result.detail ?? result.reason)
+        assert.equal(f.freshCalls(), 1)
+        const swap = f.intents.find(i => i.kind === 'swap')!
+        assert.equal((swap.completeRoute as { tag?: string }).tag, 'fresh-' + drift(bps) * swap.amountRaw / planAmount)
+        assert.ok(swap.minOutRaw <= drift(bps))
+        const floor = unwindFloor({ amount: planAmount, minimumOutputRaw: 0n, quote: { coinOutRaw: entryOut } }, swap.amountRaw, 200)
+        assert.ok(swap.minOutRaw >= floor && swap.minOutRaw < entryOut * swap.amountRaw / planAmount)
+        assert.equal(swap.recipient, address)
+    })
+}
+
+for (const bps of [250, 350]) {
+    test('Path 1 post-withdrawal crash of ' + bps + ' bps still fails closed', async t => {
+        const f = setup(t, bps)
+        const result = await executePath1(atomic, f.deps)
+        assert.equal(result.state, 'manual_reconcile_required')
+        assert.equal(result.detail, 'slippage_exceeded')
+        assert.ok(!f.events.includes('p1'))
+    })
+}
+
+test('configured unwind tolerance is bounded by the 200 bps hard cap', async t => {
+    const f = setup(t, 150)
+    const deps: Dependencies = { ...f.deps, config: { ...f.deps.config, unwindSlippageBps: 100 } }
+    const result = await executePath1(atomic, deps)
+    assert.equal(result.state, 'manual_reconcile_required')
+    assert.equal(result.detail, 'slippage_exceeded')
+    const g = setup(t, 0)
+    await assert.rejects(executePath1({ ...atomic, tradeId: 'bad' }, { ...g.deps, config: { ...g.deps.config, unwindSlippageBps: 201 } }),
+        /invalid_limits/)
+})
+
+for (const [label, bid] of [['1 tick', 0.6999], ['5 ticks', 0.6995], ['50 bps', 0.6965], ['100 bps', 0.693]] as const) {
+    test('Path 1 SUI-USDT sell-back after ' + label + ' drift fills with a relaxed IOC limit', async t => {
+        const f = setup(t, 0, bid)
+        const result = await executePath1(atomic, f.deps)
+        assert.equal(result.state, 'settled', result.detail ?? result.reason)
+        const sell = f.sells().find(x => x.symbol === 'SUI-USDT')!
+        assert.ok(Number(sell.price) <= bid, sell.price + ' > ' + bid)
+        assert.ok(Number(sell.price) >= 0.7 * 0.98 - 0.0001)
+    })
+}
+
+test('Path 1 SUI-USDT sell-back keeps the planned limit while the fresh bid stays above it', async t => {
+    const f = setup(t, 0)
+    assert.equal((await executePath1(atomic, f.deps)).state, 'settled')
+    const plan = await verify(1, atomic, { ...defaults, liveTradingEnabled: true }, [], fixture(t, entryOut, '3.05695044', 0.7).deps.publicClients)
+    assert.equal(Number(f.sells().find(x => x.symbol === 'SUI-USDT')!.price), plan.suiSell!.limitPrice)
+})
+
+test('Path 1 SUI-USDT sell-back crash beyond 200 bps or an empty book fails closed', async t => {
+    const crash = setup(t, 0, 0.7 * 0.97)
+    const a = await executePath1(atomic, crash.deps)
+    assert.equal(a.state, 'manual_reconcile_required')
+    assert.equal(a.detail, 'unwind_price_crash')
+    assert.equal(crash.sells().length, 0)
+    await assert.rejects(unwindSellLimit({ symbol: 'SUI-USDT', limitPrice: 0.69, tick: 1_000_000n }, 0.7, 200,
+        { fetchKucoinOrderbook: async () => ({ bids: [], asks: [] }) }), /unwind_book_empty/)
+})
+
+test('Path 2 post-deposit token sell relaxes its IOC limit on a moderate fresh bid drop', async t => {
+    const f = fixture(t, 1_100_000_000n, '1.1', 2)
+    const api = f.deps.publicClients
+    const book = api.fetchKucoinOrderbook
+    api.fetchKucoinOrderbook = async (s?: string) => s === second.symbol + '-USDT' &&
+        loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited') ? { bids: [[0.995, 100000]], asks: [[1.01, 100000]] }
+        : book(s)
+    const result = await executePath2({ ...second, atomicDepositPtb: true }, f.deps)
+    assert.equal(result.state, 'settled', result.detail ?? result.reason)
+    const sell = [...f.orders.values()].find(x => x.side === 'sell')!
+    assert.ok(Number(sell.price) <= 0.995)
+})
+
+test('unwind floor and fresh-route minimum follow the specified bounds', async () => {
+    const plan = { amount: 1000n, minimumOutputRaw: 10n, quote: { coinOutRaw: 1_000_000n }, coinIn: 'a', coinOut: sui, dexSlippageBps: 20 }
+    assert.equal(unwindFloor(plan, 1000n, 200), 980_000n)
+    assert.equal(unwindFloor({ ...plan, minimumOutputRaw: 990_000n }, 1000n, 200), 990_000n)
+    assert.equal(unwindFloor(plan, 500n, 200), 490_000n)
+    const fresh = (out: bigint) => ({ fetchAftermathQuote: async () => ({ coinOutRaw: out, protocols: [], completeRoute: route(out) }) })
+    const ok = await unwindSwap(plan, 1000n, 200, fresh(990_000n))
+    assert.equal(ok.minOutRaw, 988_020n)
+    // An unchanged fresh quote keeps the entry DEX buffer (20 bps) below itself.
+    assert.equal((await unwindSwap(plan, 1000n, 200, fresh(1_000_000n))).minOutRaw, 998_000n)
+    assert.equal((await unwindSwap(plan, 1000n, 200, fresh(985_000n))).minOutRaw, 983_030n)
+    await assert.rejects(unwindSwap(plan, 1000n, 200, fresh(979_999n)), /slippage_exceeded/)
+})

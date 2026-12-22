@@ -1,4 +1,5 @@
 import { fetchSuiMarket, marketRules, planMarketQuote } from './marketPlan.ts'
+import { unwindSlippageBps } from './unwindSlippage.ts'
 export { expectedDepositRaw, floorToLot } from './amounts.ts'
 import { withRedactedErrors } from './kucoinPrivateClient.ts';
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
@@ -22,6 +23,7 @@ export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecor
             x > 0) || r.usd > Math.min(100, c.maxTradeUsd) || !Number.isFinite(c.minEdgeBps) || c.minEdgeBps < 10 ||
             !Number.isInteger(c.maxSlippageBps) || c.maxSlippageBps < 1 || c.maxSlippageBps > 200 || c.minEdgeBps > 10000)
         throw Error('invalid_limits');
+    unwindSlippageBps(c)
     if (c.disableCircuitBreaker !== true) {
         const { dailyPnl, failures } = riskStats(rows,Date.now(),{path});
         if (dailyPnl <= -c.maxDailyLossUsd || failures >= c.maxConsecutiveFailures) throw Error('breaker');

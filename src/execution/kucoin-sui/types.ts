@@ -6,6 +6,7 @@ export interface KucoinSuiExecConfig {
     maxTradeUsd: number;
     minEdgeBps: number;
     maxSlippageBps: number;
+    unwindSlippageBps?: number;
     maxDailyLossUsd: number;
     maxConsecutiveFailures: number;
     whitelistedSuiAddress: string;

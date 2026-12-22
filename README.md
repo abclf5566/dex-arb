@@ -115,6 +115,14 @@ KuCoin 入帳須為正數，且等於鏈上全額或按幣種精度向下截斷�
 
 非原子 Path 2 若交換成交量低於下限，資產留在錢包，停止後續轉帳並記錄 `manual_reconcile_required`。請依 `reference` 查核交換摘要。
 
+## RM-013-HF12｜Path 1 提幣到帳後的平倉滑價容忍
+
+進場前的檢查不變：verify() 仍要求淨利基點達 minEdgeBps（至少 10），KuCoin 進場 IOC 限價與 Path 2 進場交換仍沿用原本的動態滑價預算。
+
+Path 1 在提幣到帳後，標的幣已在 Sui 上，交換改為以實際到帳量重新向 Aftermath 取得即時路由，不再沿用進場前的舊路由。最低輸出取 unwindFloor 與即時報價下修 dexSlippageBps 後的值兩者較大者。unwindFloor 取進場報價按實際輸入比例換算後下修 unwindSlippageBps（預設 200，可由執行設定調整，範圍 1 至 200）的值，與按比例換算的最低可賣輸出 minimumOutputRaw 兩者的較大值。即時報價低於 unwindFloor 時丟出 slippage_exceeded，交易進入 manual_reconcile_required；模擬與鏈上 balance::split 也以同一個最低輸出檢查實際成交量。
+
+KuCoin 入帳後的 IOC 賣回（原子 Path 1 的 SUI-USDT，以及 Path 2 的標的幣）先檢查可賣量，再讀取即時買盤。最佳買價仍不低於計畫限價時沿用計畫限價；最佳買價低於計畫限價、但仍在進場最佳買價下修 unwindSlippageBps 的範圍內時，限價改為即時最佳買價再下修 unwindSlippageBps 並向下取整至 tick；跌幅超過此範圍時丟出 unwind_price_crash，買盤為空時丟出 unwind_book_empty，兩者都進入 manual_reconcile_required。
+
 ## RM-013-HF11｜KuCoin 429 退避重試與 watch 掃描節流
 
 KuCoin 私有 API 的唯讀 `GET`（入帳、訂單、提幣、帳戶、入帳地址查詢）遇到 HTTP 429 或回應碼 `429001`／`429000` 時，以 1s、2s、4s、8s 加抖動退避重試，最多 4 次，並尊重 `Retry-After`。下單、提幣、內轉、建立入帳地址等 `POST` 寫入遇到 429 不重送，立即失敗。公開行情 `GET` 與代幣探索同樣有限次重試。

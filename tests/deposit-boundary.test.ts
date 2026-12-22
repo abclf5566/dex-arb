@@ -85,7 +85,9 @@ test('atomic P1 scales the SUI minimum to a full IOC fill sized at the limit pri
         chain.withdrawalMinSize = '1'
         api.fetchKucoinSymbol = market('0.001')
         api.fetchKucoinOrderbook = async () => ({ asks: [[1, 100]], bids: [[0.99, 100]] })
-        api.fetchAftermathQuote = quote(10_189_800_000n)
+        // Scale the fixture quote with its input so the fresh post-withdrawal quote matches the actual receipt.
+        api.fetchAftermathQuote = (async (...args: [string, string, bigint]) =>
+            ({ coinOutRaw: 10_189_800_000n * args[2] / 19_980_000_000n, protocols: ['Cetus'] })) as typeof api.fetchAftermathQuote
         withSuiSell(deps, '0.00000001')
         const plan = await verify(1, atomic, config, [], deps.publicClients!, false)
         assert.equal(plan.amount, 19_980_000_000n)
@@ -105,13 +107,16 @@ test('atomic P1 scales the SUI minimum to a full IOC fill sized at the limit pri
         assert.equal(place.mock.calls[0].arguments[0].size, order.dealSize)
         const swap = build.mock.calls[0].arguments[0]
         assert.equal(swap.amountRaw, 19_858_000_000n)
-        assert.equal(swap.minOutRaw, boundary)
+        // HF12: the post-withdrawal swap accepts output down to the relaxed unwind floor.
+        assert.equal(swap.minOutRaw, 10_189_800_000n * 19_858_000_000n * BigInt(10000 - plan.dexSlippageBps) / (plan.amount * 10000n))
+        assert.ok(swap.minOutRaw < boundary)
         if (output === boundary) {
             assert.equal(result.state, 'settled')
         } else {
+            // The swap now executes; the fixed fixture credit no longer matches the short output and still needs reconciliation.
             assertManual(result)
-            assert.equal(result.reason, 'swap_output_below_minimum')
-            assert.deepEqual(events, ['buy', 'transferFunds', 'withdraw', 'simulate'])
+            assert.equal(result.detail, 'deposit_amount_mismatch')
+            assert.ok(events.includes('simulate'))
         }
     }
 })

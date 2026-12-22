@@ -1,4 +1,5 @@
 import { floorToLot } from './amounts.ts'
+import { unwindSellLimit, unwindSlippageBps, unwindSwap } from './unwindSlippage.ts'
 import { executeIocOrder } from './kucoinOrder.ts'
 import { checkSellFunds } from './marketPlan.ts'
 import { acquireAssetLock, reserveSuiCapacity, serializeUsdtTradeMutation } from './concurrencyGuards.ts'
@@ -97,15 +98,20 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const interval = deps.intervalMs ?? 2000, timeout = deps.timeoutMs ?? 600000;
         const poll = <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval)
         const orders = { k, id, usd: r.usd, poll, assertCanCommit, markPending: () => { pending = true }, record }
+        const unwindBps = unwindSlippageBps(c)
         const tokenMarket = {
             currency, symbol: t.kucoinSymbol, decimals: d, limitPrice: plan.kucoinLimitPrice, tick: plan.tick,
             lot: plan.lot, minSize: plan.minSize, minFunds: plan.minFunds, takerFeeBps: plan.takerFeeBps
         }
         async function swap(input: bigint, recipient:string=owner) {
             await gas()
+            // Path 1 sells tokens that already arrived on Sui: quote a fresh route with the relaxed unwind floor.
+            const unwind = path === 1 ? await unwindSwap(plan, input, unwindBps, deps.publicClients) : undefined
             return executeSui({
-                kind: 'swap', owner, recipient, completeRoute:input===amount?quote.completeRoute:undefined, coinIn,
-                coinOut, amountRaw: input, minOutRaw: swapMinOut(plan, input), funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
+                kind: 'swap', owner, recipient, completeRoute: unwind ? unwind.completeRoute
+                    : input === amount ? quote.completeRoute : undefined, coinIn,
+                coinOut, amountRaw: input, minOutRaw: unwind ? unwind.minOutRaw : swapMinOut(plan, input),
+                funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
             }, adapter, true);
         }
         const balance=deps.balance??readBalance
@@ -118,11 +124,13 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 normalizeSuiHexAddress(x.address)===recipient&&x.status==='SUCCESS'))
             return validateDepositAmount(deposit.amount, output, decimals, plan.depositPrecision)
         }
-        async function sellDeposit(creditedRaw: bigint, market: typeof tokenMarket) {
-            const { currency, decimals, lot, minSize, limitPrice, minFunds } = market
+        async function sellDeposit(creditedRaw: bigint, market: typeof tokenMarket, entryBid: number) {
+            const { currency, decimals, lot, minSize, minFunds } = market
+            let limitPrice = market.limitPrice
             const sellableRaw = floorToLot(creditedRaw, lot)
             if (sellableRaw < lot || sellableRaw < minSize) throw Error('sell_size_below_lot')
             checkSellFunds(sellableRaw, decimals, limitPrice, minFunds)
+            limitPrice = Math.min(limitPrice, await unwindSellLimit(market, entryBid, unwindBps, deps.publicClients))
             // Path 2 transfers the whole credit. Atomic Path 1 leaves unsellable SUI in main.
             const tokens = decimal(path === 1 ? sellableRaw : creditedRaw, decimals)
             record('kucoin_sell_transfer_pending')
@@ -187,7 +195,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 if (!plan.suiSell) throw Error('missing_sui_sell_plan')
                 const { recovered, dust } = await sellDeposit(deposit.creditedRaw, {
                     ...plan.suiSell, currency: 'SUI', symbol: 'SUI-USDT', decimals: SUI_TOKEN.decimals
-                })
+                }, plan.suiSellPrice ?? plan.suiSell.limitPrice)
                 return await settle(result.digest!, result.gas, recovered - spent, dust)
             }
             const recipient = await resolveLiveDepositAddress(k, currency, owner)
@@ -204,7 +212,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             }, adapter, true);
             const deposit=await credit(currency,recipient,transfer.digest!,result.output,d)
             record('kucoin_deposit_credited', { reference: transfer.digest });
-            const { recovered } = await sellDeposit(deposit.creditedRaw, tokenMarket)
+            const { recovered } = await sellDeposit(deposit.creditedRaw, tokenMarket, plan.price)
             return await settle(transfer.digest!, result.gas + transfer.gas, recovered, -amount)
         }
         catch(error) {
