@@ -1,10 +1,13 @@
+import { floorToLot } from './amounts.ts'
+import { executeIocOrder } from './kucoinOrder.ts'
+import { checkSellFunds } from './marketPlan.ts'
 import { acquireAssetLock, reserveSuiCapacity, serializeUsdtTradeMutation } from './concurrencyGuards.ts'
 import { assertClosedLoopPlan, consumeClosedLoopCapability, type ClosedLoopCapability } from './closedLoopCapability.ts'
-import { createKucoinPrivateClient, type KucoinPrivateClient, isKucoinOrderNotFoundError, withRedactedErrors } from './kucoinPrivateClient.ts'
+import { createKucoinPrivateClient, type KucoinPrivateClient, withRedactedErrors } from './kucoinPrivateClient.ts'
 import { DIRECT_KUCOIN_PROXY } from './socks5Https.ts'
 import { decimal, raw, fundUsdtTrade, matchesWithdrawal, acquirePathLock, pollUntil, takeSnapshot, serializeSnapshot as serialize,
-    assertIocMetadata, validOrderId, trackOrderFills, executionFailureInfo, validateDepositAmount,
-    snapshotValueUsd, recordAccounting, moveFunds, orderBounds, resolveLiveDepositAddress, matchesDepositDigest } from './engineHelpers.ts'
+    executionFailureInfo, validateDepositAmount,
+    snapshotValueUsd, recordAccounting, moveFunds, resolveLiveDepositAddress, matchesDepositDigest } from './engineHelpers.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST, swapMinOut,
@@ -23,7 +26,6 @@ export interface Dependencies {
     timeoutMs?: number;
     intervalMs?: number;
 }
-const MAX_GET_ORDER_NOT_FOUND_RETRIES = 5;
 
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
     const c = { ...defaults, ...deps.config };
@@ -94,48 +96,10 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const currency = t.kucoinCurrency, d = t.decimals;
         const interval = deps.intervalMs ?? 2000, timeout = deps.timeoutMs ?? 600000;
         const poll = <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval)
-        async function order(buy: boolean, tokens?: string) {
-            const side = buy ? 'buy' : 'sell', symbol = t.kucoinSymbol;
-            const oid = clientOid(id, side);
-            const prior = await k.getOrderByClientOid(oid);
-            if (prior !== null) {
-                pending = true;
-                assertIocMetadata(prior, oid, symbol, side);
-            }
-            const {cap, size} = orderBounds(plan.kucoinLimitPrice, buy, 0, plan.tick, plan.lot, r.usd, d, plan.takerFeeBps, tokens)
-            assertCanCommit(buy && prior === null)
-            pending = true;
-            record(buy ? 'kucoin_order_placed' : 'kucoin_sell_submitted', { reference: oid });
-            const orderId = prior?.id ?? (await k.placeOrder({ clientOid: oid, side, symbol, type: 'limit',
-            timeInForce: 'IOC', size, price: decimal(cap, 10) })).orderId;
-            if (!validOrderId(orderId)) throw Error('ioc_metadata_mismatch');
-            const progress = trackOrderFills(prior, size, d, buy);
-            let notFoundCount = 0;
-            const fill = await poll(async () => {
-                let x;
-                try {
-                    x = await k.getOrder(orderId);
-                } catch (error) {
-                    if (!isKucoinOrderNotFoundError(error) || ++notFoundCount > MAX_GET_ORDER_NOT_FOUND_RETRIES) throw error;
-                    return undefined;
-                }
-                notFoundCount = 0;
-                assertIocMetadata(x, oid, symbol, side, orderId);
-                if (x.isActive === false) return x;
-                progress.observe(x);
-            });
-            if (fill.id !== orderId || fill.symbol !== symbol || fill.side !== side) throw Error('ioc_metadata_mismatch');
-            const dealSize = progress.finish(fill);
-            if (buy && dealSize === 0n) return { orderId, fill: null };
-            const funds = Number(fill.dealFunds);
-            if (!Number.isFinite(funds) || funds <= 0 ||
-                !Number.isFinite(Number(fill.fee)) || ![currency, 'USDT'].includes(fill.feeCurrency))
-                throw Error();
-            if (buy) {
-                const spent = raw(fill.dealFunds, 18) + (fill.feeCurrency === 'USDT' ? raw(fill.fee, 18) : 0n);
-                if (spent > toRawUnits(r.usd, 18)) throw Error('buy_budget_exceeded');
-            }
-            return { orderId, fill };
+        const orders = { k, id, usd: r.usd, poll, assertCanCommit, markPending: () => { pending = true }, record }
+        const tokenMarket = {
+            currency, symbol: t.kucoinSymbol, decimals: d, limitPrice: plan.kucoinLimitPrice, tick: plan.tick,
+            lot: plan.lot, minSize: plan.minSize, minFunds: plan.minFunds, takerFeeBps: plan.takerFeeBps
         }
         async function swap(input: bigint, recipient:string=owner) {
             await gas()
@@ -153,6 +117,19 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 matchesDepositDigest(x.walletTxId, digest)&&
                 normalizeSuiHexAddress(x.address)===recipient&&x.status==='SUCCESS'))
             return validateDepositAmount(deposit.amount, output, decimals, plan.depositPrecision)
+        }
+        async function sellDeposit(creditedRaw: bigint, market: typeof tokenMarket) {
+            const { currency, decimals, lot, minSize, limitPrice, minFunds } = market
+            const sellableRaw = floorToLot(creditedRaw, lot)
+            if (sellableRaw < lot || sellableRaw < minSize) throw Error('sell_size_below_lot')
+            checkSellFunds(sellableRaw, decimals, limitPrice, minFunds)
+            // Path 2 transfers the whole credit. Atomic Path 1 leaves unsellable SUI in main.
+            const tokens = decimal(path === 1 ? sellableRaw : creditedRaw, decimals)
+            record('kucoin_sell_transfer_pending')
+            await move({ clientOid: clientOid(id, path === 1 ? 'p1-in-sui' : 'p2-in-tok'), currency, from: 'main', to: 'trade', amount: tokens })
+            const { fill } = await serializeUsdtTradeMutation(() => executeIocOrder(orders, { ...market, side: 'sell', tokens }))
+            if (!fill || fill.feeCurrency !== 'USDT') throw Error('sell_fill_mismatch')
+            return { recovered: Number(fill.dealFunds) - Number(fill.fee), dust: creditedRaw - sellableRaw }
         }
         const snapshot = () => takeSnapshot(k, balance, owner, currency, t.coinType, path === 1 && !!atomicDepositPtb)
         let before:Awaited<ReturnType<typeof snapshot>>
@@ -180,7 +157,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                     record('kucoin_transfer_pending')
                 }))
                 if (!funded) return record('aborted', { reason: 'insufficient_kucoin_usdt' })
-                const { orderId, fill } = await order(true);
+                const { orderId, fill } = await executeIocOrder(orders, { ...tokenMarket, side: 'buy' })
                 if (!fill) return record('aborted', { reason: 'ioc_unfilled', reference: orderId });
                 const bought = raw(fill.dealSize, d) - (fill.feeCurrency === currency ? raw(fill.fee, d) : 0n);
                 const net = bought - toRawUnits(fee, d);
@@ -202,13 +179,16 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 const delta = await pollReceipt(read, baseline, minAcceptedNet || 1n, timeout, interval);
                 record('withdrawal_confirmed_onchain');
                 const result=await swap(delta>bought?bought:delta,suiRecipient)
-                let creditedSui = result.output
-                if(atomicDepositPtb){
-                    record('sui_swap_confirmed',{reference:result.digest})
-                    creditedSui = (await credit('SUI', suiRecipient, result.digest!, result.output, SUI_TOKEN.decimals)).creditedRaw
-                }
-                const spent=Number(fill.dealFunds)+(fill.feeCurrency==="USDT"?Number(fill.fee):0)
-                return await settle(result.digest!,result.gas,-spent,creditedSui)
+                const spent = Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0)
+                if (!atomicDepositPtb) return await settle(result.digest!, result.gas, -spent, result.output)
+                record('sui_swap_confirmed', { reference: result.digest })
+                const deposit = await credit('SUI', suiRecipient, result.digest!, result.output, SUI_TOKEN.decimals)
+                record('kucoin_deposit_credited', { reference: result.digest })
+                if (!plan.suiSell) throw Error('missing_sui_sell_plan')
+                const { recovered, dust } = await sellDeposit(deposit.creditedRaw, {
+                    ...plan.suiSell, currency: 'SUI', symbol: 'SUI-USDT', decimals: SUI_TOKEN.decimals
+                })
+                return await settle(result.digest!, result.gas, recovered - spent, dust)
             }
             const recipient = await resolveLiveDepositAddress(k, currency, owner)
             const result = await swap(amount,atomicDepositPtb?recipient:owner);
@@ -224,13 +204,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             }, adapter, true);
             const deposit=await credit(currency,recipient,transfer.digest!,result.output,d)
             record('kucoin_deposit_credited', { reference: transfer.digest });
-            if (deposit.creditedRaw < plan.lot) throw Error('sell_size_below_lot');
-            record('kucoin_sell_transfer_pending');
-            await move({ clientOid: clientOid(id, 'p2-in-tok'), currency, from: 'main', to: 'trade', amount: deposit.amount });
-            const { fill } = await serializeUsdtTradeMutation(() => order(false, deposit.amount));
-            if (!fill || fill.feeCurrency !== 'USDT')
-                throw Error('sell_fill_mismatch');
-            return await settle(transfer.digest!,result.gas+transfer.gas,Number(fill.dealFunds)-Number(fill.fee),-amount)
+            const { recovered } = await sellDeposit(deposit.creditedRaw, tokenMarket)
+            return await settle(transfer.digest!, result.gas + transfer.gas, recovered, -amount)
         }
         catch(error) {
             const info = executionFailureInfo(error)

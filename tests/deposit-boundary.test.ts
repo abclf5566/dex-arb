@@ -1,3 +1,4 @@
+import { withSuiSell } from './suiSellFixture.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { fixture, request, target } from './engineFixture.ts'
@@ -85,7 +86,8 @@ test('atomic P1 scales the SUI minimum to a full IOC fill sized at the limit pri
         api.fetchKucoinSymbol = market('0.001')
         api.fetchKucoinOrderbook = async () => ({ asks: [[1, 100]], bids: [[0.99, 100]] })
         api.fetchAftermathQuote = quote(10_189_800_000n)
-        const plan = await verify(1, atomic, config, [], api, false)
+        withSuiSell(deps, '0.00000001')
+        const plan = await verify(1, atomic, config, [], deps.publicClients!, false)
         assert.equal(plan.amount, 19_980_000_000n)
         assert.equal(plan.requiredOutputRaw, 10_189_800_000n)
         const place = t.mock.method(kucoin, 'placeOrder')
@@ -115,9 +117,10 @@ test('atomic P1 scales the SUI minimum to a full IOC fill sized at the limit pri
 })
 
 test('atomic P1 rounds the scaled credit up even when input exceeds the planned net amount', async t => {
-    const { api } = await setup(t, 1)
+    const { api, deps } = await setup(t, 1)
     api.fetchAftermathQuote = quote(11_123_456_789n)
-    const plan = await verify(1, { ...request, atomicDepositPtb: true }, config, [], api)
+    withSuiSell(deps, '0.00000001')
+    const plan = await verify(1, { ...request, atomicDepositPtb: true }, config, [], deps.publicClients!)
     assert.equal(swapMinOut(plan, plan.amount - 1n), 11_123_456_780n)
     assert.equal(swapMinOut(plan, plan.amount), 11_123_456_780n)
     assert.equal(swapMinOut(plan, plan.amount + 1n), 11_123_456_781n)

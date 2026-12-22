@@ -24,6 +24,14 @@
   "backlog": [],
   "done": [
     {
+      "id": "RM-013-HF9",
+      "title": "原子 Path 1 完成 USDT → USDT 閉環",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "SUI 入帳後僅將可賣量從 main 內轉至 trade，以 SUI-USDT IOC 全額賣出。掃描與驗證共用買盤深度、手續費、交易單位及最低委託限制。兩路徑的賣單共用 USDT 佇列，重疊交易分別核算。僅離線驗證。",
+      "deployment": "pending"
+    },
+    {
       "id": "RM-013-HF8.1",
       "title": "KuCoin 入帳前風控與實收量核對",
       "owner": "鏈上套利研究員",

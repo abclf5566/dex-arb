@@ -1,3 +1,4 @@
+import { withSuiSell } from './suiSellFixture.ts'
 import {dryPaths} from './dryPaths.ts'
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -404,7 +405,7 @@ for(const first of [true,false]){
     const run=first?exec.executePath1:exec.executePath2
     for(const create of [false,true]) test('atomic credit and settlement '+run.name+' create='+create,async()=>{
         const {deps,events}=fixture(first)
-        const k=deps.kucoin!,accounts=k.getAccounts,build=deps.sui!.build
+        const k=deps.kucoin!,build=deps.sui!.build
         deps.sui!.build=async i=>{assert.equal(i.recipient,remote);return build(i)}
         k.getDepositAddress=async currency=>{
             events.push('destination')
@@ -421,7 +422,10 @@ for(const first of [true,false]){
         if(first){
             const balance=deps.balance!
             deps.balance=async(a,t)=>t===SUI_TOKEN.coinType?100000000000n:balance(a,t)
-            k.getAccounts=async c=>c==='SUI'?[{currency:c,type:'main',available:events.includes('credit')?'11':'0'}]:accounts(c)
+            withSuiSell(deps)
+            const read=k.getAccounts
+            k.getAccounts=async c=>c==='USDT'&&events.includes('sell')?
+                [{currency:c,type:'trade',available:'102.058'}]:read(c)
             k.listDeposits=async()=>{
                 events.push('credit')
                 return {items:[{walletTxId:'digest:1',currency:'SUI',status:'SUCCESS',address:remote,amount:'11'}]}
@@ -431,12 +435,13 @@ for(const first of [true,false]){
         assert.equal(result.state,'settled')
         assert.equal(result.reference,'digest')
         assert.deepEqual(events.filter(e=>e!=='balance'),first?
-            ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1968','withdraw','simulate','swap','credit']:
+            ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1968','withdraw','simulate','swap','credit','test-p1-in-sui 11','lookup','sell']:
             ['destination','simulate','swap','credit','test-p2-in-tok 2200','lookup','sell'])
-        if(first)assert.equal(result.realizedUsd,22)
+        if(first)assert.equal(result.realizedUsd,2.058)
     })
     test('invalid atomic destination aborts before mutation '+run.name,async()=>{
         const {deps,events}=fixture(first)
+        if(first)withSuiSell(deps)
         deps.kucoin!.getDepositAddress=async()=>[]
         const result=await run({...request,atomicDepositPtb:true},deps)
         assert.equal(result.state,'aborted')
@@ -447,6 +452,7 @@ for(const first of [true,false]){
 test('atomic path 1 rechecks reserve after withdrawal',async()=>{
     const {deps,events}=fixture()
     const balance=deps.balance!
+    withSuiSell(deps)
     deps.kucoin!.getDepositAddress=async()=>[{currency:'SUI',chain:'sui',address:remote,memo:''}]
     deps.balance=async(a,t)=>events.includes('withdraw')&&t===SUI_TOKEN.coinType?500000000n:balance(a,t)
     const result=await exec.executePath1({...request,atomicDepositPtb:true},deps)

@@ -1,10 +1,9 @@
-import { computeDynamicSlippage, formatExecutionDiagnostics, MAX_ORDERBOOK_SLIPPAGE_BPS, HARD_EXEC_LEG_SLIPPAGE_CAP_BPS } from "./dynamicSlippage.ts"
-import { baseLot, planOutput } from './amounts.ts'
+import { fetchSuiMarket, marketRules, planMarketQuote } from './marketPlan.ts'
 export { expectedDepositRaw, floorToLot } from './amounts.ts'
 import { withRedactedErrors } from './kucoinPrivateClient.ts';
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
-import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
-import { validateTokenGate, prepareQuote, evaluateQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts';
+import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
+import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts';
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { defaultLedger, hasManualReconcile,riskStats } from './ledger.ts';
 import type { KucoinSuiExecConfig, LedgerRecord, Path1Request } from './types.ts';
@@ -45,12 +44,11 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     const { target: t, owner } = guard(r, c, rows,path);
     const api = { ...clients, ...overrides };
     const depositSui = path === 1 && (r.atomicDepositPtb ?? c.atomicDepositPtb)
-    const [chain, info, book, mid, suiChain] = await Promise.all([
+    const [chain, info, book, mid, sui] = await Promise.all([
         api.fetchKucoinCurrencySui(t.kucoinCurrency), api.fetchKucoinSymbol(t.kucoinSymbol),
         api.fetchKucoinOrderbook(t.kucoinSymbol), api.fetchKucoinMidPrice('SUI-USDT'),
-        depositSui ? api.fetchKucoinCurrencySui('SUI') : undefined
+        depositSui ? fetchSuiMarket(api) : undefined
     ]);
-    if (depositSui && suiChain?.isDepositEnabled !== true) throw Error('sui_deposit_disabled')
     const gate = validateTokenGate(t, chain, info);
     if (!chain || !gate.ok || !verifyTokenIdentity('sui',t,{...t,coinType:chain.contractAddress}).ok)
         throw Error('token_gate');
@@ -58,9 +56,7 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     if (![chain.withdrawalMinSize, chain.withdrawalMinFee].every(x => typeof x === 'number' || typeof x === 'string' && x.trim().length)
         || ![min, fee].every(x => Number.isFinite(x) && x >= 0))
         throw Error('invalid_metadata');
-    const tick = toRawUnits(Number(info.priceIncrement ?? '0.0000000001'), 10)
-    const lot = baseLot(info.baseIncrement, t.decimals)
-    if (!tick) throw Error('invalid_increment')
+    const rules = marketRules(info, t.decimals, path === 2)
     const input = {
         asks: book.asks, bids: book.bids, gate, token: t.symbol, tradeSizeUsd: r.usd, suiPriceUsd: mid,
         withdrawalMinFeeTokens: fee, withdrawalMinSize: min
@@ -69,18 +65,12 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     if (!request) throw Error('withdrawal_min');
     const { coinIn, coinOut, amount } = request;
     const quote = await api.fetchAftermathQuote(coinIn, coinOut, amount);
-    const output = planOutput(path, quote.coinOutRaw, t.decimals, lot, path === 1 ? suiChain : chain)
-    const result = evaluateQuote(input, t, path, output.sellableRaw)
-    if (!result) throw Error('quote');
-    const { edge, price, slippageBps: slip } = result;
-    const dynamic = computeDynamicSlippage(path, price, slip, edge, tick, allowNegativeEdge === true ? c.maxSlippageBps : 0)
-    const limit = MAX_ORDERBOOK_SLIPPAGE_BPS + HARD_EXEC_LEG_SLIPPAGE_CAP_BPS + Number(tick) / 1e10 / price * 10000
-    if (!Number.isFinite(edge) || (allowNegativeEdge !== true && edge < c.minEdgeBps) ||
-        !Number.isFinite(slip) || slip > MAX_ORDERBOOK_SLIPPAGE_BPS || !(price > 0) ||
-        !(dynamic.kucoinLimitPrice > 0) || !(dynamic.kucoinLimitSlippageBps <= limit))
-        throw Error("edge_or_slippage" + formatExecutionDiagnostics({...dynamic, edgeBps:edge, slippageBps:slip}))
-    return { takerFeeBps: gate.takerFeeBps, tick, lot, t, owner, mid, min, fee, price, edge, amount, coinIn, coinOut, quote,
-        ...dynamic, slippageBps:slip, ...output };
+    const market = planMarketQuote({
+        path, input, target: t, outputRaw: quote.coinOutRaw, rules, chain, sui,
+        minEdge: allowNegativeEdge === true ? -Infinity : c.minEdgeBps,
+        floor: allowNegativeEdge === true ? c.maxSlippageBps : 0
+    })
+    return { takerFeeBps: gate.takerFeeBps, t, owner, mid, min, fee, amount, coinIn, coinOut, quote, ...market }
 });
 
 export function swapMinOut(plan: Awaited<ReturnType<typeof verify>>, input: bigint) {

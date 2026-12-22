@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
@@ -9,99 +8,10 @@ import { acquireAssetLock, reserveSuiCapacity } from '../src/execution/kucoin-su
 import { assertClosedLoopPlan, createClosedLoopCapability, DEFAULT_CLOSED_LOOP_LEDGER } from '../src/execution/kucoin-sui/closedLoopCapability.ts'
 import {
     appendTransition, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, executeSui,
-    guard, hasManualReconcile, loadRecords, type Dependencies, type KucoinPrivateClient, type Swap, type SuiAdapter
+    guard, hasManualReconcile, loadRecords, type Swap
 } from '../src/execution/kucoin-sui/index.ts'
-import { normalizeSuiCoinType, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 
-const sui = SUI_TOKEN.coinType
-const owner = defaults.whitelistedSuiAddress
-const address = '0x' + '1'.repeat(64)
-function target(symbol: string, coin: string, decimals: number) {
-    return { symbol, kucoinSymbol: symbol + '-USDT', kucoinCurrency: symbol, coinType: normalizeSuiCoinType(coin), decimals }
-}
-const cetus = target('CETUS', '0xa::fixture::A', 9)
-const deep = target('DEEP', '0xb::fixture::B', 6)
-const first = { tradeId: 'first', symbol: cetus.symbol, target: cetus, usd: 2 }
-const second = { tradeId: 'second', symbol: deep.symbol, target: deep, usd: 2 }
-
-function fixture(t: TestContext) {
-    const dir = mkdtempSync(join(tmpdir(), 'closed-loop-'))
-    t.after(() => rmSync(dir, { force: true, recursive: true }))
-    const ledgerPath = join(dir, 'test.jsonl')
-    const accounting = ledgerPath + '.accounting.json'
-    const events: string[] = []
-    const orders = new Map<string, Parameters<KucoinPrivateClient['placeOrder']>[0]>()
-    const kucoin: KucoinPrivateClient = {
-        getAccounts: async (currency = '') => {
-            if (currency === 'USDT') return [{ currency, type: 'trade', available: '10' }]
-            const amount = currency === 'CETUS' ? '1.9' : '2.2'
-            return [{ currency, type: currency === 'CETUS' ? 'main' : 'trade', available: events.includes('move-' + currency) ? amount : '0' }]
-        },
-        innerTransfer: async x => { events.push('move-' + x.currency); return { orderId: x.clientOid } },
-        getOrderByClientOid: async () => null,
-        placeOrder: async x => {
-            events.push(x.side)
-            orders.set(x.clientOid, x)
-            return { orderId: x.clientOid }
-        },
-        getOrder: async id => {
-            const x = orders.get(id)!
-            const amount = x.side === 'buy' ? '1.9' : '2.2'
-            return { ...x, id, isActive: false, dealSize: amount, dealFunds: amount, fee: '0.002', feeCurrency: 'USDT' }
-        },
-        listWithdrawals: async () => ({ items: [] }),
-        submitWithdrawal: async () => { events.push('withdraw'); return { withdrawalId: 'w' } },
-        getDepositAddress: async currency => [{ currency, chain: 'sui', address }],
-        listDeposits: async currency => ({ items: [{
-            currency: currency!, address, status: 'SUCCESS', amount: currency === 'SUI' ? '1.1' : '2.2',
-            walletTxId: currency === 'SUI' ? 'p1' : events.includes('transfer') ? 'transfer' : 'p2'
-        }] })
-    }
-    let intent: Swap
-    const digest = () => intent.kind === 'transfer' ? 'transfer' : intent.coinIn === sui ? 'p2' : 'p1'
-    const effects = async () => ({
-        success: true, digest: digest(), gasEffects: { netRaw: 1n },
-        balanceChanges: [
-            { owner, coinType: intent.coinIn, amount: -intent.amountRaw },
-            { owner, coinType: sui, amount: -1n },
-            { owner: intent.recipient, coinType: intent.coinOut, amount: intent.coinOut === sui ? 1_100_000_000n : 2_200_000n }
-        ]
-    })
-    const adapter: SuiAdapter = {
-        build: async i => {
-            intent = i
-            events.push('build-' + digest())
-            return { bytes: Uint8Array.of(1), onChainMinOutRaw: i.minOutRaw, funding: i.funding }
-        },
-        simulateTransaction: effects,
-        signAndExecute: async () => { events.push(digest()); return effects() },
-        waitForTransaction: async id => { events.push('wait-' + id) }
-    }
-    const deps = {
-        discoverTargets: async () => [cetus, deep],
-        config: { ledgerPath, liveTradingEnabled: true },
-        testPolicy: { enabled: true, owner, reserve: 500_000_000n, cap: 20, approved: [] },
-        intervalMs: 0, timeoutMs: 100, kucoin, sui: adapter,
-        balance: async (_: string, coin: string) => coin === sui ? 10_000_000_000n :
-            coin === cetus.coinType && events.includes('withdraw') ? 1_900_000_000n : 0n,
-        publicClients: {
-            fetchKucoinCurrencySui: async (symbol: string) => ({
-                chainId: 'sui', contractAddress: symbol === 'CETUS' ? cetus.coinType : deep.coinType,
-                isDepositEnabled: true, isWithdrawEnabled: true, withdrawalMinSize: '0.01', withdrawalMinFee: '0'
-            }),
-            fetchKucoinSymbol: async () => ({ enableTrading: true as boolean, feeCategory: 1, baseIncrement: '0.000001' }),
-            fetchKucoinMidPrice: async () => 2,
-            fetchKucoinOrderbook: async () => ({ asks: [[1, 100]], bids: [[1, 100]] }),
-            fetchAftermathQuote: async (_: string, out: string) => ({
-                coinOutRaw: out === sui ? 1_100_000_000n : out === cetus.coinType ? 2_200_000_000n : 2_200_000n, protocols: ['Cetus']
-            })
-        }
-    } satisfies Dependencies & { discoverTargets: () => Promise<typeof cetus[]> }
-    const reconcile = () => appendTransition({
-        tradeId: 'other', path: 1, symbol: 'CETUS', usd: 2, dryRun: false, at: Date.now(), state: 'manual_reconcile_required'
-    }, ledgerPath)
-    return { dir, ledgerPath, accounting, deps, events, adapter, kucoin, reconcile, args: ['--ledger', ledgerPath, '--proxy', 'direct'] }
-}
+import { fixture, first, second, cetus, deep, owner, sui } from './closedLoopFixture.ts'
 
 test('distinct assets overlap, settle both JSONL trades and persist both entries atomically', async t => {
     const f = fixture(t)
@@ -403,6 +313,7 @@ for (const atomic of [false, true]) test('CLI defaults to planning and executes 
     assert.equal(new Set(ids).size, 4)
     assert.ok(ids.every(id => /^cl[12]-[a-f0-9]+$/.test(id) && id.length <= 30))
     assert.equal(f.events.includes('transfer'), !atomic)
+    if (atomic) assert.ok([...f.orders.values()].some(x => x.symbol === 'SUI-USDT' && x.side === 'sell' && x.size === '1.1'))
 })
 
 test('non-atomic Path 2 rechecks both gas buffers before signing the swap', async t => {

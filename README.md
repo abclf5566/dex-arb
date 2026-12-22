@@ -70,7 +70,7 @@ Path 2 交換與 SUI 轉帳優先使用 `addressBalance`。若地址餘額不足
 
 Path 2 在建構或模擬交易時失敗，會記為 `aborted`，不計入虧損，也不會停止派單。交換通過路徑鎖與 gas 檢查後，才在呼叫 `backend.signAndExecute` 前設定 `pending = true` 並記錄 `sui_swap_submitted`。`!transferredInput` 可避免非原子轉帳重複記錄交換。Path 1 已在 KuCoin 寫入後，或任一路徑開始簽送後，失敗仍須人工對帳（`manual_reconcile_required`）。
 
-`order()` 送出新單前先驗鎖，再設定 `pending`。若已查到同一筆委託，驗鎖前就保留 `pending = true`。Path 1 補足 USDT 差額的內轉也先驗鎖再設定 `pending`。錯誤明細 `detail` 遮蔽敏感資訊後最多保留 480 個字元。
+`executeIocOrder()` 送出新單前先驗鎖，再設定 `pending`。若已查到同一筆委託，驗鎖前就保留 `pending = true`。Path 1 補足 USDT 差額的內轉也先驗鎖再設定 `pending`。錯誤明細 `detail` 遮蔽敏感資訊後最多保留 480 個字元。
 
 ## RM-013-HF6
 
@@ -106,7 +106,7 @@ KuCoin 入帳須為正數，且等於鏈上全額或按幣種精度向下截斷�
 
 監控掃描與執行前驗證共用入帳量計算，只採用 KuCoin 幣種的 `precision`。兩條路徑都要求交易單位 `baseIncrement` 為正數且可用標的幣的鏈上單位精確表示。
 
-- Path 1 原子入帳須確認 SUI 充幣開放，以預計入帳量計算淨利。非原子 Path 1 保留鏈上 SUI，沿用完整報價和原滑價公式。
+- Path 1 原子入帳須確認 SUI 充幣開放，按預計入帳後可賣的 SUI 數量計算淨利。非原子 Path 1 保留鏈上 SUI，沿用完整報價和原滑價公式。
 - Path 2 將預計入帳量按交易單位向下取整，以可賣量計算淨利。入帳核對通過後按實收量內轉，再按交易單位賣出。
 
 動用資金前，若核准入帳量或可賣量所需的最低鏈上輸出低於收款網路的 `depositMinSize`，即拒絕交易。該欄缺漏或為 `null` 時略過此項。
@@ -114,3 +114,9 @@ KuCoin 入帳須為正數，且等於鏈上全額或按幣種精度向下截斷�
 原子 Path 1 按實際交換輸入與報價輸入的比例調整入帳下限，向上取整至鏈上最小單位，再與滑價下限取較大值。Path 2 使用完整報價輸入，維持核准可賣量的下限。零入帳、賣量不足一個交易單位或模擬輸出不足都會阻止簽送，`--allow-loss-test` 也不例外。
 
 非原子 Path 2 若交換成交量低於下限，資產留在錢包，停止後續轉帳並記錄 `manual_reconcile_required`。請依 `reference` 查核交換摘要。
+
+## RM-013-HF9｜原子 Path 1 完成 USDT → USDT 閉環
+
+啟用 `--atomic-deposit-ptb` 時，Path 1 在 KuCoin 用 USDT 買幣並提至 Sui，在同一筆 PTB 交換並將 SUI 送回 KuCoin。確認入帳後，只將符合交易單位的 SUI 從 main 轉至 trade，以 SUI-USDT IOC 限價單賣回 USDT。零頭留在 main。賣單未全額成交或手續費幣別不是 USDT 時，須人工對帳。
+
+`watchScanner` 和 `riskGuard.verify()` 依同一份計算規則評估 SUI-USDT 買盤深度、可賣量、手續費與 gas，並檢查最低賣量和限價委託金額。非原子 Path 1 仍保留鏈上 SUI。

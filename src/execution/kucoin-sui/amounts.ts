@@ -32,6 +32,15 @@ export function baseLot(increment: string | undefined, decimals: number) {
     throw Error('invalid_increment')
 }
 
+export function baseMinSizeRaw(value: string | undefined, decimals: number, lot: bigint): bigint {
+    if (value === undefined) return lot
+    let minimum: bigint
+    try { minimum = raw(value, decimals) }
+    catch { throw Error('invalid_base_min_size') }
+    if (minimum <= 0n) throw Error('invalid_base_min_size')
+    return minimum > lot ? minimum : lot
+}
+
 function depositUnit(decimals: number, precision?: number) {
     const places = currencyPrecision(precision) ?? decimals
     return 10n ** BigInt(Math.max(0, decimals - places))
@@ -61,14 +70,15 @@ function minimumDepositRaw(value: KucoinChainStatus['depositMinSize'], decimals:
     return (digits + divisor - 1n) / divisor
 }
 
-export function planOutput(path: 1 | 2, output: bigint, tokenDecimals: number, lot: bigint, chain?: KucoinChainStatus | null) {
+export function planOutput(path: 1 | 2, output: bigint, tokenDecimals: number, lot: bigint,
+    chain?: KucoinChainStatus | null, minBaseSizeRaw = lot) {
     if (path === 1 && chain === undefined) return { sellableRaw: output, requiredOutputRaw: 0n, depositPrecision: undefined }
     if (chain?.isDepositEnabled !== true) throw Error('sui_deposit_disabled')
     const decimals = path === 1 ? SUI_TOKEN.decimals : tokenDecimals
     const depositPrecision = currencyPrecision(chain.precision)
     const credit = expectedDepositRaw(output, decimals, depositPrecision)
-    const sellableRaw = path === 2 ? floorToLot(credit, lot) : credit
-    if (sellableRaw <= 0n) throw Error('sell_size_below_lot')
+    const sellableRaw = floorToLot(credit, lot)
+    if (sellableRaw < lot || sellableRaw < minBaseSizeRaw) throw Error('sell_size_below_lot')
     // A whole lot can fall between two credit units. The first usable credit is the next unit.
     const unit = depositUnit(decimals, depositPrecision)
     const requiredOutputRaw = (sellableRaw + unit - 1n) / unit * unit

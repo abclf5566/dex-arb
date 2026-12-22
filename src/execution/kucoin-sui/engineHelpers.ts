@@ -1,7 +1,8 @@
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
 import { assertValidLiveDepositAddress } from './riskGuard.ts'
-import { decimal, floorToLot, isDecimal, raw } from './amounts.ts'
+import { decimal, raw } from './amounts.ts'
 export { decimal, raw, validateDepositAmount } from './amounts.ts'
+export { assertIocMetadata, orderBounds, trackOrderFills, validOrderId } from './kucoinOrder.ts'
 import { redactErrorMessage } from "./kucoinPrivateClient.ts";
 import { clientOid } from './ledger.ts'
 import {Ledger} from '../../ledger/accounting.ts'
@@ -10,7 +11,6 @@ import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import type { KucoinPrivateClient } from './kucoinPrivateClient.ts'
-import type { Order } from './types.ts'
 import type { readBalance } from './suiSwapAdapter.ts'
 
 export function executionFailureInfo(error: unknown) {
@@ -111,71 +111,6 @@ export async function moveFunds(k: KucoinPrivateClient, assertLock: () => void, 
         await delay(Math.min(interval,500))
     }
     throw Error('inner_transfer_not_credited')
-}
-
-export const validOrderId = (id: unknown) => typeof id === 'string' && id.trim() !== '';
-
-export function assertIocMetadata(snap: Order, oid: string, symbol: string, side: string, orderId?: string) {
-    // A reused order's lookup supplies the ID that all subsequent polls must match.
-    const invalidId = orderId === undefined ? !validOrderId(snap.id) : 'id' in snap && snap.id !== orderId;
-    if (('timeInForce' in snap && snap.timeInForce !== 'IOC') || ('type' in snap && snap.type !== 'limit') ||
-        ('clientOid' in snap && snap.clientOid !== oid) || invalidId ||
-        ('symbol' in snap && snap.symbol !== symbol) || ('side' in snap && snap.side !== side)) throw Error('ioc_metadata_mismatch');
-}
-
-const isZeroDecimal = (value: unknown) => typeof value === 'string' && /^0+(?:\.0+)?$/.test(value);
-
-export function trackOrderFills(prior: Order | null, size: string, d: number, buy: boolean) {
-    const expected = raw(size, d);
-    // Active polls can corroborate a reused order's size, but cannot establish it alone.
-    const needsTerminalSize = prior !== null && prior.size === undefined;
-    let reportedSize = prior === null ? expected : undefined;
-    let filled = 0n, sawFundsOrFee = false;
-
-    function observe(snap: Order) {
-        if (snap.size !== undefined) {
-            const value = raw(snap.size, d);
-            if (reportedSize !== undefined && value !== reportedSize) throw Error('order_size_mismatch');
-            if (value <= 0n) throw Error('order_size_invalid');
-            reportedSize = value;
-            if (filled > value) throw Error('order_size_exceeded');
-        }
-        if ('dealSize' in snap) {
-            const value = raw(snap.dealSize, d);
-            if (reportedSize !== undefined && value > reportedSize) throw Error('order_size_exceeded');
-            if (value < filled) throw Error('ioc_fill_mismatch');
-            filled = value;
-        }
-        sawFundsOrFee ||= ('dealFunds' in snap && !isZeroDecimal(snap.dealFunds)) || ('fee' in snap && !isZeroDecimal(snap.fee));
-    }
-
-    function finish(fill: Order) {
-        if (needsTerminalSize && fill.size === undefined) throw Error('order_size_missing');
-        if (!('dealSize' in fill)) throw Error('ioc_fill_mismatch');
-        observe(fill);
-        if (!buy && (reportedSize !== expected || filled !== expected)) throw Error('sell_fill_mismatch');
-        if (!isDecimal(fill.fee)) throw Error('invalid_order_fee');
-        if (!isDecimal(fill.dealFunds)) throw Error('invalid_order_funds');
-        if (filled === 0n && sawFundsOrFee) throw Error('ioc_fill_mismatch');
-        return filled;
-    }
-    if (prior !== null) observe(prior);
-    return { observe, finish };
-}
-
-export function orderBounds(price:number, buy:boolean, slippage:number, tick:bigint, lot:bigint,
-    usd:number, d:number, takerFeeBps:number, tokens?:string) {
-    const limit = price * (1 + (buy ? 1 : -1) * slippage / 10000);
-    // Zero slippage receives a snapped price. Recover its raw integer before directional tick rounding.
-    const bound = BigInt((slippage === 0 ? Math.round : buy ? Math.floor : Math.ceil)(limit * 1e10));
-    const cap = (buy ? bound : bound + tick - 1n) / tick * tick;
-    const effectiveBudgetRaw = toRawUnits(usd, 10 + d) * 10000n / BigInt(10000 + takerFeeBps);
-    if (cap <= 0n) throw Error();
-    const sizeRaw = tokens !== undefined ? floorToLot(raw(tokens, d), lot) : effectiveBudgetRaw / cap / lot * lot;
-    const size = decimal(sizeRaw, d);
-    if (sizeRaw <= 0n)
-        throw Error();
-    return { cap, size }
 }
 
 type Withdrawal = Awaited<ReturnType<KucoinPrivateClient['listWithdrawals']>>['items'][number];

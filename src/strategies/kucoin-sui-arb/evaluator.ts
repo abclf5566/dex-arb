@@ -29,8 +29,13 @@ export function evaluateQuote(input: Context, target: Target, path: 1 | 2, raw: 
   if (result.status !== 'ok') return null
   const price = Number((path === 1 ? input.asks : input.bids)[0][0])
   const slippageBps = ('kucoinBidVwap' in result ? 1 - result.kucoinBidVwap / price : result.kucoinAskVwap / price - 1) * 10000
-  // Live approval uses unrounded profit while the scanner ranks the published spread.
   const edge = 'netProfitBpsRaw' in result ? result.netProfitBpsRaw : result.netProfitUsdRoundTripUsdt / input.tradeSizeUsd * 10000
-  const scanEdge = 'netProfitBpsRaw' in result ? result.netProfitBpsRaw : result.netProfitBpsRoundTripUsdt
-  return { price, slippageBps, edge, scanEdge, executable: 'executable' in result ? result.executable : true }
+  const scanEdge = 'netProfitBpsRaw' in result || input.suiBids !== undefined ? edge : result.netProfitBpsRoundTripUsdt
+  const executable = 'executable' in result ? result.executable : true
+  if ('suiBidVwap' in result && result.suiBidVwap !== undefined && input.suiBids) {
+    const suiSellPrice = Number(input.suiBids[0][0])
+    const suiSellSlippageBps = (1 - result.suiBidVwap / suiSellPrice) * 10000
+    return { price, slippageBps, edge, scanEdge, executable, suiSellPrice, suiSellSlippageBps }
+  }
+  return { price, slippageBps, edge, scanEdge, executable }
 }

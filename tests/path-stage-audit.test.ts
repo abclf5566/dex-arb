@@ -1,3 +1,4 @@
+import { suiMarket, withSuiSell } from './suiSellFixture.ts'
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as exec from '../src/execution/kucoin-sui/index.ts';
@@ -176,6 +177,7 @@ test('Both paths credit only digest or digest with a numeric index', async t => 
                 credit
             ] };
         };
+        if (path === 1) withSuiSell(deps);
         const run = path === 1 ? exec.executePath1 : exec.executePath2;
         const result = await run({ ...request, atomicDepositPtb: true }, deps);
         assert.equal(result.state, 'settled', result.detail);
@@ -188,6 +190,7 @@ test('Created deposit addresses reject invalid currency before submission', asyn
         const { deps, kucoin, address, events, assertAborted } = fixture(t, path);
         kucoin.getDepositAddress = async () => [];
         kucoin.createDepositAddress = async () => ({ address, currency: value as string, chain: 'sui' });
+        if (path === 1) withSuiSell(deps);
         const run = path === 1 ? exec.executePath1 : exec.executePath2;
         const result = await run({ ...request, atomicDepositPtb: true }, deps);
         assertAborted(result);
@@ -252,6 +255,12 @@ for (const path of [1, 2] as const) {
         api.fetchAftermathQuote = async () => ({ coinOutRaw, protocols: ['Cetus'] });
         api.fetchKucoinMidPrice = async () => 3.94;
         api.fetchKucoinOrderbook = async () => ({ asks: [[.01, 100000]], bids: [[3.94, 100000]] });
+        if (path === 1) {
+            const symbol = api.fetchKucoinSymbol!;
+            api.fetchKucoinSymbol = async s => s === 'SUI-USDT' ? { ...suiMarket, baseIncrement: '0.001' } : symbol(s);
+            api.fetchKucoinOrderbook = async s => s === 'SUI-USDT'
+                ? { asks: [[3.95, 100]], bids: [[3.94, 100]] } : { asks: [[.01, 100000]], bids: [[.0099, 100000]] };
+        }
         const verify = (allowLoss = false) => exec.verify(path, depositRequest, config, [], api, allowLoss);
         const full = await verify();
         assert.ok(full.edge >= config.minEdgeBps);
@@ -264,7 +273,8 @@ for (const path of [1, 2] as const) {
         assert.equal(truncated.quote.coinOutRaw, coinOutRaw);
         if (path === 1) {
             const retained = await exec.verify(1, { ...depositRequest, atomicDepositPtb: false }, config, [], api);
-            assert.equal(retained.edge, full.edge);
+            assert.equal(retained.edge, ((5.125 - 0.0035) * 3.94 * 0.999 - 20) / 20 * 10000);
+            assert.equal(full.edge, (5.125 * 3.94 * 0.999 - 0.0035 * 3.94 - 20) / 20 * 10000);
         }
     });
 
@@ -295,6 +305,7 @@ for (const path of [1, 2] as const) {
 test('P1 atomic SUI credit accepts full or floored credit and uses it for overlapping PnL', async t => {
     for (const amount of ['11.12345678', '11.12345677', '11.12345679', '11.123456789', '11.123456781']) {
         const { deps, kucoin, address, ledgerPath, assertManual } = fixture(t, 1, 11_123_456_789n);
+        withSuiSell(deps);
         const fetchChain = deps.publicClients!.fetchKucoinCurrencySui!;
         deps.publicClients!.fetchKucoinCurrencySui = async asset => ({
             ...(await fetchChain(asset))!, precision: asset === 'SUI' ? 8 : 9
@@ -305,7 +316,7 @@ test('P1 atomic SUI credit accepts full or floored credit and uses it for overla
         const result = await exec.executePath1({ ...request, atomicDepositPtb: true }, deps);
         if (amount === '11.12345678' || amount === '11.123456789') {
             assert.equal(result.state, 'settled', result.detail);
-            assert.equal(result.realizedUsd, -(19.9 + 0.02) + (Number(raw(amount, 9)) - 1) * 2 / 1e9);
+            assert.equal(result.realizedUsd, (22.2 - 0.022) - (19.9 + 0.02) + (Number(raw(amount, 9)) - 11_100_000_000 - 1) * 2 / 1e9);
         } else {
             assertManual(result);
             assert.equal(result.detail, 'deposit_amount_mismatch');

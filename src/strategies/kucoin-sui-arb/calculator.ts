@@ -141,11 +141,18 @@ export function evaluatePath1(input: BuyInput & { dexSuiOut: number }) {
   if (!positive(dexSuiOut)) return { ...buy, status: 'blocked', blockReason: 'invalid_quote', executable: false } as const
   const suiNetOut = dexSuiOut - SUI_GAS_SUI
   const keepSuiValueUsd = suiNetOut * suiPriceUsd
-  const roundTripUsdtValueUsd = afterFee(keepSuiValueUsd, SUI_USDT_TAKER_FEE_BPS)
+  const sell = input.suiBids === undefined ? undefined : walkOrderbookSellBase(input.suiBids, dexSuiOut)
+  if (sell && !sell.ok) return { ...buy, status: 'blocked', blockReason: sell.blockReason, executable: false } as const
+  const suiFee = input.suiTakerFeeBps ?? SUI_USDT_TAKER_FEE_BPS
+  // Gas comes from the wallet reserve, so the full credited lot reaches the bid book.
+  const roundTripUsdtValueUsd = sell
+    ? afterFee(sell.quoteGross, suiFee) - SUI_GAS_SUI * suiPriceUsd
+    : afterFee(keepSuiValueUsd, SUI_USDT_TAKER_FEE_BPS)
   const netProfitUsdKeepSui = keepSuiValueUsd - tradeSizeUsd
   const netProfitUsdRoundTripUsdt = roundTripUsdtValueUsd - tradeSizeUsd
   return {
     ...buy,
+    ...(sell && { suiBidVwap: sell.vwapPrice, breakevenSpreadRoundTripBps: buy.breakevenSpreadBps + suiFee }),
     dexSuiOut,
     suiNetOut,
     keepSuiValueUsd,
@@ -155,7 +162,7 @@ export function evaluatePath1(input: BuyInput & { dexSuiOut: number }) {
 
     netProfitBpsKeepSui: netProfitUsdKeepSui / tradeSizeUsd * 10000,
     netProfitBpsRoundTripUsdt: netProfitUsdRoundTripUsdt / tradeSizeUsd * 10000,
-    executable: netProfitUsdKeepSui > 0
+    executable: (sell ? netProfitUsdRoundTripUsdt : netProfitUsdKeepSui) > 0
   }
 }
 

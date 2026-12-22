@@ -5,7 +5,7 @@
 | 責任 | 模組 |
 | --- | --- |
 | 行情、報價與訊號 | `src/strategies/kucoin-sui-arb/{index,types,tokens,clients,calculator,evaluator,monitor}.ts` |
-| 探索、交易與監控 | `src/execution/kucoin-sui/{index,types,discovery,engine,engineHelpers,amounts,concurrencyGuards,closedLoopCapability,kucoinPrivateClient,ledger,riskGuard,socks5Https,suiChecks,suiPtbBuilder,suiSimulation,suiSwapAdapter,watch,watchScanner}.ts` |
+| 探索、交易與監控 | `src/execution/kucoin-sui/{index,types,discovery,engine,engineHelpers,kucoinOrder,marketPlan,amounts,concurrencyGuards,closedLoopCapability,kucoinPrivateClient,ledger,riskGuard,socks5Https,suiChecks,suiPtbBuilder,suiSimulation,suiSwapAdapter,watch,watchScanner}.ts` |
 | 規則與核算 | `src/rules/{ironRules,validation,circuitBreaker,eip55}.ts`、`src/ledger/accounting.ts` |
 | 操作入口 | `src/cli/closedLoopTest.ts`、`scripts/{exec-kucoin-sui,scan-kucoin-sui,verify-hard-gates}.ts` |
 | 已退役 | `archive/` 僅供封存，禁止匯入 |
@@ -14,7 +14,7 @@
 
 KuCoin `/api/v3/currencies` 動態更新代幣資料，預設快取 20 分鐘，只保留 SUI 網路充提皆開放的標的。透過 Sui Mainnet GraphQL 核對 canonical `coinType` 與 `decimals`，再比對 KuCoin `/api/v1/market/orderbook` 的 L2 深度與 Aftermath Multi-DEX Aggregator 報價。
 
-- **Path 1** 用 KuCoin USDT 買入代幣，提至 `sui-test-01`，到帳後在 Sui DEX 換成 SUI。
+- **Path 1** 用 KuCoin USDT 買入代幣，提至 `sui-test-01`，到帳後在 Sui DEX 換成 SUI。非原子模式保留鏈上 SUI。原子模式將 SUI 送回 KuCoin，賣出換回 USDT。
 - **Path 2** 用 `sui-test-01` 的 SUI 在 Sui DEX 換入代幣。透過即時簽名的 KuCoin API 查詢並核准入金地址後轉帳。使用 `--atomic-deposit-ptb` 時先查址，將交換與轉帳合併為同一 PTB。到帳後按 KuCoin L2 bid 賣出。
 
 ## 雙槽與防線
@@ -23,7 +23,7 @@ KuCoin `/api/v3/currencies` 動態更新代幣資料，預設快取 20 分鐘，
 
 KuCoin 私有請求走 `socks5h://127.0.0.1:10808`。至少保留 0.5 SUI 支付 gas。簽名前以 `simulateTransaction` 模擬，`verifyEffects()` 逐筆核對全部 `balanceChanges`，資料缺漏或異常即拒絕。卡單觸發 `manual_reconcile_required` 時停止派單並人工對帳。
 
-`readBalance()` 以 Sui Mainnet GraphQL `address.balance(coinType:)` 讀取餘額；失敗時錯誤訊息保留 `balance unavailable` 前綴，並附上 HTTP 狀態碼與 GraphQL 錯誤碼（若有）。`engine.ts` 以 `pending` 區分副作用是否已開始：`order()`、`swap()` 與 Path 1 的 USDT 內轉都在送出寫入請求前才設 `pending = true`。`pending === false` 時的任何失敗都只寫入 `aborted`，不記 `realizedUsd`，也不寫入核算檔；`pending === true` 時的失敗仍寫入 `manual_reconcile_required` 與 `failed` 核算，並阻擋後續交易。日誌禁止記錄任何密鑰或簽名憑證。
+`readBalance()` 以 Sui Mainnet GraphQL `address.balance(coinType:)` 讀取餘額；失敗時錯誤訊息保留 `balance unavailable` 前綴，並附上 HTTP 狀態碼與 GraphQL 錯誤碼（若有）。`engine.ts` 以 `pending` 區分副作用是否已開始：`executeIocOrder()`、`swap()` 與 Path 1 的 USDT 內轉都在送出寫入請求前才設 `pending = true`。`pending === false` 時的任何失敗都只寫入 `aborted`，不記 `realizedUsd`，也不寫入核算檔；`pending === true` 時的失敗仍寫入 `manual_reconcile_required` 與 `failed` 核算，並阻擋後續交易。日誌禁止記錄任何密鑰或簽名憑證。
 
 ## 操作
 
@@ -44,7 +44,7 @@ npm run exec:kucoin-sui -- --watch --symbols ALL --paths 1,2 --usd 50 --interval
 - 服務以 `User=ubuntu`、`Group=ubuntu` 執行，300 秒內最多啟動 5 次。`WATCH_ARGS` 預設含 `--dry-run`。實盤參數可在 `/opt/dex-arb/shared/watch.env` 設定 `WATCH_ARGS=...`，或使用 systemd 的 `/etc/systemd/system/dex-arb-watch.service.d/override.conf`。部署不覆寫這兩個檔案。
 - 連線前驗證 `VPS_SSH_HOST`，只允許英數字與 `._@-`，首字元不可為 `-`。
 
-`engine.ts` 保留兩條路徑的交易順序與風控。`engineHelpers.ts` 集中處理委託上限、內轉入帳、輪詢、快照及記帳。路徑鎖每 10 秒更新，超過 60 秒才可回收；更新與釋放前比對 inode。
+`engine.ts` 保留兩條路徑的交易順序與風控。`engineHelpers.ts` 集中處理內轉入帳、輪詢、快照及記帳。路徑鎖每 10 秒更新，超過 60 秒才可回收；更新與釋放前比對 inode。
 
 本機預設使用 `socks5h://127.0.0.1:10808`，連線失敗不會改走直連。東京 VPS（13.114.119.8）以 `--proxy direct` 或 `KUCOIN_PROXY=direct` 指定 HTTPS 直連，命令列優先。單筆與監控共用此設定。
 
@@ -75,7 +75,7 @@ SDK 負責合併 gas 付款來源。Aftermath 交換與轉帳都以 `tx.splitCoi
 
 `swap()` 將交換送出紀錄延後至 `adapter.signAndExecute`。路徑鎖與 gas 檢查通過後，僅在 `!transferredInput` 時，於呼叫 `backend.signAndExecute` 前設定 `pending = true` 並記錄 `sui_swap_submitted`，避免 Path 2 分開轉帳時重複記錄。Path 2 建構或模擬失敗只記 `aborted`，不產生虧損紀錄，也不阻擋後續派單。Path 1 已在 KuCoin 寫入後，或任一路徑開始簽送後，失敗仍記 `manual_reconcile_required`。
 
-`order()` 對新單先驗鎖再設定 `pending`。若同一 `clientOid` 已有訂單，驗鎖前即設為 `true`。Path 1 補足 USDT 差額時，`moveFunds()` 讀取帳戶餘額後，透過回呼先驗鎖再設定 `pending`，隨即執行內轉。錯誤明細 `detail` 先遮蔽敏感資訊，再保留前 480 個字元。
+`executeIocOrder()` 對新單先驗鎖再設定 `pending`。若同一 `clientOid` 已有訂單，驗鎖前即設為 `true`。Path 1 補足 USDT 差額時，`moveFunds()` 讀取帳戶餘額後，透過回呼先驗鎖再設定 `pending`，隨即執行內轉。錯誤明細 `detail` 先遮蔽敏感資訊，再保留前 480 個字元。
 
 ## RM-013-HF6
 
@@ -99,7 +99,7 @@ Path 1 買單結束時，成交量、成交額與手續費須全為十進位零�
 
 1. 實盤通過 `verify()` 後，以正規化錢包地址與完整 canonical coinType 取得資產鎖。相同資產回報 `asset_inflight`，不寫入 `planned`。
 2. 首次動用資金前，從錢包餘額扣除政策保留額及所有在途預留額。Path 1 預留 0.1 SUI，Path 2 預留輸入量加 0.1 SUI，分開轉帳時再加 0.1 SUI。餘額不足記 `aborted`。結束時釋放預留額與資產鎖。
-3. Path 1 從檢查 USDT 差額至確認內轉入帳，與 Path 2 的賣單查詢、送出及輪詢共用佇列，避免把賣款當成內轉入帳。`assertCanCommit()` 在內轉、新買單或 Path 2 首次簽送前重讀帳本。即使已內轉，發現待人工對帳仍禁止新買單。
+3. Path 1 從檢查 USDT 差額至確認內轉入帳，與兩路徑的賣單查詢、送出及輪詢共用佇列，避免把賣款當成內轉入帳。`assertCanCommit()` 在內轉、新買單或 Path 2 首次簽送前重讀帳本。即使已內轉，發現待人工對帳仍禁止新買單。
 4. Sui 簽名鎖覆蓋建構、模擬、簽送及 `waitForTransaction`。簽送成功後先保存交易摘要，再等候 GraphQL 確認交易可見，時限 15 秒。等待失敗時，`manual_reconcile_required` 的 `reference` 保留該次交換或轉帳的摘要。
 5. 核算檔以同目錄唯一暫存檔寫入，權限為 0600，再以 rename 原子替換。寫入失敗時移除本次新增的記憶體紀錄，允許同一筆交易重試。
 
@@ -130,8 +130,17 @@ Path 1 僅在原子入帳時並行查詢 SUI，Path 2 沿用標的幣資料。�
 
 `watchScanner.ts` 和 `verify()` 共用 `amounts.ts` 的整數運算。兩路徑都要求 `baseIncrement` 為正且能用標的幣的鏈上單位精確表示，否則掃描跳過該標的，執行前驗證回報 `invalid_increment`。
 
-1. 原子 Path 1 要求 SUI 網路開放充幣。掃描每輪只查一次 SUI 資料，執行前重新查詢。按 SUI 預計入帳量計算淨利。非原子 Path 1 留存鏈上 SUI，沿用完整報價及依實際輸入縮放的滑價下限。
+1. 原子 Path 1 要求 SUI 網路開放充幣。掃描每輪只查一次 SUI 資料，執行前重新查詢。按 SUI 預計入帳量取整至可賣量，再計算淨利。非原子 Path 1 留存鏈上 SUI，沿用完整報價及依實際輸入縮放的滑價下限。
 2. Path 2 先按標的幣精度估算入帳量，再與 `orderBounds()` 共用 `floorToLot()`，按交易單位向下取整。只以可賣量計算委託簿成交均價與淨利。
 3. `planOutput()` 回傳核准入帳量或可賣量 `sellableRaw`，並向上取整至第一個可容納該量的入帳單位，得到 `requiredOutputRaw`。若無截斷，入帳單位為 1。預計入帳為零、賣量不足一個交易單位，或此下限低於收款幣種 Sui 網路的 `depositMinSize`，都在動用資金前拒絕。最低入金額向上換算至鏈上單位，缺漏或 `null` 時略過，格式無效時拒絕。
 4. `swapMinOut()` 取滑價下限與 `ceil(requiredOutputRaw × input / plan.amount)` 的較大值。Path 1 以鏈上到帳增量與實際買入量的較小值作為輸入。IOC 按限價計算委託量，即使全數成交也可能少於報價輸入。若實際輸入高於預估淨量，下限也按比例提高。Path 2 使用完整報價輸入，保留原下限。僅 `allowNegativeEdge === true` 可套用閉環滑價預算下限，數量檢查一律保留。
 5. `verifyEffects()` 在模擬及成交後核對最低輸出。非原子 Path 2 在分開轉帳前再檢查一次。若成交輸出不足，資產留在錢包，記錄 `manual_reconcile_required`、`swap_output_below_minimum` 與交換摘要。到帳核對通過後才將去除多餘小數零的實收量從 main 內轉至 trade，並按交易單位向下取整賣出。
+
+## RM-013-HF9｜原子 Path 1 的 USDT 結算
+
+`atomicDepositPtb === true` 時，Path 1 先查驗 KuCoin 的 SUI 入金地址，再用 USDT 買入標的並提至 Sui。交換標的和把 SUI 轉至入金地址共用一筆 PTB。KuCoin 入帳、內轉與賣出各自需要確認。
+
+- `src/execution/kucoin-sui/marketPlan.ts` 供 `watchScanner.ts` 和 `riskGuard.ts` 共用。按入帳精度截斷，再依 `baseIncrement` 向下取整。用可賣量逐檔吃 SUI-USDT 買盤，從預計賣款扣除 taker 費與 gas，計算相同的淨利基點。賣量須達 `baseMinSize` 且至少一個交易單位，按賣單限價計算的金額須達 `minFunds` 和 `quoteMinSize`。低於 `minEdgeBps` 的報價可供觀察，正式交易禁止派單。
+- `engine.ts` 核對摘要、地址、幣別和實收量後再檢查賣量與金額。例如鏈上送出 3.056950444 SUI，入帳 3.05695044 SUI，交易單位 0.1 SUI，僅將 3 SUI 從 main 轉至 trade，剩餘 0.05695044 SUI 留在 main。
+- `src/execution/kucoin-sui/kucoinOrder.ts` 共用 IOC 查單、送單、輪詢與成交核對。買賣分用 `-buy`、`-sell` 委託識別碼。兩路徑的賣單從查單至輪詢完成都經過 `serializeUsdtTradeMutation`，與 Path 1 的 USDT 補款共用佇列。內轉失敗、賣單未全額成交、賣出費用幣別非 USDT 或查單重試耗盡都記為 `manual_reconcile_required`。
+- 單獨結算採用 USDT、鏈上 SUI 與 KuCoin SUI 的前後餘額差。兩路徑重疊時，Path 1 用實際賣款減 USDT 賣出費與買入總支出，再以 SUI 中間價折算入帳零頭與鏈上 gas 的淨差額，避免混入 Path 2 的賣款。
