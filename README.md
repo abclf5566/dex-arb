@@ -55,7 +55,7 @@ tests/*.test.ts                  自動化測試
 
 verify 不再因委託簿 VWAP 滑價超過 maxSlippageBps 而拒單，仍保留 1000 bps 異常上限。
 淨利已扣除 VWAP 滑價。額外預算為 min(300, floor(edge × 0.7)) bps，兩腿平分，餘數歸 DEX，每腿最多 150 bps。
-KuCoin IOC 限價以 VWAP 加（買）或減（賣）kucoinExtraBps，再依 tick 向外取整。DEX minOut 使用 dexSlippageBps。
+KuCoin IOC 限價以 VWAP 加（買）或減（賣）kucoinExtraBps，再依 tick 向外取整。DEX 先按 dexSlippageBps 計算最低輸出，入帳路徑再套用 HF8.1 的數量下限。
 execution_error 記錄 symbol、path、edgeBps、slippageBps、effectiveSlippageBps，最後一項為限價相對最佳價的總偏移。
 
 ## RM-013-HF3
@@ -98,6 +98,19 @@ npm run test:closed-loop -- --mode both --path1-symbol CETUS --path2-symbol DEEP
 
 ## RM-013-HF8｜KuCoin 入帳精度與閉環滑價
 
-KuCoin 入帳精度低於鏈上精度時，只接受按該精度向下截斷的金額。例如鏈上送出 11.123456789 SUI，精度為 8 時只接受 11.12345678 SUI。精度缺漏、無效或不低於鏈上精度時，須全額相符。差額不符即轉人工對帳。
+KuCoin 入帳須為正數，且等於鏈上全額或按幣種精度向下截斷的金額。例如鏈上送出 11.123456789 SUI，精度為 8 時可接受原額或 11.12345678 SUI。精度缺漏、無效或不低於鏈上精度時須全額相符。其餘情況轉人工對帳。
 
 小額閉環指定 `--allow-loss-test` 時，KuCoin IOC 額外滑價與 DEX 滑價各以 `maxSlippageBps`（預設 50 bps）為下限，每腿最多 150 bps。負淨利報價仍記錄原值。正式監控沿用原有淨利門檻與滑價公式。
+
+## RM-013-HF8.1｜入帳前風控
+
+監控掃描與執行前驗證共用入帳量計算，只採用 KuCoin 幣種的 `precision`。兩條路徑都要求交易單位 `baseIncrement` 為正數且可用標的幣的鏈上單位精確表示。
+
+- Path 1 原子入帳須確認 SUI 充幣開放，以預計入帳量計算淨利。非原子 Path 1 保留鏈上 SUI，沿用完整報價和原滑價公式。
+- Path 2 將預計入帳量按交易單位向下取整，以可賣量計算淨利。入帳核對通過後按實收量內轉，再按交易單位賣出。
+
+動用資金前，若核准入帳量或可賣量所需的最低鏈上輸出低於收款網路的 `depositMinSize`，即拒絕交易。該欄缺漏或為 `null` 時略過此項。
+
+原子 Path 1 按實際交換輸入與報價輸入的比例調整入帳下限，向上取整至鏈上最小單位，再與滑價下限取較大值。Path 2 使用完整報價輸入，維持核准可賣量的下限。零入帳、賣量不足一個交易單位或模擬輸出不足都會阻止簽送，`--allow-loss-test` 也不例外。
+
+非原子 Path 2 若交換成交量低於下限，資產留在錢包，停止後續轉帳並記錄 `manual_reconcile_required`。請依 `reference` 查核交換摘要。

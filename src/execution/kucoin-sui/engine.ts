@@ -7,7 +7,7 @@ import { decimal, raw, fundUsdtTrade, matchesWithdrawal, acquirePathLock, pollUn
     snapshotValueUsd, recordAccounting, moveFunds, orderBounds, resolveLiveDepositAddress, matchesDepositDigest } from './engineHelpers.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
-import { SUI_GAS_BUFFER_MIST,
+import { SUI_GAS_BUFFER_MIST, swapMinOut,
     loadPolicy, path2GasBuffer, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
 import { loadRecords, appendTransition, tradeId, clientOid, inFlight, hasManualReconcile, hasTrade } from './ledger.ts';
 import { createSuiAdapter, executeSui, pollReceipt, readBalance } from './suiSwapAdapter.ts';
@@ -139,12 +139,10 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         }
         async function swap(input: bigint, recipient:string=owner) {
             await gas()
-            const denominator = amount * 10000n;
-            const minOutRaw = (quote.coinOutRaw * input * BigInt(10000 - plan.dexSlippageBps) + denominator - 1n) / denominator;
             return executeSui({
                 kind: 'swap', owner, recipient, completeRoute:input===amount?quote.completeRoute:undefined, coinIn,
-            coinOut, amountRaw: input, minOutRaw, funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
-            }, adapter!, true);
+                coinOut, amountRaw: input, minOutRaw: swapMinOut(plan, input), funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
+            }, adapter, true);
         }
         const balance=deps.balance??readBalance
         const required = path === 1 ? SUI_GAS_BUFFER_MIST : amount + path2GasBuffer(atomicDepositPtb)
@@ -216,6 +214,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const result = await swap(amount,atomicDepositPtb?recipient:owner);
             transferredInput=true
             record('sui_swap_confirmed', { reference: result.digest });
+            if (!atomicDepositPtb && result.output < plan.requiredOutputRaw) throw Error('swap_output_below_minimum')
             submittedDigest = undefined // A later transfer failure must not inherit the confirmed swap digest.
             if(!atomicDepositPtb)await gas()
             record('sui_deposit_submitted',atomicDepositPtb?{reference:result.digest}:{})
@@ -225,9 +224,9 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             }, adapter, true);
             const deposit=await credit(currency,recipient,transfer.digest!,result.output,d)
             record('kucoin_deposit_credited', { reference: transfer.digest });
+            if (deposit.creditedRaw < plan.lot) throw Error('sell_size_below_lot');
             record('kucoin_sell_transfer_pending');
             await move({ clientOid: clientOid(id, 'p2-in-tok'), currency, from: 'main', to: 'trade', amount: deposit.amount });
-            if (deposit.creditedRaw < plan.lot) throw Error('sell_size_below_lot');
             const { fill } = await serializeUsdtTradeMutation(() => order(false, deposit.amount));
             if (!fill || fill.feeCurrency !== 'USDT')
                 throw Error('sell_fill_mismatch');

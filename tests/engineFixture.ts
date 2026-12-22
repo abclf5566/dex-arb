@@ -67,7 +67,7 @@ export function fixture(t: TestContext, path: 1 | 2, swapOutput = path === 1 ? 1
                 chainId: 'sui', contractAddress: target.coinType, isDepositEnabled: true, isWithdrawEnabled: true,
                 withdrawalMinFee: '59.459', withdrawalMinSize: '118.918'
             }),
-            fetchKucoinSymbol: async () => ({ enableTrading: true, feeCategory: 1 }),
+            fetchKucoinSymbol: async () => ({ enableTrading: true, feeCategory: 1, baseIncrement: '0.00000001' }),
             fetchKucoinMidPrice: async () => 2,
             fetchKucoinOrderbook: async () => ({ asks: [[.01, 100000]], bids: [[.0099, 100000]] }),
             fetchAftermathQuote: async () => ({ coinOutRaw: path === 1 ? 11000000000n : output, protocols: ['Cetus'] })

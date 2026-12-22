@@ -88,7 +88,7 @@ export function verifyEffects(intent: Swap, e: Effects) {
         const sui=canonicalCoinTypeMatches(intent.coinOut,SUI_TOKEN.coinType)
         if((!sui||!isInSui)&&delta(owner,intent.coinOut)!==(sui?-gas:0n))throw Error('invalid effects')
     }
-    if (output < intent.minOutRaw) throw Error('invalid effects');
+    if (output < intent.minOutRaw) throw Error(intent.kind === 'swap' ? 'swap_output_below_minimum' : 'invalid effects');
 
     // The minimum check above makes output the larger fee basis.
     for (const [address, coins] of balances) {

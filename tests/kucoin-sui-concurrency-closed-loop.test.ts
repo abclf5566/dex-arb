@@ -89,7 +89,7 @@ function fixture(t: TestContext) {
                 chainId: 'sui', contractAddress: symbol === 'CETUS' ? cetus.coinType : deep.coinType,
                 isDepositEnabled: true, isWithdrawEnabled: true, withdrawalMinSize: '0.01', withdrawalMinFee: '0'
             }),
-            fetchKucoinSymbol: async () => ({ enableTrading: true as boolean, feeCategory: 1 }),
+            fetchKucoinSymbol: async () => ({ enableTrading: true as boolean, feeCategory: 1, baseIncrement: '0.000001' }),
             fetchKucoinMidPrice: async () => 2,
             fetchKucoinOrderbook: async () => ({ asks: [[1, 100]], bids: [[1, 100]] }),
             fetchAftermathQuote: async (_: string, out: string) => ({
@@ -380,7 +380,7 @@ test('loss opt-in permits negative edge with independent results per leg', async
     assert.ok(result.state === 'planned' && result.edgeBps! < 0)
     clients.fetchKucoinOrderbook = async () => ({ asks: [[1, 0.01], [2, 10]], bids: [[1, 10]] })
     assert.match((await runClosedLoopTest(args, f.deps)).results[0].reason!, /edge_or_slippage/)
-    clients.fetchKucoinSymbol = async () => ({ enableTrading: false, feeCategory: 1 })
+    clients.fetchKucoinSymbol = async () => ({ enableTrading: false, feeCategory: 1, baseIncrement: '0.000001' })
     assert.equal((await runClosedLoopTest(args, f.deps)).results[0].reason, 'token_gate')
     assert.equal(f.events.length, 0)
 })
@@ -440,6 +440,8 @@ test('transfer visibility failure records the transfer digest separately from th
 
 test('loss opt-in lowers the swap minimum while preserving negative edge on the isolated ledger', async t => {
     const f = fixture(t)
+    // The approved 1.98 tokens leave room for a 50 bps minimum inside the lot.
+    f.deps.publicClients.fetchKucoinSymbol = async () => ({ enableTrading: true, feeCategory: 1, baseIncrement: '0.022' })
     const coinOutRaw = 2_000_000n
     f.deps.publicClients.fetchAftermathQuote = async () => ({ coinOutRaw, protocols: ['Cetus'] })
     const build = t.mock.method(f.adapter, 'build')

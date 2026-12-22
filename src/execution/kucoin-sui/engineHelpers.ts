@@ -1,5 +1,7 @@
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
 import { assertValidLiveDepositAddress } from './riskGuard.ts'
+import { decimal, floorToLot, isDecimal, raw } from './amounts.ts'
+export { decimal, raw, validateDepositAmount } from './amounts.ts'
 import { redactErrorMessage } from "./kucoinPrivateClient.ts";
 import { clientOid } from './ledger.ts'
 import {Ledger} from '../../ledger/accounting.ts'
@@ -14,32 +16,9 @@ import type { readBalance } from './suiSwapAdapter.ts'
 export function executionFailureInfo(error: unknown) {
     const message = redactErrorMessage(error)
     const known = ['manual_reconcile_required', 'invalid_deposit_address', 'deposit_address_missing',
-        'insufficient_sui_gas_reserve', 'inner_transfer_not_credited']
+        'insufficient_sui_gas_reserve', 'inner_transfer_not_credited', 'swap_output_below_minimum']
     const reason = known.includes(message) ? message : 'execution_failed'
     return message === reason ? { reason } : { reason, detail: message.slice(0, 480) }
-}
-
-export function decimal(n: bigint, d: number) {
-    if (d === 0) return String(n)
-    const s = n.toString().padStart(d + 1, '0');
-    return (s.slice(0, -d) + '.' + s.slice(-d)).replace(/0+$/, '').replace(/\.$/, '');
-}
-const isDecimal = (value: unknown): value is string => typeof value === 'string' && /^\d+(\.\d+)?$/.test(value);
-export function raw(value: string, d: number) {
-    if (!isDecimal(value)) throw Error();
-    const [whole, f = ''] = value.split('.');
-    if (/[1-9]/.test(f.slice(d))) throw Error();
-    return BigInt(whole + f.padEnd(d, '0').slice(0, d));
-}
-
-export function validateDepositAmount(amount: string, output: bigint, decimals: number, precision?: number) {
-    const truncate = precision !== undefined && Number.isInteger(precision) && precision >= 0 && precision < decimals
-    const unit = truncate ? 10n ** BigInt(decimals - precision) : 1n
-    let creditedRaw: bigint
-    try { creditedRaw = raw(amount, decimals) }
-    catch { throw Error('deposit_amount_mismatch') }
-    if (creditedRaw !== output / unit * unit) throw Error('deposit_amount_mismatch')
-    return { amount, creditedRaw }
 }
 
 export function acquirePathLock(lock: string) {
@@ -192,7 +171,7 @@ export function orderBounds(price:number, buy:boolean, slippage:number, tick:big
     const cap = (buy ? bound : bound + tick - 1n) / tick * tick;
     const effectiveBudgetRaw = toRawUnits(usd, 10 + d) * 10000n / BigInt(10000 + takerFeeBps);
     if (cap <= 0n) throw Error();
-    const sizeRaw = tokens !== undefined ? raw(tokens, d) / lot * lot : effectiveBudgetRaw / cap / lot * lot;
+    const sizeRaw = tokens !== undefined ? floorToLot(raw(tokens, d), lot) : effectiveBudgetRaw / cap / lot * lot;
     const size = decimal(sizeRaw, d);
     if (sizeRaw <= 0n)
         throw Error();

@@ -1,4 +1,6 @@
 import { computeDynamicSlippage, formatExecutionDiagnostics, MAX_ORDERBOOK_SLIPPAGE_BPS, HARD_EXEC_LEG_SLIPPAGE_CAP_BPS } from "./dynamicSlippage.ts"
+import { baseLot, planOutput } from './amounts.ts'
+export { expectedDepositRaw, floorToLot } from './amounts.ts'
 import { withRedactedErrors } from './kucoinPrivateClient.ts';
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
 import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
@@ -48,8 +50,7 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
         api.fetchKucoinOrderbook(t.kucoinSymbol), api.fetchKucoinMidPrice('SUI-USDT'),
         depositSui ? api.fetchKucoinCurrencySui('SUI') : undefined
     ]);
-    const precision = (path === 1 ? suiChain : chain)?.precision
-    const depositPrecision = precision !== undefined && Number.isInteger(precision) && precision >= 0 ? precision : undefined
+    if (depositSui && suiChain?.isDepositEnabled !== true) throw Error('sui_deposit_disabled')
     const gate = validateTokenGate(t, chain, info);
     if (!chain || !gate.ok || !verifyTokenIdentity('sui',t,{...t,coinType:chain.contractAddress}).ok)
         throw Error('token_gate');
@@ -57,11 +58,9 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     if (![chain.withdrawalMinSize, chain.withdrawalMinFee].every(x => typeof x === 'number' || typeof x === 'string' && x.trim().length)
         || ![min, fee].every(x => Number.isFinite(x) && x >= 0))
         throw Error('invalid_metadata');
-    const increments = info as { priceIncrement?: string; baseIncrement?: string };
-    const tick = toRawUnits(Number(increments.priceIncrement ?? '0.0000000001'), 10);
-    const lot = toRawUnits(Number(increments.baseIncrement ?? 10 ** -t.decimals), t.decimals);
-    if (!tick || !lot)
-        throw Error('invalid_increment');
+    const tick = toRawUnits(Number(info.priceIncrement ?? '0.0000000001'), 10)
+    const lot = baseLot(info.baseIncrement, t.decimals)
+    if (!tick) throw Error('invalid_increment')
     const input = {
         asks: book.asks, bids: book.bids, gate, token: t.symbol, tradeSizeUsd: r.usd, suiPriceUsd: mid,
         withdrawalMinFeeTokens: fee, withdrawalMinSize: min
@@ -70,7 +69,8 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     if (!request) throw Error('withdrawal_min');
     const { coinIn, coinOut, amount } = request;
     const quote = await api.fetchAftermathQuote(coinIn, coinOut, amount);
-    const result = evaluateQuote(input, t, path, quote.coinOutRaw);
+    const output = planOutput(path, quote.coinOutRaw, t.decimals, lot, path === 1 ? suiChain : chain)
+    const result = evaluateQuote(input, t, path, output.sellableRaw)
     if (!result) throw Error('quote');
     const { edge, price, slippageBps: slip } = result;
     const dynamic = computeDynamicSlippage(path, price, slip, edge, tick, allowNegativeEdge === true ? c.maxSlippageBps : 0)
@@ -80,8 +80,17 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
         !(dynamic.kucoinLimitPrice > 0) || !(dynamic.kucoinLimitSlippageBps <= limit))
         throw Error("edge_or_slippage" + formatExecutionDiagnostics({...dynamic, edgeBps:edge, slippageBps:slip}))
     return { takerFeeBps: gate.takerFeeBps, tick, lot, t, owner, mid, min, fee, price, edge, amount, coinIn, coinOut, quote,
-        ...dynamic, slippageBps:slip, depositPrecision };
+        ...dynamic, slippageBps:slip, ...output };
 });
+
+export function swapMinOut(plan: Awaited<ReturnType<typeof verify>>, input: bigint) {
+    const denominator = plan.amount * 10000n
+    const scaled = plan.quote.coinOutRaw * input * BigInt(10000 - plan.dexSlippageBps)
+    const slippageMin = (scaled + denominator - 1n) / denominator
+    // Path 1 swaps the actual receipt (capped at bought), which can differ from the planned net input in either direction.
+    const scaledRequired = (plan.requiredOutputRaw * input + plan.amount - 1n) / plan.amount
+    return slippageMin > scaledRequired ? slippageMin : scaledRequired
+}
 
 import {readFileSync} from 'node:fs'
 import {verifyTokenIdentity,validateTransferDestination} from '../../rules/validation.ts'

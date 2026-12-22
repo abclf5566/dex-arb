@@ -18,8 +18,8 @@ function fixture(){
     const d:WatchDeps={
         discoverTargets:async()=>targets,
         publicClients:{
-            fetchKucoinCurrencySui:async s=>({...chain,contractAddress:targets.find(t=>t.symbol===s)!.coinType}),
-            fetchKucoinSymbol:async()=>({enableTrading:true,feeCategory:1}),
+            fetchKucoinCurrencySui:async s=>({...chain,contractAddress:s==='SUI'?SUI_TOKEN.coinType:targets.find(t=>t.symbol===s)!.coinType}),
+            fetchKucoinSymbol:async()=>({enableTrading:true,feeCategory:1,baseIncrement:'0.000001'}),
             fetchKucoinOrderbook:async()=>({asks:[[1,10000]],bids:[[1,10000]]}),
             fetchKucoinMidPrice:async()=>1,
             fetchAftermathQuote:async input=>({protocols:['Momentum','Turbos'],coinOutRaw:
@@ -203,7 +203,7 @@ test('bounded workers, fixed period, metadata TTL and heartbeat',async()=>{
         return book(s)
     }
     api.fetchKucoinMidPrice=async()=>{prices++;now+=250;return 1}
-    api.fetchKucoinSymbol=async()=>{metadata++;return {enableTrading:true,feeCategory:1}}
+    api.fetchKucoinSymbol=async()=>{metadata++;return {enableTrading:true,feeCategory:1,baseIncrement:'0.000001'}}
     d.now=()=>now
     const delays:number[]=[]
     d.sleep=async ms=>{delays.push(ms);now+=delays.length===1?ms:1200000}

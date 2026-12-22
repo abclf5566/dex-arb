@@ -1,3 +1,4 @@
+import { baseLot, planOutput } from './amounts.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { validateTokenGate, prepareQuote, evaluateQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts'
 import { verifyTokenIdentity } from '../../rules/validation.ts'
@@ -6,8 +7,11 @@ type Path=1|2
 type MetadataCache=Map<string,[Awaited<ReturnType<typeof clients.fetchKucoinCurrencySui>>,Awaited<ReturnType<typeof clients.fetchKucoinSymbol>>]>
 type Candidate={target:Target;path:Path;edge:number}
 export async function scan(targets:Target[],paths:Path[],usd:number,threshold:number,api:typeof clients,
-            signal:AbortSignal,cache:MetadataCache,concurrency:number){
-    const suiPriceUsd=await api.fetchKucoinMidPrice('SUI-USDT')
+            signal:AbortSignal,cache:MetadataCache,concurrency:number,atomicDepositPtb=false){
+    const [suiPriceUsd, suiChain] = await Promise.all([
+        api.fetchKucoinMidPrice('SUI-USDT'),
+        atomicDepositPtb && paths.includes(1) ? api.fetchKucoinCurrencySui('SUI').catch(() => null) : undefined
+    ])
     let best:Candidate|undefined, cacheHits=0,cacheMisses=0, skippedNoRoute=0
     const bestByPath:Partial<Record<Path,Candidate>>={},winnerByPath:typeof bestByPath={}
     let index=0
@@ -23,18 +27,25 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
             cached??Promise.all([api.fetchKucoinCurrencySui(symbol),api.fetchKucoinSymbol(kucoinSymbol)]),
             api.fetchKucoinOrderbook(kucoinSymbol)])
         if(signal.aborted)return
-        if(chain&&info)cache.set(symbol,[chain,info])
         const gate=validateTokenGate(target,chain,info)
         if(!chain||!gate.ok||!verifyTokenIdentity('sui',target,{...target,coinType:chain.contractAddress}).ok) continue
+        let lot: bigint
+        try { lot = baseLot(info.baseIncrement, target.decimals) }
+        catch { continue }
+        cache.set(symbol, [chain, info])
         const input={gate,token:symbol,tradeSizeUsd:usd,suiPriceUsd,asks:book.asks,bids:book.bids,
             withdrawalMinFeeTokens:Number(chain.withdrawalMinFee),withdrawalMinSize:Number(chain.withdrawalMinSize)}
         for(const path of paths){
             if(signal.aborted) break
+            if (path === 1 && atomicDepositPtb && suiChain?.isDepositEnabled !== true) continue
             const request = prepareQuote(input, target, path)
             if (!request) continue
             const quote = await api.fetchAftermathQuote(request.coinIn, request.coinOut, request.amount).catch(()=>null)
             if (!quote || quote.coinOutRaw <= 0n || !quote.protocols.length) { skippedNoRoute++; continue }
-            const result = evaluateQuote(input, target, path, quote.coinOutRaw)
+            let output
+            try { output = planOutput(path, quote.coinOutRaw, target.decimals, lot, path === 1 ? suiChain : chain) }
+            catch { continue }
+            const result = evaluateQuote(input, target, path, output.sellableRaw)
             if (!result) continue
             const { scanEdge: edge, executable } = result
             if(!Number.isFinite(edge)) continue

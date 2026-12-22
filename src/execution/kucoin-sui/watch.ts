@@ -170,7 +170,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     log('tokens_refreshed',{count:current.length,added:current.filter(s=>!previous.includes(s)),
             removed:previous.filter(s=>!current.includes(s))})
                 }
-                report=await bounded(scan(targets,paths,usd,minEdgeBps,{...clients,...d.publicClients},abort,cache,concurrency))
+                report=await bounded(scan(targets,paths,usd,minEdgeBps,{...clients,...d.publicClients},abort,cache,concurrency,config.atomicDepositPtb))
                 errors=0
                 const used=new Set<string>()
                 for(const {target,path} of Object.values(report.winnerByPath).sort((a,b)=>b.edge-a.edge)){

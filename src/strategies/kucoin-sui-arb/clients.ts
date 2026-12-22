@@ -1,3 +1,4 @@
+import { currencyPrecision } from './tokens.ts'
 import type { KucoinChainStatus, KucoinSymbolInfo, L2Orderbook, AftermathQuote } from './types.ts'
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
@@ -14,10 +15,7 @@ export async function fetchKucoinCurrencySui(currency: string): Promise<KucoinCh
   const data = await kucoin<{ precision?: number; chains: KucoinChainStatus[] }>('v3/currencies/' + encodeURIComponent(currency))
   const chain = data.chains.find(c => c.chainId?.toLowerCase() === 'sui')
   if (!chain) return null
-  const { precision } = data
-  if (precision !== undefined && Number.isInteger(precision) && precision >= 0) chain.precision = precision
-  else delete chain.precision
-  return chain
+  return { ...chain, precision: currencyPrecision(data.precision) }
 }
 export function fetchKucoinSymbol(symbol: string) {
   return kucoin<KucoinSymbolInfo>('v2/symbols/' + encodeURIComponent(symbol))

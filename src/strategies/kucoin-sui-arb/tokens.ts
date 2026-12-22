@@ -36,3 +36,7 @@ export function toRawUnits(amount: number, decimals: number): bigint {
   const shift = decimals + Number(exponent) - fraction.length
   return shift >= 0 ? digits * 10n ** BigInt(shift) : digits / 10n ** BigInt(-shift)
 }
+
+export function currencyPrecision(value?: number) {
+  return value !== undefined && Number.isInteger(value) && value >= 0 ? value : undefined
+}

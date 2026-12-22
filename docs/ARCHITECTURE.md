@@ -5,7 +5,7 @@
 | 責任 | 模組 |
 | --- | --- |
 | 行情、報價與訊號 | `src/strategies/kucoin-sui-arb/{index,types,tokens,clients,calculator,evaluator,monitor}.ts` |
-| 探索、交易與監控 | `src/execution/kucoin-sui/{index,types,discovery,engine,engineHelpers,concurrencyGuards,closedLoopCapability,kucoinPrivateClient,ledger,riskGuard,socks5Https,suiChecks,suiPtbBuilder,suiSimulation,suiSwapAdapter,watch,watchScanner}.ts` |
+| 探索、交易與監控 | `src/execution/kucoin-sui/{index,types,discovery,engine,engineHelpers,amounts,concurrencyGuards,closedLoopCapability,kucoinPrivateClient,ledger,riskGuard,socks5Https,suiChecks,suiPtbBuilder,suiSimulation,suiSwapAdapter,watch,watchScanner}.ts` |
 | 規則與核算 | `src/rules/{ironRules,validation,circuitBreaker,eip55}.ts`、`src/ledger/accounting.ts` |
 | 操作入口 | `src/cli/closedLoopTest.ts`、`scripts/{exec-kucoin-sui,scan-kucoin-sui,verify-hard-gates}.ts` |
 | 已退役 | `archive/` 僅供封存，禁止匯入 |
@@ -44,7 +44,7 @@ npm run exec:kucoin-sui -- --watch --symbols ALL --paths 1,2 --usd 50 --interval
 - 服務以 `User=ubuntu`、`Group=ubuntu` 執行，300 秒內最多啟動 5 次。`WATCH_ARGS` 預設含 `--dry-run`。實盤參數可在 `/opt/dex-arb/shared/watch.env` 設定 `WATCH_ARGS=...`，或使用 systemd 的 `/etc/systemd/system/dex-arb-watch.service.d/override.conf`。部署不覆寫這兩個檔案。
 - 連線前驗證 `VPS_SSH_HOST`，只允許英數字與 `._@-`，首字元不可為 `-`。
 
-`engine.ts` 保留兩條路徑的交易順序與風控。`engineHelpers.ts` 集中處理整數單位、委託上限、內轉入帳、輪詢、快照及記帳。路徑鎖每 10 秒更新，超過 60 秒才可回收；更新與釋放前比對 inode。
+`engine.ts` 保留兩條路徑的交易順序與風控。`engineHelpers.ts` 集中處理委託上限、內轉入帳、輪詢、快照及記帳。路徑鎖每 10 秒更新，超過 60 秒才可回收；更新與釋放前比對 inode。
 
 本機預設使用 `socks5h://127.0.0.1:10808`，連線失敗不會改走直連。東京 VPS（13.114.119.8）以 `--proxy direct` 或 `KUCOIN_PROXY=direct` 指定 HTTPS 直連，命令列優先。單筆與監控共用此設定。
 
@@ -58,7 +58,7 @@ npm run exec:kucoin-sui -- --watch --symbols ALL --paths 1,2 --usd 50 --interval
 
 verify 不再因委託簿 VWAP 滑價超過 maxSlippageBps 而拒單，仍保留 1000 bps 異常上限。
 淨利已扣除 VWAP 滑價。額外預算為 min(300, floor(edge × 0.7)) bps，兩腿平分，餘數歸 DEX，每腿最多 150 bps。
-KuCoin IOC 限價以 VWAP 加（買）或減（賣）kucoinExtraBps，再依 tick 向外取整。DEX minOut 使用 dexSlippageBps。
+KuCoin IOC 限價以 VWAP 加（買）或減（賣）kucoinExtraBps，再依 tick 向外取整。DEX 先按 dexSlippageBps 計算最低輸出，入帳路徑再套用 HF8.1 的數量下限。
 execution_error 記錄 symbol、path、edgeBps、slippageBps、effectiveSlippageBps，最後一項為限價相對最佳價的總偏移。
 
 ## RM-013-HF3
@@ -117,8 +117,21 @@ Path 1 買單結束時，成交量、成交額與手續費須全為十進位零�
 
 ## RM-013-HF8｜KuCoin 入帳精度與閉環滑價
 
-`verify()` 取 KuCoin `/api/v3/currencies/{currency}` 的 `data.precision` 作為入帳精度。Path 1 僅在原子入帳時並行查詢 SUI，Path 2 沿用標的幣資料。鏈上單位仍依註冊表的 `decimals` 換算。
+Path 1 僅在原子入帳時並行查詢 SUI，Path 2 沿用標的幣資料。鏈上單位仍依註冊表的 `decimals` 換算。
 
-當入帳精度為小於 `decimals` 的非負整數時，令 `unit = 10 ** (decimals - precision)`。以整數運算只接受 `creditedRaw === output / unit * unit`，其餘精度要求原始單位完全相等。少收、超收或格式錯誤皆記 `deposit_amount_mismatch` 並轉人工對帳。Path 1 併發核算採實收 SUI，Path 2 按實收量內轉、檢查最小交易單位並向下取整賣量。
+當入帳精度為小於 `decimals` 的非負整數時，令 `unit = 10 ** (decimals - precision)`。實收量須為正數，且等於鏈上全額 `output` 或整數運算的 `output / unit * unit`。其餘精度要求原始單位完全相等。
+額外短少、超收、零入帳或格式錯誤皆記 `deposit_amount_mismatch` 並轉人工對帳。Path 1 併發核算採實收 SUI。
 
-僅通過一次性授權且指定 `--allow-loss-test` 的小額閉環，才對 `kucoinExtraBps` 與 `dexSlippageBps` 各套用 `maxSlippageBps` 下限。每腿上限 150 bps，重算總預算上限 300 bps。負淨利時 DEX 仍有滑價空間，避免路由取整使交換低於原報價而觸發 MoveAbort。帳本保留實際 `edgeBps`。正式交易下限為零。
+僅通過一次性授權且指定 `--allow-loss-test` 的小額閉環，才對 `kucoinExtraBps` 與 `dexSlippageBps` 各套用 `maxSlippageBps` 下限。每腿上限 150 bps，重算總預算上限 300 bps。實際可用的 DEX 滑價仍受 HF8.1 入帳量下限約束。帳本保留實際 `edgeBps`。正式交易下限為零。
+
+## RM-013-HF8.1｜入帳前風控
+
+`clients.ts` 只採用 `/api/v3/currencies/{currency}` 的頂層 `data.precision`，須為非負整數。實測鏈上送出 3.056950444 SUI，KuCoin 入帳 3.05695044 SUI，符合由 9 位向下截斷至 8 位的規則。提幣精度不參與入帳估算或核對。
+
+`watchScanner.ts` 和 `verify()` 共用 `amounts.ts` 的整數運算。兩路徑都要求 `baseIncrement` 為正且能用標的幣的鏈上單位精確表示，否則掃描跳過該標的，執行前驗證回報 `invalid_increment`。
+
+1. 原子 Path 1 要求 SUI 網路開放充幣。掃描每輪只查一次 SUI 資料，執行前重新查詢。按 SUI 預計入帳量計算淨利。非原子 Path 1 留存鏈上 SUI，沿用完整報價及依實際輸入縮放的滑價下限。
+2. Path 2 先按標的幣精度估算入帳量，再與 `orderBounds()` 共用 `floorToLot()`，按交易單位向下取整。只以可賣量計算委託簿成交均價與淨利。
+3. `planOutput()` 回傳核准入帳量或可賣量 `sellableRaw`，並向上取整至第一個可容納該量的入帳單位，得到 `requiredOutputRaw`。若無截斷，入帳單位為 1。預計入帳為零、賣量不足一個交易單位，或此下限低於收款幣種 Sui 網路的 `depositMinSize`，都在動用資金前拒絕。最低入金額向上換算至鏈上單位，缺漏或 `null` 時略過，格式無效時拒絕。
+4. `swapMinOut()` 取滑價下限與 `ceil(requiredOutputRaw × input / plan.amount)` 的較大值。Path 1 以鏈上到帳增量與實際買入量的較小值作為輸入。IOC 按限價計算委託量，即使全數成交也可能少於報價輸入。若實際輸入高於預估淨量，下限也按比例提高。Path 2 使用完整報價輸入，保留原下限。僅 `allowNegativeEdge === true` 可套用閉環滑價預算下限，數量檢查一律保留。
+5. `verifyEffects()` 在模擬及成交後核對最低輸出。非原子 Path 2 在分開轉帳前再檢查一次。若成交輸出不足，資產留在錢包，記錄 `manual_reconcile_required`、`swap_output_below_minimum` 與交換摘要。到帳核對通過後才將去除多餘小數零的實收量從 main 內轉至 trade，並按交易單位向下取整賣出。

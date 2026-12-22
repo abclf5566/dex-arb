@@ -17,7 +17,7 @@ const chain = {
 };
 const publicClients = {
     fetchKucoinCurrencySui: async () => chain,
-    fetchKucoinSymbol: async () => ({ enableTrading: true, feeCategory: 1 }),
+    fetchKucoinSymbol: async () => ({ enableTrading: true, feeCategory: 1, baseIncrement: '0.000001' }),
     fetchKucoinMidPrice: async () => 2,
     fetchKucoinOrderbook: async () => ({ asks: [[.01, 100000]], bids: [[.0099, 100000]] }),
     fetchAftermathQuote: async (input: string) => ({ coinOutRaw: input === SUI_TOKEN.coinType ? 2200000000000n : 11000000000n, protocols: ['Cetus'] })
