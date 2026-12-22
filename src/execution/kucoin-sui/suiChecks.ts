@@ -74,7 +74,9 @@ export function verifyEffects(intent: Swap, e: Effects) {
         const ownerSui = delta(owner, SUI_TOKEN.coinType);
         if (ownerSui < -MAX_GAS_MIST || ownerSui !== -gas) throw Error('invalid effects');
     }
-    if (delta(owner, intent.coinIn) !== -intent.amountRaw - (isInSui ? gas : 0n))
+    // DeepBook CLOB routes can refund unspent input dust to the owner. Transfers must still move the exact amount.
+    const spentIn = -(delta(owner, intent.coinIn) + (isInSui ? gas : 0n));
+    if (intent.kind === 'transfer' ? spentIn !== intent.amountRaw : spentIn <= 0n || spentIn > intent.amountRaw)
         throw Error('invalid effects');
     let output = delta(recipient, intent.coinOut);
     if (intent.kind === 'transfer') {
