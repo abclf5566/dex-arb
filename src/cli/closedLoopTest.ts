@@ -1,0 +1,91 @@
+import { randomBytes } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+import {
+    assertIsolatedTestLedgerPath, checkClosedLoopLimits, createClosedLoopCapability, DEFAULT_CLOSED_LOOP_LEDGER
+} from '../execution/kucoin-sui/closedLoopCapability.ts'
+import { discoverKucoinSuiTargets, validate } from '../execution/kucoin-sui/discovery.ts'
+import { executePath1, executePath2, type Dependencies } from '../execution/kucoin-sui/engine.ts'
+import { redactErrorMessage } from '../execution/kucoin-sui/kucoinPrivateClient.ts'
+import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../execution/kucoin-sui/riskGuard.ts'
+import { DIRECT_KUCOIN_PROXY } from '../execution/kucoin-sui/socks5Https.ts'
+
+const str = { type: 'string' } as const
+const flag = { type: 'boolean' } as const
+
+export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
+    const { values: v } = parseArgs({
+        args: argv, options: {
+            mode: str, symbol: str, 'path1-symbol': str, 'path2-symbol': str,
+            usd: str, 'path1-usd': str, 'path2-usd': str, ledger: str, proxy: str,
+            'atomic-deposit-ptb': flag, 'allow-loss-test': flag, execute: flag
+        }
+    })
+    const mode = v.mode ?? 'both'
+    if (mode !== 'path1' && mode !== 'path2' && mode !== 'both') throw Error('invalid_mode')
+    if (mode === 'both' && v.symbol !== undefined) throw Error('invalid_symbols')
+    const legs = [
+        { path: 1 as const, symbol: v['path1-symbol'] ?? v.symbol ?? 'CETUS', usd: Number(v['path1-usd'] ?? v.usd ?? 2) },
+        { path: 2 as const, symbol: v['path2-symbol'] ?? v.symbol ?? 'DEEP', usd: Number(v['path2-usd'] ?? v.usd ?? 2) }
+    ].filter(leg => mode === 'both' || mode === 'path' + leg.path)
+    const symbols = legs.map(leg => leg.symbol)
+    validate(symbols)
+    if (new Set(symbols).size !== symbols.length) throw Error('duplicate_symbol_not_allowed')
+    const totalUsd = legs.reduce((sum, leg) => sum + leg.usd, 0)
+    for (const leg of legs) checkClosedLoopLimits(leg.usd, totalUsd)
+    const ledgerPath = v.ledger ?? DEFAULT_CLOSED_LOOP_LEDGER
+    assertIsolatedTestLedgerPath(ledgerPath, repoRoot)
+    const kucoinProxyUrl = v.proxy ?? process.env.KUCOIN_PROXY ?? defaults.kucoinProxyUrl
+    if (kucoinProxyUrl !== defaults.kucoinProxyUrl && kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
+    return {
+        mode, legs, totalUsd, ledgerPath, kucoinProxyUrl, execute: v.execute === true,
+        allowLossTest: v['allow-loss-test'] === true, atomicDepositPtb: v['atomic-deposit-ptb'] === true
+    }
+}
+
+interface TestDependencies extends Omit<Dependencies, 'closedLoop'> {
+    discoverTargets?: typeof discoverKucoinSuiTargets
+    repoRoot?: string
+}
+
+export async function runClosedLoopTest(argv: string[], deps: TestDependencies = {}) {
+    const { discoverTargets = discoverKucoinSuiTargets, repoRoot, ...engine } = deps
+    const options = parseClosedLoopArgs(argv, repoRoot)
+    const { mode, legs, totalUsd, ledgerPath, kucoinProxyUrl, execute, allowLossTest, atomicDepositPtb } = options
+    const dryRun = !execute
+    const config = { ...engine.config, ledgerPath, kucoinProxyUrl, atomicDepositPtb, liveTradingEnabled: execute }
+    const targets = await discoverTargets({ symbols: legs.map(leg => leg.symbol) })
+    // Resolve the whole run before dispatching either leg.
+    const requests = legs.map(({ path, symbol, usd }) => {
+        const matches = targets.filter(t => t.symbol === symbol)
+        if (matches.length !== 1) throw Error('target_unavailable')
+        const tradeId = 'cl' + path + '-' + randomBytes(10).toString('hex')
+        const closedLoop = createClosedLoopCapability({ tradeId, path, symbol, allowLossTest, ledgerPath, legUsd: usd, totalUsd, repoRoot })
+        return { path, request: { symbol, usd, target: matches[0], dryRun, tradeId }, closedLoop }
+    })
+    const results = await Promise.all(requests.map(async ({ path, request, closedLoop }) => {
+        try {
+            const run = path === 1 ? executePath1 : executePath2
+            return await run(request, { ...engine, config, closedLoop })
+        } catch (error) {
+            const { symbol, usd, tradeId } = request
+            return { path, symbol, usd, tradeId, dryRun, state: 'rejected' as const, reason: redactErrorMessage(error) }
+        }
+    }))
+    const exitCode = results.every(r => r.state === (dryRun ? 'planned' : 'settled')) ? 0 : 1
+    return { mode, dryRun, totalUsd, ledgerPath, results, exitCode }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+    try {
+        const result = await runClosedLoopTest(process.argv.slice(2))
+        console.log(JSON.stringify(result))
+        process.exitCode = result.exitCode
+    } catch (error) {
+        const message = redactErrorMessage(error)
+        const reason = /^[a-z_]+$/.test(message) ? message : 'invalid_arguments_or_preflight_failed'
+        console.error(JSON.stringify({ state: 'aborted', reason }))
+        process.exitCode = 1
+    }
+}

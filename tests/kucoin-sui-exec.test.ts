@@ -510,18 +510,18 @@ test('non-atomic Path 2 creates a missing deposit address and settles',async()=>
     assert.equal((await exec.executePath2({...request,atomicDepositPtb:false},deps)).state,'settled')
 })
 
-test('Path 2 settles at the full available SUI balance',async()=>{
+for (const atomicDepositPtb of [true, false]) test('Path 2 settles at the full available SUI balance, atomic=' + atomicDepositPtb,async()=>{
     const {deps}=fixture(false)
     const reserve=deps.testPolicy!.reserve
-    const balance=reserve+SUI_GAS_BUFFER_MIST+10_000_000_000n
-    const input=availableSuiSwapMist(balance,reserve)
+    const balance=reserve+(atomicDepositPtb ? 1n : 2n)*SUI_GAS_BUFFER_MIST+10_000_000_000n
+    const input=availableSuiSwapMist(balance,reserve,atomicDepositPtb)
     assert.equal(input,10_000_000_000n)
     assert.equal(availableSuiSwapMist(reserve,reserve),0n)
     assertGasReserve(balance,input+SUI_GAS_BUFFER_MIST,reserve)
     const read=deps.balance!
     deps.balance=async(owner,type)=>type===SUI_TOKEN.coinType?balance:read(owner,type)
     const usd=Number(input)/1e9*await publicClients.fetchKucoinMidPrice()
-    assert.equal((await exec.executePath2({...request,usd},deps)).state,'settled')
+    assert.equal((await exec.executePath2({...request,usd,atomicDepositPtb},deps)).state,'settled')
 })
 
 test('live SUI calls serialize from build through signing completion',async()=>{

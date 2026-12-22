@@ -1,6 +1,6 @@
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { validateTokenGate, prepareQuote, evaluateQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts'
-import { verifyTokenIdentity } from '../../rules/ironRules.ts'
+import { verifyTokenIdentity } from '../../rules/validation.ts'
 import type {ResolvedSuiTarget as Target} from './types.ts'
 type Path=1|2
 type MetadataCache=Map<string,[Awaited<ReturnType<typeof clients.fetchKucoinCurrencySui>>,Awaited<ReturnType<typeof clients.fetchKucoinSymbol>>]>
@@ -26,7 +26,7 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         if(chain&&info)cache.set(symbol,[chain,info])
         const gate=validateTokenGate(target,chain,info)
         if(!chain||!gate.ok||!verifyTokenIdentity('sui',target,{...target,coinType:chain.contractAddress}).ok) continue
-        const input={gate,token:symbol,tradeSizeUsd:usd,suiPriceUsd,...book,
+        const input={gate,token:symbol,tradeSizeUsd:usd,suiPriceUsd,asks:book.asks,bids:book.bids,
             withdrawalMinFeeTokens:Number(chain.withdrawalMinFee),withdrawalMinSize:Number(chain.withdrawalMinSize)}
         for(const path of paths){
             if(signal.aborted) break

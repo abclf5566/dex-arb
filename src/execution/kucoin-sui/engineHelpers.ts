@@ -1,6 +1,7 @@
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
 import { assertValidLiveDepositAddress } from './riskGuard.ts'
 import { redactErrorMessage } from "./kucoinPrivateClient.ts";
+import { clientOid } from './ledger.ts'
 import {Ledger} from '../../ledger/accounting.ts'
 import { utimesSync, mkdirSync, rmdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -9,6 +10,14 @@ import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts
 import type { KucoinPrivateClient } from './kucoinPrivateClient.ts'
 import type { Order } from './types.ts'
 import type { readBalance } from './suiSwapAdapter.ts'
+
+export function executionFailureInfo(error: unknown) {
+    const message = redactErrorMessage(error)
+    const known = ['manual_reconcile_required', 'invalid_deposit_address', 'deposit_address_missing',
+        'insufficient_sui_gas_reserve', 'inner_transfer_not_credited']
+    const reason = known.includes(message) ? message : 'execution_failed'
+    return message === reason ? { reason } : { reason, detail: message.slice(0, 480) }
+}
 
 export function decimal(n: bigint, d: number) {
     if (d === 0) return String(n)
@@ -219,4 +228,16 @@ export async function resolveLiveDepositAddress(k: KucoinPrivateClient, currency
     }
     if (!address) throw Error('deposit_address_missing');
     return assertValidLiveDepositAddress(address, owner);
+}
+
+export async function fundUsdtTrade(k: KucoinPrivateClient, usd: number, id: string, interval: number, beforeTransfer: () => void) {
+    const accounts = await k.getAccounts('USDT')
+    const available = (type: string) => raw(accounts.find(x => x.type === type && x.currency === 'USDT')?.available ?? '0', 12)
+    const deficit = toRawUnits(usd, 12) - available('trade')
+    if (deficit <= 0n) return true
+    if (available('main') < deficit) return false
+    await moveFunds(k, beforeTransfer, interval, {
+        clientOid: clientOid(id, 'in-usdt'), currency: 'USDT', from: 'main', to: 'trade', amount: decimal(deficit, 12)
+    })
+    return true
 }

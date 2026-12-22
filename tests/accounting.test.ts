@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ledger, isProfitable, ledgerKey } from "../src/ledger/accounting.ts";
@@ -34,6 +34,21 @@ test("idempotent by walletId + strategyId + txHash: retries never double-count",
   assert.equal(retry.duplicate, true);
   assert.equal(retry.entry.balanceAfter, 103);
   assert.equal(l.list().length, 1);
+});
+
+test("failed persistence allows retry on the same ledger and counts the entry once", t => {
+  const dir = mkdtempSync(join(tmpdir(), "dexarb-retry-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filePath = join(dir, "entries.json");
+  const ledger = new Ledger({ filePath });
+  mkdirSync(filePath); // Force rename to fail even when running with elevated permissions.
+  assert.throws(() => ledger.record(base), { syscall: "rename" });
+  assert.equal(ledger.has(base), false);
+  rmSync(filePath, { recursive: true });
+  assert.equal(ledger.record(base).inserted, true);
+  const reloaded = new Ledger({ filePath });
+  assert.equal(reloaded.record(base).duplicate, true);
+  assert.equal(reloaded.list().length, 1);
 });
 
 test("same tx hash on different wallets or strategies is tracked separately", () => {

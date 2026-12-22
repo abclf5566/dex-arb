@@ -119,5 +119,7 @@ export interface SuiAdapter {
         funding: 'addressBalance';
     }>;
     simulateTransaction: (bytes: Uint8Array) => Promise<Effects>;
+    onSubmitted?: (digest: string) => void;
+    waitForTransaction?: (digest: string) => Promise<void>;
     signAndExecute: (bytes: Uint8Array) => Promise<Effects>;
 }

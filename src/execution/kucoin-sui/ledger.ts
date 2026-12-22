@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync, mkdirSync } from 'node:fs';
+import { closeSync, constants, fsyncSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { LedgerRecord } from './types.ts';
@@ -9,7 +9,14 @@ export const clientOid = (id: string, step: string) => id + '-' + step;
 
 export function appendTransition(record: LedgerRecord, path = defaultLedger) {
     mkdirSync(dirname(path), { recursive: true });
-    appendFileSync(path, JSON.stringify(record) + '\n', { flush: true, mode: 0o600 });
+    const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = constants;
+    const fd = openSync(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600);
+    try {
+        writeFileSync(fd, JSON.stringify(record) + '\n');
+        fsyncSync(fd);
+    } finally {
+        closeSync(fd);
+    }
     return record;
 }
 

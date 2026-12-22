@@ -5,9 +5,9 @@
 | 責任 | 模組 |
 | --- | --- |
 | 行情、報價與訊號 | `src/strategies/kucoin-sui-arb/{index,types,tokens,clients,calculator,evaluator,monitor}.ts` |
-| 探索、交易與監控 | `src/execution/kucoin-sui/{index,types,discovery,engine,engineHelpers,kucoinPrivateClient,ledger,riskGuard,socks5Https,suiChecks,suiPtbBuilder,suiSimulation,suiSwapAdapter,watch,watchScanner}.ts` |
-| 規則與核算 | `src/rules/{ironRules,circuitBreaker,eip55}.ts`、`src/ledger/accounting.ts` |
-| 操作入口 | `scripts/{exec-kucoin-sui,scan-kucoin-sui,verify-hard-gates}.ts` |
+| 探索、交易與監控 | `src/execution/kucoin-sui/{index,types,discovery,engine,engineHelpers,concurrencyGuards,closedLoopCapability,kucoinPrivateClient,ledger,riskGuard,socks5Https,suiChecks,suiPtbBuilder,suiSimulation,suiSwapAdapter,watch,watchScanner}.ts` |
+| 規則與核算 | `src/rules/{ironRules,validation,circuitBreaker,eip55}.ts`、`src/ledger/accounting.ts` |
+| 操作入口 | `src/cli/closedLoopTest.ts`、`scripts/{exec-kucoin-sui,scan-kucoin-sui,verify-hard-gates}.ts` |
 | 已退役 | `archive/` 僅供封存，禁止匯入 |
 
 ## 行情與交易
@@ -19,7 +19,7 @@ KuCoin `/api/v3/currencies` 動態更新代幣資料，預設快取 20 分鐘，
 
 ## 雙槽與防線
 
-`watch.ts` 以固定週期觸發 `watchScanner.ts` 並行掃描，預設每輪逾時 30 秒。依可用餘額動態縮放金額，預留在途資金。`engine.ts` 在背景非同步結算，充提約需 83–90 秒，期間 Path 1 的 KuCoin USDT 槽與 Path 2 的 Sui SUI 槽可並行，互不等待。
+`watch.ts` 以固定週期觸發 `watchScanner.ts` 並行掃描，預設每輪逾時 30 秒。依可用餘額動態縮放金額，預留在途資金。`engine.ts` 在背景非同步結算，充提約需 83–90 秒，期間 Path 1 的 KuCoin USDT 槽與 Path 2 的 Sui SUI 槽可並行，共用資源的操作依下列 HF7 規則排隊。
 
 KuCoin 私有請求走 `socks5h://127.0.0.1:10808`。至少保留 0.5 SUI 支付 gas。簽名前以 `simulateTransaction` 模擬，`verifyEffects()` 逐筆核對全部 `balanceChanges`，資料缺漏或異常即拒絕。卡單觸發 `manual_reconcile_required` 時停止派單並人工對帳。
 
@@ -92,3 +92,25 @@ Path 1 買單結束時，成交量、成交額與手續費須全為十進位零�
 沿用提幣紀錄須核實 ID、幣別、完整地址與數量，狀態限 `PENDING`、`PROCESSING`、`WALLET_PROCESSING` 或 `SUCCESS`，若有 `chain` 則須為 `sui`。
 
 新建充幣地址若回傳幣別，須與請求一致。兩條路徑只接受 `walletTxId` 等於交易摘要或摘要加冒號與十進位索引，並逐一核對幣別、地址、狀態及入帳數量。
+
+## RM-013-HF7｜雙路徑併發與小額閉環
+
+`concurrencyGuards.ts` 的狀態限於同一 Node 程序。路徑檔案鎖照常運作。不同帳本或程序不共用風控紀錄，測試與正式監控不可同時操作同一錢包。
+
+1. 實盤通過 `verify()` 後，以正規化錢包地址與完整 canonical coinType 取得資產鎖。相同資產回報 `asset_inflight`，不寫入 `planned`。
+2. 首次動用資金前，從錢包餘額扣除政策保留額及所有在途預留額。Path 1 預留 0.1 SUI，Path 2 預留輸入量加 0.1 SUI，分開轉帳時再加 0.1 SUI。餘額不足記 `aborted`。結束時釋放預留額與資產鎖。
+3. Path 1 從檢查 USDT 差額至確認內轉入帳，與 Path 2 的賣單查詢、送出及輪詢共用佇列，避免把賣款當成內轉入帳。`assertCanCommit()` 在內轉、新買單或 Path 2 首次簽送前重讀帳本。即使已內轉，發現待人工對帳仍禁止新買單。
+4. Sui 簽名鎖覆蓋建構、模擬、簽送及 `waitForTransaction`。簽送成功後先保存交易摘要，再等候 GraphQL 確認交易可見，時限 15 秒。等待失敗時，`manual_reconcile_required` 的 `reference` 保留該次交換或轉帳的摘要。
+5. 核算檔以同目錄唯一暫存檔寫入，權限為 0600，再以 rename 原子替換。寫入失敗時移除本次新增的記憶體紀錄，允許同一筆交易重試。
+
+`npm run test:closed-loop` 啟動 `src/cli/closedLoopTest.ts`。預設預演 CETUS 與 DEEP 各 2 USDT。檢查每筆上限 2.5、合計上限 5 USDT、標的與帳本後，再由 `discoverKucoinSuiTargets` 解析兩端資產。每條路徑使用獨立隨機交易識別碼，透過原執行引擎並行處理並保留各自結果。只有 `--execute` 可要求實盤，原有授權仍須通過。
+
+`closedLoopCapability.ts` 簽發凍結的程序內物件。引擎在首次非同步操作前核對物件身分、交易識別碼、路徑、標的、金額與帳本，隨即將該授權標記為已用。帳本須為絕對路徑，預設為 `/tmp/dex-arb-closed-loop-test.jsonl`。報價前後解析符號連結，拒絕正式帳本目錄。
+
+帳本以 `O_NOFOLLOW` 開啟，拒絕寫入指向其他檔案的符號連結。
+
+監控掃描與 `verify()` 僅取委託簿的 `asks` 和 `bids`。閉環 Path 2 另以授權金額除以 SUI 中間價，核對交換輸入的 MIST 數量。
+
+僅明確指定 `--allow-loss-test` 才略過淨利門檻比較。資產身分、精度、充提、報價、滑價與模擬檢查不變。一般實盤仍禁止覆寫帳本，`guard()` 強制 `minEdgeBps >= 10`。
+
+`src/rules/validation.ts` 提供不讀取磁碟政策的身分、目的地與遮蔽函式，`ironRules.ts` 保留原有匯出與授權邏輯。

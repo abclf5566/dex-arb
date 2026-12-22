@@ -125,7 +125,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const available=d.getPoolAvailableUsd??(async(path:Path,price:number)=>{
         if(!live)return usd
         const policy=(d.loadPolicy??loadPolicy)()
-        if(path===2)return Number(availableSuiSwapMist(await readBalance(policy.owner,SUI_TOKEN.coinType),policy.reserve))*price/1e9
+        if(path===2)return Number(availableSuiSwapMist(await readBalance(policy.owner,SUI_TOKEN.coinType),policy.reserve,config.atomicDepositPtb))*price/1e9
         const client=createKucoinPrivateClient({proxyUrl:config.kucoinProxyUrl,whitelistedSuiAddress:policy.owner})
         return (await client.getAccounts('USDT')).filter(a=>a.currency==='USDT'&&['main','trade'].includes(a.type))
             .reduce((n,a)=>n+Number(a.available),0)

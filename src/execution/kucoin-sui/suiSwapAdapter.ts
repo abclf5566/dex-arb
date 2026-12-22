@@ -24,10 +24,12 @@ export const executeSui = withRedactedErrors(async function executeSui(intent: S
         const simulated = verifyEffects(intent, await adapter.simulateTransaction(bytes.slice()));
         if (live !== true)
             return simulated;
-        const result = verifyEffects(intent, await adapter.signAndExecute(bytes));
-        if (!result.digest)
+        const result = await adapter.signAndExecute(bytes);
+        if (typeof result.digest !== "string" || !result.digest.trim())
             throw Error('missing digest');
-        return result;
+        adapter.onSubmitted?.(result.digest);
+        await adapter.waitForTransaction?.(result.digest);
+        return verifyEffects(intent, result);
     };
     return live === true ? serializeSuiSign(run) : run();
 });
@@ -94,6 +96,9 @@ export function createSuiAdapter(live=false):SuiAdapter{
             return {bytes,onChainMinOutRaw:i.minOutRaw,funding:i.funding}
         },
         async simulateTransaction(transaction){return parseEffects(await client.simulateTransaction({transaction,include}))},
+        async waitForTransaction(digest) {
+            await client.waitForTransaction({ digest, timeout: 15000 })
+        },
         async signAndExecute(transaction){
             try{
                 if(!live||!loadPolicy().enabled)throw Error()

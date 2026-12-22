@@ -8,6 +8,7 @@
 | --- | --- |
 | `npm run scan:kucoin-sui -- --once` | 掃描一輪 |
 | `npm run exec:kucoin-sui -- --path 1 --symbol NAVX --usd 10 --dry-run` | 預演單筆交易 |
+| `npm run test:closed-loop` | 預演小額雙路徑，使用獨立帳本 |
 | `npm run check` | 依序執行下列三項檢查 |
 | `npm run verify:gates` | 八項硬性檢查 |
 | `npm run typecheck` | 執行 tsc --noEmit |
@@ -76,3 +77,21 @@ Path 2 在建構或模擬交易時失敗，會記為 `aborted`，不計入虧損
 送單後僅對 HTTP 404 或 KuCoin 明確回報查無訂單的情形連續重試，最多 5 次。Path 1 的 IOC 買單結束時，須歷次查單資料一致，且成交量、成交額與手續費最終皆為零、先前若有回報也皆為零，才記為 `aborted`（`ioc_unfilled`）。即使已內轉 USDT，也不計虧損、不阻擋下一筆交易。
 
 買單部分成交時按實際淨買量繼續。Path 2 賣單的原委託量與最終成交量都須等於本次按交易單位向下取整的賣量。訂單 ID 無效、原委託量缺失、為零或回報不一致、累計成交量減少或超過委託量、最終成交額或手續費格式異常、提幣紀錄無法核實或賣量不符時，均須人工對帳。
+
+## RM-013-HF7｜小額閉環測試
+
+`src/cli/closedLoopTest.ts` 預設只預演。以下指令會探索標的、核對鏈上識別碼與精度、重新報價，並將通過檢查的計畫寫入測試帳本。
+
+```sh
+npm run test:closed-loop
+npm run test:closed-loop -- --mode path1 --symbol CETUS --usd 2
+npm run test:closed-loop -- --mode both --path1-symbol CETUS --path2-symbol DEEP --path1-usd 2 --path2-usd 2 --atomic-deposit-ptb
+```
+
+- 預設模式為 `both`，Path 1 使用 CETUS，Path 2 使用 DEEP。兩條路徑並行，分別回報結果。單路徑可指定 `--mode path1` 或 `--mode path2`。雙路徑禁止重複標的。
+- `--usd` 預設每筆 2 USDT，可用各路徑的金額覆寫。每筆須大於 0 且最多 2.5 USDT，合計最多 5 USDT。
+- 預設帳本為 `/tmp/dex-arb-closed-loop-test.jsonl`。`--ledger` 須使用絕對路徑，禁止直接或透過符號連結指向正式 `ledger/`。
+- `--proxy` 僅接受預設 SOCKS5 代理或 `direct`。`--atomic-deposit-ptb` 預設關閉。只有明確指定 `--execute` 且通過原有實盤授權才會動用真實資金。
+- `--allow-loss-test` 會接受低於利潤門檻甚至負報酬的報價，可能虧損。此旗標不會啟動交易。每筆授權限指定交易識別碼、路徑、標的、金額與隔離帳本使用一次。正式交易仍強制最低門檻至少 10 bps。
+- 如簽送後等待 Sui 交易可見時逾時，請用 `manual_reconcile_required` 紀錄的 `reference` 查核鏈上交易。
+- `concurrencyGuards.ts` 在同一程序內互斥相同資產、預留錢包 SUI，並依序處理 USDT 補款與賣單。勿讓同一錢包同時由其他程序交易。任一路徑未成功時程序回傳非零狀態，重試前請先核對兩筆結果及帳本。

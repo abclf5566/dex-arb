@@ -39,7 +39,7 @@ export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecor
 }
 
 export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: Path1Request, c: KucoinSuiExecConfig,
-            rows: LedgerRecord[], overrides: Partial<typeof clients> = {}) {
+            rows: LedgerRecord[], overrides: Partial<typeof clients> = {}, allowNegativeEdge = false) {
     const { target: t, owner } = guard(r, c, rows,path);
     const api = { ...clients, ...overrides };
     const [chain, info, book, mid] = await Promise.all([api.fetchKucoinCurrencySui(t.kucoinCurrency),
@@ -57,7 +57,8 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     if (!tick || !lot)
         throw Error('invalid_increment');
     const input = {
-        gate, token: t.symbol, tradeSizeUsd: r.usd, suiPriceUsd: mid, ...book, withdrawalMinFeeTokens: fee, withdrawalMinSize: min
+        asks: book.asks, bids: book.bids, gate, token: t.symbol, tradeSizeUsd: r.usd, suiPriceUsd: mid,
+        withdrawalMinFeeTokens: fee, withdrawalMinSize: min
     };
     const request = prepareQuote(input, t, path);
     if (!request) throw Error('withdrawal_min');
@@ -68,7 +69,8 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     const { edge, price, slippageBps: slip } = result;
     const dynamic = computeDynamicSlippage(path, price, slip, edge, tick)
     const limit = MAX_ORDERBOOK_SLIPPAGE_BPS + HARD_EXEC_LEG_SLIPPAGE_CAP_BPS + Number(tick) / 1e10 / price * 10000
-    if (!Number.isFinite(edge) || edge < c.minEdgeBps || !Number.isFinite(slip) || slip > MAX_ORDERBOOK_SLIPPAGE_BPS || !(price > 0) ||
+    if (!Number.isFinite(edge) || (allowNegativeEdge !== true && edge < c.minEdgeBps) ||
+        !Number.isFinite(slip) || slip > MAX_ORDERBOOK_SLIPPAGE_BPS || !(price > 0) ||
         !(dynamic.kucoinLimitPrice > 0) || !(dynamic.kucoinLimitSlippageBps <= limit))
         throw Error("edge_or_slippage" + formatExecutionDiagnostics({...dynamic, edgeBps:edge, slippageBps:slip}))
     return { takerFeeBps: gate.takerFeeBps, tick, lot, t, owner, mid, min, fee, price, edge, amount, coinIn, coinOut, quote,
@@ -76,7 +78,7 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
 });
 
 import {readFileSync} from 'node:fs'
-import {verifyTokenIdentity,validateTransferDestination} from '../../rules/ironRules.ts'
+import {verifyTokenIdentity,validateTransferDestination} from '../../rules/validation.ts'
 export function loadPolicy(paths?:{wallets:string;executor:string;rules:string}){
     const read=(path:string)=>JSON.parse(readFileSync(paths?path:new URL(path,import.meta.url),'utf8'))
     const w=read(paths?.wallets??'../../../config/wallets.json'), b=read(paths?.executor??'../../bots/executor/bot.config.json'),
@@ -103,7 +105,10 @@ export function assertValidLiveDepositAddress(address:string, owner:string){
 }
 
 export const SUI_GAS_BUFFER_MIST = 100_000_000n
-export function availableSuiSwapMist(balanceMist: bigint, reserveMist: bigint): bigint {
-    const available = balanceMist - reserveMist - SUI_GAS_BUFFER_MIST
+export function path2GasBuffer(atomic: boolean) {
+    return atomic ? SUI_GAS_BUFFER_MIST : 2n * SUI_GAS_BUFFER_MIST
+}
+export function availableSuiSwapMist(balanceMist: bigint, reserveMist: bigint, atomic = true): bigint {
+    const available = balanceMist - reserveMist - path2GasBuffer(atomic)
     return available > 0n ? available : 0n
 }

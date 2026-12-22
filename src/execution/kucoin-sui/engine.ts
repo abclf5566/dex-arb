@@ -1,17 +1,19 @@
-import { isKucoinOrderNotFoundError, redactErrorMessage, withRedactedErrors } from "./kucoinPrivateClient.ts";
+import { acquireAssetLock, reserveSuiCapacity, serializeUsdtTradeMutation } from './concurrencyGuards.ts'
+import { assertClosedLoopPlan, consumeClosedLoopCapability, type ClosedLoopCapability } from './closedLoopCapability.ts'
+import { createKucoinPrivateClient, type KucoinPrivateClient, isKucoinOrderNotFoundError, withRedactedErrors } from './kucoinPrivateClient.ts'
 import { DIRECT_KUCOIN_PROXY } from './socks5Https.ts'
-import { decimal, raw, matchesWithdrawal, acquirePathLock, pollUntil, takeSnapshot, serializeSnapshot as serialize,
-    assertIocMetadata, validOrderId, trackOrderFills,
+import { decimal, raw, fundUsdtTrade, matchesWithdrawal, acquirePathLock, pollUntil, takeSnapshot, serializeSnapshot as serialize,
+    assertIocMetadata, validOrderId, trackOrderFills, executionFailureInfo,
     snapshotValueUsd, recordAccounting, moveFunds, orderBounds, resolveLiveDepositAddress, matchesDepositDigest } from './engineHelpers.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST,
-    loadPolicy, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
+    loadPolicy, path2GasBuffer, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
 import { loadRecords, appendTransition, tradeId, clientOid, inFlight, hasManualReconcile, hasTrade } from './ledger.ts';
-import { createKucoinPrivateClient, type KucoinPrivateClient } from './kucoinPrivateClient.ts';
 import { createSuiAdapter, executeSui, pollReceipt, readBalance } from './suiSwapAdapter.ts';
 import type { Path1Request, Path1Result, Path2Result, LedgerRecord, KucoinSuiExecConfig, SuiAdapter } from './types.ts';
 export interface Dependencies {
+    closedLoop?: ClosedLoopCapability;
     testPolicy?: ReturnType<typeof loadPolicy>;
     config?: Partial<KucoinSuiExecConfig>;
     publicClients?: Parameters<typeof verify>[4];
@@ -27,16 +29,19 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     const c = { ...defaults, ...deps.config };
     const atomicDepositPtb=r.atomicDepositPtb??c.atomicDepositPtb===true
     const dryRun = c.liveTradingEnabled !== true || r.dryRun === true;
-    const start = Date.now(), id = r.tradeId ?? tradeId(path, r.symbol, r.usd, Math.floor(start/60000));
+    const start = Date.now();
     const file = c.ledgerPath;
     if(deps.testPolicy&&(!deps.kucoin||!deps.sui||!deps.balance))throw Error('test_requires_mocks')
-    if (!dryRun && !deps.testPolicy && file !== defaults.ledgerPath) throw Error('live_ledger_override_forbidden')
+    const cap = deps.closedLoop
+    if (cap !== undefined) consumeClosedLoopCapability(cap, path, r, file)
+    else if (!dryRun && !deps.testPolicy && file !== defaults.ledgerPath) throw Error('live_ledger_override_forbidden')
     if (c.kucoinProxyUrl !== defaults.kucoinProxyUrl && c.kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
-    const policy=deps.testPolicy??loadPolicy()
+    const policy = dryRun ? undefined : deps.testPolicy ?? loadPolicy()
     if(!dryRun){
-        if(!policy.enabled||policy.owner!==c.whitelistedSuiAddress) throw Error('live_switches_disabled')
+        if(!policy?.enabled||policy.owner!==c.whitelistedSuiAddress) throw Error('live_switches_disabled')
         if(!Number.isFinite(policy.cap)||r.usd>policy.cap&&r.confirmed!==true) throw Error('confirmation_required')
     }
+    const id = cap?.tradeId ?? r.tradeId ?? tradeId(path, r.symbol, r.usd, Math.floor(start/60000));
     const base = { path, tradeId: id, symbol: r.symbol, usd: r.usd, dryRun };
     const record = (state: LedgerRecord['state'], extra: Partial<LedgerRecord> = {}) => appendTransition({ ...base, state, at: Date.now(), ...extra }, file);
     function check() {
@@ -50,25 +55,34 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         guard(r, c, rows, path);
         return rows;
     }
+    let releaseAsset: (() => void) | undefined, releaseCapacity: (() => void) | undefined
     const {assertLock, release, isLost} = acquirePathLock(file + '.path' + path + '.lock')
     try {
-        const plan = await verify(path, r, c, check(), deps.publicClients);
+        const plan = await verify(path, r, c, check(), deps.publicClients, cap?.allowLossTest === true);
+        if (cap) assertClosedLoopPlan(cap, plan)
         if(isLost())throw Error('lock_lost')
         assertLock()
         const history=check()
+        if (!dryRun) releaseAsset = acquireAssetLock(plan.owner, plan.t.coinType)
         const planned = record('planned', { edgeBps: plan.edge });
-        if (dryRun)
-            return planned;
+        if (dryRun || !policy) return planned;
         const { t, owner, mid, min, fee, coinIn, coinOut, amount, quote } = plan;
-        let transferredInput=false
+        let transferredInput=false, pending=false
+        let submittedDigest: string | undefined
+        function assertCanCommit(newBuy = false) {
+            assertLock()
+            if ((!pending || newBuy) && hasManualReconcile(loadRecords(file))) throw Error('manual_reconcile_required')
+        }
         const backend = deps.sui ?? createSuiAdapter(true)
         const adapter:SuiAdapter={
             build:i=>backend.build(i),
+            onSubmitted: digest => { submittedDigest = digest },
+            waitForTransaction: backend.waitForTransaction?.bind(backend),
             simulateTransaction:bytes=>backend.simulateTransaction(bytes),
             signAndExecute:async bytes=>{
                 assertLock()
-                await gas(path===2&&!transferredInput?amount:0n)
-                assertLock()
+                await gas()
+                assertCanCommit()
                 if (!transferredInput) {
                     pending = true;
                     record('sui_swap_submitted');
@@ -79,7 +93,6 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const k = deps.kucoin ?? createKucoinPrivateClient({ proxyUrl: c.kucoinProxyUrl, whitelistedSuiAddress: owner });
         const currency = t.kucoinCurrency, d = t.decimals;
         const interval = deps.intervalMs ?? 2000, timeout = deps.timeoutMs ?? 600000;
-        let pending = false;
         const poll = <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval)
         async function order(buy: boolean, tokens?: string) {
             const side = buy ? 'buy' : 'sell', symbol = t.kucoinSymbol;
@@ -90,7 +103,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 assertIocMetadata(prior, oid, symbol, side);
             }
             const {cap, size} = orderBounds(plan.kucoinLimitPrice, buy, 0, plan.tick, plan.lot, r.usd, d, plan.takerFeeBps, tokens)
-            assertLock()
+            assertCanCommit(buy && prior === null)
             pending = true;
             record(buy ? 'kucoin_order_placed' : 'kucoin_sell_submitted', { reference: oid });
             const orderId = prior?.id ?? (await k.placeOrder({ clientOid: oid, side, symbol, type: 'limit',
@@ -125,7 +138,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             return { orderId, fill };
         }
         async function swap(input: bigint, recipient:string=owner) {
-            await gas(path===2?input:0n)
+            await gas()
             const denominator = amount * 10000n;
             const minOutRaw = (quote.coinOutRaw * input * BigInt(10000 - plan.dexSlippageBps) + denominator - 1n) / denominator;
             return executeSui({
@@ -134,7 +147,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             }, adapter!, true);
         }
         const balance=deps.balance??readBalance
-        const gas=async(spend=0n)=>assertGasReserve(await balance(owner,SUI_TOKEN.coinType),spend+SUI_GAS_BUFFER_MIST,policy.reserve)
+        const required = path === 1 ? SUI_GAS_BUFFER_MIST : amount + path2GasBuffer(atomicDepositPtb)
+        const gas = async () => assertGasReserve(await balance(owner, SUI_TOKEN.coinType), transferredInput ? SUI_GAS_BUFFER_MIST : required, policy.reserve)
         const move = moveFunds.bind(null, k, assertLock, interval)
         async function credit(currency:string,recipient:string,digest:string,output:bigint,decimals:number){
             const deposit=await poll(async()=> (await k.listDeposits(currency,start)).items.find(x=>x.currency===currency&&
@@ -160,26 +174,15 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         }
         try {
             before=await snapshot()
-            await gas(path===2&&!transferredInput?amount:0n)
+            releaseCapacity = reserveSuiCapacity(owner, required, await balance(owner, SUI_TOKEN.coinType), policy.reserve)
             if (path === 1) {
-                let suiRecipient=owner
-                if(atomicDepositPtb){
-                    suiRecipient = await resolveLiveDepositAddress(k, 'SUI', owner)
-                }
-                const accounts = await k.getAccounts('USDT');
-                const available = (type: string) => raw(accounts.find(x => x.type === type && x.currency === 'USDT')?.available ?? '0', 12);
-                const deficit = toRawUnits(r.usd, 12) - available('trade');
-                if (deficit > 0n) {
-                    if (available('main') < deficit)
-                        return record('aborted', { reason: 'insufficient_kucoin_usdt' });
-                    await moveFunds(k, () => {
-                        assertLock()
-                        pending = true;
-                        record('kucoin_transfer_pending');
-                    }, interval, {
-                        clientOid: clientOid(id, 'in-usdt'), currency: 'USDT', from: 'main', to: 'trade', amount: decimal(deficit, 12)
-                    });
-                }
+                const suiRecipient = atomicDepositPtb ? await resolveLiveDepositAddress(k, 'SUI', owner) : owner
+                const funded = await serializeUsdtTradeMutation(() => fundUsdtTrade(k, r.usd, id, interval, () => {
+                    assertCanCommit()
+                    pending = true
+                    record('kucoin_transfer_pending')
+                }))
+                if (!funded) return record('aborted', { reason: 'insufficient_kucoin_usdt' })
                 const { orderId, fill } = await order(true);
                 if (!fill) return record('aborted', { reason: 'ioc_unfilled', reference: orderId });
                 const bought = raw(fill.dealSize, d) - (fill.feeCurrency === currency ? raw(fill.fee, d) : 0n);
@@ -213,6 +216,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const result = await swap(amount,atomicDepositPtb?recipient:owner);
             transferredInput=true
             record('sui_swap_confirmed', { reference: result.digest });
+            submittedDigest = undefined // A later transfer failure must not inherit the confirmed swap digest.
             if(!atomicDepositPtb)await gas()
             record('sui_deposit_submitted',atomicDepositPtb?{reference:result.digest}:{})
             const transfer = atomicDepositPtb?{digest:result.digest,gas:0n}:await executeSui({
@@ -224,23 +228,22 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             record('kucoin_sell_transfer_pending');
             await move({ clientOid: clientOid(id, 'p2-in-tok'), currency, from: 'main', to: 'trade', amount: deposit.amount });
             if (result.output < plan.lot) throw Error('sell_size_below_lot');
-            const { fill } = await order(false, deposit.amount);
+            const { fill } = await serializeUsdtTradeMutation(() => order(false, deposit.amount));
             if (!fill || fill.feeCurrency !== 'USDT')
                 throw Error('sell_fill_mismatch');
             return await settle(transfer.digest!,result.gas+transfer.gas,Number(fill.dealFunds)-Number(fill.fee),-amount)
         }
         catch(error) {
-            const message=redactErrorMessage(error)
-            const known = ['invalid_deposit_address','deposit_address_missing','insufficient_sui_gas_reserve','inner_transfer_not_credited']
-            const reason = known.includes(message) ? message : 'execution_failed'
-            const info = message === reason ? {reason} : {reason, detail: message.slice(0, 480)}
+            const info = executionFailureInfo(error)
             if(!pending)return record('aborted',info)
-            const failure=record('manual_reconcile_required',{...info,realizedUsd:loss,realizedBps:loss/r.usd*10000})
+            const failure = record('manual_reconcile_required', {
+                ...info, reference: submittedDigest, realizedUsd: loss, realizedBps: loss / r.usd * 10000
+            })
             recordAccounting(file,'failed',id,r.usd,r.usd+loss)
             return failure
         }
     }
-    finally { release() }
+    finally { releaseCapacity?.(); releaseAsset?.(); release() }
 }
 const safeRun = withRedactedErrors(run);
 export const executePath1 = (r: Path1Request, deps: Dependencies = {}) => safeRun(1, { ...r }, deps) as Promise<Path1Result>;

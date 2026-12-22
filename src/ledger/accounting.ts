@@ -1,8 +1,9 @@
 // Multi-wallet x multi-strategy x tx-hash ledger.
 // Idempotent on (walletId, strategyId, txHash): retries never double-count.
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
-import { redactSensitiveData } from "../rules/ironRules.ts";
+import { redactSensitiveData } from "../rules/validation.ts";
 
 const REQUIRED = ["walletId", "strategyId", "txHash", "chain", "baseAsset"] as const;
 const STATUSES = ["pending", "confirmed", "failed"];
@@ -56,7 +57,13 @@ export class Ledger {
     if (!this.filePath) return;
     mkdirSync(dirname(this.filePath), { recursive: true });
     const safe = redactSensitiveData({ entries: [...this.entries.values()] });
-    writeFileSync(this.filePath, JSON.stringify(safe, null, 2) + "\n");
+    const tmp = this.filePath + "." + randomUUID() + ".tmp";
+    try {
+      writeFileSync(tmp, JSON.stringify(safe, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+      renameSync(tmp, this.filePath);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
   }
 
   /**
@@ -93,7 +100,12 @@ export class Ledger {
     entry.netProfit = netChange(entry);
     entry.profitable = isProfitable(entry);
     this.entries.set(key, entry);
-    this.#persist();
+    try {
+      this.#persist();
+    } catch (error) {
+      this.entries.delete(key);
+      throw error;
+    }
     return { entry, inserted: true, duplicate: false };
   }
 

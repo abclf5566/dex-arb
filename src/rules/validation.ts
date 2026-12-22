@@ -1,0 +1,213 @@
+export const SUPPORTED_CHAINS = Object.freeze(["solana", "sui", "kaspa"]);
+const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]+$/;
+function base58DecodeLength(str: string) {
+  const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  let bytes = [0];
+  for (const ch of str) {
+    let carry = ALPHABET.indexOf(ch);
+    if (carry < 0) return -1;
+    for (let i = 0; i < bytes.length; i++) {
+      carry += bytes[i] * 58;
+      bytes[i] = carry & 0xff;
+      carry >>= 8;
+    }
+    while (carry > 0) {
+      bytes.push(carry & 0xff);
+      carry >>= 8;
+    }
+  }
+  let leadingZeros = 0;
+  for (const ch of str) {
+    if (ch === "1") leadingZeros++;
+    else break;
+  }
+  const significant = bytes.length === 1 && bytes[0] === 0 ? 0 : bytes.length;
+  return leadingZeros + significant;
+}
+const SUI_COIN_TYPE_RE = /^0x[0-9a-fA-F]{1,64}::[A-Za-z_][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*$/;
+import { isChecksummedAddress } from "./eip55.ts";
+export { isChecksummedAddress };
+const L1_ID = /^(kcc20|krc20):[0-9a-fA-F]{64}$/;
+export function isValidCanonicalId(chain: string, id: unknown) {
+  if (typeof id !== "string" || id.length === 0) return false;
+  if (/PLACEHOLDER/i.test(id)) return false;
+  switch (chain) {
+    case "solana":
+      if (id.length < 32 || id.length > 44 || !BASE58_RE.test(id)) return false;
+      return base58DecodeLength(id) === 32;
+    case "sui":
+      return SUI_COIN_TYPE_RE.test(id);
+    case "kaspa":
+      return L1_ID.test(id) || (/^evm:(202555|38833):0x/.test(id) && isChecksummedAddress(id.split(":").slice(2).join(":")));
+    default:
+      return false;
+  }
+}
+
+export function normalizeId(chain: string, id: string) {
+  if (chain === "sui") {
+    // Sui addresses may be written short (0x2) or padded (0x000...002); normalize the package part.
+    const m = /^(0x)([0-9a-fA-F]+)(::.*)$/.exec(id);
+    if (!m) return id;
+    return "0x" + m[2].toLowerCase().padStart(64, "0") + m[3];
+  }
+  if (chain === "kaspa" && L1_ID.test(id)) return id.toLowerCase();
+  return id; // Solana base58 is case-sensitive
+}
+
+function extractCanonicalId(chain: string, token: Token) {
+  if (token == null) return undefined;
+  if (typeof token === "string") return token;
+  if (typeof token !== "object") return undefined;
+  const candidates = [token.canonicalId];
+  if (chain === "solana") candidates.push(token.mint, token.mintAddress);
+  if (chain === "sui") candidates.push(token.coinType);
+  if (chain === "kaspa") candidates.push(token.assetId, token.canonicalAssetId);
+  return candidates.find((c) => typeof c === "string" && c.length > 0);
+}
+
+/**
+ * Verify that tokenA (DEX A) and tokenB (DEX B) are the same asset.
+ * Names / tickers / symbols are ignored entirely. Both sides must carry a valid
+ * canonical on-chain identifier for the chain, and the identifiers must match exactly.
+ */
+export function validDecimals(d: unknown) { return Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 255; }
+
+export function verifyTokenIdentity(chain: string, tokenA: Token, tokenB: Token) {
+  const c = typeof chain === "string" ? chain.toLowerCase() : chain;
+  const reasons = [];
+  if (!SUPPORTED_CHAINS.includes(c)) {
+    return { ok: false, chain: c, reasons: ["unsupported_chain"] };
+  }
+  const idA = extractCanonicalId(c, tokenA);
+  const idB = extractCanonicalId(c, tokenB);
+  if (idA === undefined) reasons.push("missing_canonical_id_dex_a");
+  if (idB === undefined) reasons.push("missing_canonical_id_dex_b");
+  if (idA !== undefined && !isValidCanonicalId(c, idA)) reasons.push("invalid_canonical_id_format_dex_a");
+  if (idB !== undefined && !isValidCanonicalId(c, idB)) reasons.push("invalid_canonical_id_format_dex_b");
+
+  if (reasons.length === 0) {
+    if (normalizeId(c, idA!) !== normalizeId(c, idB!)) reasons.push("canonical_id_mismatch");
+  } else {
+    // Informational: name-only "matches" are explicitly not accepted.
+    const nameA = tokenA && typeof tokenA === "object" ? (tokenA.symbol ?? tokenA.name ?? tokenA.ticker) : undefined;
+    const nameB = tokenB && typeof tokenB === "object" ? (tokenB.symbol ?? tokenB.name ?? tokenB.ticker) : undefined;
+    if (nameA && nameB && String(nameA).toLowerCase() === String(nameB).toLowerCase()) {
+      reasons.push("name_match_not_accepted");
+    }
+  }
+  const a = (tokenA as TokenInfo | undefined)?.decimals, b = (tokenB as TokenInfo | undefined)?.decimals;
+  if (!validDecimals(a)) reasons.push("missing_decimals_dex_a");
+  if (!validDecimals(b)) reasons.push("missing_decimals_dex_b");
+  if (validDecimals(a) && validDecimals(b) && a !== b) reasons.push("decimals_mismatch");
+  return {
+    ok: reasons.length === 0,
+    chain: c,
+    canonicalIdA: idA ?? null,
+    canonicalIdB: idB ?? null,
+    matchedBy: reasons.length === 0 ? "canonical_id" : null,
+    reasons,
+  };
+}
+
+// ---------- Transfers ----------
+
+function normAddr(chain: string | undefined, a: unknown) {
+  if (typeof a !== "string") return null;
+  const t = a.trim();
+  if (!t) return null;
+  // Sui addresses / Kaspa bech32 prefixes are case-insensitive in hex/bech32 payload; Solana base58 is case-sensitive.
+  if (chain === "solana") return t;
+  return t.toLowerCase();
+}
+
+function listHas(chain: string | undefined, list: Address[], addr: string) {
+  if (!Array.isArray(list)) return false;
+  return list.some((x) => {
+    if (typeof x === "string") return normAddr(chain, x) === addr;
+    if (x && typeof x === "object") {
+      if (x.chain && chain && String(x.chain).toLowerCase() !== chain) return false;
+      return normAddr(chain, x.address) === addr;
+    }
+    return false;
+  });
+}
+
+export function validateTransferDestination({ toAddress,
+     chain, approvedExternalAddresses = [], verifiedContracts = [], ownWalletAddresses = [] }: TransferInput = {}) {
+  const c = typeof chain === "string" ? chain.toLowerCase() : undefined;
+  const addr = normAddr(c, toAddress);
+  if (!addr) return { allowed: false, reasons: ["missing_destination"] };
+  if (listHas(c, ownWalletAddresses, addr)) return { allowed: true, destinationType: "own_wallet", reasons: [] };
+  if (listHas(c, verifiedContracts, addr)) return { allowed: true, destinationType: "verified_contract", reasons: [] };
+  if (listHas(c, approvedExternalAddresses, addr)) return { allowed: true, destinationType: "approved_external", reasons: [] };
+  return { allowed: false, reasons: ["destination_not_approved_or_verified"] };
+}
+
+// ---------- Secret redaction ----------
+
+const SENSITIVE_KEY_RE = new RegExp(
+  "(private[-_ ]?key|priv[-_ ]?key|mnemonic|seed[-_ ]?phrase|seedphrase|secret[-_ ]?key|signing[-_ ]?key" +
+  "|keypair|key[-_ ]?pair|keystore|wallet[-_ ]?secret)", "i");
+export const REDACTED = "[REDACTED]";
+
+export function redactSensitiveData<T>(value: T, seen?: WeakMap<object, unknown>): T;
+export function redactSensitiveData(value: unknown, seen = new WeakMap<object, unknown>()): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return seen.get(value);
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    seen.set(value, out);
+    for (const v of value) out.push(redactSensitiveData(v, seen));
+    return out;
+  }
+  if (value instanceof Date) return new Date(value.getTime());
+  const out: Record<string, unknown> = {};
+  seen.set(value, out);
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = SENSITIVE_KEY_RE.test(k) ? REDACTED : redactSensitiveData(v, seen);
+  }
+  return out;
+}
+
+export function safeStringify(value: unknown) {
+  const ancestors: object[] = [];
+  return JSON.stringify(redactSensitiveData(value), function (key, v) {
+    if (typeof v === "bigint") return v.toString();
+    if (v !== null && typeof v === "object") {
+      while (ancestors.length && ancestors[ancestors.length - 1] !== this) ancestors.pop();
+      if (ancestors.includes(v)) return "[Circular]";
+      ancestors.push(v);
+    }
+    return v;
+  });
+}
+
+interface TokenInfo {
+  canonicalId?: string;
+  mint?: string;
+  mintAddress?: string;
+  coinType?: string;
+  assetId?: string;
+  canonicalAssetId?: string;
+  symbol?: string;
+  name?: string;
+  ticker?: string;
+  decimals?: unknown;
+}
+export type Token = TokenInfo | string | null | undefined;
+type Address = string | { chain?: string; address: string };
+export interface AddressLists {
+  approvedExternalAddresses?: Address[];
+  verifiedContracts?: Address[];
+  ownWalletAddresses?: Address[];
+}
+export interface TransferInput extends AddressLists {
+  chain?: string;
+  toAddress?: string;
+}
+
+export function sanitizeLogRecord(value: unknown): unknown {
+  return JSON.parse(safeStringify(value), (key, item: unknown) =>
+    /secret|password|authorization|api[-_]?key|access[-_]?token|^seed$/i.test(key) ? REDACTED : item)
+}

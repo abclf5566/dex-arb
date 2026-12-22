@@ -9,6 +9,7 @@
   },
   "scripts": {
     "exec:kucoin-sui": "node scripts/exec-kucoin-sui.ts",
+    "test:closed-loop": "node src/cli/closedLoopTest.ts",
     "scan:kucoin-sui": "node scripts/scan-kucoin-sui.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
