@@ -76,3 +76,19 @@ SDK 負責合併 gas 付款來源。Aftermath 交換與轉帳都以 `tx.splitCoi
 `swap()` 將交換送出紀錄延後至 `adapter.signAndExecute`。路徑鎖與 gas 檢查通過後，僅在 `!transferredInput` 時，於呼叫 `backend.signAndExecute` 前設定 `pending = true` 並記錄 `sui_swap_submitted`，避免 Path 2 分開轉帳時重複記錄。Path 2 建構或模擬失敗只記 `aborted`，不產生虧損紀錄，也不阻擋後續派單。Path 1 已在 KuCoin 寫入後，或任一路徑開始簽送後，失敗仍記 `manual_reconcile_required`。
 
 `order()` 對新單先驗鎖再設定 `pending`。若同一 `clientOid` 已有訂單，驗鎖前即設為 `true`。Path 1 補足 USDT 差額時，`moveFunds()` 讀取帳戶餘額後，透過回呼先驗鎖再設定 `pending`，隨即執行內轉。錯誤明細 `detail` 先遮蔽敏感資訊，再保留前 480 個字元。
+
+## RM-013-HF6
+
+查單與輪詢共用判定條件，僅接受實際 HTTP 404，或 HTTP 200／400 搭配 `400100` 與完整的查無訂單訊息。先判定再遮蔽、截斷錯誤摘要。輪詢連續第 6 次查無訂單才拋錯，查到訂單即歸零，其他錯誤立即拋出。
+
+兩條路徑在初次查單與每次輪詢時，若回傳 `timeInForce`、`type` 或 `clientOid`，須分別符合 `IOC`、`limit` 與原委託識別碼。新單送單回傳的 ID 或舊單初次查得的 ID 須為非空白字串，才可用於輪詢。歷次回報的 ID、交易對與方向須與該筆委託一致，最終回報須包含這三欄。
+
+Path 1 買單結束時，成交量、成交額與手續費須全為十進位零字串，先前回報過的各欄也須為零字串，才記錄 `aborted`、`ioc_unfilled` 與訂單 ID，略過失敗核算。
+
+原委託量須大於零，舊單須從初次查單或最終回報取得。歷次回報的委託量須以整數單位核對一致，累計成交量不得減少或超過原委託量。即使最終回報才提供原委託量，也須回查先前成交量。Path 2 的原委託量與最終成交量皆須等於本次入帳量按交易單位向下取整後的賣量。
+
+最終成交額與手續費須為非負十進位字串，買單總支出含 USDT 手續費。
+
+沿用提幣紀錄須核實 ID、幣別、完整地址與數量，狀態限 `PENDING`、`PROCESSING`、`WALLET_PROCESSING` 或 `SUCCESS`，若有 `chain` 則須為 `sui`。
+
+新建充幣地址若回傳幣別，須與請求一致。兩條路徑只接受 `walletTxId` 等於交易摘要或摘要加冒號與十進位索引，並逐一核對幣別、地址、狀態及入帳數量。

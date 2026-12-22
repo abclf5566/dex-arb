@@ -1,7 +1,8 @@
 import {dryPaths} from './dryPaths.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
 import { discoverKucoinSuiTargets, runWatchLoop, loadPolicy, type WatchDeps, type WatchOptions } from '../src/execution/kucoin-sui/index.ts'
@@ -65,18 +66,27 @@ test('both paths compete without static approvals',async()=>{
     await runWatchLoop({...o,paths:[1,2]},d)
     assert.deepEqual(calls,['2NAVX','1LOFI'])
 })
-test('production launch forwards live options',async()=>{
-    const {d}=fixture()
-    d.lockPath=mkdtempSync(tmpdir()+'/watch-')+'/lock'
+test('production launch forwards live options with an isolated ledger', async t => {
+    const {o,d}=fixture()
+    const cwd = process.cwd(), dir = dirname(o.ledgerPath)
+    // Live mode requires the canonical relative path. Resolve it inside this fixture.
+    process.chdir(dir)
+    t.after(() => {
+        process.chdir(cwd)
+        rmSync(dir, { recursive: true, force: true })
+    })
     d.getPoolAvailableUsd=async()=>100
     d.loadPolicy=()=>({...loadPolicy(dryPaths()),enabled:true,approved:[]})
     let forwarded:unknown
     d.executePath2=async(r,{config:c}={})=>{
-        forwarded=[r.confirmed,r.usd,c?.minEdgeBps,c?.liveTradingEnabled,r.dryRun,c?.disableCircuitBreaker]
+        forwarded=[r.confirmed,r.usd,c?.minEdgeBps,c?.liveTradingEnabled,r.dryRun,c?.disableCircuitBreaker,c?.ledgerPath && resolve(c.ledgerPath)]
         return {...record,path:2}
     }
-    await runCli('--watch --interval-sec 10 --symbols NAVX,LOFI --paths 1,2 --usd 100 --min-edge-bps 50 --live --confirm-live --confirm-over-limit --disable-circuit-breaker --max-ticks 1'.split(' '),d)
-    assert.deepEqual(forwarded,[true,100,50,true,false,true])
+    const args = '--watch --interval-sec 10 --symbols NAVX,LOFI --paths 1,2 --usd 100 --min-edge-bps 50 ' +
+        '--live --confirm-live --confirm-over-limit --disable-circuit-breaker --max-ticks 1'
+    await assert.rejects(runCli([...args.split(' '), '--ledger', o.ledgerPath], d), /live_ledger_override_forbidden/)
+    await runCli(args.split(' '),d)
+    assert.deepEqual(forwarded,[true,100,50,true,false,true,resolve(dir,'ledger/kucoin-sui-exec.jsonl')])
 })
 test('historical and current breakers and explicit bypass',async()=>{
     for(const states of [['settled'],['failed','failed'],['manual_reconcile_required'],['sui_swap_submitted']]){

@@ -38,17 +38,22 @@ function fixture(first = true, prior = false, output = 2200000000000n) {
         ]
     });
     const order = {
-        id: 'order', isActive: false, symbol: target.kucoinSymbol, side: first ? 'buy' : 'sell', dealSize: first ? '1990' : '2200', dealFunds: first ? '19.9' : '21.78', fee: '0.02', feeCurrency: 'USDT'
+        id: 'order', isActive: false, symbol: target.kucoinSymbol, side: first ? 'buy' : 'sell',
+        dealSize: first ? '1968' : '2200', dealFunds: first ? '19.9' : '21.78', fee: '0.02', feeCurrency: 'USDT'
     };
     let reads = 0;
     const deps: exec.Dependencies = {
         testPolicy:{...exec.loadPolicy(dryPaths()),enabled:true,approved:[]},
         config: { ledgerPath, liveTradingEnabled: true }, intervalMs: 0, publicClients,
-        balance: async (_,type) => { if(type===SUI_TOKEN.coinType)return 100000000000n+(events.includes('swap')?11000000000n:0n); events.push('balance'); return 10n ** 22n + (++reads > 2 ? 1930540999999n : 0n); },
+        balance: async (_,type) => {
+            if(type===SUI_TOKEN.coinType)return 100000000000n+(events.includes('swap')?11000000000n:0n);
+            events.push('balance');
+            return 10n ** 22n + (++reads > 2 ? 1908540999999n : 0n);
+        },
         sui: {
             build: async (x) => {
                 intent = x;
-                if (first) assert.equal(x.amountRaw, 1930540999999n);
+                if (first) assert.equal(x.amountRaw, 1908540999999n);
                 assert.ok(x.minOutRaw > 0n);
                 return { bytes: new Uint8Array([1]), funding: 'addressBalance', onChainMinOutRaw: x.minOutRaw };
             }, simulateTransaction: async () => { events.push('simulate'); return effects(); }, signAndExecute: async () => { events.push(intent.kind); return effects(); }
@@ -58,7 +63,7 @@ function fixture(first = true, prior = false, output = 2200000000000n) {
                 if(currency==='NAVX')return [{currency,type:first?'main':'trade',available:events.some(x=>x.includes('-tok '))?'2200':'0'}]
                 return [{ type: 'main', currency: 'USDT', available: '100' }, { type: 'trade', currency: 'USDT', available: events.includes('test-in-usdt 20')&&!events.includes('buy')?'20':'0' }]; },
             innerTransfer: async (x) => { events.push(x.clientOid + ' ' + x.amount); return { orderId: 'transfer' }; },
-            getOrderByClientOid: async () => { events.push('lookup'); return prior ? order : null; },
+            getOrderByClientOid: async () => { events.push('lookup'); return prior ? { ...order, size: order.dealSize } : null; },
             placeOrder: async (x) => {
                 if (x.side === 'buy')
                     assert.ok(Number(x.price) * Number(x.size) * 1.001 <= request.usd);
@@ -168,7 +173,7 @@ test('live buy, funding, withdrawal, one-unit receipt shortfall and settlement',
     const result = await exec.executePath1(request, deps);
     assert.equal(result.state, 'settled');
     assert.ok(result.realizedUsd! > 0);
-    assert.deepEqual(events.filter(x=>x!=='balance'), ['test-in-usdt 20', 'lookup', 'buy', 'test-out-tok 1990', 'withdraw', 'simulate', 'swap']);
+    assert.deepEqual(events.filter(x=>x!=='balance'), ['test-in-usdt 20', 'lookup', 'buy', 'test-out-tok 1968', 'withdraw', 'simulate', 'swap']);
     assert.deepEqual(exec.loadRecords(ledgerPath).at(-1), result);
 });
 test('existing order and failed simulation require reconciliation', async () => {
@@ -242,7 +247,7 @@ test('bucket IDs, lifecycle lock, withdrawal reuse and actual accounting',async(
     deps.kucoin!.listWithdrawals=async()=>{
         assert.ok(existsSync(ledgerPath+'.path1.lock'))
         await assert.rejects(exec.executePath1(request,deps),/concurrent_lock/)
-        return {items:[{currency:'NAVX',address:defaults.whitelistedSuiAddress,remark:'test',id:'previous',amount:'1990',status:'PROCESSING'}]}
+        return {items:[{currency:'NAVX',address:defaults.whitelistedSuiAddress,remark:'test',id:'previous',amount:'1968',status:'PROCESSING'}]}
     }
     const result=await exec.executePath1(request,deps)
     assert.equal(result.realizedUsd,22)
@@ -312,8 +317,8 @@ test('withdrawal reuse requires exact identifier',async()=>{
     for(const clientOid of ['test','other']){
         const {deps,events}=fixture()
         deps.kucoin!.listWithdrawals=async(currency,start)=>({items:[{currency,createdAt:start,
-            address:defaults.whitelistedSuiAddress,amount:'1990',id:'old',status:'PROCESSING',remark:'other',clientOid}]})
-        await exec.executePath1(request,deps)
+            address:defaults.whitelistedSuiAddress.toUpperCase(),chain:'sui',amount:'1968',id:'old',status:'SUCCESS',remark:'other',clientOid}]})
+        assert.equal((await exec.executePath1(request,deps)).state,'settled')
         assert.equal(events.includes('withdraw'),clientOid!=='test')
     }
 })
@@ -426,7 +431,7 @@ for(const first of [true,false]){
         assert.equal(result.state,'settled')
         assert.equal(result.reference,'digest')
         assert.deepEqual(events.filter(e=>e!=='balance'),first?
-            ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1990','withdraw','simulate','swap','credit']:
+            ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1968','withdraw','simulate','swap','credit']:
             ['destination','simulate','swap','credit','test-p2-in-tok 2200','lookup','sell'])
         if(first)assert.equal(result.realizedUsd,22)
     })

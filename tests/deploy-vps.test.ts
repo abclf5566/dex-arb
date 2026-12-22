@@ -1,7 +1,10 @@
 import test, {type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync, spawnSync} from 'node:child_process'
-import {lstatSync, chmodSync, renameSync, existsSync, mkdirSync, readlinkSync, symlinkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs'
+import {
+    closeSync, openSync, lstatSync, chmodSync, renameSync, existsSync, mkdirSync, readlinkSync,
+    symlinkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync
+} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 
@@ -12,12 +15,19 @@ test('executor rejects invalid flags through current and direct paths',t=>{
     symlinkSync(resolve('.'),current,'dir')
     for(const root of [current,resolve('.')]){
         const script=join(root,'scripts/exec-kucoin-sui.ts')
-        const result=spawnSync(process.execPath,[script,'--bogus-flag'],{
-            cwd,stdio:['ignore','pipe','pipe'],encoding:'utf8',env:{PATH:process.env.PATH,HOME:cwd}
-        })
-        assert.ifError(result.error)
-        assert.equal(result.status,1,script+' '+result.stderr)
-        assert.match(result.stdout,/"state":"aborted"/,result.stderr)
+        // Keep stdout readable even in sandboxes where Node cannot identify a child process pipe.
+        const output=join(cwd,'stdout')
+        const fd=openSync(output,'w')
+        try {
+            const result=spawnSync(process.execPath,[script,'--bogus-flag'],{
+                cwd,stdio:['ignore',fd,'pipe'],encoding:'utf8',env:{PATH:process.env.PATH,HOME:cwd}
+            })
+            assert.ifError(result.error)
+            assert.equal(result.status,1,script+' '+result.stderr)
+            assert.match(readFileSync(output,'utf8'),/"state":"aborted"/,result.stderr)
+        } finally {
+            closeSync(fd)
+        }
     }
 })
 

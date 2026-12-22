@@ -1,95 +1,147 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import test, { type TestContext } from 'node:test';
+import { existsSync } from 'node:fs';
+import test from 'node:test';
 import * as exec from '../src/execution/kucoin-sui/index.ts';
-import { Ledger } from '../src/ledger/accounting.ts';
-import { KUCOIN_SUI_TARGETS, SUI_TOKEN, toRawUnits } from '../src/strategies/kucoin-sui-arb/tokens.ts';
+import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts';
+import { fixture, request } from './engineFixture.ts';
 
-const target = KUCOIN_SUI_TARGETS[0];
-const request = { symbol: target.symbol, usd: 20, dryRun: false, tradeId: 'boundary' };
-const output = toRawUnits(2200, target.decimals);
 const moveAbort = "Transaction resolution failed: MoveAbort in 12th command, abort code: 5, in " +
     "'0x7de5de8d75a8f4e42cdd3c018f788bc9b9ebf2d3d61dcfe9d2136f17f077afd5::router::assert_acceptable_slippage_on_amount_out'";
 
-function fixture(t: TestContext, path: 1 | 2) {
-    const dir = mkdtempSync(join(tmpdir(), 'engine-boundary-'));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const ledgerPath = join(dir, 'trades.jsonl');
-    const accounting = ledgerPath + '.accounting.json';
-    const states = () => exec.loadRecords(ledgerPath).map(row => row.state);
-    const events: string[] = [];
-    const currency = target.kucoinCurrency;
-    const address = '0x' + '1'.repeat(64);
-    const order = {
-        id: 'order', isActive: false, symbol: target.kucoinSymbol, side: path === 1 ? 'buy' : 'sell',
-        dealSize: path === 1 ? '1990' : '2200', dealFunds: path === 1 ? '19.9' : '21.78', fee: '0.02', feeCurrency: 'USDT'
-    };
-    let intent: exec.Swap;
-    const effects = () => ({
-        success: true, digest: 'digest', gasEffects: { netRaw: 1n },
-        balanceChanges: [
-            { owner: intent.owner, coinType: intent.coinIn, amount: -intent.amountRaw },
-            { owner: intent.owner, coinType: SUI_TOKEN.coinType, amount: -1n },
-            { owner: intent.recipient, coinType: intent.coinOut, amount: intent.kind === 'transfer' ? intent.amountRaw : output }
-        ]
-    });
-    const sui: exec.SuiAdapter = {
-        build: async swap => {
-            intent = swap;
-            return { bytes: Uint8Array.of(1), funding: swap.funding, onChainMinOutRaw: swap.minOutRaw };
-        },
-        simulateTransaction: async () => { events.push('simulate'); return effects(); },
-        signAndExecute: async () => { events.push(intent.kind); return effects(); }
-    };
-    const kucoin: exec.KucoinPrivateClient = {
-        getAccounts: async asset => {
-            if (asset === 'USDT') return [{ currency: asset, type: 'trade', available: '20' }];
-            return [{ currency, type: path === 1 ? 'main' : 'trade', available: events.includes('transferFunds') ? order.dealSize : '0' }];
-        },
-        innerTransfer: async () => { events.push('transferFunds'); return { orderId: 'internal' }; },
-        getOrderByClientOid: async () => null,
-        placeOrder: async x => { events.push(x.side); return { orderId: order.id }; },
-        getOrder: async () => order,
-        listWithdrawals: async () => ({ items: [] }),
-        submitWithdrawal: async () => { events.push('withdraw'); return { withdrawalId: 'withdraw' }; },
-        getDepositAddress: async () => [{ currency, address, chain: 'SUI' }],
-        listDeposits: async () => ({ items: [{ currency, address, amount: '2200', walletTxId: 'digest:0', status: 'SUCCESS' }] })
-    };
-    const deps: exec.Dependencies = {
-        testPolicy: { enabled: true, owner: exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG.whitelistedSuiAddress, reserve: 500000000n, cap: 20, approved: [] },
-        config: { ledgerPath, liveTradingEnabled: true, atomicDepositPtb: path === 2 },
-        intervalMs: 0, timeoutMs: 100, kucoin, sui,
-        balance: async (_, type) => {
-            if (type === SUI_TOKEN.coinType) return 100000000000n;
-            return events.includes('withdraw') ? toRawUnits(1930.541, target.decimals) : 0n;
-        },
-        publicClients: {
-            fetchKucoinCurrencySui: async () => ({
-                chainId: 'sui', contractAddress: target.coinType, isDepositEnabled: true, isWithdrawEnabled: true,
-                withdrawalMinFee: '59.459', withdrawalMinSize: '118.918'
-            }),
-            fetchKucoinSymbol: async () => ({ enableTrading: true, feeCategory: 1 }),
-            fetchKucoinMidPrice: async () => 2,
-            fetchKucoinOrderbook: async () => ({ asks: [[.01, 100000]], bids: [[.0099, 100000]] }),
-            fetchAftermathQuote: async () => ({ coinOutRaw: path === 1 ? 11000000000n : output, protocols: ['Cetus'] })
-        }
-    };
-    function assertAborted(result: exec.LedgerRecord) {
-        assert.equal(result.state, 'aborted');
-        assert.equal(result.realizedUsd, undefined);
-        assert.deepEqual(states(), ['planned', 'aborted']);
-        assert.deepEqual(exec.riskStats(exec.loadRecords(ledgerPath)), { dailyPnl: 0, failures: 0 });
-        assert.equal(existsSync(accounting), false);
-    }
-    function assertManual(result: exec.LedgerRecord) {
-        assert.equal(result.state, 'manual_reconcile_required');
-        assert.equal(new Ledger({ filePath: accounting }).list()[0]?.status, 'failed');
-    }
-    const loseLock = () => rmdirSync(ledgerPath + '.path' + path + '.lock');
-    return { deps, sui, kucoin, order, events, states, assertAborted, assertManual, loseLock };
+function missingOrder(code = '400100') {
+    const body = JSON.stringify({ code, msg: 'The order does not exist.' });
+    return exec.createKucoinPrivateClient({
+        credentials: { apiKey: 'mock-key', apiSecret: 'mock-secret', passphrase: 'mock-pass' },
+        transport: async () => ({ status: 200, headers: {}, body })
+    }).getOrder('order');
 }
+const unfilled = { isActive: false, cancelExist: true, dealSize: '0', dealFunds: '0', fee: '0' };
+
+for (const reset of [false, true]) {
+    test('Path 1 settles after transient getOrder misses' + (reset ? ' separated by an active order' : ''), async t => {
+        const { deps, kucoin, order, ledgerPath, events } = fixture(t, 1);
+        deps.timeoutMs = 2000;
+        let calls = 0;
+        kucoin.getOrder = async () => {
+            calls++;
+            if (reset && calls === 6) return { ...order, ...unfilled, isActive: true };
+            if (calls < (reset ? 12 : 3)) return missingOrder();
+            return order;
+        };
+        assert.equal((await exec.executePath1(request, deps)).state, 'settled');
+        assert.equal(calls, reset ? 12 : 3);
+        assert.equal(events.filter(event => event === 'buy').length, 1);
+        assert.equal(exec.hasManualReconcile(exec.loadRecords(ledgerPath)), false);
+    });
+}
+
+for (const [code, expectedCalls] of [['400100', 6], ['400006', 1]] as const) {
+    test('Path 1 requires reconciliation after ' + expectedCalls + ' consecutive getOrder errors', async t => {
+        const { deps, kucoin, assertManual } = fixture(t, 1);
+        deps.timeoutMs = 2000;
+        let calls = 0;
+        kucoin.getOrder = async () => { calls++; return missingOrder(code); };
+        const result = await exec.executePath1(request, deps);
+        assertManual(result);
+        assert.equal(result.detail, `KuCoin request failed (status=200, code=${code}, msg=The order does not exist.)`);
+        assert.equal(calls, expectedCalls);
+    });
+}
+
+for (const transfer of [false, true]) {
+    test('Path 1 unfilled IOC releases the path without loss' + (transfer ? ' after USDT transfer' : ''), async t => {
+        const { deps, kucoin, order, events, states, ledgerPath, accounting } = fixture(t, 1);
+        let moved = false;
+        const accounts = kucoin.getAccounts, move = kucoin.innerTransfer;
+        if (transfer) {
+            kucoin.getAccounts = async asset => asset === 'USDT' ? [
+                { currency: asset, type: 'main', available: moved ? '0' : '20' },
+                { currency: asset, type: 'trade', available: moved ? '20' : '0' }
+            ] : accounts(asset);
+            kucoin.innerTransfer = async x => {
+                if (x.currency !== 'USDT') return move(x);
+                assert.deepEqual([x.from, x.to, x.amount], ['main', 'trade', '20']);
+                moved = true;
+                return { orderId: 'internal' };
+            };
+        }
+        const metadata = transfer ? { timeInForce: 'IOC', type: 'limit', clientOid: 'boundary-buy' } : {};
+        kucoin.getOrder = async () => ({ ...order, ...unfilled, ...metadata, dealFunds: '0.000', fee: transfer ? '00.000' : '0' });
+        const result = await exec.executePath1(request, deps);
+        const rows = exec.loadRecords(ledgerPath);
+        assert.deepEqual(states(), ['planned', ...(transfer ? ['kucoin_transfer_pending'] : []), 'kucoin_order_placed', 'aborted']);
+        assert.deepEqual(rows.at(-1), result);
+        assert.equal(result.reason, 'ioc_unfilled');
+        assert.equal(result.reference, order.id);
+        assert.equal(result.realizedUsd, undefined);
+        assert.equal(result.realizedBps, undefined);
+        assert.equal(exec.hasManualReconcile(rows), false);
+        assert.deepEqual(exec.inFlight(rows, 1), []);
+        assert.deepEqual(exec.riskStats(rows), { dailyPnl: 0, failures: 0 });
+        assert.equal(existsSync(accounting), false);
+        assert.deepEqual(events, ['buy']);
+        kucoin.getOrder = async () => order;
+        assert.equal((await exec.executePath1({ ...request, tradeId: 'next' }, deps)).state, 'settled');
+    });
+}
+
+for (const invalid of [
+    { timeInForce: 'GTC' }, { type: 'market' }, { clientOid: 'another-buy' },
+    { timeInForce: null }, { type: null }, { clientOid: null },
+    { id: 'other' }, { symbol: 'other' }, { side: 'sell' }, { dealSize: '' },
+    ...['0.01', '', 'NaN', 'invalid', undefined, 0].flatMap(value => [{ dealFunds: value }, { fee: value }])
+]) {
+    test('Path 1 rejects unfilled IOC with ' + Object.keys(invalid)[0] + '=' + String(Object.values(invalid)[0]), async t => {
+        const { deps, kucoin, order, assertManual } = fixture(t, 1);
+        kucoin.getOrder = async () => ({ ...order, ...unfilled, ...invalid } as exec.Order);
+        assertManual(await exec.executePath1(request, deps));
+    });
+}
+
+for (const source of ['prior', 'active poll']) {
+    test('Path 1 checks ' + source + ' before releasing a terminal zero fill without metadata', async t => {
+        for (const change of [
+            {}, { timeInForce: 'GTC' }, { type: 'market' }, { clientOid: 'different' },
+            { timeInForce: undefined }, { type: null }, { clientOid: undefined },
+            { dealSize: '1' }, { dealFunds: '0.01' }, { fee: '0.001' },
+            { dealSize: undefined }, { dealFunds: '0e0' }, { fee: 0 }
+        ]) {
+            const { deps, kucoin, order, assertManual, accounting } = fixture(t, 1);
+            const terminal = { ...order, ...unfilled };
+            const active = { ...terminal, isActive: true, timeInForce: 'IOC', type: 'limit', clientOid: 'boundary-buy' };
+            const earlier = { ...active, ...change } as exec.Order;
+            const polls: exec.Order[] = [active, terminal];
+            if (source === 'prior') kucoin.getOrderByClientOid = async () => ({ ...earlier, size: order.dealSize });
+            else polls.unshift(earlier);
+            kucoin.getOrder = async () => polls.shift()!;
+            const result = await exec.executePath1(request, deps);
+            if (Object.keys(change).length) assertManual(result);
+            else {
+                assert.equal(result.state, 'aborted');
+                assert.equal(result.reason, 'ioc_unfilled');
+                assert.equal(existsSync(accounting), false);
+            }
+        }
+    });
+}
+
+test('Both paths reject contradictory IOC metadata even on filled orders', async t => {
+    for (const path of [1, 2] as const) {
+        const { deps, kucoin, order, assertManual } = fixture(t, path);
+        kucoin.getOrder = async () => ({ ...order, timeInForce: 'GTC' });
+        const run = path === 1 ? exec.executePath1 : exec.executePath2;
+        const result = await run(request, deps);
+        assertManual(result);
+        assert.equal(result.detail, 'ioc_metadata_mismatch');
+    }
+});
+
+test('Path 2 zero-fill IOC sell requires reconciliation after deposit', async t => {
+    const { deps, kucoin, order, states, assertManual } = fixture(t, 2);
+    kucoin.getOrder = async () => ({ ...order, ...unfilled });
+    assertManual(await exec.executePath2(request, deps));
+    assert.deepEqual(states().slice(-2), ['kucoin_sell_submitted', 'manual_reconcile_required']);
+});
 
 test('Path 2 build MoveAbort preserves the slippage detail and permits a new trade on the same ledger', async t => {
     const { deps, sui, events, assertAborted } = fixture(t, 2);
@@ -102,6 +154,15 @@ test('Path 2 build MoveAbort preserves the slippage detail and permits a new tra
     assert.match(result.detail, /assert_acceptable_slippage_on_amount_out/);
     sui.build = build;
     assert.equal((await exec.executePath2({ ...request, tradeId: 'next' }, deps)).state, 'settled');
+});
+
+test('Path 2 simulation MoveAbort code 5 aborts before submission', async t => {
+    const { deps, sui, events, assertAborted } = fixture(t, 2);
+    sui.simulateTransaction = async () => { events.push('simulate'); throw Error(moveAbort); };
+    const result = await exec.executePath2(request, deps);
+    assertAborted(result);
+    assert.equal(result.detail, moveAbort);
+    assert.deepEqual(events, ['simulate']);
 });
 
 test('Path 2 simulation failure aborts before signing and caps redacted detail at 480 characters', async t => {
@@ -206,4 +267,18 @@ test('Path 1 lock loss during the deficit transfer balance read aborts before in
     assert.equal(result.detail, 'lock_lost');
     assertAborted(result);
     assert.deepEqual(events, []);
+});
+
+test('Path 2 settles after two transient getOrder misses', async t => {
+    const { deps, kucoin, order, events } = fixture(t, 2);
+    deps.timeoutMs = 2000;
+    const ids: string[] = [];
+    kucoin.getOrder = async id => {
+        ids.push(id);
+        if (ids.length <= 2) return missingOrder();
+        return order;
+    };
+    assert.equal((await exec.executePath2(request, deps)).state, 'settled');
+    assert.deepEqual(ids, [order.id, order.id, order.id]);
+    assert.deepEqual(events, ['simulate', 'swap', 'transferFunds', 'sell']);
 });

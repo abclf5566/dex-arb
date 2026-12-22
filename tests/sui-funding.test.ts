@@ -1,3 +1,4 @@
+import { SuiGraphQLClient } from "@mysten/sui/graphql"
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { Transaction } from '@mysten/sui/transactions'
@@ -49,6 +50,7 @@ test('Sui balance queries validate only the requested fields and return bigints'
 })
 
 test('SUI funding prioritizes address funds, then supports coin-only and mixed balances', () => {
+    assert.equal(selectSuiFunding({ addressBalance: sui, totalBalance: sui, coinBalance: 0n }, sui), "addressBalance")
     assert.equal(selectSuiFunding(balance, sui), 'addressBalance')
     assert.equal(selectSuiFunding(balance, balance.addressBalance), 'addressBalance')
     assert.equal(selectSuiFunding(balance, 84n * sui), 'gas')
@@ -118,4 +120,37 @@ test('adapter routes canonical SUI through the serialized Aftermath prefix and t
     }
     await assert.rejects(adapter.build({ ...swap, amountRaw: 90n * sui }), { message: 'insufficient_balance' })
     assert.equal(trades, 2)
+})
+
+test('P1 selects only enough paginated token coins and splits the exact input', async t => {
+    const intent = { ...swap, coinIn: USDC_TOKEN.coinType, coinOut: SUI_TOKEN.coinType, amountRaw: 10n }
+    const client = SuiGraphQLClient.prototype
+    const cursors: (string | null)[] = []
+    t.mock.method(client, 'getBalance', async () => ({ balance: { addressBalance: '0' } }))
+    t.mock.method(client, 'listCoins', async ({ cursor, owner, coinType }: { cursor: string | null; owner: string; coinType: string }) => {
+        assert.equal(owner, intent.owner)
+        assert.equal(coinType, intent.coinIn)
+        cursors.push(cursor)
+        const ids = cursor ? ['0xb', '0xc'] : ['0xa']
+        return { objects: ids.map(objectId => ({ objectId, balance: '6' })), hasNextPage: !cursor, cursor: 'second' }
+    })
+    t.mock.method(globalThis, 'fetch', async () => { throw Error('unexpected fetch') })
+    const prefixes: ReturnType<Transaction['getData']>[] = []
+    t.mock.method(Transaction.prototype, 'build', async function (this: Transaction) {
+        prefixes.push(this.getData())
+        throw Error('prefix captured')
+    })
+    const adapter = createSuiAdapter()
+    await assert.rejects(adapter.build(intent), /prefix captured/)
+    assert.deepEqual(cursors, [null, 'second'])
+    const { inputs, commands } = prefixes[0]
+    assert.deepEqual(inputs.slice(0, 2).map(x => BigInt(x.UnresolvedObject!.objectId)), [10n, 11n])
+    assert.equal(inputs.length, 3)
+    assert.equal(Buffer.from(inputs[2].Pure!.bytes, 'base64').readBigUInt64LE(), 10n)
+    assert.deepEqual(commands.map(c => c.$kind), ['MergeCoins', 'SplitCoins'])
+    const source = commands[0].MergeCoins!.sources[0], coin = commands[1].SplitCoins!.coin
+    assert.ok(source.$kind === 'Input' && source.Input === 1)
+    assert.ok(coin.$kind === 'Input' && coin.Input === 0)
+    await assert.rejects(adapter.build({ ...intent, amountRaw: 19n }), /insufficient_coins/)
+    assert.equal(prefixes.length, 1)
 })

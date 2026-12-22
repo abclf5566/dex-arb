@@ -1,3 +1,4 @@
+import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
 import { assertValidLiveDepositAddress } from './riskGuard.ts'
 import { redactErrorMessage } from "./kucoinPrivateClient.ts";
 import {Ledger} from '../../ledger/accounting.ts'
@@ -6,6 +7,7 @@ import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import type { KucoinPrivateClient } from './kucoinPrivateClient.ts'
+import type { Order } from './types.ts'
 import type { readBalance } from './suiSwapAdapter.ts'
 
 export function decimal(n: bigint, d: number) {
@@ -13,8 +15,9 @@ export function decimal(n: bigint, d: number) {
     const s = n.toString().padStart(d + 1, '0');
     return (s.slice(0, -d) + '.' + s.slice(-d)).replace(/0+$/, '').replace(/\.$/, '');
 }
+const isDecimal = (value: unknown): value is string => typeof value === 'string' && /^\d+(\.\d+)?$/.test(value);
 export function raw(value: string, d: number) {
-    if (!/^\d+(\.\d+)?$/.test(value))
+    if (!isDecimal(value))
         throw Error();
     const [whole, f = ''] = value.split('.');
     if (/[1-9]/.test(f.slice(d)))
@@ -115,6 +118,56 @@ export async function moveFunds(k: KucoinPrivateClient, assertLock: () => void, 
     throw Error('inner_transfer_not_credited')
 }
 
+export const validOrderId = (id: unknown) => typeof id === 'string' && id.trim() !== '';
+
+export function assertIocMetadata(snap: Order, oid: string, symbol: string, side: string, orderId?: string) {
+    // A reused order's lookup supplies the ID that all subsequent polls must match.
+    const invalidId = orderId === undefined ? !validOrderId(snap.id) : 'id' in snap && snap.id !== orderId;
+    if (('timeInForce' in snap && snap.timeInForce !== 'IOC') || ('type' in snap && snap.type !== 'limit') ||
+        ('clientOid' in snap && snap.clientOid !== oid) || invalidId ||
+        ('symbol' in snap && snap.symbol !== symbol) || ('side' in snap && snap.side !== side)) throw Error('ioc_metadata_mismatch');
+}
+
+const isZeroDecimal = (value: unknown) => typeof value === 'string' && /^0+(?:\.0+)?$/.test(value);
+
+export function trackOrderFills(prior: Order | null, size: string, d: number, buy: boolean) {
+    const expected = raw(size, d);
+    // Active polls can corroborate a reused order's size, but cannot establish it alone.
+    const needsTerminalSize = prior !== null && prior.size === undefined;
+    let reportedSize = prior === null ? expected : undefined;
+    let filled = 0n, sawFundsOrFee = false;
+
+    function observe(snap: Order) {
+        if (snap.size !== undefined) {
+            const value = raw(snap.size, d);
+            if (reportedSize !== undefined && value !== reportedSize) throw Error('order_size_mismatch');
+            if (value <= 0n) throw Error('order_size_invalid');
+            reportedSize = value;
+            if (filled > value) throw Error('order_size_exceeded');
+        }
+        if ('dealSize' in snap) {
+            const value = raw(snap.dealSize, d);
+            if (reportedSize !== undefined && value > reportedSize) throw Error('order_size_exceeded');
+            if (value < filled) throw Error('ioc_fill_mismatch');
+            filled = value;
+        }
+        sawFundsOrFee ||= ('dealFunds' in snap && !isZeroDecimal(snap.dealFunds)) || ('fee' in snap && !isZeroDecimal(snap.fee));
+    }
+
+    function finish(fill: Order) {
+        if (needsTerminalSize && fill.size === undefined) throw Error('order_size_missing');
+        if (!('dealSize' in fill)) throw Error('ioc_fill_mismatch');
+        observe(fill);
+        if (!buy && (reportedSize !== expected || filled !== expected)) throw Error('sell_fill_mismatch');
+        if (!isDecimal(fill.fee)) throw Error('invalid_order_fee');
+        if (!isDecimal(fill.dealFunds)) throw Error('invalid_order_funds');
+        if (filled === 0n && sawFundsOrFee) throw Error('ioc_fill_mismatch');
+        return filled;
+    }
+    if (prior !== null) observe(prior);
+    return { observe, finish };
+}
+
 export function orderBounds(price:number, buy:boolean, slippage:number, tick:bigint, lot:bigint,
     usd:number, d:number, takerFeeBps:number, tokens?:string) {
     const limit = price * (1 + (buy ? 1 : -1) * slippage / 10000);
@@ -130,6 +183,24 @@ export function orderBounds(price:number, buy:boolean, slippage:number, tick:big
     return { cap, size }
 }
 
+type Withdrawal = Awaited<ReturnType<KucoinPrivateClient['listWithdrawals']>>['items'][number];
+
+export function matchesWithdrawal(prior: Withdrawal, currency: string, owner: string, bought: bigint, decimals: number) {
+    try {
+        return typeof prior.id === 'string' && prior.id.trim() !== '' && prior.currency === currency &&
+            typeof prior.address === 'string' && normalizeSuiHexAddress(prior.address) === owner &&
+            (!('chain' in prior) || prior.chain === 'sui') &&
+            ['PENDING', 'PROCESSING', 'WALLET_PROCESSING', 'SUCCESS'].includes(prior.status) &&
+            raw(prior.amount, decimals) === bought;
+    } catch {
+        return false;
+    }
+}
+
+export function matchesDepositDigest(walletTxId: string, digest: string) {
+    return walletTxId === digest || (walletTxId?.startsWith(digest + ':') && /^\d+$/.test(walletTxId.slice(digest.length + 1)))
+}
+
 export async function resolveLiveDepositAddress(k: KucoinPrivateClient, currency: string, owner: string): Promise<string> {
     const list = await k.getDepositAddress(currency, 'sui');
     const entry = list.find(x => (x.chain?.toLowerCase() === 'sui' || x.chainId?.toLowerCase() === 'sui') &&
@@ -139,7 +210,8 @@ export async function resolveLiveDepositAddress(k: KucoinPrivateClient, currency
     if (typeof k.createDepositAddress === 'function') {
         try {
             const created = await k.createDepositAddress(currency, 'sui');
-            if (created?.address && !created.memo && [created.chain, created.chainId].every(v => v == null || v.toLowerCase() === 'sui'))
+            if (created?.address && !created.memo && (!('currency' in created) || created.currency === currency) &&
+                [created.chain, created.chainId].every(v => v == null || v.toLowerCase() === 'sui'))
                 address = created.address;
         } catch {
             throw Error('deposit_address_missing');

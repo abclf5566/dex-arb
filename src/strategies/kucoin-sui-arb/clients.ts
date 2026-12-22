@@ -29,8 +29,10 @@ export async function fetchKucoinMidPrice(symbol: string) {
 }
 export async function fetchAftermathQuote(coinInType: string, coinOutType: string, coinInRaw: bigint): Promise<AftermathQuote> {
   if (coinInRaw <= 0n) throw Error('Invalid input')
-  const data = await request<{ coinOut: { amount: string }; routes?: { portion:number; paths: { poolId:string; protocolName: string }[] }[] }>('https://aftermath.finance/api/router/trade-route', {
-
+  const data = await request<{
+    coinOut: { amount: string }
+    routes?: { portion: number; paths: { poolId: string; protocolName: string }[] }[]
+  }>('https://aftermath.finance/api/router/trade-route', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ coinInType, coinOutType, coinInAmount: String(coinInRaw) + 'n' })

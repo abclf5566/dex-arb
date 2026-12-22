@@ -70,3 +70,9 @@ Path 2 交換與 SUI 轉帳優先使用 `addressBalance`。若地址餘額不足
 Path 2 在建構或模擬交易時失敗，會記為 `aborted`，不計入虧損，也不會停止派單。交換通過路徑鎖與 gas 檢查後，才在呼叫 `backend.signAndExecute` 前設定 `pending = true` 並記錄 `sui_swap_submitted`。`!transferredInput` 可避免非原子轉帳重複記錄交換。Path 1 已在 KuCoin 寫入後，或任一路徑開始簽送後，失敗仍須人工對帳（`manual_reconcile_required`）。
 
 `order()` 送出新單前先驗鎖，再設定 `pending`。若已查到同一筆委託，驗鎖前就保留 `pending = true`。Path 1 補足 USDT 差額的內轉也先驗鎖再設定 `pending`。錯誤明細 `detail` 遮蔽敏感資訊後最多保留 480 個字元。
+
+## RM-013-HF6
+
+送單後僅對 HTTP 404 或 KuCoin 明確回報查無訂單的情形連續重試，最多 5 次。Path 1 的 IOC 買單結束時，須歷次查單資料一致，且成交量、成交額與手續費最終皆為零、先前若有回報也皆為零，才記為 `aborted`（`ioc_unfilled`）。即使已內轉 USDT，也不計虧損、不阻擋下一筆交易。
+
+買單部分成交時按實際淨買量繼續。Path 2 賣單的原委託量與最終成交量都須等於本次按交易單位向下取整的賣量。訂單 ID 無效、原委託量缺失、為零或回報不一致、累計成交量減少或超過委託量、最終成交額或手續費格式異常、提幣紀錄無法核實或賣量不符時，均須人工對帳。

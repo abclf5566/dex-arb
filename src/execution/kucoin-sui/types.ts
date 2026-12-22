@@ -59,6 +59,10 @@ export type Path2Result = LedgerRecord & {
 export type AccountType = 'main' | 'trade';
 
 export interface Order {
+    clientOid?: string;
+    type?: string;
+    timeInForce?: string;
+    size?: string;
     id: string;
     isActive: boolean;
     dealSize: string;

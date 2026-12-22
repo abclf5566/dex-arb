@@ -31,6 +31,21 @@ function query(params: Record<string, string | number | undefined>) {
     return q.size ? '?' + q : '';
 }
 
+// Classify the response before truncation/redaction. Never retain the raw payload on an error.
+class OrderNotFoundError extends Error {}
+
+function missingOrder(status: number, code: unknown, msg: unknown) {
+    if (status === 404) return true;
+    if ((status !== 200 && status !== 400) || code !== '400100' || typeof msg !== 'string') return false;
+    const message = msg.trim();
+    return /^(?:the\s+)?order\s+(?:does\s+)?not\s+exist\.?$/i.test(message) ||
+        /^(?:order_not_exist|(?:validation\.queryOrder\.)?orderNotExist)$/i.test(message);
+}
+
+export function isKucoinOrderNotFoundError(error: unknown): boolean {
+    return error instanceof OrderNotFoundError;
+}
+
 export function createKucoinPrivateClient(options: {
     credentials?: Credentials;
     transport?: Transport;
@@ -54,14 +69,16 @@ export function createKucoinPrivateClient(options: {
             const parsed = JSON.parse(response.body);
             result = parsed && typeof parsed === 'object' ? parsed : {};
         } catch (err) {
+            if (response?.status === 404) throw new OrderNotFoundError('KuCoin request failed (status=404)');
             throw Error(`KuCoin request failed (${redactErrorMessage(err, values).slice(0, 80)})`);
         }
+        const missing = missingOrder(response.status, result.code, result.msg);
+        if (lookup && missing) return null as T;
         const code = String(result.code ?? ''), msg = redactErrorMessage(String(result.msg ?? ''), values);
-        const missing = /(^|\.)orderNotExist$|order[_\s]+(?:does[_\s]+)?not[_\s]+exist/i;
-        if (lookup && result.code === '400100' && missing.test(String(result.msg ?? ''))) return null as T;
         if (response.status !== 200 || result.code !== '200000' || result.data == null && !lookup) {
             const summary = `KuCoin request failed (status=${response.status}${code ? `, code=${code}` : ''}${msg ? `, msg=${msg.slice(0, 80)}` : ''})`;
-            throw Error(redactErrorMessage(summary, values));
+            const Failure = missing ? OrderNotFoundError : Error;
+            throw new Failure(redactErrorMessage(summary, values));
         }
         return result.data ?? null;
     }
@@ -116,6 +133,7 @@ export function createKucoinPrivateClient(options: {
         listWithdrawals: (currency?: string, startAt?: number) => call<{
             items: {
                 id: string; address?: string; currency?: string; createdAt?: number; clientOid?: string; remark?: string;
+                chain?: string;
                 status: string;
                 amount: string;
             }[];
