@@ -1,3 +1,4 @@
+import { withSuiLoop } from './suiLoopFixture.ts'
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -73,6 +74,7 @@ export function fixture(t: TestContext, path: 1 | 2, swapOutput = path === 1 ? 1
             fetchAftermathQuote: async () => ({ coinOutRaw: path === 1 ? 11000000000n : output, protocols: ['Cetus'] })
         }
     };
+    withSuiLoop(deps, events)
     function assertAborted(result: exec.LedgerRecord) {
         assert.equal(result.state, 'aborted');
         assert.equal(result.realizedUsd, undefined);

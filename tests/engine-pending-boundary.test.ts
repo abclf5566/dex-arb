@@ -125,14 +125,16 @@ for (const source of ['prior', 'active poll']) {
     });
 }
 
-test('Both paths reject contradictory IOC metadata even on filled orders', async t => {
+test('Both paths reject contradictory order metadata even on filled orders', async t => {
     for (const path of [1, 2] as const) {
         const { deps, kucoin, order, assertManual } = fixture(t, path);
         kucoin.getOrder = async () => ({ ...order, timeInForce: 'GTC' });
         const run = path === 1 ? exec.executePath1 : exec.executePath2;
         const result = await run(request, deps);
         assertManual(result);
-        assert.equal(result.detail, 'ioc_metadata_mismatch');
+        // Post-deposit sells are market orders (HF13); GTC metadata on the fill is still rejected.
+        // Path 1 buys with a limit IOC order; the Path 2 post-deposit sell is a market order (HF13).
+        assert.equal(result.detail, path === 1 ? 'ioc_metadata_mismatch' : 'market_metadata_mismatch');
     }
 });
 
@@ -273,12 +275,13 @@ test('Path 2 settles after two transient getOrder misses', async t => {
     const { deps, kucoin, order, events } = fixture(t, 2);
     deps.timeoutMs = 2000;
     const ids: string[] = [];
+    const getOrder = kucoin.getOrder;
     kucoin.getOrder = async id => {
         ids.push(id);
         if (ids.length <= 2) return missingOrder();
-        return order;
+        return getOrder(id);
     };
     assert.equal((await exec.executePath2(request, deps)).state, 'settled');
-    assert.deepEqual(ids, [order.id, order.id, order.id]);
-    assert.deepEqual(events, ['simulate', 'swap', 'transferFunds', 'sell']);
+    assert.deepEqual(ids.slice(0, 3), [order.id, order.id, order.id]);
+    assert.deepEqual(events, ['simulate', 'swap', 'transferFunds', 'sell', 'buy', 'buy-sui', 'xfer-sui', 'transferFunds', 'withdraw', 'withdraw-sui']);
 });

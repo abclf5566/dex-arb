@@ -24,6 +24,22 @@
   "backlog": [],
   "done": [
     {
+      "id": "RM-013-HF14",
+      "title": "Path 2 賣成 USDT 後買回 SUI 並提回 sui-test-01",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "Path 2 淨利計入 SUI-USDT 買回 taker 費與動態讀取的 KuCoin SUI withdrawalMinFee（主網 0.5 SUI）；賣出後市價買回 SUI、trade→main 內轉、提回 sui-test-01，withdrawalId 先落盤再輪詢，以鏈上實收 SUI 結算。僅離線驗證。",
+      "deployment": "pending"
+    },
+    {
+      "id": "RM-013-HF13",
+      "title": "入帳後市價賣出與盤口閃崩保護",
+      "owner": "鏈上套利研究員",
+      "status": "done",
+      "notes": "入帳後賣回改為單筆市價單；送單前 guardMarketSell 檢查買盤非空且深度成交均價不低於進場買價下修 200 bps 底線，否則 manual_reconcile_required。僅離線驗證。",
+      "deployment": "pending"
+    },
+    {
       "id": "RM-013-HF12",
       "title": "Path 1 提幣到帳後的平倉滑價容忍",
       "owner": "鏈上套利研究員",

@@ -1,3 +1,4 @@
+import { withSuiLoop, withSuiReplenishMarket } from './suiLoopFixture.ts'
 import { withSuiSell } from './suiSellFixture.ts'
 import {dryPaths} from './dryPaths.ts'
 import test from 'node:test';
@@ -66,7 +67,7 @@ function fixture(first = true, prior = false, output = 2200000000000n) {
             innerTransfer: async (x) => { events.push(x.clientOid + ' ' + x.amount); return { orderId: 'transfer' }; },
             getOrderByClientOid: async () => { events.push('lookup'); return prior ? { ...order, size: order.dealSize } : null; },
             placeOrder: async (x) => {
-                if (x.side === 'buy')
+                if (x.side === 'buy' && x.type === 'limit')
                     assert.ok(Number(x.price) * Number(x.size) * 1.001 <= request.usd);
                 events.push(x.side); return { orderId: 'order' }; },
             getOrder: async () => order,
@@ -76,6 +77,7 @@ function fixture(first = true, prior = false, output = 2200000000000n) {
             listDeposits: async () => { events.push('credit'); return { items: [{ walletTxId: 'digest:0', currency: 'NAVX', status: 'SUCCESS', address, amount: '2200' }] }; }
         }
     };
+    withSuiLoop(deps, events)
     return { deps, events, ledgerPath };
 }
 test('RFC1928 remote hostname and payload', async (t) => {
@@ -192,7 +194,7 @@ test('insufficient funds stop before mutation', async () => {
 test('live reverse swap, transfer, credit and sell', async () => {
     const { deps, events } = fixture(false);
     assert.equal((await exec.executePath2(request, deps)).state, 'settled');
-    assert.deepEqual(events.filter(x=>x!=='balance'), ['simulate', 'swap', 'simulate', 'transfer', 'credit', 'test-p2-in-tok 2200', 'lookup', 'sell']);
+    assert.deepEqual(events.filter(x=>x!=='balance'), ['simulate', 'swap', 'simulate', 'transfer', 'credit', 'test-p2-in-tok 2200', 'lookup', 'sell', 'lookup', 'buy', 'buy-sui', 'xfer-sui', 'test-xfer-sui 10.88', 'withdraw', 'withdraw-sui'])
 });
 
 import {existsSync,readFileSync} from 'node:fs'
@@ -436,7 +438,7 @@ for(const first of [true,false]){
         assert.equal(result.reference,'digest')
         assert.deepEqual(events.filter(e=>e!=='balance'),first?
             ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1968','withdraw','simulate','swap','credit','test-p1-in-sui 11','lookup','sell']:
-            ['destination','simulate','swap','credit','test-p2-in-tok 2200','lookup','sell'])
+            ['destination','simulate','swap','credit','test-p2-in-tok 2200','lookup','sell','lookup', 'buy', 'buy-sui', 'xfer-sui', 'test-xfer-sui 10.88', 'withdraw', 'withdraw-sui'])
         if(first)assert.equal(result.realizedUsd,2.058)
     })
     test('invalid atomic destination aborts before mutation '+run.name,async()=>{
@@ -525,7 +527,7 @@ for (const atomicDepositPtb of [true, false]) test('Path 2 settles at the full a
     assert.equal(availableSuiSwapMist(reserve,reserve),0n)
     assertGasReserve(balance,input+SUI_GAS_BUFFER_MIST,reserve)
     const read=deps.balance!
-    deps.balance=async(owner,type)=>type===SUI_TOKEN.coinType?balance:read(owner,type)
+    deps.balance=async(owner,type)=>type===SUI_TOKEN.coinType?balance+(await read(owner,type))-100_000_000_000n:read(owner,type)
     const usd=Number(input)/1e9*await publicClients.fetchKucoinMidPrice()
     assert.equal((await exec.executePath2({...request,usd,atomicDepositPtb},deps)).state,'settled')
 })
@@ -629,8 +631,8 @@ for (const dealSize of ['11433.8171','11433.8170']) test('sell lot '+dealSize, a
     k.getAccounts=async c=>c==='NAVX'?[{currency:c,type:'trade',available:events.some(e=>e.includes('-tok '))?amount:'0'}]:accounts(c)
     k.listDeposits=async()=>({items:[{walletTxId:'digest:0',currency:'NAVX',status:'SUCCESS',address:remote,amount}]})
     let size
-    k.placeOrder=async x=>{size=x.size;return place(x)}
-    k.getOrder=async id=>({...await get(id),dealSize})
+    k.placeOrder=async x=>{if(x.side==='sell')size=x.size;return place(x)}
+    k.getOrder=async id=>{const o=await get(id);return o.symbol==='SUI-USDT'?o:{...o,dealSize}}
     const result=await exec.executePath2(request,deps)
     assert.equal(size,'11433.8171',JSON.stringify(result))
     assert.equal(result.state,dealSize===size?'settled':'manual_reconcile_required')

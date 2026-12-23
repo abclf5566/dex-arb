@@ -115,6 +115,16 @@ KuCoin 入帳須為正數，且等於鏈上全額或按幣種精度向下截斷�
 
 非原子 Path 2 若交換成交量低於下限，資產留在錢包，停止後續轉帳並記錄 `manual_reconcile_required`。請依 `reference` 查核交換摘要。
 
+## RM-013-HF13｜入帳後市價賣出與盤口閃崩保護
+
+KuCoin 入帳後的賣回（原子 Path 1 的 SUI-USDT，以及 Path 2 的標的幣）不再使用 IOC 限價單。可賣量與最低委託金額檢查後，guardMarketSell() 讀取即時買盤：買盤為空時丟出 unwind_book_empty；最佳買價或整筆可賣量在底線（進場最佳買價下修 unwindSlippageBps，預設與上限 200）以上的深度之成交均價低於底線時丟出 unwind_price_crash。兩者都在送單前發生，交易進入 manual_reconcile_required。通過後以單筆 type: 'market' 賣單賣出全部可賣量，因此不會再出現 IOC 部分成交後剩餘部位滯留。市價單不重送：已存在的 clientOid 直接沿用，未全額成交、手續費幣別不是 USDT 或委託資料不符仍 fail-closed。HF12 的 IOC 限價放寬函式 unwindSellLimit() 已移除。
+
+## RM-013-HF14｜Path 2 賣成 USDT 後買回 SUI 並提回 sui-test-01
+
+Path 2 的淨利改以 SUI → SUI 計算。verify() 與 watch 掃描在評估 Path 2 時讀取 KuCoin SUI 的 Sui 網路設定（withdrawalMinFee、withdrawalMinSize、withdrawPrecision）與 SUI-USDT 賣盤；SUI 提幣未開放或資料無效時不評估 Path 2。estimateReplenish() 以可賣量的淨 USDT 賣款在 SUI-USDT 賣盤買回 SUI，扣除 SUI-USDT taker 費、KuCoin SUI 提幣費（動態讀取 withdrawalMinFee，主網實測為 0.5 SUI）與提幣精度截斷，再與花費的 SUI 及 gas 比較得到淨利基點。此淨利須達 minEdgeBps 才派單，最低輸出邊界的逐級下修也以同一淨利判斷。
+
+執行時，標的幣市價賣出取得淨 USDT 後，在同一把 KuCoin 資金鎖內：以實際淨 USDT（向下取整至 quoteIncrement）送出 SUI-USDT 市價買單（送單前 guardMarketBuy() 檢查賣盤非空且成交均價不高於進場最佳賣價上修 unwindSlippageBps 的上限），把買到的 SUI 從 trade 內轉至 main，再將該批 SUI 提至 sui-test-01。提幣前先查既有提幣紀錄避免重複，withdrawalId 在開始輪詢前寫入帳本。確認 KuCoin 提幣 SUCCESS 且鏈上 SUI 增量達到預期後，以鏈上實收 SUI 減去花費的 SUI 與 gas 結算，並在帳本記錄 suiDeltaRaw。任何一步失敗都進入 manual_reconcile_required。
+
 ## RM-013-HF12｜Path 1 提幣到帳後的平倉滑價容忍
 
 進場前的檢查不變：verify() 仍要求淨利基點達 minEdgeBps（至少 10），KuCoin 進場 IOC 限價與 Path 2 進場交換仍沿用原本的動態滑價預算。

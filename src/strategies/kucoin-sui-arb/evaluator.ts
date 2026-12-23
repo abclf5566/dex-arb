@@ -37,5 +37,5 @@ export function evaluateQuote(input: Context, target: Target, path: 1 | 2, raw: 
     const suiSellSlippageBps = (1 - result.suiBidVwap / suiSellPrice) * 10000
     return { price, slippageBps, edge, scanEdge, executable, suiSellPrice, suiSellSlippageBps }
   }
-  return { price, slippageBps, edge, scanEdge, executable }
+  return { price, slippageBps, edge, scanEdge, executable, ...('netProceedsUsd' in result ? { netProceedsUsd: result.netProceedsUsd } : {}) }
 }

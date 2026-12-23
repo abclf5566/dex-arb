@@ -1,3 +1,4 @@
+import { withSuiReplenishMarket } from './suiLoopFixture.ts'
 import {dryPaths} from './dryPaths.ts'
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,7 +52,7 @@ test('closed-loop floor preserves larger budgets and respects both hard caps', (
 })
 
 test('negative edge stays negative with loss opt-in and is rejected by normal verification', async () => {
-    const api = { ...publicClients, fetchAftermathQuote: async () => ({ coinOutRaw: 1_900_000_000_000n, protocols: ['Cetus'] }) }
+    const api = withSuiReplenishMarket({ ...publicClients, fetchAftermathQuote: async () => ({ coinOutRaw: 1_900_000_000_000n, protocols: ['Cetus'] }) })
     const config = { ...defaults, maxSlippageBps: 200 }
     await assert.rejects(exec.verify(2, request, config, [], api), /edge_or_slippage edgeBps=-/)
     const plan = await exec.verify(2, request, config, [], api, true)

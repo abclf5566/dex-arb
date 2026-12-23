@@ -1,3 +1,4 @@
+import { withSuiLoop } from './suiLoopFixture.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,22 +20,31 @@ export const deep = target('DEEP', '0xb::fixture::B', 6)
 export const first = { tradeId: 'first', symbol: cetus.symbol, target: cetus, usd: 2 }
 export const second = { tradeId: 'second', symbol: deep.symbol, target: deep, usd: 2 }
 
-export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1', bid = 2) {
+export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1', bid = 2, cetusBid?: number) {
     const dir = mkdtempSync(join(tmpdir(), 'closed-loop-'))
     t.after(() => rmSync(dir, { force: true, recursive: true }))
     const ledgerPath = join(dir, 'test.jsonl')
     const accounting = ledgerPath + '.accounting.json'
     const events: string[] = []
     const orders = new Map<string, Parameters<KucoinPrivateClient['placeOrder']>[0]>()
-    let movedSui = '0'
+    let movedSui = '0', soldSui = false
+    const boughtSui = { main: 0, trade: 0 }
+    // One KuCoin SUI ledger shared by both paths: Path 1 sell-back deposits and Path 2 buy-backs.
+    const suiAvailable = (type?: string) => (type === 'trade' && !soldSui ? Number(movedSui) : 0) +
+        (type === 'main' || type === 'trade' ? boughtSui[type] : boughtSui.main + boughtSui.trade)
     const kucoin: KucoinPrivateClient = {
         getAccounts: async (currency = '') => {
             if (currency === 'USDT') return [{ currency, type: 'trade', available: '10' }]
-            const amount = currency === 'SUI' ? movedSui : currency === 'CETUS' ? '1.9' : '2.2'
+            if (currency === 'SUI') return (['main', 'trade'] as const).map(type => ({ currency, type, available: String(suiAvailable(type)) }))
+            const amount = currency === 'CETUS' ? '1.9' : '2.2'
             return [{ currency, type: currency === 'CETUS' ? 'main' : 'trade', available: events.includes('move-' + currency) ? amount : '0' }]
         },
         innerTransfer: async x => {
-            if (x.currency === 'SUI') movedSui = x.amount
+            if (x.currency === 'SUI' && x.from === 'main') movedSui = x.amount
+            if (x.currency === 'SUI' && x.from === 'trade' && x.to === 'main') {
+                boughtSui.trade -= Number(x.amount)
+                boughtSui.main += Number(x.amount)
+            }
             events.push('move-' + x.currency)
             return { orderId: x.clientOid }
         },
@@ -46,7 +56,8 @@ export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1',
         },
         getOrder: async id => {
             const x = orders.get(id)!
-            if (x.symbol === 'SUI-USDT') return { ...x, id, isActive: false, dealSize: x.size!,
+            if (x.symbol === 'SUI-USDT' && x.side === 'sell') soldSui = true
+            if (x.symbol === 'SUI-USDT' && x.side === 'sell') return { ...x, id, isActive: false, dealSize: x.size!,
                 dealFunds: (Number(x.size) * bid).toFixed(8), fee: '0.002', feeCurrency: 'USDT' }
             const amount = x.side === 'buy' ? '1.9' : '2.2'
             return { ...x, id, isActive: false, dealSize: amount, dealFunds: amount, fee: '0.002', feeCurrency: 'USDT' }
@@ -96,12 +107,30 @@ export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1',
                 ? suiMarket : ({ enableTrading: true as boolean, feeCategory: 1, baseIncrement: '0.000001' }),
             fetchKucoinMidPrice: async () => 2,
             fetchKucoinOrderbook: async (symbol?: string) => symbol === 'SUI-USDT'
-                ? { asks: [[bid + 0.01, 100]], bids: [[bid, 100]] } : { asks: [[1, 100]], bids: [[1, 100]] },
+                ? { asks: [[bid + 0.01, 100]], bids: [[bid, 100]] } : symbol === 'CETUS-USDT' && cetusBid !== undefined ? { asks: [[1, 100]], bids: [[cetusBid, 100]] }
+                : symbol === 'DEEP-USDT' ? { asks: [[2.1, 100]], bids: [[2, 100]] }
+                : { asks: [[1, 100]], bids: [[1, 100]] },
             fetchAftermathQuote: async (_: string, out: string) => ({
                 coinOutRaw: out === sui ? output : out === cetus.coinType ? 2_200_000_000n : 2_200_000n, protocols: ['Cetus']
             })
         }
     } satisfies Dependencies & { discoverTargets: () => Promise<typeof cetus[]> }
+    withSuiLoop(deps, events, { keepSuiSymbol: true, sharedSuiAccounts: true })
+    const readOrder = kucoin.getOrder
+    kucoin.getOrder = async id => {
+        const fill = await readOrder(id)
+        const x = orders.get(id)
+        if (x?.symbol === 'SUI-USDT' && x.side === 'buy' && fill.isActive === false && !events.includes('bought-' + id)) {
+            events.push('bought-' + id)
+            boughtSui.trade += Number((x as { filled?: string }).filled ?? fill.dealSize)
+        }
+        return fill
+    }
+    const submit = kucoin.submitWithdrawal
+    kucoin.submitWithdrawal = async x => {
+        if (x.currency === 'SUI') boughtSui.main -= Number(x.amount)
+        return submit(x)
+    }
     const reconcile = () => appendTransition({
         tradeId: 'other', path: 1, symbol: 'CETUS', usd: 2, dryRun: false, at: Date.now(), state: 'manual_reconcile_required'
     }, ledgerPath)

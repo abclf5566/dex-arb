@@ -4,6 +4,7 @@ import { evaluateQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts'
 import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type { KucoinChainStatus, KucoinSymbolInfo } from '../../strategies/kucoin-sui-arb/types.ts'
 import { baseLot, baseMinSizeRaw, planOutput } from './amounts.ts'
+import { estimateReplenish, type ReplenishMarket } from './suiReplenishPlan.ts'
 import { computeDynamicSlippage, formatExecutionDiagnostics, HARD_EXEC_LEG_SLIPPAGE_CAP_BPS, MAX_ORDERBOOK_SLIPPAGE_BPS } from './dynamicSlippage.ts'
 
 export function marketRules(info: KucoinSymbolInfo, decimals: number, sell: boolean) {
@@ -49,6 +50,7 @@ interface MarketQuote {
     rules: ReturnType<typeof marketRules>
     chain: KucoinChainStatus
     sui?: Awaited<ReturnType<typeof fetchSuiMarket>>
+    replenish?: ReplenishMarket
     minEdge?: number
     floor?: number
 }
@@ -60,8 +62,17 @@ export function planMarketQuote(quote: MarketQuote) {
     const receiving = sui?.rules ?? rules
     const output = planOutput(path, outputRaw, target.decimals, receiving.lot, path === 2 ? chain : sui?.chain, receiving.minSize)
     const context = sui ? { ...input, suiBids: sui.bids, suiTakerFeeBps: sui.rules.takerFeeBps } : input
-    const result = evaluateQuote(context, target, path, output.sellableRaw)
-    if (!result) throw Error('quote')
+    const quoted = evaluateQuote(context, target, path, output.sellableRaw)
+    if (!quoted) throw Error('quote')
+    const replenish = path === 2 ? quote.replenish : undefined
+    if (path === 2 && !replenish) throw Error('sui_replenish_unavailable')
+    const loopEdge = (sellableRaw: bigint) => {
+        const evaluated = evaluateQuote(context, target, 2, sellableRaw)
+        const proceeds = evaluated && 'netProceedsUsd' in evaluated ? evaluated.netProceedsUsd : undefined
+        if (proceeds === undefined || !replenish) throw Error('quote')
+        return estimateReplenish(replenish, proceeds, input.tradeSizeUsd / input.suiPriceUsd).edge
+    }
+    const result = replenish ? { ...quoted, edge: loopEdge(output.sellableRaw), scanEdge: loopEdge(output.sellableRaw) } : quoted
     const { edge, price, slippageBps, suiSellPrice, suiSellSlippageBps } = result
     const dynamic = checkedLimit(path, price, slippageBps, edge, rules.tick, floor, minEdge)
     let suiSell
@@ -74,6 +85,7 @@ export function planMarketQuote(quote: MarketQuote) {
         checkSellFunds(output.sellableRaw, target.decimals, dynamic.kucoinLimitPrice, rules.minFunds)
     }
     const relaxed = relaxedOutputFloor({ path, context, target, outputRaw, output, receiving, chain: path === 2 ? chain : sui?.chain, minEdge, floor, edge,
+        replenish, loopEdge,
         limitPrice: suiSell?.limitPrice ?? dynamic.kucoinLimitPrice,
         dexSlippageBps: dynamic.dexSlippageBps })
     return { ...rules, ...output, ...dynamic, ...result, suiSell, requiredOutputRaw: relaxed }
@@ -92,6 +104,8 @@ interface RelaxInput {
     edge: number
     limitPrice: number
     dexSlippageBps: number
+    replenish?: ReplenishMarket
+    loopEdge: (sellableRaw: bigint) => number
 }
 
 // The quoted lot boundary is kept only while the next lower lot would fall below the edge threshold.
@@ -113,7 +127,13 @@ function relaxedOutputFloor(q: RelaxInput) {
         try { candidate = creditFloor(sellable) }
         catch { return undefined }
         const evaluated = evaluateQuote(q.context, q.target, q.path, candidate.sellableRaw)
-        if (!evaluated || !(evaluated.edge >= q.minEdge)) return undefined
+        if (!evaluated) return undefined
+        let candidateEdge = evaluated.edge
+        if (q.replenish) {
+            try { candidateEdge = q.loopEdge(candidate.sellableRaw) }
+            catch { return undefined }
+        }
+        if (!(candidateEdge >= q.minEdge)) return undefined
         try { checkSellFunds(candidate.sellableRaw, decimals, q.limitPrice, rules.minFunds) }
         catch { return undefined }
         return candidate

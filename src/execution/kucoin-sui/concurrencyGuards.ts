@@ -35,10 +35,12 @@ export function reserveSuiCapacity(owner: string, requiredMist: bigint, currentB
     })
 }
 
-// A sale must not supply the balance increase used to confirm an internal transfer.
+// A sale or SUI buy-back must not supply the balance increase used to confirm an internal transfer,
+// and Path 2 must finish buying SUI back before Path 1 can spend the same KuCoin trade USDT.
 let usdtQueue = Promise.resolve()
 export function serializeUsdtTradeMutation<T>(fn: () => Promise<T>): Promise<T> {
     const next = usdtQueue.then(fn)
     usdtQueue = next.then(() => {}, () => {})
     return next
 }
+export const serializeKucoinFundsMutation = serializeUsdtTradeMutation

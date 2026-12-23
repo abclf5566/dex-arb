@@ -1,6 +1,7 @@
 import type * as calc from './calculator.ts'
 export interface KucoinChainStatus {
   precision?: number
+  withdrawPrecision?: number
   depositMinSize?: string | number | null
   chainId: string
   contractAddress: string
@@ -16,6 +17,7 @@ export interface KucoinSymbolInfo {
   baseIncrement?: string
   baseMinSize?: string
   quoteMinSize?: string
+  quoteIncrement?: string
   minFunds?: string
 }
 export type Levels = readonly (readonly (number | string)[])[]

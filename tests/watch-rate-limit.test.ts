@@ -64,7 +64,8 @@ test('watch keeps scanning a free path while the other path trades, with reduced
     d.sleep = async () => { if (++sleeps === 2) release() }
     await runWatchLoop({ ...o, paths: [1, 2], minEdgeBps: 5000, maxTicks: 3 }, d)
     assert.doesNotMatch(logs.join(''), /scan_deferred_active_trade/)
-    assert.equal(counts.book, targets.length * 3)
+    // Each scan also reads the SUI-USDT ask book once for the Path 2 SUI buy-back leg.
+    assert.equal(counts.book, targets.length * 3 + 3)
 })
 
 test('scanner bounds simultaneous KuCoin requests to its concurrency', async () => {

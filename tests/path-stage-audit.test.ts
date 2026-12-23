@@ -1,3 +1,4 @@
+import { withSuiReplenishMarket } from './suiLoopFixture.ts'
 import { suiMarket, withSuiSell } from './suiSellFixture.ts'
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -255,6 +256,7 @@ for (const path of [1, 2] as const) {
         api.fetchAftermathQuote = async () => ({ coinOutRaw, protocols: ['Cetus'] });
         api.fetchKucoinMidPrice = async () => 3.94;
         api.fetchKucoinOrderbook = async () => ({ asks: [[.01, 100000]], bids: [[3.94, 100000]] });
+        Object.assign(api, withSuiReplenishMarket(api));
         if (path === 1) {
             const symbol = api.fetchKucoinSymbol!;
             api.fetchKucoinSymbol = async s => s === 'SUI-USDT' ? { ...suiMarket, baseIncrement: '0.001' } : symbol(s);
@@ -264,9 +266,12 @@ for (const path of [1, 2] as const) {
         const verify = (allowLoss = false) => exec.verify(path, depositRequest, config, [], api, allowLoss);
         const full = await verify();
         assert.ok(full.edge >= config.minEdgeBps);
-        assert.equal(full.extraBudgetBps, Math.floor(full.edge * 0.7));
-        assert.ok(full.kucoinExtraBps < config.maxSlippageBps && full.dexSlippageBps < config.maxSlippageBps);
+        assert.equal(full.extraBudgetBps, Math.min(300, Math.floor(full.edge * 0.7)));
+        // Production applies no loss-test floor; each leg stays within the 150 bps hard leg cap.
+        assert.ok(full.kucoinExtraBps <= 150 && full.dexSlippageBps <= 150);
         api.fetchKucoinCurrencySui = async () => ({ ...chain, precision: 0 });
+        // Path 2 buys SUI back near 4.2 USDT, so the credit truncated to 5 no longer returns the SUI spent.
+        Object.assign(api, withSuiReplenishMarket(api, path === 2 ? { suiAsk: 4.2 } : {}));
         await assert.rejects(verify(), /edge_or_slippage edgeBps=-/);
         const truncated = await verify(true);
         assert.ok(truncated.edge < 0);
@@ -329,8 +334,10 @@ test('P2 moves and sells full or 8-place credit and rejects under- and over-cred
         const { deps, kucoin, order, address, events, assertManual } = fixture(t, 2, 2_200_123_456_789n);
         const chain = await deps.publicClients!.fetchKucoinCurrencySui!(currency);
         deps.publicClients!.fetchKucoinCurrencySui = async () => ({ ...chain!, precision: 8 });
+        deps.publicClients = withSuiReplenishMarket(deps.publicClients!);
         kucoin.listDeposits = async () => ({ items: [{ currency, address, amount, status: 'SUCCESS', walletTxId: 'digest' }] });
         deps.publicClients!.fetchKucoinSymbol = async () => ({ enableTrading: true, feeCategory: 1, baseIncrement: '0.000000001' });
+        deps.publicClients = withSuiReplenishMarket(deps.publicClients!);
         order.dealSize = amount;
         const move = t.mock.method(kucoin, 'innerTransfer');
         const place = t.mock.method(kucoin, 'placeOrder');
@@ -352,13 +359,15 @@ test('P2 production edge counts only sellable lots of the truncated credit', asy
     const api = deps.publicClients!;
     const chain = await api.fetchKucoinCurrencySui!(currency);
     api.fetchKucoinCurrencySui = async () => ({ ...chain!, precision: 2 });
-    api.fetchKucoinOrderbook = async () => ({ asks: [], bids: [[3.94, 100]] });
+    api.fetchKucoinOrderbook = async () => ({ asks: [], bids: [[3.965, 100]] });
+    Object.assign(api, withSuiReplenishMarket(api));
     const config = exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG;
-    const verify = (output: number, baseIncrement: string) => exec.verify(2, request, config, [], {
+    const verify = (output: number, baseIncrement: string) => exec.verify(2, request, config, [], withSuiReplenishMarket({
         ...api,
-        fetchKucoinSymbol: async () => ({ enableTrading: true, feeCategory: 1, baseIncrement }),
+        fetchKucoinSymbol: async (s?: string) => s === 'SUI-USDT' ? api.fetchKucoinSymbol!(s) :
+            { enableTrading: true, feeCategory: 1, baseIncrement },
         fetchAftermathQuote: async () => ({ coinOutRaw: toRawUnits(output, target.decimals), protocols: ['Cetus'] })
-    });
+    }));
 
     // Selling the 5.12 credit covers $20 plus fees and gas. Selling only 5 grosses $19.70.
     assert.ok((await verify(5.129, '0.01')).edge >= config.minEdgeBps);
@@ -408,20 +417,22 @@ test('P2 moves exact credit from main to trade and waits for availability', asyn
         const amount = '2200.000000000';
         const transfers: Transfer[] = [];
         kucoin.listDeposits = async () => ({ items: [{ currency, address, amount, status: 'SUCCESS', walletTxId: 'digest:2' }] });
-        kucoin.innerTransfer = async x => { transfers.push(x); return { orderId: 'move' }; };
+        kucoin.innerTransfer = async x => { transfers.push(x); if (x.currency === 'SUI') events.push('xfer-sui'); return { orderId: 'move' }; };
         let checks = 0;
         const get = kucoin.getAccounts;
         kucoin.getAccounts = async asset => asset === currency
             ? [{ currency, type: 'trade', available: transfers.length && ++checks >= 2 && credited ? '2201' : '1' }] : get(asset);
         const place = kucoin.placeOrder;
         kucoin.placeOrder = async x => {
+            if (x.side !== 'sell') return place(x);
             assert.equal(checks, 2);
             assert.equal(x.size, '2200');
-            assert.equal(x.timeInForce, 'IOC');
+            assert.equal(x.type, 'market');
+            assert.equal(x.timeInForce, undefined);
             return place(x);
         };
         const result = await exec.executePath2(request, deps);
-        assert.deepEqual(transfers, [{ clientOid: 'boundary-p2-in-tok', currency, from: 'main', to: 'trade', amount: '2200' }]);
+        assert.deepEqual(transfers.filter(x => x.currency !== 'SUI'), [{ clientOid: 'boundary-p2-in-tok', currency, from: 'main', to: 'trade', amount: '2200' }]);
         if (credited) assert.equal(result.state, 'settled');
         else {
             assertManual(result);
@@ -435,6 +446,7 @@ test('P2 simulation below a lot aborts before signing', async t => {
     const { deps, events, states, assertAborted } = fixture(t, 2);
     deps.publicClients!.fetchAftermathQuote = async () => ({ coinOutRaw: 2_201_000_000_000n, protocols: ['Cetus'] });
     deps.publicClients!.fetchKucoinSymbol = async () => ({ enableTrading: true, feeCategory: 1, baseIncrement: '2201' });
+    deps.publicClients = withSuiReplenishMarket(deps.publicClients!);
     const result = await exec.executePath2(request, deps);
     assertAborted(result);
     assert.equal(result.reason, 'swap_output_below_minimum');
@@ -458,7 +470,7 @@ test('P1 rejects malformed placement IDs before polling a zero fill', async t =>
 test('P2 rejects a reused partial sell even when its execution matches the expected lot quantity', async t => {
     for (const [priorSize, finalSize] of [['2301', undefined], [undefined, '2300']] as const) {
         const { deps, kucoin, order, events, assertManual } = fixture(t, 2);
-        kucoin.getOrderByClientOid = async () => ({ ...order, ...zeroFill, isActive: true, size: priorSize });
+        kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : ({ ...order, ...zeroFill, isActive: true, size: priorSize });
         kucoin.getOrder = async () => ({ ...order, size: finalSize });
         const result = await exec.executePath2(request, deps);
         assertManual(result);
@@ -469,7 +481,7 @@ test('P2 rejects a reused partial sell even when its execution matches the expec
 
 test('P1 rejects a decreasing positive fill even within the original order size', async t => {
     const { deps, kucoin, order, assertManual } = fixture(t, 1);
-    kucoin.getOrderByClientOid = async () => ({ ...order, isActive: true, size: '2000', dealSize: '1968.000000001' });
+    kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : ({ ...order, isActive: true, size: '2000', dealSize: '1968.000000001' });
     const result = await exec.executePath1(request, deps);
     assertManual(result);
     assert.equal(result.detail, 'ioc_fill_mismatch');
@@ -482,9 +494,10 @@ for (const source of ['prior', 'active poll']) {
             const terminal = { ...order, ...zeroFill };
             const earlier = { ...terminal, isActive: true, ...change };
             const polls = [terminal];
-            if (source === 'prior') kucoin.getOrderByClientOid = async () => ({ ...earlier, size: order.dealSize });
+            if (source === 'prior') kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : ({ ...earlier, size: order.dealSize });
             else polls.unshift(earlier);
-            kucoin.getOrder = async () => polls.shift()!;
+            const loopOrder1 = kucoin.getOrder;
+            kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder1(id) : polls.shift()!;
             const result = await exec.executePath1(request, deps);
             assertManual(result);
             assert.equal(result.detail, 'ioc_metadata_mismatch');
@@ -497,7 +510,7 @@ test('P1 checks active poll sizes against a new submission or a reused order wit
         const { deps, kucoin, order, assertManual } = fixture(t, 1);
         let size = order.dealSize;
         const terminal = { ...order, ...zeroFill };
-        if (reused) kucoin.getOrderByClientOid = async () => ({ id: order.id, isActive: true } as exec.Order);
+        if (reused) kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : ({ id: order.id, isActive: true } as exec.Order);
         else kucoin.placeOrder = async x => { size = x.size!; return { orderId: order.id }; };
         let polls = 0;
         kucoin.getOrder = async () => {
@@ -530,10 +543,11 @@ for (const path of [1, 2] as const) {
             const over = decimal(raw(size, target.decimals) + 1n, target.decimals);
             const dealSize = scenario === 'overfill' ? over : scenario === 'malformed' ? '1e2' : size + '.000';
             const earlier = { ...order, isActive: true, dealSize };
-            kucoin.getOrderByClientOid = async () => source === 'lookup' ? earlier : { ...earlier, dealSize: '1' };
+            kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : source === 'lookup' ? earlier : { ...earlier, dealSize: '1' };
             const polls: exec.Order[] = [{ ...order, size }];
             if (source === 'active') polls.unshift({ ...earlier, dealSize: '2' }, earlier);
-            kucoin.getOrder = async () => polls.shift()!;
+            const loopOrder2 = kucoin.getOrder;
+            kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder2(id) : polls.shift()!;
             const result = await run(request, deps);
             if (scenario === 'valid') assert.equal(result.state, 'settled');
             else {
@@ -551,7 +565,8 @@ for (const path of [1, 2] as const) {
             polls.unshift({ ...order, isActive: true, dealSize });
             return { orderId: order.id };
         };
-        kucoin.getOrder = async () => polls.shift()!;
+        const loopOrder3 = kucoin.getOrder;
+        kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder3(id) : polls.shift()!;
         const result = await run(request, deps);
         assertManual(result);
         assert.equal(result.detail, 'order_size_exceeded');
@@ -561,13 +576,14 @@ for (const path of [1, 2] as const) {
         for (const conflict of [false, true]) {
             const { deps, kucoin, order, assertManual } = fixture(t, path);
             const active = { ...order, isActive: true, ...zeroFill };
-            kucoin.getOrderByClientOid = async () => active;
+            kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : active;
             const polls: exec.Order[] = [
                 { ...active, size: conflict ? '1' : order.dealSize },
                 { ...active, size: order.dealSize },
                 { ...order, size: conflict ? order.dealSize : undefined }
             ];
-            kucoin.getOrder = async () => polls.shift()!;
+            const loopOrder4 = kucoin.getOrder;
+            kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder4(id) : polls.shift()!;
             const result = await run(request, deps);
             assertManual(result);
             assert.equal(result.detail, conflict ? 'order_size_mismatch' : 'order_size_missing');
@@ -578,8 +594,8 @@ for (const path of [1, 2] as const) {
         for (const [priorSize, fillSize] of [['0', undefined], [undefined, '0.000'], ['0.00', '0']] as const) {
             const { deps, kucoin, order, assertManual } = fixture(t, path);
             const terminal = { ...order, ...zeroFill };
-            kucoin.getOrderByClientOid = async () => ({ ...terminal, size: priorSize });
-            kucoin.getOrder = async () => ({ ...terminal, size: fillSize });
+            kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : ({ ...terminal, size: priorSize });
+            (() => { const loopOrder5 = kucoin.getOrder; kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder5(id) : ({ ...terminal, size: fillSize }); })()
             const result = await run(request, deps);
             assertManual(result);
             assert.equal(result.detail, 'order_size_invalid');
@@ -597,8 +613,8 @@ for (const path of [1, 2] as const) {
             [size, size + '.000000001', 'order_size_mismatch']
         ] as const) {
             const { deps, kucoin, order, events, assertManual } = fixture(t, path);
-            kucoin.getOrderByClientOid = async () => ({ ...order, size: priorSize });
-            kucoin.getOrder = async () => ({ ...order, size: fillSize });
+            kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : ({ ...order, size: priorSize });
+            (() => { const loopOrder6 = kucoin.getOrder; kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder6(id) : ({ ...order, size: fillSize }); })()
             const result = await run(request, deps);
             if (error) {
                 assertManual(result);
@@ -613,7 +629,7 @@ for (const path of [1, 2] as const) {
             const { deps, kucoin, order, events, assertManual } = fixture(t, path);
             const d = target.decimals;
             let size = decimal(raw(order.dealSize, d) - 1n, d);
-            if (prior) kucoin.getOrderByClientOid = async () => ({ ...order, size });
+            if (prior) kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : ({ ...order, size });
             else kucoin.placeOrder = async x => {
                 size = x.size!;
                 return { orderId: order.id };

@@ -6,7 +6,7 @@ import type { Order } from './types.ts'
 
 const MAX_GET_ORDER_NOT_FOUND_RETRIES = 5
 
-interface OrderContext {
+export interface OrderContext {
     k: KucoinPrivateClient
     id: string
     usd: number

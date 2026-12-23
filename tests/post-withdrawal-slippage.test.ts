@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify,
     type Dependencies, type Swap } from '../src/execution/kucoin-sui/index.ts'
-import { unwindFloor, unwindSellLimit, unwindSwap } from '../src/execution/kucoin-sui/unwindSlippage.ts'
+import { guardMarketSell, unwindFloor, unwindSwap } from '../src/execution/kucoin-sui/unwindSlippage.ts'
 import { fixture, first, second, sui, address } from './closedLoopFixture.ts'
 
 const entryOut = 3_056_950_444n
@@ -105,21 +105,20 @@ test('configured unwind tolerance is bounded by the 200 bps hard cap', async t =
 })
 
 for (const [label, bid] of [['1 tick', 0.6999], ['5 ticks', 0.6995], ['50 bps', 0.6965], ['100 bps', 0.693]] as const) {
-    test('Path 1 SUI-USDT sell-back after ' + label + ' drift fills with a relaxed IOC limit', async t => {
+    test('Path 1 SUI-USDT sell-back after ' + label + ' drift passes the crash guard and fills with a market sell', async t => {
         const f = setup(t, 0, bid)
         const result = await executePath1(atomic, f.deps)
         assert.equal(result.state, 'settled', result.detail ?? result.reason)
         const sell = f.sells().find(x => x.symbol === 'SUI-USDT')!
-        assert.ok(Number(sell.price) <= bid, sell.price + ' > ' + bid)
-        assert.ok(Number(sell.price) >= 0.7 * 0.98 - 0.0001)
+        assert.deepEqual([sell.type, sell.price, sell.timeInForce], ['market', undefined, undefined])
     })
 }
 
-test('Path 1 SUI-USDT sell-back keeps the planned limit while the fresh bid stays above it', async t => {
+test('Path 1 SUI-USDT sell-back uses a market sell while the fresh bid stays above the planned limit', async t => {
     const f = setup(t, 0)
     assert.equal((await executePath1(atomic, f.deps)).state, 'settled')
-    const plan = await verify(1, atomic, { ...defaults, liveTradingEnabled: true }, [], fixture(t, entryOut, '3.05695044', 0.7).deps.publicClients)
-    assert.equal(Number(f.sells().find(x => x.symbol === 'SUI-USDT')!.price), plan.suiSell!.limitPrice)
+    const sell = f.sells().find(x => x.symbol === 'SUI-USDT')!
+    assert.deepEqual([sell.type, sell.price], ['market', undefined])
 })
 
 test('Path 1 SUI-USDT sell-back crash beyond 200 bps or an empty book fails closed', async t => {
@@ -128,21 +127,21 @@ test('Path 1 SUI-USDT sell-back crash beyond 200 bps or an empty book fails clos
     assert.equal(a.state, 'manual_reconcile_required')
     assert.equal(a.detail, 'unwind_price_crash')
     assert.equal(crash.sells().length, 0)
-    await assert.rejects(unwindSellLimit({ symbol: 'SUI-USDT', limitPrice: 0.69, tick: 1_000_000n }, 0.7, 200,
+    await assert.rejects(guardMarketSell('SUI-USDT', 3, 0.7, 200,
         { fetchKucoinOrderbook: async () => ({ bids: [], asks: [] }) }), /unwind_book_empty/)
 })
 
-test('Path 2 post-deposit token sell relaxes its IOC limit on a moderate fresh bid drop', async t => {
+test('Path 2 post-deposit token sell passes the crash guard and fills with a market sell on a moderate fresh bid drop', async t => {
     const f = fixture(t, 1_100_000_000n, '1.1', 2)
     const api = f.deps.publicClients
     const book = api.fetchKucoinOrderbook
     api.fetchKucoinOrderbook = async (s?: string) => s === second.symbol + '-USDT' &&
-        loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited') ? { bids: [[0.995, 100000]], asks: [[1.01, 100000]] }
+        loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited') ? { bids: [[1.995, 100000]], asks: [[2.01, 100000]] }
         : book(s)
     const result = await executePath2({ ...second, atomicDepositPtb: true }, f.deps)
     assert.equal(result.state, 'settled', result.detail ?? result.reason)
     const sell = [...f.orders.values()].find(x => x.side === 'sell')!
-    assert.ok(Number(sell.price) <= 0.995)
+    assert.deepEqual([sell.type, sell.price], ['market', undefined])
 })
 
 test('unwind floor and fresh-route minimum follow the specified bounds', async () => {

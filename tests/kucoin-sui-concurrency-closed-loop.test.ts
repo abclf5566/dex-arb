@@ -28,7 +28,8 @@ test('distinct assets overlap, settle both JSONL trades and persist both entries
 })
 
 test('same canonical asset blocks the second path before planned', async t => {
-    const f = fixture(t)
+    // CETUS Path 2 must clear the SUI buy-back loop edge so the asset lock, not the edge gate, rejects it.
+    const f = fixture(t, undefined, undefined, undefined, 2)
     await Promise.all([
         executePath1(first, f.deps).then(r => assert.equal(r.state, 'settled')),
         assert.rejects(executePath2({ ...first, tradeId: 'other' }, f.deps), /asset_inflight/)
@@ -56,7 +57,7 @@ for (const atomicDepositPtb of [false, true]) test('shared SUI reserve blocks on
     const f = fixture(t)
     const balance = f.deps.balance
     const tight = atomicDepositPtb ? 1_699_999_999n : 1_799_999_999n
-    const deps = { ...f.deps, balance: async (a: string, c: string) => c === sui ? tight : balance(a, c) }
+    const deps = { ...f.deps, balance: async (a: string, c: string) => c === sui ? tight + await balance(a, c) - 10_000_000_000n : balance(a, c) }
     const [a, b] = await Promise.all([executePath1(first, deps), executePath2({ ...second, atomicDepositPtb }, deps)])
     assert.equal(a.state, 'settled')
     assert.equal(b.state, 'aborted')
@@ -352,9 +353,14 @@ test('transfer visibility failure records the transfer digest separately from th
 test('loss opt-in lowers the swap minimum while preserving negative edge on the isolated ledger', async t => {
     const f = fixture(t)
     // The approved 1.98 tokens leave room for a 50 bps minimum inside the lot.
-    f.deps.publicClients.fetchKucoinSymbol = async () => ({ enableTrading: true, feeCategory: 1, baseIncrement: '0.022' })
+    const symbolInfo = f.deps.publicClients.fetchKucoinSymbol
+    f.deps.publicClients.fetchKucoinSymbol = async s => s === 'SUI-USDT' ? symbolInfo(s) :
+        { ...await symbolInfo(s), enableTrading: true, feeCategory: 1, baseIncrement: '0.022' }
     const coinOutRaw = 2_000_000n
     f.deps.publicClients.fetchAftermathQuote = async () => ({ coinOutRaw, protocols: ['Cetus'] })
+    // DEEP bids near 1 USDT make the SUI -> DEEP -> USDT -> SUI loop edge negative after the 0.1 SUI lot floor.
+    const book = f.deps.publicClients.fetchKucoinOrderbook
+    f.deps.publicClients.fetchKucoinOrderbook = async s => s === 'DEEP-USDT' ? { asks: [[1, 100]], bids: [[1, 100]] } : book(s)
     const build = t.mock.method(f.adapter, 'build')
     const args = [...f.args, '--mode', 'path2', '--execute']
     assert.equal((await runClosedLoopTest(args, f.deps)).results[0].state, 'rejected')

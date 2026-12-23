@@ -17,7 +17,8 @@ type Common = 'planned' | 'sui_swap_submitted' | 'settled' | 'aborted' | 'failed
 type DepositSale = 'sui_swap_confirmed' | 'kucoin_deposit_credited' | 'kucoin_sell_transfer_pending' | 'kucoin_sell_submitted'
 export type Path1State = Common | DepositSale | 'kucoin_transfer_pending'
      | 'kucoin_order_placed' | 'kucoin_order_filled' | 'kucoin_withdraw_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
-export type Path2State = Common | DepositSale | 'sui_deposit_submitted';
+export type Path2State = Common | DepositSale | 'sui_deposit_submitted' | 'kucoin_sui_buy_submitted' | 'kucoin_sui_bought' |
+    'kucoin_sui_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
 
 export interface ResolvedSuiTarget { symbol: string; coinType: string; decimals: number; kucoinCurrency: string; kucoinSymbol: string }
 export interface Path1Request {
@@ -46,6 +47,7 @@ export interface LedgerRecord {
     before?:Record<string,string>; after?:Record<string,string>;
     realizedUsd?: number;
     realizedBps?: number;
+    suiDeltaRaw?: string;
     reference?: string;
     edgeBps?: number;
 }
@@ -64,6 +66,7 @@ export interface Order {
     type?: string;
     timeInForce?: string;
     size?: string;
+    funds?: string;
     id: string;
     isActive: boolean;
     dealSize: string;

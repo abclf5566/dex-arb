@@ -1,4 +1,5 @@
 import { fetchSuiMarket, marketRules, planMarketQuote } from './marketPlan.ts'
+import { fetchSuiReplenishMarket } from './suiReplenishPlan.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts'
 import { verifyTokenIdentity } from '../../rules/validation.ts'
@@ -21,9 +22,11 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
             else active--
         }
     }
-    const [suiPriceUsd, sui] = await Promise.all([
+    const [suiPriceUsd, sui, replenish] = await Promise.all([
         kucoin(()=>api.fetchKucoinMidPrice('SUI-USDT')),
-        atomicDepositPtb && paths.includes(1) ? fetchSuiMarket(api).catch(() => undefined) : undefined
+        atomicDepositPtb && paths.includes(1) ? kucoin(() => fetchSuiMarket(api)).catch(() => undefined) : undefined,
+        // Path 2 closes SUI -> SUI, so its edge needs the SUI buy-back book and KuCoin SUI withdrawal settings.
+        paths.includes(2) ? kucoin(() => fetchSuiReplenishMarket(api)).catch(() => undefined) : undefined
     ])
     let best:Candidate|undefined, cacheHits=0,cacheMisses=0, skippedNoRoute=0
     const bestByPath:Partial<Record<Path,Candidate>>={},winnerByPath:typeof bestByPath={}
@@ -47,6 +50,7 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         for(const path of paths){
             if(signal.aborted) break
             if (path === 1 && atomicDepositPtb && !sui) continue
+            if (path === 2 && !replenish) continue
             let rules
             try { rules = marketRules(info, target.decimals, path === 2) }
             catch { continue }
@@ -57,7 +61,7 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
             if (!quote || quote.coinOutRaw <= 0n || !quote.protocols.length) { skippedNoRoute++; continue }
             let result
             try {
-                result = planMarketQuote({ path, input, target, outputRaw: quote.coinOutRaw, rules, chain, sui })
+                result = planMarketQuote({ path, input, target, outputRaw: quote.coinOutRaw, rules, chain, sui, replenish })
             } catch { continue }
             const { scanEdge: edge, executable } = result
             if(!Number.isFinite(edge)) continue

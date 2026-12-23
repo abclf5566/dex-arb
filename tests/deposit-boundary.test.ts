@@ -1,4 +1,5 @@
 import { withSuiSell } from './suiSellFixture.ts'
+import { withSuiReplenishMarket } from './suiLoopFixture.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { fixture, request, target } from './engineFixture.ts'
@@ -20,18 +21,19 @@ async function setup(t: TestContext, path: 1 | 2, actual = ten) {
     api.fetchKucoinCurrencySui = async asset => ({ ...(asset === 'SUI' ? sui : chain), precision: 8 })
     api.fetchKucoinSymbol = market('1')
     api.fetchKucoinOrderbook = async () => ({ asks: [[.01, 100000]], bids: [[2.02, 100000]] })
+    Object.assign(api, withSuiReplenishMarket(api, { suiAsk: 1.7, keepSuiSymbol: true }))
     api.fetchAftermathQuote = quote(ten)
     f.kucoin.getDepositAddress = async currency => [{ currency, address: f.address, chain: 'sui' }]
     const build = t.mock.method(f.sui, 'build')
     return { ...f, api, build, chain, suiChain: sui }
 }
 
-test('P2 at +86 bps rejects a one-raw-unit simulation shortfall that would lose an entire lot', async t => {
+test('P2 at +997 bps after SUI replenishment costs rejects a one-raw-unit simulation shortfall that would lose an entire lot', async t => {
     for (const atomicDepositPtb of [false, true]) {
         const { deps, api, events, build, assertAborted } = await setup(t, 2, ten - 1n)
         const plan = await verify(2, request, config, [], api)
-        assert.equal(Math.round(plan.edge), 86)
-        assert.ok(plan.dexSlippageBps > 0 && plan.dexSlippageBps < config.maxSlippageBps)
+        assert.equal(Math.round(plan.edge), 997)
+        assert.ok(plan.dexSlippageBps >= 0 && plan.dexSlippageBps <= 150)
         assert.equal(plan.sellableRaw, ten)
         assert.equal(plan.requiredOutputRaw, ten)
         const credited = expectedDepositRaw(ten - 1n, target.decimals, plan.depositPrecision)
@@ -47,7 +49,7 @@ test('P2 at +86 bps rejects a one-raw-unit simulation shortfall that would lose 
 
 test('P2 rounds the approved lot up to the first usable credit unit', async t => {
     const { api } = await setup(t, 2)
-    api.fetchKucoinSymbol = market('10.000000005')
+    { const suiSymbol = api.fetchKucoinSymbol! as (s?: string) => ReturnType<NonNullable<typeof api.fetchKucoinSymbol>>, base = market('10.000000005'); api.fetchKucoinSymbol = async (s?: string) => s === 'SUI-USDT' ? { ...await suiSymbol(s), baseIncrement: '0.0001', baseMinSize: '0.0001' } : base() }
     api.fetchAftermathQuote = quote(ten + 19n)
     const plan = await verify(2, request, config, [], api)
     assert.equal(plan.sellableRaw, ten + 5n)
@@ -148,10 +150,10 @@ for (const path of [1, 2] as const) {
         const boundary = path === 1 ? 11_000_000_000n : ten
         api.fetchAftermathQuote = quote(boundary + (path === 1 ? 9n : 10_000_000n))
         for (const depositMinSize of [null, undefined, Number(boundary) / 1e9, String(boundary / 10n ** 9n) + '.0000000001', '100']) {
-            api.fetchKucoinCurrencySui = async asset => ({
-                ...(asset === 'SUI' ? suiChain : chain), precision: 8,
-                depositMinSize: (asset === 'SUI') === (path === 1) ? depositMinSize : '999'
-            })
+            api.fetchKucoinCurrencySui = async asset => asset === 'SUI' ? {
+                ...suiChain, precision: 8, withdrawalMinFee: '0', withdrawalMinSize: '0.01',
+                depositMinSize: path === 1 ? depositMinSize : '999'
+            } : { ...chain, precision: 8, depositMinSize: path === 1 ? '999' : depositMinSize }
             if (typeof depositMinSize === 'string') {
                 await assert.rejects(run(atomic, deps), /below_deposit_min_size/)
                 await assert.rejects(verify(path, atomic, config, [], api, true), /below_deposit_min_size/)
@@ -167,11 +169,11 @@ for (const path of [1, 2] as const) {
     test('P' + path + ' requires a positive exact baseIncrement even under loss opt-in', async t => {
         const { deps, api, events, states } = await setup(t, path)
         for (const increment of [undefined, '', '0', '-1', 'bad', '0.0000000001', '1.00000000000000000001']) {
-            api.fetchKucoinSymbol = market(increment)
+            { const suiSymbol = api.fetchKucoinSymbol! as (s?: string) => ReturnType<NonNullable<typeof api.fetchKucoinSymbol>>, base = market(increment); api.fetchKucoinSymbol = async (s?: string) => s === 'SUI-USDT' ? { ...await suiSymbol(s), baseIncrement: '0.0001', baseMinSize: '0.0001' } : base() }
             await assert.rejects(run(request, deps), /invalid_increment/)
             await assert.rejects(verify(path, request, config, [], api, true), /invalid_increment/)
         }
-        api.fetchKucoinSymbol = market('0.0000000010')
+        { const suiSymbol = api.fetchKucoinSymbol! as (s?: string) => ReturnType<NonNullable<typeof api.fetchKucoinSymbol>>, base = market('0.0000000010'); api.fetchKucoinSymbol = async (s?: string) => s === 'SUI-USDT' ? { ...await suiSymbol(s), baseIncrement: '0.0001', baseMinSize: '0.0001' } : base() }
         api.fetchAftermathQuote = quote(11_000_000_000n)
         assert.equal((await verify(path, request, config, [], api)).lot, 1n)
         assert.deepEqual(events, [])
@@ -184,24 +186,25 @@ test('watch ranks usable credits and lots, fetching SUI metadata only for atomic
     const reads: string[] = []
     api.fetchKucoinCurrencySui = async asset => {
         reads.push(asset)
-        return asset === 'SUI' ? { ...suiChain, precision: 0 } : { ...chain, precision: 2 }
+        return asset === 'SUI' ? { ...suiChain, precision: 0, withdrawalMinFee: '0', withdrawalMinSize: '0.01' } : { ...chain, precision: 2 }
     }
-    api.fetchKucoinOrderbook = async () => ({ asks: [[.01, 100000]], bids: [[2, 100000]] })
+    api.fetchKucoinOrderbook = async (s?: string) => s === 'SUI-USDT' ? { asks: [[2.0, 100000]], bids: [[2, 100000]] }
+        : { asks: [[.01, 100000]], bids: [[2, 100000]] }
     api.fetchAftermathQuote = quote(10_129_000_000n)
     const tick = (atomic: boolean) => scan([target], [1, 2], 20, 50, { ...clients, ...api }, new AbortController().signal, new Map(), 1, atomic)
     const nonAtomic = await tick(false)
-    assert.deepEqual(reads, [target.kucoinCurrency])
+    assert.deepEqual(reads, ['SUI', target.kucoinCurrency])
     assert.ok(nonAtomic.winnerByPath[1])
     assert.ok(nonAtomic.bestByPath[2]!.edge < 0)
     assert.equal(nonAtomic.winnerByPath[2], undefined)
-    api.fetchKucoinSymbol = market('0.01')
+    { const suiSymbol = api.fetchKucoinSymbol! as (s?: string) => ReturnType<NonNullable<typeof api.fetchKucoinSymbol>>, base = market('0.01'); api.fetchKucoinSymbol = async (s?: string) => s === 'SUI-USDT' ? { ...await suiSymbol(s), baseIncrement: '0.0001', baseMinSize: '0.0001' } : base() }
     const atomic = await tick(true)
-    assert.equal(reads.filter(x => x === 'SUI').length, 1)
+    assert.equal(reads.filter(x => x === 'SUI').length, 3)
     assert.ok(atomic.bestByPath[1]!.edge < 0)
     assert.equal(atomic.winnerByPath[1], undefined)
     const plan = await verify(2, request, config, [], api)
     assert.equal(plan.sellableRaw, 10_120_000_000n)
     assert.equal(atomic.winnerByPath[2]?.edge, plan.edge)
-    api.fetchKucoinSymbol = market()
+    { const suiSymbol = api.fetchKucoinSymbol! as (s?: string) => ReturnType<NonNullable<typeof api.fetchKucoinSymbol>>, base = market(); api.fetchKucoinSymbol = async (s?: string) => s === 'SUI-USDT' ? { ...await suiSymbol(s), baseIncrement: '0.0001', baseMinSize: '0.0001' } : base() }
     assert.equal((await tick(true)).best, undefined)
 })

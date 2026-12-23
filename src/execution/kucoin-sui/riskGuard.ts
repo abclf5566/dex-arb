@@ -1,4 +1,5 @@
 import { fetchSuiMarket, marketRules, planMarketQuote } from './marketPlan.ts'
+import { fetchSuiReplenishMarket } from './suiReplenishPlan.ts'
 import { unwindSlippageBps } from './unwindSlippage.ts'
 export { expectedDepositRaw, floorToLot } from './amounts.ts'
 import { withRedactedErrors } from './kucoinPrivateClient.ts';
@@ -46,10 +47,11 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     const { target: t, owner } = guard(r, c, rows,path);
     const api = { ...clients, ...overrides };
     const depositSui = path === 1 && (r.atomicDepositPtb ?? c.atomicDepositPtb)
-    const [chain, info, book, mid, sui] = await Promise.all([
+    const [chain, info, book, mid, sui, replenish] = await Promise.all([
         api.fetchKucoinCurrencySui(t.kucoinCurrency), api.fetchKucoinSymbol(t.kucoinSymbol),
         api.fetchKucoinOrderbook(t.kucoinSymbol), api.fetchKucoinMidPrice('SUI-USDT'),
-        depositSui ? fetchSuiMarket(api) : undefined
+        depositSui ? fetchSuiMarket(api) : undefined,
+        path === 2 ? fetchSuiReplenishMarket(api) : undefined
     ]);
     const gate = validateTokenGate(t, chain, info);
     if (!chain || !gate.ok || !verifyTokenIdentity('sui',t,{...t,coinType:chain.contractAddress}).ok)
@@ -69,10 +71,11 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     const quote = await api.fetchAftermathQuote(coinIn, coinOut, amount);
     const market = planMarketQuote({
         path, input, target: t, outputRaw: quote.coinOutRaw, rules, chain, sui,
+        replenish,
         minEdge: allowNegativeEdge === true ? -Infinity : c.minEdgeBps,
         floor: allowNegativeEdge === true ? c.maxSlippageBps : 0
     })
-    return { takerFeeBps: gate.takerFeeBps, t, owner, mid, min, fee, amount, coinIn, coinOut, quote, ...market }
+    return { takerFeeBps: gate.takerFeeBps, t, owner, mid, min, fee, amount, coinIn, coinOut, quote, replenish, ...market }
 });
 
 export function swapMinOut(plan: Awaited<ReturnType<typeof verify>>, input: bigint) {

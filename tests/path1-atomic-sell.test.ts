@@ -36,7 +36,7 @@ test('atomic CETUS settles recovered USDT, leaving only the credited sub-lot in 
         clientOid: 'first-p1-in-sui', currency: 'SUI', from: 'main', to: 'trade', amount: '3'
     })
     assert.deepEqual([...orders.values()].map(x => [x.clientOid, x.symbol, x.side, x.type, x.timeInForce]), [
-        ['first-buy', 'CETUS-USDT', 'buy', 'limit', 'IOC'], ['first-sell', 'SUI-USDT', 'sell', 'limit', 'IOC']
+        ['first-buy', 'CETUS-USDT', 'buy', 'limit', 'IOC'], ['first-sell', 'SUI-USDT', 'sell', 'market', undefined]
     ])
     assert.equal(orders.get('first-sell')?.size, '3')
     assert.deepEqual(loadRecords(ledgerPath).map(r => r.state), [
@@ -76,9 +76,10 @@ test('simultaneous SUI and DEEP sells serialize lookup through final poll and ac
     assert.deepEqual([a.state, b.state], ['settled', 'settled'])
     assert.deepEqual([...orders.values()].filter(x => x.side === 'sell').map(x => x.symbol).sort(), ['DEEP-USDT', 'SUI-USDT'])
     const ids = trace[0] === 'lookup first-sell' ? ['first-sell', 'second-sell'] : ['second-sell', 'first-sell']
-    assert.deepEqual(trace, ids.flatMap(id => ['lookup ' + id, 'filled ' + id]))
-    assert.equal(a.realizedUsd, (2.1 - 0.002) - (1.9 + 0.002) + 56_950_439 * 2 / 1e9)
-    assert.equal(b.realizedUsd, 2.2 - 0.002 - 1_000_000_001 * 2 / 1e9)
+    // Path 2 then buys SUI back under the same KuCoin funds mutex, after both sells have finished.
+    assert.deepEqual(trace, [...ids.flatMap(id => ['lookup ' + id, 'filled ' + id]), 'lookup second-buy-sui', 'filled second-buy-sui'])
+    assert.ok(Math.abs(a.realizedUsd! - ((2.1 - 0.002) - (1.9 + 0.002) + 56_950_439 * 2 / 1e9)) < 1e-12)
+    assert.ok(Math.abs(b.realizedUsd! - (2.2 - 0.002 - 1_000_000_001 * 2 / 1e9)) < 1e-12)
 })
 
 for (const failure of ['zero', 'partial', 'fee', 'transfer', 'place', 'poll', '400100']) {
@@ -181,7 +182,7 @@ test('a positive edge below the production threshold is ranked but never funded'
     assert.deepEqual(events, [])
 })
 
-test('only authorized loss test sells 3 of 3.05695044 SUI at the bounded tick-rounded IOC limit', async t => {
+test('only authorized loss test sells 3 of 3.05695044 SUI with a market order after the crash guard', async t => {
     const f = closedLoop(t, 0.651)
     const args = [...f.args, '--mode', 'path1', '--symbol', 'CETUS', '--usd', '2', '--atomic-deposit-ptb', '--execute']
     const blocked = await runClosedLoopTest(args, f.deps)
@@ -190,7 +191,7 @@ test('only authorized loss test sells 3 of 3.05695044 SUI at the bounded tick-ro
     const allowed = await runClosedLoopTest([...args, '--allow-loss-test'], f.deps)
     assert.equal(allowed.results[0].state, 'settled')
     const sell = [...f.orders.values()].find(x => x.side === 'sell')!
-    assert.deepEqual([sell.symbol, sell.size, sell.price], ['SUI-USDT', '3', '0.6477'])
+    assert.deepEqual([sell.symbol, sell.size, sell.type, sell.price], ['SUI-USDT', '3', 'market', undefined])
     const plan = await verify(1, atomic, { ...defaults, maxSlippageBps: 200 }, [], f.deps.publicClients, true)
     assert.ok(plan.edge < 0)
     assert.equal(plan.suiSell?.limitPrice, 0.6412)

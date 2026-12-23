@@ -1,4 +1,5 @@
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
+import { walkOrderbookBuyQuote, walkOrderbookSellBase } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import type { KucoinSuiExecConfig } from './types.ts'
 
 // Coins already withdrawn to Sui or credited on KuCoin must be unwound; only an extreme drop still fails closed.
@@ -29,17 +30,29 @@ export async function unwindSwap(plan: Parameters<typeof unwindFloor>[0] & { coi
     return { completeRoute: fresh.completeRoute, minOutRaw: buffered > floor ? buffered : floor }
 }
 
-// After the deposit is credited, sell at the planned limit unless the fresh best bid fell below it.
-export async function unwindSellLimit(market: { symbol: string; limitPrice: number; tick: bigint }, entryBid: number,
-    bps: number, overrides: Partial<typeof clients> = {}) {
-    const book = await ({ ...clients, ...overrides }).fetchKucoinOrderbook(market.symbol)
-    const bid = Number(book?.bids?.[0]?.[0])
-    if (!Array.isArray(book?.bids) || !book.bids.length || !(bid > 0)) throw Error('unwind_book_empty')
-    if (bid >= market.limitPrice) return market.limitPrice
-    if (!(entryBid > 0) || bid < entryBid * (1 - bps / 10000)) throw Error('unwind_price_crash')
-    const tick = market.tick > 0n ? market.tick : 1n
-    const scaled = bid * (1 - bps / 10000) * 1e10
-    const limit = Number(BigInt(Math.floor(scaled)) / tick * tick) / 1e10
-    if (!(limit > 0)) throw Error('unwind_price_crash')
-    return limit
+// Before the market sell, the fresh bid book must absorb the whole size at or above the crash floor below the entry best bid.
+export async function guardMarketSell(symbol: string, size: number, entryBid: number, bps: number,
+    overrides: Partial<typeof clients> = {}) {
+    const book = await ({ ...clients, ...overrides }).fetchKucoinOrderbook(symbol)
+    const bids = book?.bids
+    const bid = Number(bids?.[0]?.[0])
+    if (!Array.isArray(bids) || !bids.length || !(bid > 0)) throw Error('unwind_book_empty')
+    const floor = entryBid * (1 - bps / 10000)
+    if (!(entryBid > 0) || !(size > 0) || bid < floor) throw Error('unwind_price_crash')
+    const sweep = walkOrderbookSellBase(bids.filter(level => Number(level[0]) >= floor), size)
+    if (!sweep.ok || sweep.vwapPrice < floor) throw Error('unwind_price_crash')
+    return sweep.vwapPrice
+}
+
+// Before the Path 2 SUI buy-back, the fresh ask book must fill the funds within the spike ceiling above the entry best ask.
+export async function guardMarketBuy(funds: number, entryAsk: number, bps: number, overrides: Partial<typeof clients> = {}) {
+    const book = await ({ ...clients, ...overrides }).fetchKucoinOrderbook('SUI-USDT')
+    const asks = book?.asks
+    const ask = Number(asks?.[0]?.[0])
+    if (!Array.isArray(asks) || !asks.length || !(ask > 0)) throw Error('unwind_book_empty')
+    const ceiling = entryAsk * (1 + bps / 10000)
+    if (!(entryAsk > 0) || !(funds > 0) || ask > ceiling) throw Error('unwind_price_crash')
+    const sweep = walkOrderbookBuyQuote(asks.filter(level => Number(level[0]) <= ceiling), funds)
+    if (!sweep.ok || sweep.vwapPrice > ceiling) throw Error('unwind_price_crash')
+    return sweep.vwapPrice
 }
