@@ -6,7 +6,7 @@ import type { OrderContext } from './kucoinOrder.ts'
 import { clientOid } from './ledger.ts'
 import type { ReplenishMarket } from './suiReplenishPlan.ts'
 import { guardMarketBuy } from './unwindSlippage.ts'
-import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
+import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type { readBalance } from './suiSwapAdapter.ts'
 
 type ReplenishState = 'kucoin_sui_buy_submitted' | 'kucoin_sui_bought' | 'kucoin_sui_transfer_pending' | 'withdrawal_submitted' |
@@ -35,6 +35,13 @@ export async function submitSuiReplenishment(ctx: ReplenishContext, netUsdtRaw: 
     const fundsRaw = netUsdtRaw / market.quoteIncrement * market.quoteIncrement
     const funds = decimal(fundsRaw, 18)
     if (fundsRaw <= 0n || Number(funds) < market.minFunds) throw Error('sui_buyback_below_min_funds')
+    async function checkNative() {
+        const native = await ctx.publicClients?.fetchKucoinCurrencySui?.('SUI')
+        if (native?.chainId?.toLowerCase() !== 'sui' || native.isWithdrawEnabled !== true) throw Error('sui_withdraw_disabled')
+        if (!String(native.withdrawalMinFee??'').trim() || toRawUnits(Number(native.withdrawalMinFee),9)!==market.withdrawFeeMist ||
+            toRawUnits(Number(native.withdrawalMinSize),9)!==market.withdrawMinMist) throw Error('withdrawal_terms_changed')
+    }
+    await checkNative()
     await guardMarketBuy(Number(funds), market.entryAsk, ctx.unwindBps, ctx.publicClients)
     record('kucoin_sui_buy_submitted', { reference: clientOid(id, 'buy-sui') })
     const { fill } = await executeMarketOrder(orders, { side: 'buy', symbol: 'SUI-USDT', step: 'buy-sui', funds })
@@ -48,6 +55,7 @@ export async function submitSuiReplenishment(ctx: ReplenishContext, netUsdtRaw: 
     const baseline = await read()
     const prior = (await k.listWithdrawals('SUI', ctx.start)).items.find(x => x.remark === id || x.clientOid === id)
     if (prior && !matchesWithdrawal(prior, 'SUI', owner, withdrawRaw, 9)) throw Error('withdrawal_mismatch')
+    if (!prior) await checkNative()
     ctx.assertLock()
     const withdrawal = prior ? { withdrawalId: prior.id } : await k.submitWithdrawal({
         currency: 'SUI', address: owner, chain: 'sui', amount: decimal(withdrawRaw, 9), remark: id

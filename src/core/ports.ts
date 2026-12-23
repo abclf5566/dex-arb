@@ -29,6 +29,7 @@ export interface Deposit {
 }
 
 export interface ExchangePort {
+    singleAccount?: boolean
     listDeposits(currency?: string, startAt?: number): Promise<{ items: Deposit[] }>
     listWithdrawals(currency?: string, startAt?: number): Promise<{ items: {
         id: string; status: string; amount: string; currency?: string; address?: string; chain?: string; clientOid?: string; remark?: string
@@ -36,7 +37,7 @@ export interface ExchangePort {
     orderbook(symbol: string): Promise<{ asks: Levels; bids: Levels }>
     market(symbol: string): Promise<{ baseIncrement?: string; priceIncrement?: string }>
     getAccounts(currency?: string, type?: 'main' | 'trade'): Promise<Account[]>
-    getOrderByClientOid(clientId: string): Promise<Order | null>
+    getOrderByClientOid(clientId: string, symbol?: string): Promise<Order | null>
     getOrder(id: string): Promise<Order>
     innerTransfer(input: Transfer): Promise<{ orderId: string }>
     submitWithdrawal(input: Withdrawal): Promise<{ withdrawalId: string }>

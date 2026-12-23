@@ -10,7 +10,8 @@ export function valid(symbol:string) {
 export function validate(symbols:Symbols) {
     if(symbols!=='ALL' && (!Array.isArray(symbols)||!symbols.length||!symbols.every(valid))) throw Error('invalid_symbols')
 }
-interface Discovery {
+export interface Discovery {
+    includeSuspended?: boolean
     symbols?: Symbols
     fetch?: typeof fetch
     decimalsCache?: Map<string,number>
@@ -20,7 +21,7 @@ interface Currency {
     chains?: {chainId:string; contractAddress:string; isDepositEnabled:boolean; isWithdrawEnabled:boolean}[]
 }
 export const discoverKucoinSuiTargets = withRedactedErrors(async function discover({
-    symbols='ALL', fetch:request=fetch, decimalsCache=new Map<string,number>()
+    symbols='ALL', includeSuspended=false, fetch:request=fetch, decimalsCache=new Map<string,number>()
 }:Discovery={}) {
     validate(symbols)
     async function json(url:string, init?:RequestInit) {
@@ -37,12 +38,17 @@ export const discoverKucoinSuiTargets = withRedactedErrors(async function discov
         list<Currency>('v3/currencies'),list<{symbol:string;enableTrading:boolean}>('v2/symbols')
     ])
     const active=new Set(markets.filter(x=>x.enableTrading===true).map(x=>x.symbol))
+    return resolveSuiTargets(currencies, active, symbols, includeSuspended, decimalsCache, json)
+})
+
+export async function resolveSuiTargets(currencies: Currency[], active: Set<string>, symbols: Symbols, includeSuspended: boolean,
+    decimalsCache: Map<string,number>, json: (url:string, init:RequestInit)=>Promise<{data?:{coinMetadata?:{decimals?:unknown}}}>) {
     const targets:Target[]=[]
     for(const {currency:symbol,chains} of currencies){
         const kucoinSymbol=symbol+'-USDT'
         if(!valid(symbol)||!active.has(kucoinSymbol)||symbols!=='ALL'&&!symbols.includes(symbol)) continue
         const chain=chains?.find(x=>x.chainId?.toLowerCase()==='sui'
-            &&x.isDepositEnabled===true&&x.isWithdrawEnabled===true&&normalizeSuiCoinType(x.contractAddress))
+            && (includeSuspended || x.isDepositEnabled===true && x.isWithdrawEnabled===true) && normalizeSuiCoinType(x.contractAddress))
         if(!chain) continue
         const coinType=normalizeSuiCoinType(chain.contractAddress)
         let decimals=decimalsCache.get(coinType)
@@ -63,5 +69,5 @@ export const discoverKucoinSuiTargets = withRedactedErrors(async function discov
         targets.push({symbol,kucoinSymbol,kucoinCurrency:symbol,coinType,decimals})
     }
     return targets
-})
+}
 

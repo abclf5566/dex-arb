@@ -10,7 +10,7 @@ config/corridors/*.json
 
 `src/core` 是所有 Bot 的共用邊界。`ports.ts` 定義合約，`engine.ts` 負責交易生命週期，`ledger.ts` 負責追加事件與風控統計，`dynamicSlippage.ts` 分配滑點，`concurrency.ts` 管理互斥和預留。`corridors.ts` 管配置、金額與隔離。`rollout.ts` 管三關。舊匯入路徑只保留相容層。
 
-目前只有 KuCoin、Sui 兩個實作。`src/execution/kucoin-sui` 仍含現有雙向交易的特有步驟、Sui PTB、提幣與入帳驗證。`src/strategies/kucoin-sui-arb` 使用 KuCoin 公開深度和 Aftermath 路由。此版沒有改成 WebSocket 或全鏈池掃描。新鏈需實作自己的最終性、gas 和原子交易，並將目前仍綁 Sui 的探索、估價與結算能力抽成共用介面，才能與既有交易所組合。
+目前有 KuCoin、Gate 兩個交易所及 Sui 鏈。`src/execution/kucoin-sui` 仍含現有雙向交易的特有步驟、Sui PTB、提幣與入帳驗證。`src/strategies/kucoin-sui-arb` 使用 KuCoin 公開深度和 Aftermath 路由。此版沒有改成 WebSocket 或全鏈池掃描。新鏈需實作自己的最終性、gas 和原子交易，並將目前仍綁 Sui 的探索、估價與結算能力抽成共用介面，才能與既有交易所組合。
 
 ## 擴充步驟
 
@@ -26,9 +26,19 @@ config/corridors/*.json
 
 `source=watch_usd` 僅適用原走廊未宣告總本金時，金額最多小數兩位。watch 保留最初的 `--usd`，每次派單按可用金額縮小，執行時以原上限重讀帳本。單筆 CLI 以該次 `--usd` 為上限。正式小額閉環使用獨立帳本及兩腿合計額度。`source=allocation` 使用已配置的總本金及走廊比例。
 
+## 跨所路由
+
+`--venue=all` 讓兩個走廊使用 `coordinator.ts`。每輪最多等待另一所 2 秒，未收到對方資料時獨立評估。比較結果只對本輪到齊的資料有效。每次選一個方案，使用中的場地和同合約會被鎖住。單所等待入帳時另一所仍可掃其他資產。兩腿都要單獨通過利差、額度及流動性檢查。
+
+`src/core/routing.ts` 以每腿預估淨利加總再除以總本金計算整體收益率。路徑 B 僅配對相同 Sui coinType 及 decimals，測試 25/75、50/50、75/25 和兩種順序。每腿各計 gas、成交深度、提幣費和精度。第二次 swap 使用獨立報價與合計輸入報價減第一腿輸出兩者較小值，屬於價格衝擊估算，無法精確預測池狀態。兩筆交易不具跨所原子性。首筆必須完成，下一筆重新驗證市場、網路和餘額。單腿失敗即結束本次方案，已完成的交易不會撤銷。
+
+交易精度短期快取，充提狀態每輪重讀。暫停的幣仍參與網路狀態檢查。代幣充提兩向都要開放，A 回充另查 SUI 入金，B 另查 SUI 出金。新買單、鏈上簽送和提幣前再查。若已成交才停提，須人工對帳。重新開放只恢復候選，不會自動重送未決交易。
+
+Gate 使用 CCXT 的原生私有方法，公開行情由 `gateApi.ts` 查詢。共用 `precision.ts` 做整數量化。Gate spot 使用單帳戶核對可用額，不送 KuCoin 式內轉。帳本保留歷史狀態名稱，交易所由 corridorId 判定。Gate 的客製訂單 ID 只能查待成交委託，已送單後必須使用 Gate 訂單 ID 輪詢，未知結果禁止重送。參考 [Gate 現貨](https://www.gate.com/docs/developers/apiv4/en/spot/)、[錢包](https://www.gate.com/docs/developers/apiv4/en/wallet/) 與 [CCXT 手冊](https://github.com/ccxt/ccxt/wiki/manual)。
+
 ## 兩條路徑
 
-- Path 1 用 KuCoin USDT 限價 IOC 買入，實際成交量扣費後內轉提幣，到帳後刷新報價換回 SUI。若啟用 atomic 且水位足夠，PTB 直接回充主帳戶，以 digest 匹配到帳，再內轉賣出。低水位時以錢包為收款人，不再賣出，損益含持有 SUI 的估值，不能當成已收回的 USDT。
+- Path 1 用所選交易所的 USDT 限價 IOC 買入，實際成交量扣費後內轉提幣，到帳後刷新報價換回 SUI。若啟用 atomic 且水位足夠，PTB 直接回充主帳戶，以 digest 匹配到帳，再內轉賣出。低水位時以錢包為收款人，不再賣出，損益含持有 SUI 的估值，不能當成已收回的 USDT。
 - Path 2 在鏈上把 SUI 換成代幣，充到主帳戶，內轉後賣出。賣單、買回 SUI、劃轉與提交提幣連續持有帳戶資金鎖。交易所回報成功後仍需錢包增量達標。重疊期間以預期回補量為可認列上限。實際收益以淨回補 SUI 扣除投入和 gas 計算。
 - 兩路各有一個 slot。同一輪合併共用的 SUI 市場請求。單一代幣盤口失敗只跳過該幣。派單前重取市場資料和實際數量，並驗證深度、成本和最低輸出。
 
@@ -39,7 +49,7 @@ config/corridors/*.json
 | `asset_paused` | 依走廊和合約 ID 排除該資產的兩個方向，繼續排名。新 tick 讀取帳本，已對帳即恢復。 |
 | `manual_reconcile_required` | 可能已扣款或送出，保留本金。核對委託、成交、提幣 ID、鏈上 digest、入帳及雙端餘額，經授權後以同交易 ID 追加最終狀態和實際損益。不得刪帳、重送或把暫估損失當成結算。 |
 | `corridor_paused` | 無法定位的舊帳、帳本損壞、遺失鎖或熔斷，只停該走廊。其餘 watcher 繼續。全部停止且無正常完成者才回傳 2。 |
-| `low_inventory` | 檢查 KuCoin 可用 USDT 和扣除並發預留的 SUI。Path 1 在報價前和提幣到帳再檢查留底。Path 2 扣除 gas 緩衝及錢包設定和走廊保留量中較高者。 |
+| `low_inventory` | 檢查交易所可用 USDT 和扣除並發預留的 SUI。Path 1 在報價前和提幣到帳再檢查留底。Path 2 扣除 gas 緩衝及錢包設定和走廊保留量中較高者。 |
 | `corridor_cap_exceeded` | 有總本金時，美分上限等於總本金乘 allocationBps 除以 10000 向下取整。雙路共用一桶，預留和待對帳皆占用。只在短鎖內重讀帳本與記錄 planned。 |
 
 每條走廊使用 `ledger/<id>-exec.jsonl` 和相鄰的會計檔，舊 KuCoin 檔名不變。監控鎖、路徑鎖和預算鎖落在檔案系統。簽名、資產、資金與原生幣預留在程序內共享，禁止多程序對同一帳戶同時操作。歷史紀錄為單走廊追加檔，沒有跨主機分散式協調。生產資金仍以歷史事件、交易所與鏈上回執共同對帳。

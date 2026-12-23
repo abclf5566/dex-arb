@@ -47,6 +47,7 @@ export function assertIsolatedTestLedgerPath(ledgerPath: string, repoRoot = root
 }
 
 interface Options {
+    corridorId?:string
     tradeId: string
     path: 1 | 2
     symbol: string
@@ -59,26 +60,28 @@ interface Options {
 
 export type ClosedLoopCapability = Readonly<Options & { [brand]: true }>
 
-export function checkClosedLoopLimits(legUsd: number, totalUsd: number) {
+export function checkClosedLoopLimits(legUsd: number, totalUsd: number, corridorId='kucoin-sui') {
+    const perLeg = corridorId==='gate-sui' ? 5 : CLOSED_LOOP_MAX_LEG_USD
     if (!Number.isFinite(totalUsd) || totalUsd <= 0 || totalUsd > CLOSED_LOOP_MAX_TOTAL_USD) throw Error('invalid_total_usd')
-    if (!Number.isFinite(legUsd) || legUsd <= 0 || legUsd > CLOSED_LOOP_MAX_LEG_USD || legUsd > totalUsd) throw Error('invalid_leg_usd')
+    if (!Number.isFinite(legUsd) || legUsd <= 0 || legUsd > perLeg || legUsd > totalUsd) throw Error('invalid_leg_usd')
 }
 
 export function createClosedLoopCapability(options: Options): ClosedLoopCapability {
     const cap = Object.freeze({ ...options, [brand]: true as const })
     if (typeof cap.tradeId !== 'string' || !cap.tradeId.trim()) throw Error('invalid_closed_loop_capability')
-    checkClosedLoopLimits(cap.legUsd, cap.totalUsd)
+    checkClosedLoopLimits(cap.legUsd, cap.totalUsd, cap.corridorId)
     assertIsolatedTestLedgerPath(cap.ledgerPath, cap.repoRoot)
     issued.add(cap)
     return cap
 }
 
-export function consumeClosedLoopCapability(cap: ClosedLoopCapability, path: 1 | 2, request: Path1Request, ledgerPath: string) {
+export function consumeClosedLoopCapability(cap: ClosedLoopCapability, path: 1 | 2, request: Path1Request, ledgerPath: string, corridorId='kucoin-sui') {
     if (consumed.has(cap)) throw Error('closed_loop_capability_reused')
+    if ((cap.corridorId??'kucoin-sui')!==corridorId) throw Error('invalid_closed_loop_capability')
     if (!issued.has(cap) || cap[brand] !== true || path !== cap.path || request.symbol !== cap.symbol ||
         request.tradeId !== cap.tradeId || ledgerPath !== cap.ledgerPath || request.usd !== cap.legUsd)
         throw Error('invalid_closed_loop_capability')
-    checkClosedLoopLimits(cap.legUsd, cap.totalUsd)
+    checkClosedLoopLimits(cap.legUsd, cap.totalUsd, cap.corridorId)
     assertIsolatedTestLedgerPath(ledgerPath, cap.repoRoot)
     consumed.add(cap)
 }

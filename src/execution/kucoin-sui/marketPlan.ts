@@ -1,5 +1,5 @@
 import type * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { kucoinTakerFeeBpsFromCategory } from '../../strategies/kucoin-sui-arb/calculator.ts'
+import { takerBps } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import { evaluateQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts'
 import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type { KucoinChainStatus, KucoinSymbolInfo } from '../../strategies/kucoin-sui-arb/types.ts'
@@ -19,9 +19,9 @@ export async function fetchSuiMarket(api: typeof clients) {
     const [chain, info, book] = await Promise.all([
         api.fetchKucoinCurrencySui('SUI'), api.fetchKucoinSymbol('SUI-USDT'), api.fetchKucoinOrderbook('SUI-USDT')
     ])
-    if (chain?.isDepositEnabled !== true) throw Error('sui_deposit_disabled')
+    if (chain?.chainId?.toLowerCase() !== 'sui' || chain.isDepositEnabled !== true) throw Error('sui_deposit_disabled')
     if (info?.enableTrading !== true) throw Error('sui_trading_disabled')
-    const takerFeeBps = kucoinTakerFeeBpsFromCategory(info.feeCategory)
+    const takerFeeBps = takerBps(info)
     if (takerFeeBps === null) throw Error('sui_trading_disabled')
     if (!Array.isArray(book?.bids) || !book.bids.length) throw Error('quote')
     return { chain, bids: book.bids, rules: { ...marketRules(info, SUI_TOKEN.decimals, true), takerFeeBps } }
@@ -51,6 +51,7 @@ interface MarketQuote {
     sui?: Awaited<ReturnType<typeof fetchSuiMarket>>
     replenish?: ReplenishMarket
     minEdge?: number
+    scanOnly?: boolean
     floor?: number
 }
 
@@ -83,7 +84,8 @@ export function planMarketQuote(quote: MarketQuote) {
     } else if (path === 2) {
         checkSellFunds(output.sellableRaw, target.decimals, dynamic.kucoinLimitPrice, rules.minFunds)
     }
-    const relaxed = relaxedOutputFloor({ path, context, target, outputRaw, output, receiving, chain: path === 2 ? chain : sui?.chain, minEdge, floor, edge,
+    const relaxed = quote.scanOnly ? output.requiredOutputRaw : relaxedOutputFloor({
+        path, context, target, outputRaw, output, receiving, chain: path === 2 ? chain : sui?.chain, minEdge, floor, edge,
         replenish, loopEdge,
         limitPrice: suiSell?.limitPrice ?? dynamic.kucoinLimitPrice,
         dexSlippageBps: dynamic.dexSlippageBps })

@@ -1,5 +1,5 @@
 import type * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { kucoinTakerFeeBpsFromCategory, walkOrderbookBuyQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
+import { takerBps, walkOrderbookBuyQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import { SUI_GAS_SUI, SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type { Levels } from '../../strategies/kucoin-sui-arb/types.ts'
 import { baseLot } from './amounts.ts'
@@ -29,7 +29,7 @@ export async function fetchSuiReplenishMarket(api: typeof clients): Promise<Repl
     if (!chain || chain.chainId?.toLowerCase() !== 'sui') throw Error('sui_withdraw_disabled')
     if (chain.isWithdrawEnabled !== true) throw Error('sui_withdraw_disabled')
     if (info?.enableTrading !== true) throw Error('sui_trading_disabled')
-    const takerFeeBps = kucoinTakerFeeBpsFromCategory(info.feeCategory)
+    const takerFeeBps = takerBps(info)
     if (takerFeeBps === null) throw Error('sui_trading_disabled')
     if (![chain.withdrawalMinFee, chain.withdrawalMinSize].every(positiveNumber)) throw Error('invalid_metadata')
     const asks = book?.asks

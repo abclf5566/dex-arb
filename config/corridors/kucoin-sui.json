@@ -6,7 +6,6 @@
   "account": "main",
   "wallet": "sui-test-01",
   "allocationBps": 2500,
-  "cashFloorCents": 500,
   "nativeFloorRaw": "1000000000",
   "refillBelowRaw": "2000000000"
 }

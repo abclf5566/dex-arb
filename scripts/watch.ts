@@ -1,11 +1,13 @@
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { corridors, ledgerFor, supervise, type Corridor } from '../src/core/corridors.ts'
+import { primary } from '../src/adapters/index.ts'
+import { coordinator } from '../src/execution/kucoin-sui/coordinator.ts'
 import { runCli } from './exec-kucoin-sui.ts'
 import { redactErrorMessage } from '../src/execution/kucoin-sui/kucoinPrivateClient.ts'
 
 // Carry forward the original systemd flags without ever sharing a ledger across corridors.
-export function watchArgs(argv: string[], profiles: readonly Corridor[] = corridors) {
+export function watchArgs(argv: string[], profiles: readonly Corridor[] = [primary]) {
     const args = ['--watch']
     let ledger = false
     for (let i = 0; i < argv.length; i++) {
@@ -24,10 +26,16 @@ export function watchArgs(argv: string[], profiles: readonly Corridor[] = corrid
 }
 
 async function main() {
-    const args = watchArgs(process.argv.slice(2))
-    const results = await supervise(corridors, async corridor => {
+    const argv = process.argv.slice(2)
+    const selector = argv.find(arg => arg.startsWith('--venue='))
+    const profiles = selector === '--venue=all' ? corridors : selector ? corridors.filter(c => c.exchange === selector.slice(8)) : [primary]
+    if (!profiles.length) throw Error('unknown_venue')
+    const args = watchArgs(argv.filter(arg => arg !== selector), profiles)
+    const router=profiles.length>1 ? coordinator(profiles.length) : undefined
+    if ((router || selector==='--venue=gate') && !args.includes('--atomic-deposit-ptb')) args.push('--atomic-deposit-ptb')
+    const results = await supervise(profiles, async corridor => {
         try {
-            const result = await runCli(args, { corridor })
+            const result = await runCli(args, { corridor, router })
             if (result.state === 'stopped') return true
             if (result.state === 'preflight_ok') {
                 console.log(JSON.stringify({ event: 'watch_preflight', corridor: corridor.id, ...result }))

@@ -1,5 +1,6 @@
-import { bind, primary, validateAdapters } from '../../adapters/index.ts'
+import { bind, discoveries, primary, validateAdapters } from '../../adapters/index.ts'
 import { cents, exposure, inventory, ledgerFor, type Corridor } from '../../core/corridors.ts'
+import type { coordinator } from './coordinator.ts'
 import { liveLimits } from './liveLimits.ts'
 import { reservedSui } from './concurrencyGuards.ts'
 import {parseExecutionDiagnostics} from "./dynamicSlippage.ts"
@@ -13,7 +14,7 @@ import { executePath1, executePath2 } from './engine.ts'
 import type { createSuiAdapter } from './suiSwapAdapter.ts'
 import { DIRECT_KUCOIN_PROXY } from './socks5Https.ts'
 import { availableSuiSwapMist, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from './riskGuard.ts'
-import {scan} from './watchScanner.ts'
+import {scan, reportStatus} from './watchScanner.ts'
 import { tradeId, loadRecords, riskStats } from './ledger.ts'
 import { redactErrorMessage, withRedactedErrors } from './kucoinPrivateClient.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
@@ -41,6 +42,7 @@ export interface WatchOptions {
     ledgerPath: string
 }
 export interface WatchDeps {
+    router?: ReturnType<typeof coordinator>
     corridor?: Corridor
     lockPath?:string
     getPoolAvailableUsd?:(path:Path,price:number)=>Promise<number>
@@ -91,7 +93,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         } catch(e){ if(!signal.aborted) throw e }
     }
     const decimalsCache=new Map<string,number>()
-    const discover=d.discoverTargets??(()=>discoverKucoinSuiTargets({symbols,decimalsCache}))
+    const discover=d.discoverTargets??(()=>discoveries.get(profile.exchange)!({symbols,decimalsCache,includeSuspended:true}))
     let targets:Target[]|undefined,lastRefresh=0,ticks=0,trades=0,errors=0
     const {concurrency=6,tickTimeoutMs=30000}=o
     if(!Number.isInteger(concurrency)||concurrency<1||concurrency>12)throw Error('invalid_concurrency')
@@ -105,7 +107,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         const [balance, accounts] = await Promise.all([chain.balance(funding.owner, SUI_TOKEN.coinType), exchange.getAccounts('USDT')])
         const native = inventory(profile, balance, funding.reserve, reservedSui(funding.owner))
         const cash = accounts.filter(a=>a.currency==='USDT'&&['main','trade'].includes(a.type))
-            .reduce((n,a)=>n+Number(a.available),0) - profile.cashFloorCents / 100
+            .reduce((n,a)=>n+Number(a.available),0)
         if (cash <= 0 || native.retain) log('low_inventory', {cashLow:cash <= 0, nativeLow:native.low, retainNative:native.retain})
         return {cash, native, swap: availableSuiSwapMist(native.free,native.floor,config.atomicDepositPtb)}
     }
@@ -113,6 +115,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const slots:Slot[]=[1,2].map(()=>({reservedUsd:0,cooldownUntil:0}))
     let haltReason:string|undefined,lastResult:Awaited<ReturnType<typeof executePath1>>|Awaited<ReturnType<typeof executePath2>>|undefined
     function halt(reason:string){haltReason??=reason;stop()}
+    const suspended = new Set<string>()
     let blocked = new Set<string>(), remaining = limit
     function check(){
         const rows = loadRecords(ledgerPath)
@@ -139,7 +142,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     let unregister:void|(()=>void)=undefined
     const timer=setInterval(()=>{try{lock.pulse()}catch{halt('lock_lost')}},10000)
     try {
-        unregister=(d.registerSignals??signals)(stop)
+        unregister=(d.registerSignals??signals)(()=>{d.router?.stop();stop()})
         if (live) log('watch_start', startup)
         while(!signal.aborted&&ticks<(maxTicks??Infinity)){
             const tickStart=now()
@@ -158,7 +161,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                 // While a live trade is in flight and no slot can dispatch, skip KuCoin scanning to leave rate-limit headroom.
                 const activeSlots=slots.filter(s=>s.active).length
                 const dispatchable=paths.some(p=>!slots[p-1].active&&slots[p-1].cooldownUntil<=now())
-                if(targets&&activeSlots>0&&!dispatchable) log('scan_deferred_active_trade',{tick:ticks,activeSlots})
+                if(d.router?.busy(profile.exchange) || targets&&activeSlots>0&&!dispatchable) log('scan_deferred_active_trade',{tick:ticks,activeSlots})
                 else {
                     if(!targets||now()-lastRefresh>=refreshTokensMin*60000){
                         const next=(await bounded(discover(symbols))).filter(t=>valid(t.symbol)&&(symbols==='ALL'||symbols.includes(t.symbol)))
@@ -175,18 +178,45 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     scanned = candidates.length
                     const size = Math.min(usd, remaining / 100)
                     if (size >= Math.min(5, usd) && scanned) report=await bounded(scan(candidates,paths,size,minEdgeBps,
-                        publicApi,abort,cache,workers,config.atomicDepositPtb && !funds?.native.retain))
+                        publicApi,abort,cache,workers,config.atomicDepositPtb && !funds?.native.retain,
+                        {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100}))
                 }
+                if (report) reportStatus(report,suspended,log,usd)
                 errors=0
+                if (d.router && report) {
+                    const tick=report
+                    await bounded(d.router.submit({
+                        venue:profile.exchange, report, signal:abort, usd, threshold:minEdgeBps, remaining:remaining/100, log,
+                        eligible:(path,total)=>slots[path-1].cooldownUntil<=now() && (!funding || total<=funding.cap || o.confirmOverLimit),
+                        execute:async(choice,leg)=>{
+                            check()
+                            const path=choice.path
+                            const target=tick.routes.find(r=>r.asset===choice.asset && r.path===path)?.target
+                            if(!target || signal.aborted || blocked.has(choice.asset) || cents(leg.usd)>remaining)return false
+                            lock.pulse()
+                            const execute=path===1?d.executePath1??executePath1:d.executePath2??executePath2
+                            const request={symbol:target.symbol,target,usd:leg.usd,dryRun:!live,confirmed:o.confirmOverLimit,
+                                atomicDepositPtb:config.atomicDepositPtb && (path===2 || !funds?.native.retain),
+                                tradeId:tradeId(path,profile.id+':'+choice.asset,leg.usd,Date.now())}
+                            const result=await execute(request,{config,corridor:profile,sharedWallet:true,publicClients:d.publicClients})
+                                .catch(error=>{log('execution_error',{reason:redactErrorMessage(error)});return undefined})
+                            if(!result)return false
+                            trades++
+                            slots[path-1].cooldownUntil=now()+cooldownSec*1000
+                            log('watch_trade',{state:result.state,reason:result.reason,symbol:target.symbol,path,usd:leg.usd})
+                            return live ? result.state==='settled' : result.state==='planned'
+                        }
+                    }))
+                }
                 const used=new Set<string>()
-                for(const {target,path} of Object.values(report?.winnerByPath??{}).sort((a,b)=>b.edge-a.edge)){
+                for(const {target,path,usd:quotedUsd} of Object.values(d.router?{}:report?.winnerByPath??{}).sort((a,b)=>b.profit-a.profit)){
                     const slot=slots[path-1],symbol=target.symbol
                     if(abort.aborted||slot.active||slot.cooldownUntil>now()||used.has(symbol)||slots.some(s=>s.symbol===symbol))continue
                     const available = funds ? (path === 1 ? funds.cash : Number(funds.swap) * report!.suiPriceUsd / 1e9) : usd
                     const pool=d.getPoolAvailableUsd ? await bounded(d.getPoolAvailableUsd(path,report!.suiPriceUsd)) : available
                     check()
                     if (blocked.has(target.coinType)) continue
-                    const size=Number(toRawUnits(Math.min(usd,pool-slot.reservedUsd,remaining/100),2))/100
+                    const size=Number(toRawUnits(Math.min(quotedUsd,pool-slot.reservedUsd,remaining/100),2))/100
                     if(!Number.isFinite(pool)||size<Math.min(5,usd)){log('watch_skip_balance',{path,symbol});continue}
                     if(abort.aborted)break
                     lock.pulse()
@@ -243,6 +273,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             if(ticks<(maxTicks??Infinity))await sleep(Math.max(0,period*1000-(now()-tickStart))/1000)
         }
     } finally {
+        await d.router?.drain(profile.exchange)
         await Promise.allSettled(slots.map(s=>s.active))
         clearInterval(timer)
         try { unregister?.() } finally { lock.release() }

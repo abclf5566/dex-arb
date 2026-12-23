@@ -53,7 +53,7 @@ test('idle scan stays public',async()=>{
     d.createSuiAdapter=()=>{calls.push('adapter');throw Error()}
     await runWatchLoop({...o,minEdgeBps:5000},d)
     assert.deepEqual(calls,[])
-    assert.equal(JSON.parse(logs[1]).bestSymbol,'LOFI')
+    assert.equal(logs.map(s=>JSON.parse(s)).find(e=>e.event==='watch_tick').bestSymbol,'LOFI')
 })
 test('only best trade then cooldown',async()=>{
     const {o,d,calls,sleeps}=fixture()
@@ -318,4 +318,21 @@ test('live upgrade shares --usd across slots before the first planned event and 
     await runCli(args,d)
     assert.deepEqual(dispatched,[60,40,40])
     assert.ok(!logs.some(s=>JSON.parse(s).event==='execution_error'))
+})
+
+test('warm precision cache never masks a transfer outage or reopening',async()=>{
+    const api=fixture().d.publicClients!
+    const network=api.fetchKucoinCurrencySui!
+    const cache=new Map()
+    let reads=0
+    for (const open of [true,false,true]) {
+        const data={...clients,...api,fetchKucoinCurrencySui:async(s:string)=>{
+            reads++
+            return {...(await network(s))!,isDepositEnabled:open}
+        }}
+        const report=await scan([targets[0]],[1],100,50,data,new AbortController().signal,cache,2)
+        assert.equal(!!report.winnerByPath[1],open)
+        assert.deepEqual(report.suspended,open?[]:[targets[0].symbol])
+    }
+    assert.equal(reads,3)
 })

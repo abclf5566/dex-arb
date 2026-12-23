@@ -43,7 +43,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         if (v['simulate-transfer']) return await simulateTransferPtb(Number(v.usd ?? 1))
         if (!v.symbol || !v.usd || !simulations && !['1','2'].includes(v.path ?? '')) throw Error('invalid_arguments')
         if (v['simulate-roundtrip']) return await simulateRoundTripPtb(v.symbol, Number(v.usd), config.maxSlippageBps)
-        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps,{atomicDepositPtb:config.atomicDepositPtb,recipient:v.recipient}):await (v.path === '1' ? deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],confirmed:v['confirm-over-limit'],dryRun: !v.live }, { config,sui:deps.createSuiAdapter?.(v.live ?? false) });
+        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps,{atomicDepositPtb:config.atomicDepositPtb,recipient:v.recipient}):await (v.path === '1' ? deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],confirmed:v['confirm-over-limit'],dryRun: !v.live }, { config,corridor:deps.corridor,sui:deps.createSuiAdapter?.(v.live ?? false) });
         return result
     } catch (err) {
         throw Error(redactErrorMessage(err))

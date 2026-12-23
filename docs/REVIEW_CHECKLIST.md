@@ -26,6 +26,14 @@ npm run test:closed-loop -- --mode both --path1-symbol CETUS --path2-symbol DEEP
 
 驗收紀錄在 `ledger/rollout/<id>.json`，僅記當前階段，綁定設定摘要、帳戶和錢包識別。設定變更、API Key 輪替或提升 adapterRevision 後須重驗。這是本機作業紀錄，應限制寫入權限。禁止複製其他帳戶的紀錄或手改。通過後仍需原有實盤開關和 `--live --confirm-live`。敏感資料由操作者注入，不寫入版本庫。
 
+## Gate 走廊
+
+Gate 使用獨立的 `gate-sui` 設定、交易帳本與驗收紀錄。先執行 `npm run rollout -- checks --venue gate`，不會重設 KuCoin 驗收。Gate 私有 API 使用 `GATE_API_KEY` 和 `GATE_API_SECRET`。正式啟動另需總本金、既有實盤開關及白名單。禁止把金鑰寫進命令列或版本庫。
+
+1. 取得授權後，以 `npm run rollout -- contract --venue gate --symbol CETUS --create-address` 驗證查無訂單、費率、餘額、交易步進與 SUI 網路地址。Gate 用讀取地址端點取得並再次比對地址，僅證明地址可取得，無法證明是首次建立。若需要 tag 或費率無法確定，不放行。
+2. 先以 `npm run test:closed-loop -- --venue gate --mode both --usd 5 --atomic-deposit-ptb` 預演。預演需要前述費率估值。確認兩個交易對當時的最小下單、入金、提幣量和地址。另取得動用資金的明確授權後，才可加上 `--execute`。同次驗收依序完成 A、B，各 1 至 5 USDT，兩次名目合計最多 10 USDT。若 A 未結算、低水位留底或缺回充賣出紀錄，不得放行。B 需買回並確認錢包實收。未確認款項先人工對帳。
+3. 使用 `--venue=gate --preflight` 檢查正式設定。Gate 私有 API、扣費方式和真實閉環未驗證前，維持未放行。禁止因缺少費率或額度自行補零、加碼或繞過驗收。聯合模式如只有一所符合條件，另一所仍可獨立執行。
+
 ## 東京發布與回滾
 
 由套利錢包執行官在乾淨 Linux 工作副本執行 `scripts/deploy-vps.sh --dry-run`。確認版本、共享設定、驗收紀錄及 watch.env，獲授權後才正式發布。保留 `/opt/dex-arb/shared/` 的 .env、config、ledger、watch.env 和 systemd override。服務使用 ubuntu 帳戶，預設預演。檢查每條走廊的 watch_tick、asset_paused、corridor_paused。腳本會在心跳逾時時回滾。查詢用 `scripts/deploy-vps.sh --status`，授權回滾用 `scripts/deploy-vps.sh --rollback <release>`。舊版不認識新的走廊限制，回滾前需關閉實盤並完成對帳。

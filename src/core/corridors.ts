@@ -11,7 +11,6 @@ export interface Corridor {
     account: string
     wallet: string
     allocationBps: number
-    cashFloorCents: number
     nativeFloorRaw: string
     refillBelowRaw: string
 }
@@ -27,7 +26,6 @@ export function catalog(dir = root): readonly Readonly<Corridor>[] {
         if (!Number.isSafeInteger(c.adapterRevision) || c.adapterRevision < 1 ||
             ![c.id, c.exchange, c.chain, c.account, c.wallet].every(validId) || file !== c.id + '.json' ||
             !Number.isSafeInteger(c.allocationBps) || c.allocationBps < 1 || c.allocationBps > 10000 ||
-            !Number.isSafeInteger(c.cashFloorCents) || c.cashFloorCents < 1 ||
             !raw(c.nativeFloorRaw) || !raw(c.refillBelowRaw) || BigInt(c.refillBelowRaw) < BigInt(c.nativeFloorRaw))
             throw Error('invalid_corridor')
         const route = JSON.stringify([c.exchange, c.account, c.chain, c.wallet])

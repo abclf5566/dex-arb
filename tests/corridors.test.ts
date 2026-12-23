@@ -71,9 +71,9 @@ for (const midTrade of [false, true]) test('atomic Path 1 retains SUI when low, 
     assert.equal(deposits.mock.calls.length, midTrade ? 1 : 0)
     assert.equal(f.orders.has('first-sell'), false)
 })
-test('CEX floor rejects the buy before any order or transfer', async t => {
+test('insufficient available cash rejects the buy before any order or transfer', async t => {
     const f = fixture(t)
-    f.kucoin.getAccounts = async () => [{ currency: 'USDT', type: 'trade', available: '6.99999999' }]
+    f.kucoin.getAccounts = async () => [{ currency: 'USDT', type: 'trade', available: '1.99999999' }]
     const result = await executePath1(first, f.deps)
     assert.equal(result.reason, 'insufficient_kucoin_usdt')
     assert.equal(f.orders.size, 0)

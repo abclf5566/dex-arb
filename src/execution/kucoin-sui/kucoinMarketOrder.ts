@@ -25,7 +25,7 @@ export async function executeMarketOrder(context: OrderContext, order: MarketOrd
     if ((side === 'sell') !== (size !== undefined && funds === undefined) || (side === 'buy') !== (funds !== undefined && size === undefined))
         throw Error('invalid_market_order')
     const oid = clientOid(id, step)
-    const prior = await k.getOrderByClientOid(oid)
+    const prior = await k.getOrderByClientOid(oid, symbol)
     markPending()
     if (prior !== null) assertMarketMetadata(prior, oid, symbol, side)
     else assertCanCommit(false)

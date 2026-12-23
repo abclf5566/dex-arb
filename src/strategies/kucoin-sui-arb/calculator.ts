@@ -5,13 +5,17 @@ import type { KucoinChainStatus, KucoinSymbolInfo, Levels,
 export function kucoinTakerFeeBpsFromCategory(category: number) {
   return [1, 2, 3].includes(category) ? category * 10 : null
 }
+export function takerBps(info: KucoinSymbolInfo) {
+  if (info.takerFeeBps === undefined) return kucoinTakerFeeBpsFromCategory(info.feeCategory)
+  return Number.isInteger(info.takerFeeBps) && info.takerFeeBps > 0 && info.takerFeeBps <= 1000 ? info.takerFeeBps : null
+}
 export function validateTokenGate(target: { coinType: string }, chain: KucoinChainStatus | null, info: KucoinSymbolInfo | null): GateResult {
   if (typeof chain?.chainId !== 'string' || chain.chainId.toLowerCase() !== 'sui') return { ok: false, blockReason: 'missing_sui_chain' }
   if (chain.isDepositEnabled !== true) return { ok: false, blockReason: 'deposit_disabled' }
   if (chain.isWithdrawEnabled !== true) return { ok: false, blockReason: 'withdraw_disabled' }
   if (!canonicalCoinTypeMatches(chain.contractAddress, target.coinType)) return { ok: false, blockReason: 'contract_mismatch' }
   if (info?.enableTrading !== true) return { ok: false, blockReason: 'trading_disabled' }
-  const takerFeeBps = kucoinTakerFeeBpsFromCategory(info.feeCategory)
+  const takerFeeBps = takerBps(info)
   return takerFeeBps ? { ok: true, takerFeeBps } : { ok: false, blockReason: 'unknown_fee_category' }
 }
 const positive = (n: number) => Number.isFinite(n) && n > 0

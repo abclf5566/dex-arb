@@ -1,14 +1,18 @@
+import { ladder, single, summary, type Choice, type Curve } from '../../core/routing.ts'
 import { fetchSuiMarket, marketRules, planMarketQuote } from './marketPlan.ts'
 import { fetchSuiReplenishMarket } from './suiReplenishPlan.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts'
 import { verifyTokenIdentity } from '../../rules/validation.ts'
+import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type {ResolvedSuiTarget as Target} from './types.ts'
 type Path=1|2
-type MetadataCache=Map<string,[Awaited<ReturnType<typeof clients.fetchKucoinCurrencySui>>,Awaited<ReturnType<typeof clients.fetchKucoinSymbol>>]>
-type Candidate={target:Target;path:Path;edge:number}
+type MetadataCache=Map<string,Awaited<ReturnType<typeof clients.fetchKucoinSymbol>>>
+type Candidate={target:Target;path:Path;edge:number;usd:number;profit:number}
+export type Route = Curve & {target:Target}
+type ScanOptions={venue?:string;cash?:number;nativeMist?:bigint;compare?:boolean}
 export async function scan(targets:Target[],paths:Path[],usd:number,threshold:number,api:typeof clients,
-            signal:AbortSignal,cache:MetadataCache,concurrency:number,atomicDepositPtb=false){
+            signal:AbortSignal,cache:MetadataCache,concurrency:number,atomicDepositPtb=false,options:ScanOptions={}){
     // Bound simultaneous KuCoin GETs per tick to `concurrency`, including metadata pairs fetched together.
     let active=0
     const waiting:(()=>void)[]=[]
@@ -35,6 +39,10 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         // Path 2 closes SUI -> SUI, so its edge needs the SUI buy-back book and KuCoin SUI withdrawal settings.
         paths.includes(2) ? fetchSuiReplenishMarket(native).catch(() => undefined) : undefined
     ])
+    const suspended:string[]=[], reopened:string[]=[], missingFees:string[]=[], routes:Route[]=[], trials:Choice[]=[]
+    const quotes=new Map<string,Promise<bigint>>()
+    const nativeBlocked = [...(atomicDepositPtb && paths.includes(1) && !sui ? ['SUI:deposit']:[]),
+        ...(paths.includes(2) && !replenish ? ['SUI:withdraw']:[])]
     let best:Candidate|undefined, failedAssets=0, cacheHits=0,cacheMisses=0, skippedNoRoute=0
     const bestByPath:Partial<Record<Path,Candidate>>={},winnerByPath:typeof bestByPath={}
     let index=0
@@ -43,44 +51,93 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         const target=targets[index++]
         if(signal.aborted) break
         const {symbol,kucoinSymbol}=target
-        const cached=cache.get(symbol)
+        const cached=cache.get(target.coinType + ':' + symbol)
         if(cached) cacheHits++
         else cacheMisses++
         const data=await Promise.all([
-            cached??Promise.all([kucoin(()=>api.fetchKucoinCurrencySui(symbol)),kucoin(()=>api.fetchKucoinSymbol(kucoinSymbol))]),
-            kucoin(()=>api.fetchKucoinOrderbook(kucoinSymbol))]).catch(() => undefined)
+            kucoin(()=>api.fetchKucoinCurrencySui(symbol)),cached??kucoin(()=>api.fetchKucoinSymbol(kucoinSymbol))]).catch(() => undefined)
         if (!data) { failedAssets++; continue }
-        const [[chain,info],book] = data
+        const [chain,info] = data
         if(signal.aborted)return
+        if (!chain || chain.isDepositEnabled !== true || chain.isWithdrawEnabled !== true) suspended.push(symbol)
         const gate=validateTokenGate(target,chain,info)
         if(!chain||!gate.ok||!verifyTokenIdentity('sui',target,{...target,coinType:chain.contractAddress}).ok) continue
+        reopened.push(symbol)
+        if (String(chain.withdrawalMinFee ?? '').trim()==='') missingFees.push(symbol)
+        const book=await kucoin(()=>api.fetchKucoinOrderbook(kucoinSymbol)).catch(()=>null)
+        if(!book){failedAssets++;continue}
         const input={gate,token:symbol,tradeSizeUsd:usd,suiPriceUsd,asks:book.asks,bids:book.bids,
             withdrawalMinFeeTokens:Number(chain.withdrawalMinFee),withdrawalMinSize:Number(chain.withdrawalMinSize)}
         for(const path of paths){
             if(signal.aborted) break
+            if (path === 1 && String(chain.withdrawalMinFee ?? '').trim()==='') continue
             if (path === 1 && atomicDepositPtb && !sui) continue
             if (path === 2 && !replenish) continue
             let rules
             try { rules = marketRules(info, target.decimals, path === 2) }
             catch { continue }
-            if (!cached) cache.set(symbol, [chain, info])
-            const request = prepareQuote(input, target, path)
-            if (!request) continue
-            const quote = await api.fetchAftermathQuote(request.coinIn, request.coinOut, request.amount).catch(()=>null)
-            if (!quote || quote.coinOutRaw <= 0n || !quote.protocols.length) { skippedNoRoute++; continue }
-            let result
-            try {
-                result = planMarketQuote({ path, input, target, outputRaw: quote.coinOutRaw, rules, chain, sui, replenish })
-            } catch { continue }
-            const { scanEdge: edge, executable } = result
-            if(!Number.isFinite(edge)) continue
-            if(!best||edge>best.edge) best={target,path,edge}
-            if(edge>(bestByPath[path]?.edge??-Infinity)) bestByPath[path]={target,path,edge}
+            if (!cached) cache.set(target.coinType + ':' + symbol, info)
+            const available = path===1 ? options.cash ?? Infinity :
+                options.nativeMist===undefined ? Infinity : Number(options.nativeMist)*suiPriceUsd/1e9
+            const route:Route = {
+                asset:target.coinType,decimals:target.decimals,venue:options.venue??'kucoin',target,path,available,nativeCapacity:options.nativeMist,
+                swap: async amount => {
+                    if (signal.aborted) throw Error('no_route')
+                    const [from,to]=path===1 ? [target.coinType,SUI_TOKEN.coinType] : [SUI_TOKEN.coinType,target.coinType]
+                    const key=[from,to,amount].join('/')
+                    let read=quotes.get(key)
+                    if (!read) {
+                        read=api.fetchAftermathQuote(from,to,amount).then(q=>{
+                            if (!q || q.coinOutRaw<=0n || !q.protocols.length) throw Error('no_route')
+                            return q.coinOutRaw
+                        })
+                        quotes.set(key,read)
+                    }
+                    return read
+                },
+                price:async (amount,override)=>{
+                    if (path===1 && amount<Math.max(Number(info.minFunds??0),Number(info.quoteMinSize??0))) return
+                    const context={...input,tradeSizeUsd:amount}
+                    const request=prepareQuote(context,target,path)
+                    if (!request || signal.aborted) return
+                    const output=override ?? await route.swap(request.amount).catch(()=>0n)
+                    if(output<=0n){skippedNoRoute++;return}
+                    try {
+                        const result=planMarketQuote({scanOnly:true,path,input:context,target,outputRaw:output,rules,chain,sui,replenish})
+                        const edge=result.scanEdge
+                        if (Number.isFinite(edge)) return {usd:amount,profit:edge*amount/10000,edge,input:request.amount,output}
+                    } catch { return }
+                }
+            }
+            routes.push(route)
+            const trial=await (options.compare ? ladder(usd,n=>single(route,n)) : single(route,usd).then(x=>x?[x]:[]))
+            trials.push(...trial)
+            const result=trial[0]
+            if(!result)continue
+            const {profit,edge}=result
+            const candidate={target,path,edge,profit,usd:result.usd}
+            if(!best||profit>best.profit) best=candidate
+            if(profit>(bestByPath[path]?.profit??-Infinity)) bestByPath[path]=candidate
             const winner=winnerByPath[path]
-            if(executable&&edge>=threshold&&(!winner||edge>winner.edge)) winnerByPath[path]={target,path,edge}
+            if(profit>0&&edge>=threshold&&(!winner||profit>winner.profit)) winnerByPath[path]=candidate
         }
       }
       }
     await Promise.all(Array.from({length:Math.min(targets.length,concurrency)},worker))
-    return {bestByPath,winnerByPath,best,failedAssets,skippedNoRoute,suiPriceUsd,cacheHits,cacheMisses}
+    return {routes,trials,suspended,reopened,missingFees,nativeBlocked,bestByPath,winnerByPath,best,
+        failedAssets,skippedNoRoute,suiPriceUsd,cacheHits,cacheMisses}
+}
+
+export function reportStatus(report:Awaited<ReturnType<typeof scan>>, suspended:Set<string>, log:(name:string,data:object)=>void, usd:number) {
+    for (const symbol of report.suspended) {
+        if (!suspended.has(symbol)) log('transfer_paused',{symbol})
+        suspended.add(symbol)
+    }
+    for (const symbol of report.reopened) if (suspended.delete(symbol)) log('transfer_resumed',{symbol})
+    if (report.nativeBlocked.length) log('native_route_unavailable',{checks:report.nativeBlocked})
+    if (report.missingFees.length) log('withdrawal_fee_unavailable',{symbols:report.missingFees})
+    if (usd===100 && report.trials.some(x=>x.usd>100)) {
+        const trials=report.trials.map(summary)
+        log('size_comparison',{trials,best:trials.reduce((a,b)=>a.netUsd>=b.netUsd?a:b)})
+    }
 }

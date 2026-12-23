@@ -13,6 +13,7 @@ export interface KucoinChainStatus {
 export interface KucoinSymbolInfo {
   enableTrading: boolean
   feeCategory: number
+  takerFeeBps?: number
   priceIncrement?: string
   baseIncrement?: string
   baseMinSize?: string

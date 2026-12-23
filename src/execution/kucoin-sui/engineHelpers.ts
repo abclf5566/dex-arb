@@ -15,7 +15,8 @@ import type { readBalance } from './suiSwapAdapter.ts'
 
 export function executionFailureInfo(error: unknown) {
     const message = redactErrorMessage(error)
-    const known = ['manual_reconcile_required', 'invalid_deposit_address', 'deposit_address_missing',
+    const known = ['token_transfer_disabled','sui_withdraw_disabled','sui_deposit_disabled','withdrawal_terms_changed',
+        'manual_reconcile_required', 'invalid_deposit_address', 'deposit_address_missing',
         'insufficient_sui_gas_reserve', 'inner_transfer_not_credited', 'swap_output_below_minimum']
     const reason = message.startsWith('deposit_address_missing code=') ? 'deposit_address_missing'
         : known.includes(message) ? message : 'execution_failed'
@@ -73,16 +74,22 @@ export function snapshotValueUsd(x: Snapshot, mid: number) {
     return Number(x.usdt) / 1e18 + Number(x.sui) * mid / 1e9 + Number(x.kucoinSui ?? 0n) / 1e18 * mid
 }
 
-export function recordAccounting(file: string, status: 'confirmed' | 'failed', txHash: string,
+export function recordAccounting(file: string, corridorId: string, status: 'confirmed' | 'failed', txHash: string,
     balanceBefore: number, balanceAfter: number, gasPaid = 0) {
     new Ledger({filePath: file + '.accounting.json'}).record({
-        walletId: 'sui-test-01', strategyId: 'kucoin-sui-arb', chain: 'sui', baseAsset: 'USDT',
+        walletId: 'sui-test-01', strategyId: corridorId + '-arb', chain: 'sui', baseAsset: 'USDT',
         txHash, balanceBefore, balanceAfter, gasPaid, gasIncludedInBalances: true, status, dryRun: false
     })
 }
 
 export async function moveFunds(k: ExchangePort, assertLock: () => void, interval: number,
     x: Parameters<ExchangePort['innerTransfer']>[0]) {
+    if (k.singleAccount) {
+        assertLock()
+        const spot = (await k.getAccounts(x.currency)).find(a => a.currency === x.currency && a.type === 'trade')
+        if (!spot || raw(spot.available,18) < raw(x.amount,18)) throw Error('spot_credit_missing')
+        return
+    }
     const available=async()=>raw((await k.getAccounts(x.currency)).find(a=>a.currency===x.currency&&a.type===x.to)?.available??'0',18)
     const required=await available()+raw(x.amount,18)
     assertLock()
@@ -134,14 +141,14 @@ export async function resolveLiveDepositAddress(k: KucoinPrivateClient, currency
     return assertValidLiveDepositAddress(address, owner);
 }
 
-export async function fundUsdtTrade(k: ExchangePort, usd: number, id: string, interval: number, beforeTransfer: () => void, floorCents = 0) {
+export async function fundUsdtTrade(k: ExchangePort, usd: number, id: string, interval: number, beforeTransfer: () => void) {
     const accounts = await k.getAccounts('USDT')
-    const available = (type: string) => raw(accounts.find(x => x.type === type && x.currency === 'USDT')?.available ?? '0', 12)
-    const deficit = toRawUnits(usd, 12) - available('trade')
-    if (available('main') - deficit < BigInt(floorCents) * 10n ** 10n) return false
+    const available = (type: string) => raw(accounts.find(x => x.type === type && x.currency === 'USDT')?.available ?? '0', 18)
+    const deficit = toRawUnits(usd, 18) - available('trade')
+    if (available('main') < deficit) return false
     if (deficit <= 0n) return true
     await moveFunds(k, beforeTransfer, interval, {
-        clientOid: clientOid(id, 'in-usdt'), currency: 'USDT', from: 'main', to: 'trade', amount: decimal(deficit, 12)
+        clientOid: clientOid(id, 'in-usdt'), currency: 'USDT', from: 'main', to: 'trade', amount: decimal(deficit, 18)
     })
     return true
 }

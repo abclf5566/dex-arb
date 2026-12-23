@@ -28,6 +28,7 @@
     "typescript": "^7.1.2"
   },
   "dependencies": {
-    "@mysten/sui": "^3.2.0"
+    "@mysten/sui": "^3.2.0",
+    "ccxt": "4.5.98"
   }
 }

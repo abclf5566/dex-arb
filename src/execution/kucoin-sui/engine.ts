@@ -1,3 +1,5 @@
+import { assertTransfers } from './transferGate.ts'
+import { serialize as serializeResource } from '../../core/concurrency.ts'
 import { session } from './session.ts'
 import { lifecycle } from '../../core/engine.ts'
 import { ledgerFor, type Corridor } from '../../core/corridors.ts'
@@ -8,7 +10,7 @@ import { executeIocOrder } from './kucoinOrder.ts'
 import { executeMarketOrder, marketSellProceeds } from './kucoinMarketOrder.ts'
 import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
 import { checkSellFunds } from './marketPlan.ts'
-import { acquireAssetLock, reserveSuiCapacity, serializeKucoinFundsMutation as serializeFunds } from './concurrencyGuards.ts'
+import { acquireAssetLock, reserveSuiCapacity } from './concurrencyGuards.ts'
 import { assertClosedLoopPlan, consumeClosedLoopCapability, type ClosedLoopCapability } from './closedLoopCapability.ts'
 import { type KucoinPrivateClient, withRedactedErrors } from './kucoinPrivateClient.ts'
 import { DIRECT_KUCOIN_PROXY } from './socks5Https.ts'
@@ -23,7 +25,7 @@ import { loadRecords, tradeId, clientOid, inFlight } from './ledger.ts';
 import { executeSui, pollReceipt, readBalance } from './suiSwapAdapter.ts';
 import type { Path1Request, Path1Result, Path2Result, LedgerRecord, KucoinSuiExecConfig, SuiAdapter } from './types.ts';
 export interface Dependencies {
-    corridor?: Corridor; testCapitalCents?: number;
+    corridor?: Corridor; testCapitalCents?: number; sharedWallet?:boolean;
     closedLoop?: ClosedLoopCapability; testPolicy?: ReturnType<typeof loadPolicy>; config?: Partial<KucoinSuiExecConfig>;
     publicClients?: Parameters<typeof verify>[4]; kucoin?: KucoinPrivateClient; sui?: SuiAdapter; balance?: typeof readBalance;
     timeoutMs?: number; intervalMs?: number;
@@ -35,9 +37,9 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     const dryRun = c.liveTradingEnabled !== true || r.dryRun === true;
     const start = Date.now();
     const file = c.ledgerPath;
-    if(deps.testPolicy&&(!deps.kucoin||!deps.sui||!deps.balance))throw Error('test_requires_mocks')
+    if(deps.testPolicy&&(!deps.kucoin||!deps.sui||!deps.balance||deps.corridor && deps.corridor!==primary))throw Error('test_requires_mocks')
     const cap = deps.closedLoop
-    if (cap !== undefined) consumeClosedLoopCapability(cap, path, r, file)
+    if (cap !== undefined) consumeClosedLoopCapability(cap, path, r, file, (deps.corridor??primary).id)
     else if (!dryRun && !deps.testPolicy && file !== ledgerFor(deps.corridor ?? primary)) throw Error('live_ledger_override_forbidden')
     if (c.kucoinProxyUrl !== defaults.kucoinProxyUrl && c.kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
     const policy = dryRun ? undefined : deps.testPolicy ?? loadPolicy()
@@ -51,6 +53,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     const ctx = session(c, deps, path, r, dryRun, policy)
     const { profile, exchange: k, backend, chain, floor } = ctx
     const balance = chain.balance
+    const serializeFunds = <T>(fn:()=>Promise<T>) => serializeResource('funds:' + profile.exchange + ':' + profile.account, fn)
     const action = lifecycle<Awaited<ReturnType<typeof verify>>>({
         corridor: profile, file, limit: ctx.limit, retry: !!r.tradeId,
         trade: { path, tradeId: id, symbol: r.symbol, usd: r.usd, dryRun },
@@ -69,6 +72,16 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const { quote: plan, history, planned } = await action.plan()
         if (dryRun || !policy) return planned
         const { t, owner, mid, min, fee, coinIn, coinOut, amount, quote } = plan
+        const checkTransfers = async () => {
+            const {token,native} = await assertTransfers(ctx.marketData,t,path,atomicDepositPtb)
+            if (path===1 && (!String(token.withdrawalMinFee??'').trim() || !String(token.withdrawalMinSize??'').trim()))
+                throw Error('withdrawal_terms_changed')
+            if (path === 1 && (Number(token.withdrawalMinFee)!==fee || Number(token.withdrawalMinSize)!==min)) throw Error('withdrawal_terms_changed')
+            if (path === 2 && plan.replenish && (!String(native?.withdrawalMinFee??'').trim() ||
+                toRawUnits(Number(native?.withdrawalMinSize),9)!==plan.replenish.withdrawMinMist ||
+                toRawUnits(Number(native?.withdrawalMinFee),9)!==plan.replenish.withdrawFeeMist))
+                throw Error('withdrawal_terms_changed')
+        }
         let transferredInput = false
         let submittedDigest: string | undefined
         const adapter:SuiAdapter={
@@ -79,6 +92,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             signAndExecute:async bytes=>{
                 assertLock()
                 await gas()
+                if (path === 2) await checkTransfers()
+                else if (atomicDepositPtb && (await k.network('SUI'))?.isDepositEnabled!==true) throw Error('sui_deposit_disabled')
                 assertCanCommit()
                 if (!transferredInput) {
                     markPending();
@@ -90,7 +105,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const currency = t.kucoinCurrency, d = t.decimals;
         const interval = deps.intervalMs ?? 2000, timeout = deps.timeoutMs ?? 600000;
         const poll = <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval)
-        const orders = { k, id, usd: r.usd, poll, assertCanCommit, markPending, record }
+        const orders = { k, id, usd: r.usd, poll, assertCanCommit, markPending, record, beforeBuy:checkTransfers }
         const unwindBps = unwindSlippageBps(c)
         const tokenMarket = {
             currency, symbol: t.kucoinSymbol, decimals: d, limitPrice: plan.kucoinLimitPrice, tick: plan.tick,
@@ -137,7 +152,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const snapshot = () => takeSnapshot(k, balance, owner, currency, t.coinType, trackCexSui)
         let before:Awaited<ReturnType<typeof snapshot>>
         const value = (x: typeof before) => snapshotValueUsd(x, mid)
-        const overlapping = () => inFlight(history).length > 0 || loadRecords(file).slice(history.length).some(r => !r.dryRun && r.path !== path)
+        const overlapping = () => deps.sharedWallet || inFlight(history).length > 0 ||
+            loadRecords(file).slice(history.length).some(r => !r.dryRun && r.path !== path)
         let loss=-r.usd
         async function settle(reference:string,gasPaid:bigint,usdtDelta:number,suiDelta:bigint,loopSuiDelta?:bigint){
             const after=await snapshot()
@@ -149,7 +165,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             if(loopSuiDelta!==undefined)pnl=Number(loopSuiDelta)*mid/1e9
             if(Number.isFinite(pnl))loss=Math.min(loss,pnl)
             if(!Number.isFinite(pnl)||after.target<before.target||after.token<before.token) throw Error()
-            recordAccounting(file,'confirmed',reference,value(before),overlap?value(before)+pnl:value(after),Number(gasPaid)*mid/1e9)
+            recordAccounting(file,profile.id,'confirmed',reference,value(before),overlap?value(before)+pnl:value(after),Number(gasPaid)*mid/1e9)
             return record('settled',{disposition: path === 2 ? 'replenish_native' : atomicDepositPtb ? 'return_to_cex' : 'retain_native',
                 before:serialize(before),after:serialize(after),reference,realizedUsd:pnl,realizedBps:pnl/r.usd*10000,
                 ...(loopSuiDelta!==undefined?{suiDeltaRaw:String(loopSuiDelta)}:{})})
@@ -160,17 +176,19 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             if (path === 1) {
                 let suiRecipient = atomicDepositPtb ? await k.depositAddress('SUI', owner) : owner
                 const buy = await serializeFunds(async () => {
+                    await checkTransfers()
                     const funded = await fundUsdtTrade(k, r.usd, id, interval, () => {
                         assertCanCommit()
                         markPending()
                         record('kucoin_transfer_pending')
-                    }, profile.cashFloorCents)
+                    })
                     return funded ? executeIocOrder(orders, { ...tokenMarket, side: 'buy' }) : undefined
                 })
                 if (!buy) return record('aborted', { reason: 'insufficient_kucoin_usdt' })
                 const { orderId, fill } = buy
                 if (!fill) return record('aborted', { reason: 'ioc_unfilled', reference: orderId });
-                const bought = raw(fill.dealSize, d) - (fill.feeCurrency === currency ? raw(fill.fee, d) : 0n);
+                const filled = raw(fill.dealSize, d) - (fill.feeCurrency === currency ? raw(fill.fee, d) : 0n)
+                const bought = floorToLot(filled,plan.withdrawUnit)
                 const net = bought - toRawUnits(fee, d);
                 if (net <= 0n || net < toRawUnits(min, d))
                     throw Error();
@@ -182,6 +200,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 const baseline = await read();
                 const prior=(await k.listWithdrawals(currency,start)).items.find(x=>x.remark===id||x.clientOid===id)
                 if (prior && !matchesWithdrawal(prior, currency, owner, bought, d)) throw Error('withdrawal_mismatch');
+                if (!prior) await checkTransfers()
                 assertLock()
                 const withdrawal = prior ? { withdrawalId: prior.id } : await k.submitWithdrawal({
                     currency, address: owner, chain: profile.chain, amount: quantity, remark: id
@@ -227,7 +246,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const gasPaid = result.gas + transfer.gas
             // Hold the funds mutex from the token sale through the SUI withdrawal so Path 1 cannot spend the intermediate USDT.
             const replenish = {
-                orders, k, market: plan.replenish, owner, overlap: overlapping, unwindBps, publicClients: ctx.marketData, balance, start, assertLock, move,
+                orders, k, market: plan.replenish, owner, overlap: overlapping, unwindBps,
+                publicClients: ctx.marketData, balance, start, assertLock, move,
                 poll: <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval),
                 record: (state: LedgerRecord['state'], extra?: { reference: string }) => { record(state, extra) }
             }
@@ -245,7 +265,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const failure = action.failure({
                 ...info, reference: submittedDigest, realizedUsd: loss, realizedBps: loss / r.usd * 10000
             })
-            recordAccounting(file,'failed',id,r.usd,r.usd+loss)
+            recordAccounting(file,profile.id,'failed',id,r.usd,r.usd+loss)
             return failure
         }
     }

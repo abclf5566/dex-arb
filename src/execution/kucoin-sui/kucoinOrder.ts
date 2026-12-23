@@ -13,6 +13,7 @@ export interface OrderContext {
     usd: number
     poll: <T>(read: () => Promise<T | undefined>) => Promise<T>
     assertCanCommit: (newBuy: boolean) => void
+    beforeBuy?: () => Promise<void>
     markPending: () => void
     record: (state: 'kucoin_order_placed' | 'kucoin_sell_submitted', extra: { reference: string }) => void
 }
@@ -32,12 +33,13 @@ export async function executeIocOrder(context: OrderContext, order: IocOrder) {
     const { side, symbol, currency, decimals, limitPrice, tick, lot, takerFeeBps, tokens } = order
     const buy = side === 'buy'
     const oid = clientOid(id, side)
-    const prior = await k.getOrderByClientOid(oid)
+    const prior = await k.getOrderByClientOid(oid, symbol)
     if (prior !== null) {
         markPending()
         assertIocMetadata(prior, oid, symbol, side)
     }
     const { cap, size } = orderBounds(limitPrice, buy, 0, tick, lot, usd, decimals, takerFeeBps, tokens)
+    if (buy && !prior) await context.beforeBuy?.()
     assertCanCommit(buy && prior === null)
     markPending()
     record(buy ? 'kucoin_order_placed' : 'kucoin_sell_submitted', { reference: oid })

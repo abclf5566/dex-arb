@@ -31,16 +31,26 @@
       "id": "RM-014A",
       "title": "KuCoin／Sui 私有 API 契約和授權小額閉環",
       "status": "pending_operator_authorization"
+    },
+    {
+      "id": "RM-015A",
+      "title": "Gate 帳戶契約與兩路依序實盤驗收",
+      "status": "pending_operator_authorization"
     }
   ],
   "backlog": [
     {
-      "id": "RM-015",
-      "title": "第二個交易所或公鏈試接，抽離 Sui 特有探索、市場與回執邏輯，驗證共用配對",
+      "id": "RM-016",
+      "title": "擴充下一條鏈的資產探索、費率、原子建構和最終確認",
       "status": "planned"
     }
   ],
   "done": [
+    {
+      "id": "RM-015",
+      "title": "Gate CCXT 轉接、充提復查、雙所拆單和 100/300/500 淨利比較",
+      "status": "implemented_offline"
+    },
     {
       "id": "RM-014B",
       "title": "既有 KuCoin／Sui 實盤升級相容、共用 --usd 在途上限、只讀預檢與心跳驗證",

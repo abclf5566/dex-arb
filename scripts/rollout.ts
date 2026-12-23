@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { parseArgs } from 'node:util'
-import { primary } from '../src/adapters/index.ts'
+import { primary, bind, discoveries, corridorFor } from '../src/adapters/index.ts'
 import { advance, assertStage } from '../src/core/rollout.ts'
 import { discoverKucoinSuiTargets, validate } from '../src/execution/kucoin-sui/discovery.ts'
 import { createKucoinPrivateClient, redactErrorMessage } from '../src/execution/kucoin-sui/kucoinPrivateClient.ts'
@@ -13,6 +13,31 @@ import { baseLot, raw } from '../src/execution/kucoin-sui/amounts.ts'
 import { fetchKucoinSymbol } from '../src/strategies/kucoin-sui-arb/clients.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 
+async function probeGate(symbol:string) {
+    const c=corridorFor('gate')
+    assertStage(c,'checks')
+    validate([symbol])
+    const {owner}=loadPolicy()
+    const {exchange,chain}=bind(c,{owner,live:true,proxyUrl:'direct'})
+    const targets=await discoveries.get(c.exchange)!({symbols:[symbol],includeSuspended:false})
+    if(targets.length!==1)throw Error('target_unavailable')
+    const [token]=targets
+    const [order,accounts,native,info,status,sui]=await Promise.all([
+        exchange.getOrderByClientOid(randomUUID(),token.kucoinSymbol),exchange.getAccounts('USDT'),
+        chain.balance(owner,SUI_TOKEN.coinType),exchange.market(token.kucoinSymbol),exchange.network(symbol),exchange.network('SUI')
+    ])
+    if(order!==null || !info.enableTrading || !accounts.length || native<0n || accounts.some(a=>raw(a.available,18)<0n) ||
+        !status?.isDepositEnabled || !status.isWithdrawEnabled || chain.canonical(status.contractAddress)!==token.coinType ||
+        !sui?.isDepositEnabled || !sui.isWithdrawEnabled)throw Error('gate_contract_unverified')
+    baseLot(info.baseIncrement,token.decimals)
+    baseLot(info.priceIncrement,10)
+    const address=await exchange.depositAddress(symbol,owner)
+    if(await exchange.depositAddress(symbol,owner)!==address)throw Error('deposit_readback_mismatch')
+    const evidence={symbol,miss:{status:'ccxt',code:'ORDER_NOT_FOUND'},balances:true,lot:info.baseIncrement,tick:info.priceIncrement,
+        addressVerified:true}
+    advance(c,'contract',evidence,owner)
+    console.log(JSON.stringify(evidence))
+}
 async function probe(symbol: string) {
     assertStage(primary, 'checks')
     validate([symbol])
@@ -58,15 +83,16 @@ async function probe(symbol: string) {
 
 try {
     const { positionals, values } = parseArgs({ allowPositionals: true, options: {
-        symbol: { type: 'string' }, 'create-address': { type: 'boolean' }
+        venue: { type:'string' }, symbol: { type: 'string' }, 'create-address': { type: 'boolean' }
     } })
+    const corridor=corridorFor(values.venue??'kucoin')
     const [stage] = positionals
     if (positionals.length !== 1) throw Error('invalid_stage')
     if (stage === 'checks') {
         const cli = process.env.npm_execpath
         if (!cli || spawnSync(process.execPath, [cli, 'run', 'check'], { stdio: 'inherit' }).status !== 0) throw Error('checks_failed')
-        advance(primary, 'checks', { passed: true })
-    } else if (stage === 'contract' && values.symbol && values['create-address']) await probe(values.symbol)
+        advance(corridor, 'checks', { passed: true })
+    } else if (stage === 'contract' && values.symbol && values['create-address']) await (corridor.exchange==='gate'?probeGate:probe)(values.symbol)
     else throw Error('invalid_stage_or_missing_consent')
 } catch (error) {
     console.error(JSON.stringify({ event: 'rollout_blocked', reason: redactErrorMessage(error) }))

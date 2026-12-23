@@ -25,7 +25,7 @@ export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2,
     }
     const api = { ...clients, ...deps.publicClients }
     const options = { owner, proxyUrl: c.kucoinProxyUrl, live }
-    const { exchange, chain } = deps.kucoin || deps.sui || deps.publicClients || deps.balance ? {
+    const { exchange, chain } = profile.exchange === 'kucoin' && (deps.kucoin || deps.sui || deps.publicClients || deps.balance) ? {
         exchange: kucoin(profile, options, deps.kucoin, api),
         chain: sui(profile, options, deps.sui, deps.balance, api.fetchAftermathQuote)
     } : bind(profile, options)

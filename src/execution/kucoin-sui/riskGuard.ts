@@ -57,10 +57,14 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     if (!chain || !gate.ok || !verifyTokenIdentity('sui',t,{...t,coinType:chain.contractAddress}).ok)
         throw Error('token_gate');
     const min = Number(chain.withdrawalMinSize), fee = Number(chain.withdrawalMinFee);
-    if (![chain.withdrawalMinSize, chain.withdrawalMinFee].every(x => typeof x === 'number' || typeof x === 'string' && x.trim().length)
-        || ![min, fee].every(x => Number.isFinite(x) && x >= 0))
+    if (path===1 && (![chain.withdrawalMinSize, chain.withdrawalMinFee].every(x => typeof x === 'number' || typeof x === 'string' && x.trim().length)
+        || ![min, fee].every(x => Number.isFinite(x) && x >= 0)))
         throw Error('invalid_metadata');
+    const precision = chain.withdrawPrecision ?? t.decimals
+    if(!Number.isInteger(precision) || precision<0 || precision>18)throw Error('invalid_withdraw_precision')
+    const withdrawUnit = 10n ** BigInt(Math.max(t.decimals-precision,0))
     const rules = marketRules(info, t.decimals, path === 2)
+    if (path===1 && r.usd < Math.max(Number(info.minFunds??0),Number(info.quoteMinSize??0))) throw Error('buy_below_minimum')
     const input = {
         asks: book.asks, bids: book.bids, gate, token: t.symbol, tradeSizeUsd: r.usd, suiPriceUsd: mid,
         withdrawalMinFeeTokens: fee, withdrawalMinSize: min
@@ -75,7 +79,7 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
         minEdge: allowNegativeEdge === true ? -Infinity : c.minEdgeBps,
         floor: allowNegativeEdge === true ? c.maxSlippageBps : 0
     })
-    return { takerFeeBps: gate.takerFeeBps, t, owner, mid, min, fee, amount, coinIn, coinOut, quote, replenish, ...market }
+    return { withdrawUnit, takerFeeBps: gate.takerFeeBps, t, owner, mid, min, fee, amount, coinIn, coinOut, quote, replenish, ...market }
 });
 
 export function swapMinOut(plan: Awaited<ReturnType<typeof verify>>, input: bigint) {
