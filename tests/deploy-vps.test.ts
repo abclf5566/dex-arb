@@ -128,7 +128,7 @@ exec /bin/bash -c "$cmd"`)
     return {...fixture,root,shared}
 }
 
-test('missing heartbeat restores current and restarts the previous release',t=>{
+for (const failure of ['missing', 'error-only']) test(failure+' heartbeat restores current and restarts the previous release',t=>{
     const {root,put,log,run}=remote(t)
     for(const sha of ['aaaaaaa','bbbbbbb']){
         mkdirSync(join(root,'releases',sha,'deploy'),{recursive:true})
@@ -144,7 +144,9 @@ case "$1" in
     restart) readlink "$HOME/app/current" >> "$HOME/restarts" ;;
     show) echo new-invocation ;;
 esac`)
-    put('journalctl','#!/bin/sh\necho "$*" >> "$HOME/queries"')
+    put('journalctl',`#!/bin/sh
+echo "$*" >> "$HOME/queries"
+${failure === 'missing' ? '' : 'echo \'{"event":"watch_tick","mode":"live","ready":false}\''}`)
     const r=run('--rollback','bbbbbbb')
     assert.equal(r.status,1,r.stderr)
     assert.match(r.stderr,/automatic rollback/)

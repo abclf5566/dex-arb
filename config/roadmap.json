@@ -42,6 +42,11 @@
   ],
   "done": [
     {
+      "id": "RM-014B",
+      "title": "既有 KuCoin／Sui 實盤升級相容、共用 --usd 在途上限、只讀預檢與心跳驗證",
+      "status": "implemented_offline"
+    },
+    {
       "id": "RM-014",
       "title": "共用走廊引擎、KuCoin／Sui 適配、資產隔離、分桶、水位與驗收工具",
       "status": "implemented_offline"

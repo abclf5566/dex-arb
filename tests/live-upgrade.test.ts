@@ -1,0 +1,81 @@
+import test, { type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { watchArgs } from '../scripts/watch.ts'
+import { runCli } from '../scripts/exec-kucoin-sui.ts'
+import { primary } from '../src/adapters/index.ts'
+import { ledgerFor } from '../src/core/corridors.ts'
+import { advance } from '../src/core/rollout.ts'
+import { liveLimits } from '../src/execution/kucoin-sui/liveLimits.ts'
+import { session } from '../src/execution/kucoin-sui/session.ts'
+import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/kucoin-sui/riskGuard.ts'
+
+const ledger = ledgerFor(primary)
+const args = ['--usd','10','--live','--confirm-live','--paths','1,2','--proxy','direct','--atomic-deposit-ptb']
+const policy = { enabled: true, owner: defaults.whitelistedSuiAddress, cap: 20, reserve: 500000000n, approved: [] }
+function isolate(t: TestContext) {
+    const cwd = process.cwd(), dir = mkdtempSync(join(tmpdir(), 'upgrade-'))
+    const oldTotal = process.env.ARB_TOTAL_USD_CENTS
+    t.after(() => {
+        process.chdir(cwd)
+        if (oldTotal === undefined) delete process.env.ARB_TOTAL_USD_CENTS
+        else process.env.ARB_TOTAL_USD_CENTS = oldTotal
+        rmSync(dir, { recursive: true, force: true })
+    })
+    process.chdir(dir)
+    delete process.env.ARB_TOTAL_USD_CENTS
+}
+
+test('legacy service arguments accept only the canonical single-corridor ledger', () => {
+    for (const form of [['--ledger', ledger], ['--ledger=' + ledger]]) {
+        assert.deepEqual(watchArgs(['--watch', ...args, ...form]), ['--watch', ...args])
+        assert.throws(() => watchArgs(form, [primary, primary]), /watch_ledger_override_forbidden/)
+    }
+    for (const bad of [['--ledger'], ['--ledger=alt'], ['--simulate-ptb'], ['--trade-id', 'x'], ['--watch=false']])
+        assert.throws(() => watchArgs([...args, ...bad]))
+})
+test('established pair keeps the original watch amount after resizing, including the execution gate', t => {
+    isolate(t)
+    assert.deepEqual(liveLimits(primary, policy, 10), { limit: 1000, source: 'watch_usd', rollout: 'existing' })
+    const config = { ...defaults, liveTradingEnabled: true, watchUsd: 10 }
+    const request = { symbol: 'NAVX', usd: 5 }
+    for (const path of [1, 2] as const) assert.equal(session(config, {}, path, request, false, policy).limit, 1000)
+    assert.equal(session({ ...config, watchUsd: undefined }, {}, 1, request, false, policy).limit, 500)
+    assert.equal(liveLimits(primary, policy, 17.29).limit, 1729)
+    process.env.ARB_TOTAL_USD_CENTS = '12000'
+    assert.equal(liveLimits(primary, policy, 10).limit, 3000)
+    for (const value of ['0', '', '-1', 'x']) {
+        process.env.ARB_TOTAL_USD_CENTS = value
+        assert.throws(() => liveLimits(primary, policy, 10), /capital_not_configured/)
+    }
+})
+test('new deployments, changed identities and incomplete or corrupt receipts cannot inherit live access', t => {
+    isolate(t)
+    for (const change of [{ id: 'new' }, { exchange: 'other' }, { chain: 'other' }, { account: 'other' }, { wallet: 'other' }, { adapterRevision: 2 }])
+        assert.throws(() => liveLimits({ ...primary, ...change }, policy, 10), /rollout_required_loop/)
+    assert.throws(() => liveLimits(primary, { ...policy, enabled: false }, 10), /live_switches_disabled/)
+    assert.throws(() => liveLimits(primary, { ...policy, owner: 'other' }, 10), /live_switches_disabled/)
+    assert.throws(() => liveLimits(primary, policy, 10, true), /rollout_required_contract/)
+    advance(primary, 'checks', { passed: true })
+    assert.throws(() => liveLimits(primary, policy, 10), /rollout_required_loop/)
+    writeFileSync(join('ledger', 'rollout', primary.id + '.json'), '{')
+    assert.throws(() => liveLimits(primary, policy, 10), /rollout_required_loop/)
+})
+test('preflight uses live validation without taking locks, scanning or dispatching', async t => {
+    isolate(t)
+    let calls = 0
+    const options = { loadPolicy: () => policy, discoverTargets: async () => { calls++; return [] } }
+    const validate = (...extra: string[]) => runCli(watchArgs([...args, '--preflight', ...extra]), options)
+    const result = await validate('--watch', '--ledger', ledger)
+    assert.equal(result.state, 'preflight_ok')
+    assert.ok('limitCents' in result && 'mode' in result && result.mode === 'live' && result.limitCents === 1000)
+    assert.equal(existsSync('ledger'), false)
+    await assert.rejects(validate('--dry-run'), /confirmation_required/)
+    await assert.rejects(validate('--concurrency','0'), /invalid_concurrency/)
+    mkdirSync('ledger')
+    writeFileSync(ledger, JSON.stringify({tradeId:'old',path:1,usd:3,dryRun:false,state:'manual_reconcile_required'})+'\n')
+    await assert.rejects(validate(), /manual_reconcile_required/)
+    assert.equal(calls, 0)
+})

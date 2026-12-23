@@ -9,11 +9,12 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
         const { values: v } = parseArgs({
             args, options: {
-                proxy:str, concurrency:str,'tick-timeout-sec':str,
+                preflight:flag, proxy:str, concurrency:str,'tick-timeout-sec':str,
                 'atomic-deposit-ptb': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str, 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
                 'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'trade-id': str, 'confirm-over-limit': flag, path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag, live: flag, 'confirm-live': flag
             }
         });
+        if (v.preflight && !v.watch) throw Error('invalid_watch_option')
         const kucoinProxyUrl = v.proxy ?? process.env.KUCOIN_PROXY ?? defaults.kucoinProxyUrl
         if (kucoinProxyUrl !== defaults.kucoinProxyUrl && kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
         const ledger = deps.corridor ? ledgerFor(deps.corridor) : defaults.ledgerPath
@@ -22,7 +23,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         if (simulations > 1 || (simulations && v.live)) throw Error('invalid_arguments')
         if (v.live) {
             if (!v['confirm-live'] || v['dry-run']) throw Error('confirmation_required')
-            if ((deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
+            if (!v.watch && (deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
         }
         const config = {
             ...defaults, kucoinProxyUrl, atomicDepositPtb:v['atomic-deposit-ptb']===true, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? ledger
@@ -32,7 +33,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
             if (simulations) throw Error('invalid_arguments')
             const paths = v.paths ?? '1,2'
             if (!['1','2','1,2'].includes(paths)) throw Error('invalid_paths')
-            return await runWatchLoop({ ...config, live: !!v.live, confirmOverLimit: v['confirm-over-limit'] === true,
+            return await runWatchLoop({ ...config, preflight:v.preflight, live: !!v.live, confirmOverLimit: v['confirm-over-limit'] === true,
                 usd: Number(v.usd), paths: paths.split(',').map(Number) as (1|2)[],
                 symbols: ! (v.symbols === undefined || v.symbols === 'ALL') ? v.symbols.split(',') : 'ALL',
                 concurrency:Number(v.concurrency??6),tickTimeoutMs:Number(v['tick-timeout-sec']??30)*1000,
@@ -58,6 +59,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
 catch (err) {
     const message = redactErrorMessage(err)
     console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_proxy','invalid_concurrency','invalid_tick_timeout','invalid_refresh_interval','invalid_deposit_address','invalid_interval','invalid_cooldown','invalid_symbols','invalid_paths','watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required','live_switches_disabled',
-        'rollout_required_loop','rollout_required_contract','capital_not_configured','corridor_cap_exceeded','missing_account_binding'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
+        'invalid_watch_budget','rollout_required_loop','rollout_required_contract','capital_not_configured','corridor_cap_exceeded','missing_account_binding'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
     process.exitCode = 1;
 }

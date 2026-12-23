@@ -138,7 +138,7 @@ remote_main() {
             invocation=$(systemctl show -p InvocationID --value "$service") || return 1
             if [[ $invocation ]] && systemctl is-active --quiet "$service" &&
                 journalctl --no-pager "_SYSTEMD_INVOCATION_ID=$invocation" -g '"event":"watch_tick"' -n 1 -o cat |
-                    grep -F '"event":"watch_tick"' >/dev/null; then
+                    grep -F '"event":"watch_tick"' | grep -Fv '"ready":false' >/dev/null; then
                 return 0
             fi
             sleep 1

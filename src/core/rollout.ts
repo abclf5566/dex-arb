@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { lstatSync, readFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Corridor } from './corridors.ts'
 import { exposure } from './corridors.ts'
@@ -23,9 +23,15 @@ function validateEvidence(stage: Stage, evidence: object) {
 }
 
 const dir = 'ledger/rollout'
+const receiptPath = (c: Corridor) => join(dir, c.id + '.json')
+
+// An unreadable or incomplete rollout must never look like a pre-rollout installation.
+export function hasReceipt(c: Corridor) {
+    return lstatSync(receiptPath(c), { throwIfNoEntry: false }) !== undefined
+}
 export function assertStage(c: Corridor, stage: Stage, owner?: string) {
     let receipt: Receipt
-    try { receipt = JSON.parse(readFileSync(join(dir, c.id + '.json'), 'utf8')) }
+    try { receipt = JSON.parse(readFileSync(receiptPath(c), 'utf8')) }
     catch { throw Error('rollout_required_' + stage) }
     if (receipt?.stage !== stage || receipt.revision !== revision(c) || !receipt.at || !receipt.evidence ||
         (stage !== 'checks' && receipt.binding !== binding(c.exchange, owner ?? ''))) throw Error('rollout_required_' + stage)
@@ -39,7 +45,7 @@ export function advance(c: Corridor, stage: Stage, evidence: object, owner?: str
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const tmp = join(dir, randomUUID())
     writeFileSync(tmp, JSON.stringify(receipt), { flag: 'wx', mode: 0o600, flush: true })
-    renameSync(tmp, join(dir, c.id + '.json'))
+    renameSync(tmp, receiptPath(c))
 }
 const flow = {
     1: ['planned','kucoin_order_placed','kucoin_order_filled','kucoin_withdraw_transfer_pending','withdrawal_submitted',

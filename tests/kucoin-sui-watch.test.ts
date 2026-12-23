@@ -69,10 +69,13 @@ test('both paths compete without static approvals',async()=>{
 test('production launch forwards live options with an isolated ledger', async t => {
     const {o,d}=fixture()
     const cwd = process.cwd(), dir = dirname(o.ledgerPath)
+    const total = process.env.ARB_TOTAL_USD_CENTS
+    delete process.env.ARB_TOTAL_USD_CENTS
     // Live mode requires the canonical relative path. Resolve it inside this fixture.
     process.chdir(dir)
     t.after(() => {
         process.chdir(cwd)
+        if (total !== undefined) process.env.ARB_TOTAL_USD_CENTS = total
         rmSync(dir, { recursive: true, force: true })
     })
     d.getPoolAvailableUsd=async()=>100
@@ -222,6 +225,7 @@ test('tick deadline bounds a hung price request',async()=>{
     d.publicClients!.fetchKucoinMidPrice=()=>new Promise(()=>{})
     await runWatchLoop({...o,tickTimeoutMs:10},d)
     assert.match(logs.join(''),/tick_timeout/)
+    assert.equal(JSON.parse(logs.at(-1)!).ready,false)
 })
 test('busy second path leaves first free to dispatch a resized trade next tick',async()=>{
     const {o,d,logs}=fixture()
@@ -273,4 +277,45 @@ test('one failed token book leaves healthy assets eligible',async()=>{
     }
     await runWatchLoop(o,d)
     assert.deepEqual(calls,['1NAVX'])
+})
+
+test('live upgrade shares --usd across slots before the first planned event and after restart',async t=>{
+    const {o,d,logs}=fixture()
+    const dir=dirname(o.ledgerPath), cwd=process.cwd(), total=process.env.ARB_TOTAL_USD_CENTS
+    process.chdir(dir)
+    delete process.env.ARB_TOTAL_USD_CENTS
+    t.after(()=>{
+        process.chdir(cwd)
+        if(total!==undefined)process.env.ARB_TOTAL_USD_CENTS=total
+        rmSync(dir,{recursive:true,force:true})
+    })
+    const args='--watch --live --confirm-live --confirm-over-limit --paths 1,2 --usd 100 --max-ticks 1'.split(' ')
+    d.loadPolicy=()=>({...loadPolicy(dryPaths()),enabled:true})
+    d.getPoolAvailableUsd=async path=>path===2?60:100
+    const dispatched:number[]=[]
+    let finish!:()=>void
+    const wait=new Promise<void>(resolve=>{finish=resolve})
+    d.log=line=>{logs.push(line); if(JSON.parse(line).event==='watch_tick')finish()}
+    d.executePath2=async(r,deps)=>{
+        assert.equal(r.dryRun,false)
+        assert.equal(deps?.config?.watchUsd,100)
+        dispatched.push(r.usd)
+        await wait
+        return {...record,path:2}
+    }
+    d.executePath1=async(r,deps)=>{
+        assert.equal(r.dryRun,false)
+        assert.equal(deps?.config?.watchUsd,100)
+        dispatched.push(r.usd)
+        return {...record,path:1}
+    }
+    await runCli(args,d)
+    assert.deepEqual(dispatched,[60,40])
+    const start=JSON.parse(logs[0])
+    assert.deepEqual([start.event,start.mode,start.limitCents,start.source],['watch_start','live',10000,'watch_usd'])
+    const blocked={...record,path:2,usd:60,state:'manual_reconcile_required',corridorId:'kucoin-sui',assetId:targets[0].coinType}
+    writeFileSync('ledger/kucoin-sui-exec.jsonl',JSON.stringify(blocked)+'\n')
+    await runCli(args,d)
+    assert.deepEqual(dispatched,[60,40,40])
+    assert.ok(!logs.some(s=>JSON.parse(s).event==='execution_error'))
 })

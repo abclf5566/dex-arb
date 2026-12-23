@@ -1,7 +1,7 @@
 import { bind, primary, validateAdapters } from '../../adapters/index.ts'
-import { budget, exposure, ledgerFor, inventory } from '../../core/corridors.ts'
+import { exposure, ledgerFor, inventory } from '../../core/corridors.ts'
 import { loadRecords } from '../../core/ledger.ts'
-import { assertStage } from '../../core/rollout.ts'
+import { liveLimits } from './liveLimits.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { kucoin } from '../../adapters/kucoin.ts'
@@ -17,14 +17,12 @@ export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2,
     const profile = deps.corridor ?? primary
     validateAdapters(profile)
     const live = !dry && !deps.testPolicy
-    if (live) {
-        assertStage(profile, deps.closedLoop ? 'contract' : 'loop', owner)
-        if (deps.closedLoop) {
-            if (r.usd < 1 || deps.closedLoop.totalUsd > 5) throw Error('invalid_live_loop')
-            if (exposure(loadRecords(ledgerFor(profile)), profile.id).used) throw Error('unresolved_production_trade')
-        }
+    const requested = deps.closedLoop?.totalUsd ?? c.watchUsd ?? r.usd
+    const limit = live ? liveLimits(profile, policy!, requested, !!deps.closedLoop).limit : deps.testCapitalCents ?? Infinity
+    if (live && deps.closedLoop) {
+        if (r.usd < 1 || deps.closedLoop.totalUsd > 5) throw Error('invalid_live_loop')
+        if (exposure(loadRecords(ledgerFor(profile)), profile.id).used) throw Error('unresolved_production_trade')
     }
-    const limit = live ? budget(profile) : deps.testCapitalCents ?? Infinity
     const api = { ...clients, ...deps.publicClients }
     const options = { owner, proxyUrl: c.kucoinProxyUrl, live }
     const { exchange, chain } = deps.kucoin || deps.sui || deps.publicClients || deps.balance ? {

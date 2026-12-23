@@ -1,6 +1,6 @@
 import { bind, primary, validateAdapters } from '../../adapters/index.ts'
-import { budget, cents, exposure, inventory, ledgerFor, type Corridor } from '../../core/corridors.ts'
-import { assertStage } from '../../core/rollout.ts'
+import { cents, exposure, inventory, ledgerFor, type Corridor } from '../../core/corridors.ts'
+import { liveLimits } from './liveLimits.ts'
 import { reservedSui } from './concurrencyGuards.ts'
 import {parseExecutionDiagnostics} from "./dynamicSlippage.ts"
 import {valid,validate,discoverKucoinSuiTargets} from './discovery.ts'
@@ -8,7 +8,7 @@ export {discoverKucoinSuiTargets}
 import { acquire, signals } from '../../core/watchLock.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
+import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { executePath1, executePath2 } from './engine.ts'
 import type { createSuiAdapter } from './suiSwapAdapter.ts'
 import { DIRECT_KUCOIN_PROXY } from './socks5Https.ts'
@@ -21,6 +21,7 @@ import type { ResolvedSuiTarget as Target } from './types.ts'
 type Symbols = 'ALL' | string[]
 type Path = 1 | 2
 export interface WatchOptions {
+    preflight?: boolean
     kucoinProxyUrl?: string
     concurrency?:number
     tickTimeoutMs?:number
@@ -66,12 +67,12 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const profile = d.corridor ?? primary
     validateAdapters(profile)
     if(live&&ledgerPath!==ledgerFor(profile)) throw Error('live_ledger_override_forbidden')
-    const funding = live && !d.getPoolAvailableUsd ? loadPolicy() : undefined
-    if (funding) assertStage(profile, 'loop', funding.owner)
-    const limit = funding ? budget(profile) : Infinity
+    const funding = live ? (d.loadPolicy ?? loadPolicy)() : undefined
+    const limits = funding && liveLimits(profile, funding, usd)
+    const limit = limits?.limit ?? Infinity
     const kucoinProxyUrl = o.kucoinProxyUrl ?? defaults.kucoinProxyUrl
     if (kucoinProxyUrl !== defaults.kucoinProxyUrl && kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
-    const config={...defaults,kucoinProxyUrl,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,
+    const config={...defaults,watchUsd:usd,kucoinProxyUrl,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,
         minEdgeBps,maxSlippageBps,ledgerPath,disableCircuitBreaker}
     const now=d.now??Date.now
     const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),corridor:profile.id,event,...data}))
@@ -100,7 +101,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const publicApi = { ...clients, fetchKucoinOrderbook: exchange.orderbook, fetchKucoinSymbol: exchange.market,
         fetchAftermathQuote: chain.quote, fetchKucoinCurrencySui: exchange.network, fetchKucoinMidPrice: exchange.mid, ...d.publicClients }
     async function levels() {
-        if (!funding) return
+        if (!funding || d.getPoolAvailableUsd) return
         const [balance, accounts] = await Promise.all([chain.balance(funding.owner, SUI_TOKEN.coinType), exchange.getAccounts('USDT')])
         const native = inventory(profile, balance, funding.reserve, reservedSui(funding.owner))
         const cash = accounts.filter(a=>a.currency==='USDT'&&['main','trade'].includes(a.type))
@@ -127,11 +128,19 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             if(stats.dailyPnl<=-defaults.maxDailyLossUsd||stats.failures>=defaults.maxConsecutiveFailures)halt('breaker')
         }
     }
+    const startup = { mode: live ? 'live' : 'dry-run', limitCents: limits?.limit, source: limits?.source, rollout: limits?.rollout }
+    if (o.preflight) {
+        check()
+        if (haltReason) throw Error(haltReason)
+        return { ...startup, state: 'preflight_ok' as const, ticks: 0, trades: 0, exitCode: 0,
+            remainingCents: live ? Math.max(0, remaining) : undefined, pausedAssets: blocked.size }
+    }
     const lock=acquire(d.lockPath??ledgerPath+'.watch.lock')
     let unregister:void|(()=>void)=undefined
     const timer=setInterval(()=>{try{lock.pulse()}catch{halt('lock_lost')}},10000)
     try {
         unregister=(d.registerSignals??signals)(stop)
+        if (live) log('watch_start', startup)
         while(!signal.aborted&&ticks<(maxTicks??Infinity)){
             const tickStart=now()
             try{lock.pulse();check()}catch(e){halt(redactErrorMessage(e))}
@@ -177,7 +186,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     const pool=d.getPoolAvailableUsd ? await bounded(d.getPoolAvailableUsd(path,report!.suiPriceUsd)) : available
                     check()
                     if (blocked.has(target.coinType)) continue
-                    const size=Math.floor(Math.min(usd,pool-slot.reservedUsd,remaining/100)*100)/100
+                    const size=Number(toRawUnits(Math.min(usd,pool-slot.reservedUsd,remaining/100),2))/100
                     if(!Number.isFinite(pool)||size<Math.min(5,usd)){log('watch_skip_balance',{path,symbol});continue}
                     if(abort.aborted)break
                     lock.pulse()
@@ -225,7 +234,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                 clearTimeout(deadline)
                 timeout.abort()
                 const best=report?.best
-                log('watch_tick',{tick:ticks,durationMs:now()-tickStart,scanned,bestSymbol:best?.target.symbol??null,
+                log('watch_tick',{mode:startup.mode,ready:!errors&&!haltReason&&!signal.aborted,tick:ticks,
+                    durationMs:now()-tickStart,scanned,bestSymbol:best?.target.symbol??null,
                     bestPath:best?.path??null,bestEdgeBps:best?.edge??null,skippedNoRoute:report?.skippedNoRoute??0,
                     activeSlots:slots.filter(s=>s.active).length,reservedUsd:slots.reduce((n,s)=>n+s.reservedUsd,0),
                     failedAssets:report?.failedAssets??0,cacheHits:report?.cacheHits??0,cacheMisses:report?.cacheMisses??0})

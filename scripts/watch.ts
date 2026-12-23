@@ -1,17 +1,54 @@
-import { corridors, supervise } from '../src/core/corridors.ts'
+import { realpathSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { corridors, ledgerFor, supervise, type Corridor } from '../src/core/corridors.ts'
 import { runCli } from './exec-kucoin-sui.ts'
 import { redactErrorMessage } from '../src/execution/kucoin-sui/kucoinPrivateClient.ts'
 
-const args = process.argv.slice(2)
-if (args.some(arg => /^--(?:watch|ledger|simulate-.*|trade-id)(=|$)/.test(arg))) throw Error('invalid_watch_option')
-const results = await supervise(corridors, async corridor => {
-    try {
-        const result = await runCli(['--watch', ...args], { corridor })
-        if (result.state === 'stopped') return true
-        console.error(JSON.stringify({ event: 'corridor_paused', corridor: corridor.id, state: result.state }))
-    } catch (error) {
-        console.error(JSON.stringify({ event: 'corridor_paused', corridor: corridor.id, reason: redactErrorMessage(error) }))
+// Carry forward the original systemd flags without ever sharing a ledger across corridors.
+export function watchArgs(argv: string[], profiles: readonly Corridor[] = corridors) {
+    const args = ['--watch']
+    let ledger = false
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i]
+        if (arg === '--watch') continue
+        if (arg === '--ledger' || arg.startsWith('--ledger=')) {
+            const file = arg === '--ledger' ? argv[++i] : arg.slice('--ledger='.length)
+            if (ledger || profiles.length !== 1 || file !== ledgerFor(profiles[0])) throw Error('watch_ledger_override_forbidden')
+            ledger = true
+            continue
+        }
+        if (/^--(?:watch|simulate-.*|trade-id)(=|$)/.test(arg)) throw Error('invalid_watch_option')
+        args.push(arg)
     }
-    return false
-})
-if (!results.some(result => result.status === 'fulfilled' && result.value)) process.exitCode = 2
+    return args
+}
+
+async function main() {
+    const args = watchArgs(process.argv.slice(2))
+    const results = await supervise(corridors, async corridor => {
+        try {
+            const result = await runCli(args, { corridor })
+            if (result.state === 'stopped') return true
+            if (result.state === 'preflight_ok') {
+                console.log(JSON.stringify({ event: 'watch_preflight', corridor: corridor.id, ...result }))
+                return true
+            }
+            const reason = 'reason' in result && result.reason && /^[a-z_]+$/.test(result.reason) ? result.reason : result.state
+            console.error(JSON.stringify({ event: 'corridor_paused', corridor: corridor.id, reason }))
+        } catch (error) {
+            const message = redactErrorMessage(error)
+            const reason = /^[a-z_]+$/.test(message) ? message : 'invalid_arguments_or_preflight_failed'
+            console.error(JSON.stringify({ event: 'corridor_paused', corridor: corridor.id, reason }))
+        }
+        return false
+    })
+    const passed = results.filter(result => result.status === 'fulfilled' && result.value).length
+    if (!passed || (args.includes('--preflight') && passed < results.length)) process.exitCode = 2
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+    try { await main() }
+    catch (error) {
+        console.error(JSON.stringify({ event: 'watch_rejected', reason: redactErrorMessage(error) }))
+        process.exitCode = 1
+    }
+}

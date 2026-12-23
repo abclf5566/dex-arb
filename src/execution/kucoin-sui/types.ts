@@ -1,5 +1,6 @@
 
 export interface KucoinSuiExecConfig {
+    watchUsd?: number // original watch amount before balance or exposure resizing
     atomicDepositPtb?: boolean
     disableCircuitBreaker?: boolean;
     liveTradingEnabled: boolean;
