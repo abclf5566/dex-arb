@@ -1,16 +1,14 @@
 import type { ExchangePort } from '../../core/ports.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
-import { assertValidLiveDepositAddress } from './riskGuard.ts'
 import { decimal, raw } from './amounts.ts'
 export { decimal, raw, validateDepositAmount } from './amounts.ts'
-export { assertIocMetadata, orderBounds, trackOrderFills, validOrderId } from './kucoinOrder.ts'
-import { redactErrorMessage } from "./kucoinPrivateClient.ts";
-import { isKucoinRateLimitError, rateLimitBackoffMs, defaultSleep } from './kucoinRateLimit.ts';
+export { assertIocMetadata, orderBounds, trackOrderFills, validOrderId } from '../../cex/iocOrder.ts'
+import { ExchangeError, redactErrorMessage } from '../../cex/errors.ts'
+import { isRateLimitError, rateLimitBackoffMs, defaultSleep } from '../../cex/rateLimiter.ts';
 import { clientOid } from './ledger.ts'
 import {Ledger} from '../../ledger/accounting.ts'
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
-import type { KucoinPrivateClient } from './kucoinPrivateClient.ts'
 import type { readBalance } from './suiSwapAdapter.ts'
 
 export function executionFailureInfo(error: unknown) {
@@ -25,7 +23,7 @@ export function executionFailureInfo(error: unknown) {
 
 export { acquirePathLock } from '../../core/concurrency.ts'
 
-// Transient KuCoin 429/429000/429001 reads back off exponentially inside the deadline instead of failing the trade.
+// A CCXT read already consumed its retry budget. Only back off here for an unhandled limiter response.
 export async function pollUntil<T>(read: () => Promise<T | undefined>, timeout: number, interval: number,
     sleep: (ms: number) => Promise<unknown> = defaultSleep) {
     const deadline = Date.now() + timeout;
@@ -38,7 +36,7 @@ export async function pollUntil<T>(read: () => Promise<T | undefined>, timeout: 
                 return value;
             limited = 0;
         } catch (error) {
-            if (!isKucoinRateLimitError(error)) throw error;
+            if (error instanceof ExchangeError || !isRateLimitError(error)) throw error;
             wait = rateLimitBackoffMs(limited++);
         }
         const remaining = deadline - Date.now();
@@ -117,28 +115,6 @@ export function matchesWithdrawal(prior: Withdrawal, currency: string, owner: st
 
 export function matchesDepositDigest(walletTxId: string, digest: string) {
     return walletTxId === digest || (walletTxId?.startsWith(digest + ':') && /^\d+$/.test(walletTxId.slice(digest.length + 1)))
-}
-
-export async function resolveLiveDepositAddress(k: KucoinPrivateClient, currency: string, owner: string): Promise<string> {
-    const list = await k.getDepositAddress(currency, 'sui');
-    const entry = list.find(x => (x.chainId ?? x.chain)?.toLowerCase() === 'sui' && (x.to ?? 'main').toLowerCase() === 'main' &&
-        (!x.currency || x.currency === currency) && (x.memo == null || x.memo === ''));
-    if (entry) return assertValidLiveDepositAddress(entry.address, owner);
-    let address: string | undefined;
-    if (typeof k.createDepositAddress === 'function') {
-        try {
-            const created = await k.createDepositAddress(currency, 'sui');
-            if (created?.address && !created.memo && (created.to ?? 'main').toLowerCase() === 'main' &&
-                (!('currency' in created) || created.currency === currency) &&
-                [created.chain, created.chainId].every(v => v == null || v.toLowerCase() === 'sui'))
-                address = created.address;
-        } catch (error) {
-            const code = /\bcode=([0-9]+)\b/.exec(redactErrorMessage(error))
-            throw Error('deposit_address_missing' + (code ? ' code=' + code[1] : ''));
-        }
-    }
-    if (!address) throw Error('deposit_address_missing');
-    return assertValidLiveDepositAddress(address, owner);
 }
 
 export async function fundUsdtTrade(k: ExchangePort, usd: number, id: string, interval: number, beforeTransfer: () => void) {

@@ -4,7 +4,7 @@ import { corridors, ledgerFor, supervise, type Corridor } from '../src/core/corr
 import { primary } from '../src/adapters/index.ts'
 import { coordinator } from '../src/execution/kucoin-sui/coordinator.ts'
 import { runCli } from './exec-kucoin-sui.ts'
-import { redactErrorMessage } from '../src/execution/kucoin-sui/kucoinPrivateClient.ts'
+import { redactErrorMessage } from '../src/cex/errors.ts'
 
 // Carry forward the original systemd flags without ever sharing a ledger across corridors.
 export function watchArgs(argv: string[], profiles: readonly Corridor[] = [primary]) {

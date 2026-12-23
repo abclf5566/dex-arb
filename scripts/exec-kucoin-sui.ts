@@ -1,6 +1,6 @@
 import { ledgerFor } from '../src/core/corridors.ts'
 import { realpathSync } from 'node:fs'
-import { DIRECT_KUCOIN_PROXY } from '../src/adapters/ccxt.ts'
+import { proxyFor } from '../src/cex/ccxtFactory.ts'
 import { parseArgs } from 'node:util';
 import { runWatchLoop, type WatchDeps, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, executePath1, executePath2, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/kucoin-sui/index.ts';
 import {pathToFileURL} from 'node:url'
@@ -15,8 +15,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
             }
         });
         if (v.preflight && !v.watch) throw Error('invalid_watch_option')
-        const kucoinProxyUrl = v.proxy ?? process.env.KUCOIN_PROXY ?? defaults.kucoinProxyUrl
-        if (kucoinProxyUrl !== defaults.kucoinProxyUrl && kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
+        const proxyUrl = proxyFor(deps.corridor?.exchange ?? 'kucoin', v.proxy)
         const ledger = deps.corridor ? ledgerFor(deps.corridor) : defaults.ledgerPath
         if(v.live && v.ledger!==undefined && v.ledger!==ledger)throw Error('live_ledger_override_forbidden')
         const simulations = [v['simulate-ptb'], v['simulate-transfer'], v['simulate-roundtrip']].filter(Boolean).length
@@ -26,7 +25,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
             if (!v.watch && (deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
         }
         const config = {
-            ...defaults, kucoinProxyUrl, atomicDepositPtb:v['atomic-deposit-ptb']===true, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? ledger
+            ...defaults, proxyUrl, atomicDepositPtb:v['atomic-deposit-ptb']===true, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? ledger
         };
         if(!Number.isFinite(config.minEdgeBps)||config.minEdgeBps < 10||config.minEdgeBps>10000||!Number.isInteger(config.maxSlippageBps)||config.maxSlippageBps < 1||config.maxSlippageBps > 200)throw Error('invalid_limits')
         if (v.watch) {

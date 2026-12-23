@@ -34,7 +34,7 @@
     },
     {
       "id": "RM-015A",
-      "title": "Gate 帳戶契約與兩路依序實盤驗收",
+      "title": "Gate revision 2 帳戶契約與兩路依序實盤驗收",
       "status": "pending_operator_authorization"
     }
   ],
@@ -46,6 +46,11 @@
     }
   ],
   "done": [
+    {
+      "id": "RM-018",
+      "title": "CEX 共用 CCXT 工廠、代理、退避、查單、金額取整、契約驗收與本金規則",
+      "status": "implemented_offline"
+    },
     {
       "id": "RM-017",
       "title": "KuCoin、Gate 公私有 API 統一透過 CCXT，移除手簽與自訂代理傳輸",
@@ -309,5 +314,6 @@
       "status": "done"
     }
   ],
-  "history": "4840726cff4722b26f184a32dd2915f948e0c1e4"
+  "history": "4840726cff4722b26f184a32dd2915f948e0c1e4",
+  "version": "0.2.0"
 }

@@ -1,64 +1,53 @@
-import { ccxtOptions, gatePublic } from './ccxt.ts'
-import type { KucoinChainStatus, KucoinSymbolInfo, L2Orderbook } from '../strategies/kucoin-sui-arb/types.ts'
+import { privateApi, publicClient, type ClientOptions } from './ccxtFactory.ts'
+import { ExchangeError, OrderNotFoundError } from './errors.ts'
+import { runRequest } from './rateLimiter.ts'
+import type { NetworkStatus, MarketRules, L2Orderbook } from './baseExchange.ts'
 import { SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
 import { isDecimal } from '../execution/kucoin-sui/amounts.ts'
 
 export type GateCall = <T>(path: string, query?: Record<string,string>, privateRead?: boolean, data?: object) => Promise<T>
-type Gate = InstanceType<typeof import('ccxt').gate>
-let client: Promise<Gate> | undefined
 
-function gateError(error:unknown) {
-    const label = /"label"\s*:\s*"([A-Z_0-9]{1,64})"/.exec(error instanceof Error ? error.message : '')?.[1]
-    return Error('gate_' + (label ?? 'REQUEST_FAILED'))
-}
-
-// One CCXT rate limiter per process. Keep decimal strings and native order IDs intact.
-async function privateCall(path:string, params:Record<string,string>, body?:object) {
-    const {GATE_API_KEY:apiKey,GATE_API_SECRET:secret} = process.env
-    if (!apiKey || !secret) throw Error('gate_credentials_missing')
-    client ??= import('ccxt').then(({gate})=> new gate({
-        ...ccxtOptions,apiKey,secret,timeout:8000
-    }))
-    const api = await client
-    if (api.apiKey!==apiKey || api.secret!==secret) throw Error('gate_restart_required')
-    try {
-        if (body) {
-            if (path === '/spot/orders') return await api.privateSpotPostOrders(body)
-            if (path === '/withdrawals') return await api.privateWithdrawalsPostWithdrawals(body)
-        } else {
-            if (path === '/spot/accounts') return await api.privateSpotGetAccounts(params)
-            if (path === '/spot/fee') return await api.privateSpotGetFee(params)
-            if (path === '/wallet/deposit_address') return await api.privateWalletGetDepositAddress(params)
-            if (path === '/wallet/withdraw_status') return await api.privateWalletGetWithdrawStatus(params)
-            if (path === '/wallet/withdrawals') return await api.privateWalletGetWithdrawals(params)
-            if (path === '/wallet/deposits') return await api.privateWalletGetDeposits(params)
-            if (path.startsWith('/spot/orders/')) return await api.privateSpotGetOrdersOrderId({...params,order_id:path.slice('/spot/orders/'.length)})
-        }
-    } catch (error) {
-        throw gateError(error)
-    }
-    throw Error('unsupported_gate_method')
-}
-export function gateApi(live: boolean, request?: typeof fetch): GateCall {
-    return async <T>(path: string, params: Record<string,string> = {}, privateRead = false, data?: object) => {
-        if (privateRead || data) {
-            if (!live) throw Error('gate_private_disabled')
-            return await privateCall(path,params,data) as T
-        }
-        const api=await gatePublic(request)
-        try {
-            if (path==='/spot/currencies') return await api.publicSpotGetCurrencies() as T
-            if (path==='/spot/currency_pairs') return await api.publicSpotGetCurrencyPairs() as T
-            if (path==='/wallet/currency_chains') return await api.publicWalletGetCurrencyChains(params) as T
-            if (path==='/spot/order_book') return await api.publicSpotGetOrderBook(params) as T
-            if (path.startsWith('/spot/currency_pairs/')) {
-                const currency_pair=path.slice('/spot/currency_pairs/'.length)
-                return await api.publicSpotGetCurrencyPairsCurrencyPair({currency_pair}) as T
+export function gateApi(live:boolean,request?:typeof fetch,options:ClientOptions={}):GateCall {
+    return async <T>(path:string,params:Record<string,string>={},privateRead=false,body?:object)=>{
+        if((privateRead || body) && !live)throw Error('gate_private_disabled')
+        const api=privateRead || body ? await privateApi('gate',options.proxyUrl,process.env,options) : await publicClient('gate',request)
+        async function send() {
+            if (body) {
+                if (path === '/spot/orders') return await api.privateSpotPostOrders(body)
+                if (path === '/withdrawals') return await api.privateWithdrawalsPostWithdrawals(body)
+            } else if(privateRead) {
+                if (path === '/spot/accounts') return await api.privateSpotGetAccounts(params)
+                if (path === '/spot/fee') return await api.privateSpotGetFee(params)
+                if (path === '/wallet/deposit_address') return await api.privateWalletGetDepositAddress(params)
+                if (path === '/wallet/withdraw_status') return await api.privateWalletGetWithdrawStatus(params)
+                if (path === '/wallet/withdrawals') return await api.privateWalletGetWithdrawals(params)
+                if (path === '/wallet/deposits') return await api.privateWalletGetDeposits(params)
+                if (path.startsWith('/spot/orders/')) {
+                    const order_id=path.slice('/spot/orders/'.length)
+                    return await api.privateSpotGetOrdersOrderId({...params,order_id})
+                }
+            } else {
+                if (path==='/spot/currencies') return await api.publicSpotGetCurrencies() as T
+                if (path==='/spot/currency_pairs') return await api.publicSpotGetCurrencyPairs() as T
+                if (path==='/wallet/currency_chains') return await api.publicWalletGetCurrencyChains(params) as T
+                if (path==='/spot/order_book') return await api.publicSpotGetOrderBook(params) as T
+                if (path.startsWith('/spot/currency_pairs/')) {
+                    const currency_pair=path.slice('/spot/currency_pairs/'.length)
+                    return await api.publicSpotGetCurrencyPairsCurrencyPair({currency_pair}) as T
+                }
             }
-        } catch (error) {
-            throw gateError(error)
+            throw Error('unsupported_gate_method')
         }
-        throw Error('unsupported_gate_method')
+        try {
+            const mode=body || path==='/wallet/deposit_address' ? 'write' : 'read'
+            return await runRequest(mode,send,options) as T
+        } catch(error) {
+            if(error instanceof ExchangeError) {
+                if(error.missing && !body && path.startsWith('/spot/orders/')) throw new OrderNotFoundError(error)
+                throw error
+            }
+            throw Error('gate_REQUEST_FAILED')
+        }
     }
 }
 
@@ -76,7 +65,7 @@ export const step = (n:number) => {
     return n === 0 ? '1' : '0.' + '0'.repeat(n-1) + '1'
 }
 export function gateMarkets(call: GateCall, authenticated: boolean) {
-    async function network(currency:string): Promise<KucoinChainStatus|null> {
+    async function network(currency:string): Promise<NetworkStatus|null> {
         const chains = await call<Chain[]>('/wallet/currency_chains', {currency})
         const chain = chains.find(x => x.chain === 'SUI')
         if (!chain || chain.is_disabled !== 0 || chain.is_tag !== 0) return null
@@ -100,7 +89,7 @@ export function gateMarkets(call: GateCall, authenticated: boolean) {
             precision:places, withdrawPrecision:places, isDepositEnabled:chain.is_deposit_disabled === 0,
             isWithdrawEnabled:chain.is_withdraw_disabled === 0, withdrawalMinFee:fee, withdrawalMinSize:min }
     }
-    async function market(symbol:string): Promise<KucoinSymbolInfo> {
+    async function market(symbol:string): Promise<MarketRules> {
         const id = pair(symbol)
         const data = await call<Pair>('/spot/currency_pairs/'+id)
         if (data.id !== id || !isDecimal(data.min_quote_amount) || !isDecimal(data.min_base_amount)) throw Error('gate_invalid_pair')

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { isolatedRollout } from './rolloutFixture.ts'
 import { watchArgs } from '../scripts/watch.ts'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
-import { primary } from '../src/adapters/index.ts'
+import { primary, corridorFor } from '../src/adapters/index.ts'
 import { ledgerFor } from '../src/core/corridors.ts'
 import { advance } from '../src/core/rollout.ts'
 import { liveLimits } from '../src/execution/kucoin-sui/liveLimits.ts'
@@ -85,4 +85,21 @@ test('preflight uses live validation without taking locks, scanning or dispatchi
     writeFileSync(ledger, JSON.stringify({tradeId:'old',path:1,usd:3,dryRun:false,state:'manual_reconcile_required'})+'\n')
     await assert.rejects(validate(), /manual_reconcile_required/)
     assert.equal(calls, 0)
+})
+
+test('both venues enforce their own rollout and use the same capital policy',t=>{
+    isolate(t)
+    const gate=corridorFor('gate')
+    isolatedRollout(t)
+    assert.throws(()=>liveLimits(gate,policy,100),/rollout_required_loop/)
+    isolatedRollout(t,gate)
+    for(const venue of [gate,primary]){
+        const result=liveLimits(venue,policy,100)
+        assert.deepEqual(result,{limit:10000,source:'watch_usd',rollout:'loop'})
+        assert.equal(session({...defaults,liveTradingEnabled:true,watchUsd:100},{corridor:venue},2,{symbol:'NAVX',usd:40},false,policy).limit,10000)
+    }
+    process.env.ARB_TOTAL_USD_CENTS='10001'
+    for(const venue of [gate,primary])assert.equal(liveLimits(venue,policy,100).limit,2500)
+    process.env.ARB_TOTAL_USD_CENTS='0'
+    for(const venue of [gate,primary])assert.throws(()=>liveLimits(venue,policy,100),/capital_not_configured/)
 })

@@ -167,7 +167,7 @@ test('atomic watch forwards CLI options and always stops on execution conflicts'
         const {o,d}=fixture()
         let forwarded=false
         d.executePath1=async(r,deps)=>{
-            forwarded=r.atomicDepositPtb===true&&deps?.config?.atomicDepositPtb===true&&deps.config.kucoinProxyUrl==='direct'
+            forwarded=r.atomicDepositPtb===true&&deps?.config?.atomicDepositPtb===true&&deps.config.proxyUrl==='direct'
             if(throws)throw Error('duplicate_or_inflight')
             return {...record,path:1,state:'manual_reconcile_required',reason:'execution_failed'}
         }

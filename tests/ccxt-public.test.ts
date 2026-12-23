@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { gateApi } from '../src/adapters/gateApi.ts'
-import { kucoinMarkets } from '../src/adapters/ccxt.ts'
+import { gateApi } from '../src/cex/gateApi.ts'
+import { publicClient } from '../src/cex/ccxtFactory.ts'
 import { fetchKucoinOrderbook, fetchKucoinSymbol, fetchKucoinCurrencySui } from '../src/strategies/kucoin-sui-arb/clients.ts'
 
 test('CCXT market discovery and L2 use public endpoints without private headers', async t=>{
@@ -15,7 +15,7 @@ test('CCXT market discovery and L2 use public endpoints without private headers'
         return Response.json({code:'200000',data:pathname.endsWith('currencies')?[]:{chains:[],bids:[],asks:[]}})
     }
     t.mock.method(globalThis,'fetch',request)
-    const api=await kucoinMarkets(request)
+    const api=await publicClient('kucoin',request)
     await api.publicGetCurrencies()
     await api.publicGetSymbols()
     await fetchKucoinCurrencySui('NAVX')

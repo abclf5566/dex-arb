@@ -173,7 +173,7 @@ test('closed-loop parsing and hard caps reject before discovery', async t => {
     assert.equal(options.totalUsd, 4)
     assert.ok(!options.execute && !options.allowLossTest && !options.atomicDepositPtb)
     assert.deepEqual(options.legs.map(x => x.symbol), ['CETUS', 'DEEP'])
-    const single = parseClosedLoopArgs(['--mode', 'path2', '--symbol', 'CETUS', '--usd', '2.5', '--proxy', defaults.kucoinProxyUrl])
+    const single = parseClosedLoopArgs(['--mode', 'path2', '--symbol', 'CETUS', '--usd', '2.5', '--proxy', defaults.proxyUrl])
     assert.deepEqual(single.legs, [{ path: 2, symbol: 'CETUS', usd: 2.5 }])
 })
 

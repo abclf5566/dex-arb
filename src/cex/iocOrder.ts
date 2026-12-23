@@ -1,11 +1,9 @@
-import type { ExchangePort } from '../../core/ports.ts'
-import { toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
-import { decimal, floorToLot, isDecimal, raw } from './amounts.ts'
-import { isKucoinOrderNotFoundError } from './kucoinPrivateClient.ts'
-import { clientOid } from './ledger.ts'
-import type { Order } from './types.ts'
-
-const MAX_GET_ORDER_NOT_FOUND_RETRIES = 5
+import type { ExchangePort } from '../core/ports.ts'
+import { toRawUnits } from '../strategies/kucoin-sui-arb/tokens.ts'
+import { decimal, floorToLot, isDecimal, raw } from '../execution/kucoin-sui/amounts.ts'
+import { pollOrder } from './baseExchange.ts'
+import { clientOid } from '../core/ledger.ts'
+import type { Order } from '../core/ports.ts'
 
 export interface OrderContext {
     k: ExchangePort
@@ -125,22 +123,4 @@ export function orderBounds(price:number, buy:boolean, slippage:number, tick:big
     if (sizeRaw <= 0n)
         throw Error();
     return { cap, size }
-}
-
-export function pollOrder(k: ExchangePort, poll: OrderContext['poll'], orderId: string, symbol:string,
-    validate: (snap: Order) => void, progress?: ReturnType<typeof trackOrderFills>) {
-    let notFoundCount = 0
-    return poll(async () => {
-        let snapshot
-        try {
-            snapshot = await k.getOrder(orderId,symbol)
-        } catch (error) {
-            if (!isKucoinOrderNotFoundError(error) || ++notFoundCount > MAX_GET_ORDER_NOT_FOUND_RETRIES) throw error
-            return undefined
-        }
-        notFoundCount = 0
-        validate(snapshot)
-        if (snapshot.isActive === false) return snapshot
-        progress?.observe(snapshot)
-    })
 }

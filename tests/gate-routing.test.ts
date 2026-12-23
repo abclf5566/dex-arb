@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { gate } from '../src/adapters/gate.ts'
-import { gateMarkets, gateApi, type GateCall } from '../src/adapters/gateApi.ts'
+import { OrderNotFoundError, ExchangeError } from '../src/cex/errors.ts'
+import { gate } from '../src/cex/gate.ts'
+import { gateMarkets, gateApi, type GateCall } from '../src/cex/gateApi.ts'
 import { corridorFor } from '../src/adapters/index.ts'
 import { ladder, single, split, rank, splitTrials, type Curve } from '../src/core/routing.ts'
 import { coordinator, type Round } from '../src/execution/kucoin-sui/coordinator.ts'
@@ -97,7 +98,7 @@ test('Gate order identity, withdrawal destination, deposit network and status',a
         if(path==='/spot/orders/456')return {...placed,id:'456',status:'closed',fee:'0.01',fee_currency:'CETUS',filled_amount:'4',filled_total:'4'}
         if(path==='/wallet/deposit_address')return {currency:'CETUS',multichain_addresses:[{chain:'SUI',obtain_failed:0,address}]}
         if(path==='/withdrawals'){assert.equal(body.chain,'SUI');return {id:'w'}}
-        throw Error('gate_ORDER_NOT_FOUND')
+        throw new OrderNotFoundError(new ExchangeError('gate',404,'ORDER_NOT_FOUND',''))
     }) as GateCall
     const k=gate(profile,opts,call)
     const symbol='CETUS-USDT'
@@ -179,8 +180,8 @@ test('CCXT private transport preserves native names and sends a withdrawal only 
     const requests:string[]=[]
     t.mock.method(Gate.prototype,'fetch',async (url:string,method:string)=>{
         requests.push(method+' '+new URL(url).pathname)
-        if(url.includes('withdrawals'))throw Error('gate {"label":"WITHDRAW_DISABLED","message":"sensitive-data"}')
-        if(url.includes('orders/'))throw Error('gate {"label":"ORDER_NOT_FOUND"}')
+        if(url.includes('withdrawals'))throw new ExchangeError('gate',400,'WITHDRAW_DISABLED','sensitive-data')
+        if(url.includes('orders/'))throw new ExchangeError('gate',404,'ORDER_NOT_FOUND','')
         return {id:'filled-id'}
     })
     const call=gateApi(true)

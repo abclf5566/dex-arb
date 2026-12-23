@@ -12,18 +12,18 @@ import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { executePath1, executePath2 } from './engine.ts'
 import type { createSuiAdapter } from './suiSwapAdapter.ts'
-import { DIRECT_KUCOIN_PROXY } from '../../adapters/ccxt.ts'
+import { proxyFor } from '../../cex/ccxtFactory.ts'
 import { availableSuiSwapMist, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from './riskGuard.ts'
 import {scan, reportStatus} from './watchScanner.ts'
 import { tradeId, loadRecords, riskStats } from './ledger.ts'
-import { redactErrorMessage, withRedactedErrors } from './kucoinPrivateClient.ts'
+import { redactErrorMessage, withRedactedErrors } from '../../cex/errors.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
 
 type Symbols = 'ALL' | string[]
 type Path = 1 | 2
 export interface WatchOptions {
     preflight?: boolean
-    kucoinProxyUrl?: string
+    proxyUrl?: string
     concurrency?:number
     tickTimeoutMs?:number
     atomicDepositPtb?: boolean
@@ -72,9 +72,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const funding = live ? (d.loadPolicy ?? loadPolicy)() : undefined
     const limits = funding && liveLimits(profile, funding, usd)
     const limit = limits?.limit ?? Infinity
-    const kucoinProxyUrl = o.kucoinProxyUrl ?? defaults.kucoinProxyUrl
-    if (kucoinProxyUrl !== defaults.kucoinProxyUrl && kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
-    const config={...defaults,watchUsd:usd,kucoinProxyUrl,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,
+    const proxyUrl = proxyFor(profile.exchange,o.proxyUrl)
+    const config={...defaults,watchUsd:usd,proxyUrl,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,
         minEdgeBps,maxSlippageBps,ledgerPath,disableCircuitBreaker}
     const now=d.now??Date.now
     const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),corridor:profile.id,event,...data}))
@@ -99,7 +98,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     if(!Number.isInteger(concurrency)||concurrency<1||concurrency>12)throw Error('invalid_concurrency')
     if(!Number.isFinite(tickTimeoutMs)||tickTimeoutMs<=0)throw Error('invalid_tick_timeout')
     const cache=new Map() as Parameters<typeof scan>[6]
-    const { exchange, chain } = bind(profile, { proxyUrl: kucoinProxyUrl, owner: funding?.owner ?? config.whitelistedSuiAddress, live })
+    const { exchange, chain } = bind(profile, { proxyUrl, owner: funding?.owner ?? config.whitelistedSuiAddress, live })
     const publicApi = { ...clients, fetchKucoinOrderbook: exchange.orderbook, fetchKucoinSymbol: exchange.market,
         fetchAftermathQuote: chain.quote, fetchKucoinCurrencySui: exchange.network, fetchKucoinMidPrice: exchange.mid, ...d.publicClients }
     async function levels() {
@@ -131,7 +130,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             if(stats.dailyPnl<=-defaults.maxDailyLossUsd||stats.failures>=defaults.maxConsecutiveFailures)halt('breaker')
         }
     }
-    const startup = { mode: live ? 'live' : 'dry-run', limitCents: limits?.limit, source: limits?.source, rollout: limits?.rollout }
+    const startup = { mode:live?'live':'dry-run', limitCents:limits?.limit, source:limits?.source, rollout:limits?.rollout,
+        privateEgress:proxyUrl==='direct'?'direct':'socks5' }
     if (o.preflight) {
         check()
         if (haltReason) throw Error(haltReason)

@@ -12,9 +12,9 @@ import {
 } from '../execution/kucoin-sui/closedLoopCapability.ts'
 import { discoverKucoinSuiTargets, validate } from '../execution/kucoin-sui/discovery.ts'
 import { executePath1, executePath2, type Dependencies } from '../execution/kucoin-sui/engine.ts'
-import { redactErrorMessage } from '../execution/kucoin-sui/kucoinPrivateClient.ts'
+import { redactErrorMessage } from '../cex/errors.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../execution/kucoin-sui/riskGuard.ts'
-import { DIRECT_KUCOIN_PROXY } from '../adapters/ccxt.ts'
+import { proxyFor } from '../cex/ccxtFactory.ts'
 
 const str = { type: 'string' } as const
 const flag = { type: 'boolean' } as const
@@ -43,10 +43,9 @@ export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
     for (const leg of legs) checkClosedLoopLimits(leg.usd, sequential ? leg.usd : totalUsd, corridor.id)
     const ledgerPath = v.ledger ?? (sequential ? '/tmp/dex-arb-gate-loop.jsonl' : DEFAULT_CLOSED_LOOP_LEDGER)
     assertIsolatedTestLedgerPath(ledgerPath, repoRoot)
-    const kucoinProxyUrl = v.proxy ?? process.env.KUCOIN_PROXY ?? defaults.kucoinProxyUrl
-    if (kucoinProxyUrl !== defaults.kucoinProxyUrl && kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
+    const proxyUrl = proxyFor(corridor.exchange, v.proxy)
     return {
-        corridor, sequential, mode, legs, totalUsd, ledgerPath, kucoinProxyUrl, execute: v.execute === true,
+        corridor, sequential, mode, legs, totalUsd, ledgerPath, proxyUrl, execute: v.execute === true,
         allowLossTest: v['allow-loss-test'] === true, atomicDepositPtb: v['atomic-deposit-ptb'] === true
     }
 }
@@ -60,11 +59,11 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
     const options = parseClosedLoopArgs(argv, deps.repoRoot)
     const {corridor,sequential} = options
     const {discoverTargets = discoveries.get(corridor.exchange)!,repoRoot,...engine} = deps
-    const { mode, legs, totalUsd, ledgerPath, kucoinProxyUrl, execute, allowLossTest, atomicDepositPtb } = options
+    const { mode, legs, totalUsd, ledgerPath, proxyUrl, execute, allowLossTest, atomicDepositPtb } = options
     const dryRun = !execute
     if (execute && !deps.testPolicy && (mode !== 'both' || !atomicDepositPtb || legs.some(l => l.usd < 1))) throw Error('invalid_live_loop')
     if (execute && !deps.testPolicy && exposure(loadRecords(ledgerPath), corridor.id).used) throw Error('unresolved_loop')
-    const config = { ...engine.config, ledgerPath, kucoinProxyUrl, atomicDepositPtb, liveTradingEnabled: execute }
+    const config = { ...engine.config, ledgerPath, proxyUrl, atomicDepositPtb, liveTradingEnabled: execute }
     const targets = await discoverTargets({ symbols: legs.map(leg => leg.symbol) })
     // Resolve the whole run before dispatching either leg.
     const requests = legs.map(({ path, symbol, usd }) => {

@@ -220,7 +220,7 @@ test('disk policy, proxy, approval and canonical ledger fail closed',async()=>{
     assert.equal(exec.loadPolicy(dryPaths()).enabled,false)
     const {deps}=fixture()
     await assert.rejects(exec.executePath1({...request,usd:21},deps),/confirmation_required/)
-    deps.config!.kucoinProxyUrl='socks5h://localhost:9999'
+    deps.config!.proxyUrl='socks5h://localhost:9999'
     await assert.rejects(exec.executePath1(request,deps),/invalid_proxy/)
     delete deps.testPolicy
     await assert.rejects(exec.executePath1(request,deps),/live_ledger_override/)
@@ -540,18 +540,18 @@ test('live SUI calls serialize from build through signing completion',async()=>{
     assert.deepEqual(trace,['1build','1simulate','1sign','1done','2build','2simulate','2sign','2done'])
 })
 
-import { DIRECT_KUCOIN_PROXY } from '../src/adapters/ccxt.ts'
+import { DIRECT } from '../src/cex/ccxtFactory.ts'
 test('CLI accepts explicit direct egress and rejects arbitrary proxies', async () => {
     const args = ['--path','1','--symbol','NAVX','--usd','10','--proxy']
     await assert.rejects(runCli([...args,'https://example.invalid']), /invalid_proxy/)
     await assert.rejects(runCli([...args,'direct'], {
         executePath1: async (_, deps) => {
-            assert.equal(deps?.config?.kucoinProxyUrl, DIRECT_KUCOIN_PROXY)
+            assert.equal(deps?.config?.proxyUrl, DIRECT)
             throw Error('mock executor')
         }
     }), /mock executor/)
     const {deps} = fixture()
-    deps.config!.kucoinProxyUrl = DIRECT_KUCOIN_PROXY
+    deps.config!.proxyUrl = DIRECT
     assert.equal((await exec.executePath1(request,deps)).state,'settled')
 })
 

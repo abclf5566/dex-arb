@@ -1,7 +1,8 @@
-import { isDecimal, raw } from './amounts.ts'
-import { clientOid } from './ledger.ts'
-import { pollOrder, trackOrderFills, validOrderId, type OrderContext } from './kucoinOrder.ts'
-import type { Order } from './types.ts'
+import { isDecimal, raw } from '../execution/kucoin-sui/amounts.ts'
+import { clientOid } from '../core/ledger.ts'
+import { pollOrder } from './baseExchange.ts'
+import { trackOrderFills, validOrderId, type OrderContext } from './iocOrder.ts'
+import type { Order } from '../core/ports.ts'
 
 export interface MarketOrder {
     side: 'buy' | 'sell'
@@ -50,17 +51,5 @@ export function marketSellProceeds(fill: Order, size: string, decimals: number) 
     if (fill.feeCurrency !== 'USDT') throw Error('sell_fill_mismatch')
     const net = raw(fill.dealFunds, 18) - raw(fill.fee, 18)
     if (net <= 0n) throw Error('sell_fill_mismatch')
-    return net
-}
-
-// Net SUI received from a market buy spending funds; the fee is deducted only when charged in SUI.
-export function marketBuyReceived(fill: Order, funds: string) {
-    if (fill.funds !== undefined && raw(fill.funds, 18) !== raw(funds, 18)) throw Error('buy_fill_mismatch')
-    if (raw(fill.dealFunds, 18) > raw(funds, 18)) throw Error('buy_budget_exceeded')
-    const dealt = raw(fill.dealSize, 9)
-    if (dealt <= 0n || raw(fill.dealFunds, 18) <= 0n) throw Error('buy_fill_mismatch')
-    if (!['SUI', 'USDT'].includes(fill.feeCurrency)) throw Error('invalid_order_fee')
-    const net = dealt - (fill.feeCurrency === 'SUI' ? raw(fill.fee, 9) : 0n)
-    if (net <= 0n) throw Error('buy_fill_mismatch')
     return net
 }

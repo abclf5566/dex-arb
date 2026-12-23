@@ -1,7 +1,7 @@
 import {type Route,buildPtb,buildAggregatorSwapPtb,normalizeCoinType,normalizeSuiId} from './suiPtbBuilder.ts'
 export {buildPtb,buildAggregatorSwapPtb}
 export * from './suiSimulation.ts'
-import { withRedactedErrors } from './kucoinPrivateClient.ts';
+import { withRedactedErrors } from '../../cex/errors.ts';
 import { SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import type { Swap, SuiAdapter, Effects } from './types.ts';
 

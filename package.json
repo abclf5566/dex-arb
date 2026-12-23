@@ -1,8 +1,8 @@
 {
   "name": "dex-arb",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "KuCoin and Sui arbitrage scanner and guarded execution",
+  "description": "KuCoin and Gate arbitrage scanner with guarded Sui execution",
   "type": "module",
   "engines": {
     "node": ">=24"

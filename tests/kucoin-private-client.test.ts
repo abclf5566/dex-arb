@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createKucoinPrivateClient, isKucoinOrderNotFoundError} from '../src/execution/kucoin-sui/kucoinPrivateClient.ts'
+import {createKucoinPrivateClient} from '../src/cex/kucoinPrivateClient.ts'
+import {isOrderNotFound} from '../src/cex/errors.ts'
 
 const credentials={apiKey:'fake-key',apiSecret:'fake-value',passphrase:'fake-pass'}
 function lookup(payload:unknown,status=200){
@@ -18,7 +19,7 @@ test('Polling and lookup accept only explicit missing-order messages', async () 
         'Order does not exist.', 'Order not exist.', 'The order not exist', 'THE  order\tdoes  not   exist.'
     ]) {
         const client = response({ code: '400100', msg }, status);
-        await assert.rejects(client.getOrder('id', 'NAVX-USDT'), isKucoinOrderNotFoundError);
+        await assert.rejects(client.getOrder('id', 'NAVX-USDT'), isOrderNotFound);
         assert.equal(await client.getOrderByClientOid('oid', 'NAVX-USDT'), null);
     }
     for (const status of [200, 400]) for (const msg of [
@@ -27,12 +28,12 @@ test('Polling and lookup accept only explicit missing-order messages', async () 
         'invalid size', 'Preorder not existent', 'bad code.orderNotExist', ['orderNotExist'], null, undefined
     ]) {
         const client = response({ code: '400100', msg }, status);
-        await assert.rejects(client.getOrder('id', 'NAVX-USDT'), error => !isKucoinOrderNotFoundError(error));
+        await assert.rejects(client.getOrder('id', 'NAVX-USDT'), error => !isOrderNotFound(error));
         await assert.rejects(client.getOrderByClientOid('oid', 'NAVX-USDT'), /code=400100/);
     }
     for (const code of ['400006', '230003', '500', '4001000', 400100]) {
         const client = response({ code, msg: 'orderNotExist' });
-        await assert.rejects(client.getOrder('id', 'NAVX-USDT'), error => !isKucoinOrderNotFoundError(error));
+        await assert.rejects(client.getOrder('id', 'NAVX-USDT'), error => !isOrderNotFound(error));
         await assert.rejects(client.getOrderByClientOid('oid', 'NAVX-USDT'), /status=200/);
     }
 });
@@ -44,17 +45,17 @@ test('Missing-order classification survives redaction and ignores truncated diag
         assert.ok(error instanceof Error);
         assert.equal(error.message, 'KuCoin request failed (status=200, code=400100, msg=[redacted]Exist)');
         assert.ok(!JSON.stringify(error).includes('orderNot'));
-        return isKucoinOrderNotFoundError(error);
+        return isOrderNotFound(error);
     });
     assert.equal(await client.getOrderByClientOid('oid', 'NAVX-USDT'), null);
     const long = 'order' + ' '.repeat(66) + 'not exist';
     const valid = response({ code, msg: long + '.' });
-    await assert.rejects(valid.getOrder('id', 'NAVX-USDT'), isKucoinOrderNotFoundError);
+    await assert.rejects(valid.getOrder('id', 'NAVX-USDT'), isOrderNotFound);
     const invalid = response({ code, msg: long + ' for stop order' });
     await assert.rejects(invalid.getOrder('id', 'NAVX-USDT'), error => {
         assert.ok(error instanceof Error);
         assert.equal(error.message, 'KuCoin request failed (status=200, code=400100, msg=' + long + ')');
-        return !isKucoinOrderNotFoundError(error);
+        return !isOrderNotFound(error);
     });
     await assert.rejects(invalid.getOrderByClientOid('oid', 'NAVX-USDT'), /code=400100/);
 });
@@ -65,13 +66,13 @@ test('Transport text cannot impersonate a missing order', async () => {
         await assert.rejects(read('oid','NAVX-USDT'), error => {
             assert.ok(error instanceof Error);
             assert.equal(error.message, 'KuCoin request failed (status=404)');
-            return !isKucoinOrderNotFoundError(error);
+            return !isOrderNotFound(error);
         });
     }
     const failed = response({ code: '400100', msg: 'orderNotExist' }, 500);
-    await assert.rejects(failed.getOrder('id', 'NAVX-USDT'), error => !isKucoinOrderNotFoundError(error));
+    await assert.rejects(failed.getOrder('id', 'NAVX-USDT'), error => !isOrderNotFound(error));
     await assert.rejects(failed.getOrderByClientOid('oid', 'NAVX-USDT'), /status=500/);
-    assert.equal(isKucoinOrderNotFoundError(null), false);
+    assert.equal(isOrderNotFound(null), false);
 });
 
 test('KuCoin order lookup distinguishes missing orders from failures',async()=>{
@@ -88,11 +89,11 @@ test('KuCoin order lookup distinguishes missing orders from failures',async()=>{
     }
 })
 
-test('getOrder preserves a bodyless 404 and distinguishes other HTTP failures', async () => {
+test('getOrder only retries an explicit order miss and rejects bodyless 404', async () => {
     for (const status of [404, 500, 400]) {
         const body = status === 400 ? JSON.stringify({ code: '400100', msg: 'validation.queryOrder.orderNotExist' }) : '';
         const client = createKucoinPrivateClient({ credentials, transport: async () => ({ status, headers: {}, body }) });
-        await assert.rejects(client.getOrder('order', 'NAVX-USDT'), error => isKucoinOrderNotFoundError(error) === (status !== 500));
+        await assert.rejects(client.getOrder('order', 'NAVX-USDT'), error => isOrderNotFound(error) === (status === 400));
     }
 });
 

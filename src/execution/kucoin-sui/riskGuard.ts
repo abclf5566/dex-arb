@@ -1,8 +1,9 @@
+import { LOCAL_SOCKS } from '../../cex/ccxtFactory.ts'
 import { fetchSuiMarket, marketRules, planMarketQuote } from './marketPlan.ts'
 import { fetchSuiReplenishMarket } from './suiReplenishPlan.ts'
 import { unwindSlippageBps } from './unwindSlippage.ts'
 export { expectedDepositRaw, floorToLot } from './amounts.ts'
-import { withRedactedErrors } from './kucoinPrivateClient.ts';
+import { withRedactedErrors } from '../../cex/errors.ts';
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
 import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts';
@@ -13,7 +14,7 @@ export const DEFAULT_KUCOIN_SUI_EXEC_CONFIG: KucoinSuiExecConfig = Object.freeze
     atomicDepositPtb:false, disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50,
             maxSlippageBps: 50, maxDailyLossUsd: 5, maxConsecutiveFailures: 2,
     whitelistedSuiAddress: normalizeSuiHexAddress('0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07'),
-    kucoinProxyUrl: 'socks5h://127.0.0.1:10808', ledgerPath: defaultLedger
+    proxyUrl: LOCAL_SOCKS, ledgerPath: defaultLedger
 });
 
 export const EXCLUDED_BASE_SYMBOLS = Object.freeze(['SUI', 'USDC'] as const);

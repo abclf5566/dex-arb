@@ -1,28 +1,6 @@
 import type * as calc from './calculator.ts'
-export interface KucoinChainStatus {
-  precision?: number
-  withdrawPrecision?: number
-  depositMinSize?: string | number | null
-  chainId: string
-  contractAddress: string
-  isDepositEnabled: boolean
-  isWithdrawEnabled: boolean
-  withdrawalMinFee: string | number
-  withdrawalMinSize: string | number
-}
-export interface KucoinSymbolInfo {
-  enableTrading: boolean
-  feeCategory: number
-  takerFeeBps?: number
-  priceIncrement?: string
-  baseIncrement?: string
-  baseMinSize?: string
-  quoteMinSize?: string
-  quoteIncrement?: string
-  minFunds?: string
-}
-export type Levels = readonly (readonly (number | string)[])[]
-export interface L2Orderbook { asks: Levels; bids: Levels }
+export type { NetworkStatus as KucoinChainStatus, MarketRules as KucoinSymbolInfo, Levels, L2Orderbook } from '../../cex/baseExchange.ts'
+import type { Levels } from '../../cex/baseExchange.ts'
 export interface AftermathQuote { completeRoute?: unknown; poolId?: string; coinOutRaw: bigint; protocols: string[] }
 export type GateResult = { ok: true; takerFeeBps: number } | { ok: false; blockReason: string }
 export interface TradeInput { dexProtocols?: string[]; token: string; tradeSizeUsd: number; suiPriceUsd: number; gate: GateResult }

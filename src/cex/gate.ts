@@ -1,9 +1,10 @@
+import { isOrderNotFound } from './errors.ts'
 import { createHash } from 'node:crypto'
 import { gateApi, gateMarkets, pair, type GateCall } from './gateApi.ts'
 import type { ExchangePort, Order } from '../core/ports.ts'
-import type { Connection } from './index.ts'
+import type { Connection } from '../adapters/index.ts'
 import type { Corridor } from '../core/corridors.ts'
-import { quantize } from './precision.ts'
+import { orderRules, type SpotExchange } from './baseExchange.ts'
 import { assertValidLiveDepositAddress } from '../execution/kucoin-sui/riskGuard.ts'
 import { normalizeSuiHexAddress } from '../execution/sui/walletKey.ts'
 import { decimal, raw } from '../execution/kucoin-sui/amounts.ts'
@@ -34,16 +35,11 @@ export async function discoverGate({symbols='ALL', decimalsCache=new Map(), incl
     })
 }
 const orderText = (oid:string) => 't-' + createHash('sha256').update(oid).digest('hex').slice(0,28)
-export function gate(profile: Corridor, options: Connection, call:GateCall = gateApi(options.live)) {
+export function gate(profile: Corridor, options: Connection, call:GateCall = gateApi(options.live,undefined,{proxyUrl:options.proxyUrl})) {
     if (profile.account !== 'spot' || profile.chain !== 'sui') throw Error('unsupported_account')
     const api = gateMarkets(call, options.live)
     const byId = new Map<string,{symbol:string;oid:string}>()
-    const rules=new Map<string,Awaited<ReturnType<typeof api.market>>>()
-    async function market(symbol:string) {
-        const info=await api.market(symbol)
-        rules.set(symbol,info)
-        return info
-    }
+    const {market,prepare}=orderRules(api.market,options.live)
     const queryOrder = async (id:string, symbol:string, oid:string):Promise<Order> => {
         const x = await call<GateOrder>('/spot/orders/'+encodeURIComponent(id),{currency_pair:pair(symbol)},true)
         if (!x.id || x.text !== orderText(oid) || x.currency_pair !== pair(symbol) ||
@@ -81,7 +77,10 @@ export function gate(profile: Corridor, options: Connection, call:GateCall = gat
             if (!symbol) throw Error('missing_pair')
             try { return await queryOrder(orderText(oid),symbol,oid) }
             catch (error) {
-                if (error instanceof Error && error.message === 'gate_ORDER_NOT_FOUND') return null
+                if (isOrderNotFound(error)) {
+                    options.onLookupMiss?.(error.status,error.code)
+                    return null
+                }
                 throw error
             }
         },
@@ -91,9 +90,7 @@ export function gate(profile: Corridor, options: Connection, call:GateCall = gat
             return queryOrder(id,context.symbol,context.oid)
         },
         async placeOrder(order) {
-            const info = rules.get(order.symbol) ?? await market(order.symbol)
-            if (!info.enableTrading) throw Error('market_closed')
-            const snapped = quantize(order,info)
+            const {info,snapped}=await prepare(order)
             const amount = snapped.size ?? snapped.funds!
             if (snapped.size && Number(snapped.size)<Number(info.baseMinSize)) throw Error('gate_below_minimum')
             const value=snapped.funds ? Number(snapped.funds) : snapped.price ? Number(snapped.size)*Number(snapped.price) : undefined
@@ -125,5 +122,5 @@ export function gate(profile: Corridor, options: Connection, call:GateCall = gat
                 status:x.status==='DONE'?'SUCCESS':['FAIL','CANCEL'].includes(x.status)?'FAILED':'PENDING'}))}
         }
     }
-    return { ...exchange, ...api, market }
+    return { ...exchange, ...api, market } satisfies SpotExchange
 }

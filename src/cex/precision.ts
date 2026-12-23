@@ -1,5 +1,5 @@
 import type { OrderRequest } from '../core/ports.ts'
-import type { KucoinSymbolInfo as Rules } from '../strategies/kucoin-sui-arb/types.ts'
+import type { MarketRules as Rules } from './baseExchange.ts'
 import { baseLot, decimal, raw, floorToLot } from '../execution/kucoin-sui/amounts.ts'
 
 function align(value: string | undefined, increment: string | undefined, up = false) {

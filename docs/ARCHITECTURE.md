@@ -15,18 +15,24 @@ config/corridors/*.json
 ## 擴充步驟
 
 1. **先檢查已註冊的兩端。** 都相容時只新增一份走廊 JSON。檔名與 `id` 相同，ID 必須穩定且唯一。參考 [現行設定](../config/corridors/kucoin-sui.json)。同一交易所帳戶和鏈上錢包組合禁止重複。配置只放非機密資料。
-2. **新增交易所。** 實作 `ExchangePort`，統一主帳戶和交易帳戶語意，提供深度、精度、委託、按客戶端 ID 查單、查成交、內轉、提幣、充提歷史和自動建址。用最小單位整數向下取數量，買入限價向下、賣出限價向上，市價買按報價幣步進。缺規格即拒絕。保留 HTTP 狀態和原始業務碼，僅對已確認的查無訂單回應回傳空值。限流只重試冪等讀取。
+2. **新增交易所。** 在 `src/cex/` 實作繼承 `ExchangePort` 的 `SpotExchange`，在工廠註冊 CCXT 類別、代理預設值、認證欄位及回應驗證。統一主帳戶和交易帳戶語意，提供深度、精度、委託、按客戶端 ID 查單、查成交、內轉、提幣、充提歷史和自動建址。用最小單位整數向下取數量，買入限價向下、賣出限價向上，市價買按報價幣步進。缺規格即拒絕。保留 HTTP 狀態和原始業務碼，僅對已確認的查無訂單回應回傳空值。限流只重試冪等讀取。
 3. **新增鏈。** 實作 `DexPort`，核對合約、精度、池、餘額、收款人、鏈上最低輸出和實際異動。以鏈和錢包為簽名鎖鍵，不能只鎖簽名動作。註冊到 `src/adapters/index.ts` 的對應 Map。新能力在共用合約上擴充，禁止把既有交易所名稱寫入共用核心。
 4. **新增策略。** 依 [策略契約](../src/strategies/README.md) 建立外掛。所有 Bot 共讀 `corridors` 與 `ledgerFor`。Researcher 產生候選，Coordinator 檢查核准，Executor 才能透過 lifecycle 執行。這三個入口仍是角色骨架，實際監控由 watch 負責。
 5. **測試與驗收。** 參照 [隔離測試](../tests/corridors.test.ts)，覆蓋精度邊界、未知訂單、建址失敗、鎖遺失、低水位、兩路搶額度、重啟對帳與三關拒絕條件。在轉接層加入真端點驗收，依 [上線清單](REVIEW_CHECKLIST.md) 完成。勿複製整個雙向引擎。
 
 ## CEX 接線與升級
 
-公開與私有端點均透過 CCXT 4.5.98。共用設定在 `src/adapters/ccxt.ts`，私有客戶端按交易所與連線設定重用。使用 [CCXT 交易所原生方法](https://github.com/ccxt/ccxt/wiki/manual#implicit-api-methods)，保留金額字串、原始委託 ID 與充提網路欄位。單一 KuCoin 交易對規格透過 CCXT 的 request 讀取。Aftermath 與 Sui GraphQL 保留鏈上介面。充提複查、精度取整、白名單、滑點、鎖及帳本仍由本專案負責。
+公開與私有端點均透過 CCXT 4.5.98。共用設定在 `src/cex/ccxtFactory.ts`，私有客戶端按交易所與連線設定重用。使用 [CCXT 交易所原生方法](https://github.com/ccxt/ccxt/wiki/manual#implicit-api-methods)，保留金額字串、原始委託 ID 與充提網路欄位。單一 KuCoin 交易對規格透過 CCXT 的 request 讀取。Aftermath 與 Sui GraphQL 保留鏈上介面。充提複查、精度取整、白名單、滑點、鎖及帳本仍由本專案負責。
 
 KuCoin revision 2 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid) 和 [Flex Transfer](https://www.kucoin.com/docs-new/rest/account-info/transfer/flex-transfer)。查單會帶入交易對，將 active 對應到引擎的 isActive。只有符合查無訂單業務碼與訊息的回應才能視為不存在。一般 404、空白成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
 
-`source=watch_usd` 僅適用原走廊未宣告總本金時，金額最多小數兩位。watch 保留最初的 `--usd`，每次派單按可用金額縮小，執行時以原上限重讀帳本。單筆 CLI 以該次 `--usd` 為上限。正式小額閉環使用獨立帳本及兩腿合計額度。`source=allocation` 使用已配置的總本金及走廊比例。
+`src/cex/baseExchange.ts` 提供共用行情型別、精度快照與查單輪詢。委託必須經 `iocOrder.ts` 或 `marketOrder.ts`，精度由 `precision.ts` 統一處理。舊帳本的事件名稱為相容性保留，走廊 ID 才是場地識別。Sui 的回補與入帳核對留在執行層。
+
+`ccxtFactory.ts` 依交易所、公開或私有權限、代理方式重用 CCXT 實例。公開請求不帶金鑰，私有請求使用該交易所的環境變數。金鑰不符時拒絕重用舊連線。CLI、watch、實盤執行、契約驗收及小額閉環均使用 `proxyFor`。測試傳輸獨立於生產快取。
+
+`errors.ts` 按單次回應判斷 HTTP 狀態和原始業務碼。KuCoin 需 400100 且訊息明確指向無單，Gate 需 ORDER_NOT_FOUND，且 HTTP 狀態必須是 200、400 或 404。一般 404 不視為無單。已提交委託查無結果時最多再查五次，仍未確認則進入對帳。限流由 `rateLimiter.ts` 統一處理，僅冪等讀取重試，使用 1、2、4、8 秒退避加隨機延遲，並採計秒數型 Retry-After，最多 30 秒。CCXT 內部自動重試關閉，避免重複重試。新增交易所時須補上專屬業務碼和授權驗收測試。
+
+兩所未宣告總本金時都使用 `source=watch_usd`，金額最多小數兩位。每條走廊獨立計額，單次拆單另有總額限制。watch 保留最初的 `--usd`，每次派單按可用金額縮小，執行時以原上限重讀帳本。單筆 CLI 以該次 `--usd` 為上限。小額閉環使用獨立帳本。KuCoin 兩腿共用上限，Gate 逐腿驗收。`source=allocation` 使用已配置的總本金及走廊比例。
 
 ## 跨所路由
 
@@ -36,7 +42,7 @@ KuCoin revision 2 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-t
 
 交易精度短期快取，充提狀態每輪重讀。暫停的幣仍參與網路狀態檢查。代幣充提兩向都要開放，A 回充另查 SUI 入金，B 另查 SUI 出金。新買單、鏈上簽送和提幣前再查。若已成交才停提，須人工對帳。重新開放只恢復候選，不會自動重送未決交易。
 
-Gate 透過 `gateApi.ts` 呼叫 CCXT 的公開與私有方法。共用 `precision.ts` 做整數量化。Gate spot 使用單帳戶核對可用額，不送 KuCoin 式內轉。帳本保留歷史狀態名稱，交易所由 corridorId 判定。Gate 的客製訂單 ID 只能查待成交委託，已送單後必須使用 Gate 訂單 ID 輪詢，未知結果禁止重送。參考 [Gate 現貨](https://www.gate.com/docs/developers/apiv4/en/spot/)、[錢包](https://www.gate.com/docs/developers/apiv4/en/wallet/) 與 [CCXT 手冊](https://github.com/ccxt/ccxt/wiki/manual)。
+Gate revision 2 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法。共用 `precision.ts` 做整數量化。Gate spot 使用單帳戶核對可用額，不送 KuCoin 式內轉。帳本保留歷史狀態名稱，交易所由 corridorId 判定。Gate 的客製訂單 ID 只能查待成交委託，已送單後必須使用 Gate 訂單 ID 輪詢，未知結果禁止重送。參考 [Gate 現貨](https://www.gate.com/docs/developers/apiv4/en/spot/)、[錢包](https://www.gate.com/docs/developers/apiv4/en/wallet/) 與 [CCXT 手冊](https://github.com/ccxt/ccxt/wiki/manual)。
 
 ## 兩條路徑
 

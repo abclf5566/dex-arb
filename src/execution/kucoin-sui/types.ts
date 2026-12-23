@@ -11,7 +11,7 @@ export interface KucoinSuiExecConfig {
     maxDailyLossUsd: number;
     maxConsecutiveFailures: number;
     whitelistedSuiAddress: string;
-    kucoinProxyUrl: string;
+    proxyUrl: string;
     ledgerPath: string;
 }
 import type { LedgerRecord, Path1State, Path2State } from '../../core/ledger.ts'

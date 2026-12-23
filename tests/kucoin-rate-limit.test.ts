@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createKucoinPrivateClient } from '../src/execution/kucoin-sui/kucoinPrivateClient.ts'
+import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { pollUntil } from '../src/execution/kucoin-sui/engineHelpers.ts'
-import { isKucoinRateLimitError, rateLimitBackoffMs } from '../src/execution/kucoin-sui/kucoinRateLimit.ts'
-import type { Transport } from '../src/execution/kucoin-sui/kucoinPrivateClient.ts'
+import { isRateLimitError, rateLimitBackoffMs } from '../src/cex/rateLimiter.ts'
+import type { Transport } from '../src/cex/ccxtFactory.ts'
 
 const credentials = { apiKey: 'fake-key', apiSecret: 'fake-value', passphrase: 'fake-pass' }
 const limited = { status: 429, headers: {}, body: JSON.stringify({ code: '429001', msg: 'Too many requests. System-level rate limit exceeded' }) }
@@ -30,14 +30,14 @@ const reads: [string, (k: ReturnType<typeof createKucoinPrivateClient>) => Promi
 ]
 
 test('rate-limit detector matches status, codes and summarized messages', () => {
-    assert.ok(isKucoinRateLimitError(undefined, 429))
-    assert.ok(isKucoinRateLimitError(undefined, 200, '429001'))
-    assert.ok(isKucoinRateLimitError(undefined, 200, 429000))
-    assert.ok(isKucoinRateLimitError(Error('KuCoin request failed (status=429, code=429001, msg=Too many requests.)')))
-    assert.ok(isKucoinRateLimitError(Error('HTTP 429')))
-    assert.ok(isKucoinRateLimitError(Error('KuCoin request failed (code=429000)')))
-    assert.ok(!isKucoinRateLimitError(Error('KuCoin request failed (status=400, code=400100, msg=orderNotExist)')))
-    assert.ok(!isKucoinRateLimitError(Error('HTTP 500')))
+    assert.ok(isRateLimitError(undefined, 429))
+    assert.ok(isRateLimitError(undefined, 200, '429001'))
+    assert.ok(isRateLimitError(undefined, 200, 429000))
+    assert.ok(isRateLimitError(Error('KuCoin request failed (status=429, code=429001, msg=Too many requests.)')))
+    assert.ok(isRateLimitError(Error('HTTP 429')))
+    assert.ok(isRateLimitError(Error('KuCoin request failed (code=429000)')))
+    assert.ok(!isRateLimitError(Error('KuCoin request failed (status=400, code=400100, msg=orderNotExist)')))
+    assert.ok(!isRateLimitError(Error('HTTP 500')))
     assert.deepEqual([0, 1, 2, 3, 9].map(n => rateLimitBackoffMs(n, undefined, () => 0)), [1000, 2000, 4000, 8000, 8000])
     assert.equal(rateLimitBackoffMs(0, 5000, () => 0), 5000)
 })

@@ -1,6 +1,6 @@
 import { KUCOIN_SUI_TARGETS, normalizeSuiCoinType } from '../../strategies/kucoin-sui-arb/tokens.ts'
-import { withRedactedErrors } from './kucoinPrivateClient.ts'
-import { kucoinRead } from '../../strategies/kucoin-sui-arb/clients.ts'
+import { withRedactedErrors } from '../../cex/errors.ts'
+import { kucoinRead } from '../../cex/kucoinMarkets.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
 
 type Symbols = 'ALL' | string[]

@@ -4,7 +4,7 @@ import { loadRecords } from '../../core/ledger.ts'
 import { liveLimits } from './liveLimits.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
-import { kucoin } from '../../adapters/kucoin.ts'
+import { kucoin } from '../../cex/kucoin.ts'
 import { sui } from '../../adapters/sui.ts'
 import { reservedSui } from './concurrencyGuards.ts'
 import type { loadPolicy } from './riskGuard.ts'
@@ -24,7 +24,7 @@ export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2,
         if (exposure(loadRecords(ledgerFor(profile)), profile.id).used) throw Error('unresolved_production_trade')
     }
     const api = { ...clients, ...deps.publicClients }
-    const options = { owner, proxyUrl: c.kucoinProxyUrl, live }
+    const options = { owner, proxyUrl: c.proxyUrl, live }
     const { exchange, chain } = profile.exchange === 'kucoin' && (deps.kucoin || deps.sui || deps.publicClients || deps.balance) ? {
         exchange: kucoin(profile, options, deps.kucoin, api),
         chain: sui(profile, options, deps.sui, deps.balance, api.fetchAftermathQuote)

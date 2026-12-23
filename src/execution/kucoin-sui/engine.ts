@@ -6,14 +6,15 @@ import { ledgerFor, type Corridor } from '../../core/corridors.ts'
 import { primary } from '../../adapters/index.ts'
 import { floorToLot } from './amounts.ts'
 import { guardMarketSell, unwindSlippageBps, unwindSwap } from './unwindSlippage.ts'
-import { executeIocOrder } from './kucoinOrder.ts'
-import { executeMarketOrder, marketSellProceeds } from './kucoinMarketOrder.ts'
+import { executeIocOrder } from '../../cex/iocOrder.ts'
+import { executeMarketOrder, marketSellProceeds } from '../../cex/marketOrder.ts'
 import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
 import { checkSellFunds } from './marketPlan.ts'
 import { acquireAssetLock, reserveSuiCapacity } from './concurrencyGuards.ts'
 import { assertClosedLoopPlan, consumeClosedLoopCapability, type ClosedLoopCapability } from './closedLoopCapability.ts'
-import { type KucoinPrivateClient, withRedactedErrors } from './kucoinPrivateClient.ts'
-import { DIRECT_KUCOIN_PROXY } from '../../adapters/ccxt.ts'
+import type { KucoinPrivateClient } from '../../cex/kucoinPrivateClient.ts'
+import { withRedactedErrors } from '../../cex/errors.ts'
+import { proxyFor } from '../../cex/ccxtFactory.ts'
 import { decimal, raw, fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot, serializeSnapshot as serialize,
     executionFailureInfo, validateDepositAmount,
     snapshotValueUsd, recordAccounting, moveFunds, matchesDepositDigest } from './engineHelpers.ts'
@@ -41,7 +42,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     const cap = deps.closedLoop
     if (cap !== undefined) consumeClosedLoopCapability(cap, path, r, file, (deps.corridor??primary).id)
     else if (!dryRun && !deps.testPolicy && file !== ledgerFor(deps.corridor ?? primary)) throw Error('live_ledger_override_forbidden')
-    if (c.kucoinProxyUrl !== defaults.kucoinProxyUrl && c.kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
+    c.proxyUrl = proxyFor((deps.corridor??primary).exchange,deps.config?.proxyUrl)
     const policy = dryRun ? undefined : deps.testPolicy ?? loadPolicy()
     if(!dryRun){
         if(!policy?.enabled||policy.owner!==c.whitelistedSuiAddress) throw Error('live_switches_disabled')

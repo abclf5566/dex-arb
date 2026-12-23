@@ -1,8 +1,9 @@
 import type { ExchangePort } from '../../core/ports.ts'
-import { decimal } from './amounts.ts'
+import type { Order } from '../../core/ports.ts'
+import { decimal, raw } from './amounts.ts'
 import { matchesWithdrawal, moveFunds } from './engineHelpers.ts'
-import { executeMarketOrder, marketBuyReceived } from './kucoinMarketOrder.ts'
-import type { OrderContext } from './kucoinOrder.ts'
+import { executeMarketOrder } from '../../cex/marketOrder.ts'
+import type { OrderContext } from '../../cex/iocOrder.ts'
 import { clientOid } from './ledger.ts'
 import type { ReplenishMarket } from './suiReplenishPlan.ts'
 import { guardMarketBuy } from './unwindSlippage.ts'
@@ -82,4 +83,16 @@ export async function confirmSuiReturn(ctx: ReplenishContext, sent: Awaited<Retu
     })
     ctx.record('withdrawal_confirmed_onchain', { reference: sent.withdrawalId })
     return received
+}
+
+// Net SUI received from a market buy spending funds; the fee is deducted only when charged in SUI.
+export function marketBuyReceived(fill: Order, funds: string) {
+    if (fill.funds !== undefined && raw(fill.funds, 18) !== raw(funds, 18)) throw Error('buy_fill_mismatch')
+    if (raw(fill.dealFunds, 18) > raw(funds, 18)) throw Error('buy_budget_exceeded')
+    const dealt = raw(fill.dealSize, 9)
+    if (dealt <= 0n || raw(fill.dealFunds, 18) <= 0n) throw Error('buy_fill_mismatch')
+    if (!['SUI', 'USDT'].includes(fill.feeCurrency)) throw Error('invalid_order_fee')
+    const net = dealt - (fill.feeCurrency === 'SUI' ? raw(fill.fee, 9) : 0n)
+    if (net <= 0n) throw Error('buy_fill_mismatch')
+    return net
 }

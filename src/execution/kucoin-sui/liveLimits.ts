@@ -8,8 +8,7 @@ export function liveLimits(c: Corridor, policy: ReturnType<typeof loadPolicy>, u
         throw Error('live_switches_disabled')
     const rollout = closedLoop ? 'contract' : 'loop'
     assertStage(c,rollout,policy.owner)
-    const legacyBudget = c.id==='kucoin-sui' && c.exchange==='kucoin' && c.chain==='sui' && c.account==='main' && c.wallet==='sui-test-01'
-    if (process.env.ARB_TOTAL_USD_CENTS !== undefined || !legacyBudget)
+    if (process.env.ARB_TOTAL_USD_CENTS !== undefined)
         return { limit: budget(c), source: 'allocation', rollout }
     const limit = Number(toRawUnits(usd, 2))
     if (usd > defaults.maxTradeUsd || limit < 1 || usd !== limit / 100) throw Error('invalid_watch_budget')

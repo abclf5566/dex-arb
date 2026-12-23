@@ -1,4 +1,4 @@
-# dex-arb
+# dex-arb 0.2.0
 
 用 Node.js 24 和 TypeScript 監控跨場套利。支援 KuCoin、Gate 現貨與 Sui，DEX 報價經 Aftermath。兩所 CEX 請求均經 CCXT，實盤各自驗收。預設只預演。新走廊與新轉接器的開發規則見 [AGENTS.md](AGENTS.md)。
 
@@ -39,9 +39,22 @@ npm run watch -- --venue=all --dry-run --usd 100 --symbols CETUS,DEEP --max-tick
 - 查 `transfer_paused`、`transfer_resumed`、`native_route_unavailable`、`withdrawal_fee_unavailable`、`size_comparison` 與 `route_comparison`。聯合報告分開呈現 `researchBest` 及符合額度的 `selected`。第一腿結算後會重查第二腿，原始合計收益不保證實現。
 - Gate 驗收與設定見 [驗收與發布](docs/REVIEW_CHECKLIST.md#gate-走廊)。本次僅完成離線測試及公開資料連通驗證。
 
+## 兩所共用 CEX 層
+
+| 設定 | KuCoin | Gate |
+| --- | --- | --- |
+| 帳戶金鑰環境變數 | `KUCOIN_API_KEY`、`KUCOIN_API_SECRET`、`KUCOIN_API_PASSPHRASE` | `GATE_API_KEY`、`GATE_API_SECRET` |
+| 私有 API 代理 | `KUCOIN_PROXY`，預設本機 10808，東京服務預設 direct | `GATE_PROXY`，預設 direct |
+| 走廊 | `kucoin-sui` | `gate-sui` |
+| 轉接器版本 | 2 | 2 |
+
+代理僅接受 `direct` 或 `socks5h://127.0.0.1:連接埠`，連接埠範圍 1 到 65535。公開行情維持直連。`--proxy` 優先於該所環境變數。在聯合模式下若需要不同出口，分別設定上述環境變數並省略 `--proxy`。預檢和啟動事件中的 `privateEgress` 只顯示連線方式。
+
+兩所共用 CCXT 初始化、錯誤分類、查單輪詢、委託精度及限流退避。讀取遇到限流最多重試 4 次。下單、提幣、內轉、建址和 Gate 取得充幣地址都不自動重送。金鑰變更後請重新啟動，並依驗收規則重新綁定。
+
 ## 升級前
 
-**本版 KuCoin 轉接器升為 revision 2，切換至 HF 訂單與 V3 內轉。** 實盤升級前須重新完成 [三關驗收](docs/REVIEW_CHECKLIST.md)，舊的實盤服務請先維持原版。通過後可沿用原有 `WATCH_ARGS`。服務檔預設仍為 `--dry-run`。保留原本的 `--live --confirm-live`、帳戶與錢包開關才會進入實盤。若要沿用 `--ledger`，單走廊時只接受 `ledger/kucoin-sui-exec.jsonl`。多走廊請省略，由系統逐一分配。舊版的 `--watch` 可以保留。
+**本版 KuCoin 和 Gate 均使用 revision 2。** KuCoin 改用 HF 訂單與 V3 內轉。Gate 使用共用的查單、費率限制與本金規則。 實盤升級前須重新完成 [三關驗收](docs/REVIEW_CHECKLIST.md)，舊的實盤服務請先維持原版。通過後可沿用原有 `WATCH_ARGS`。服務檔預設仍為 `--dry-run`。保留原本的 `--live --confirm-live`、帳戶與錢包開關才會進入實盤。若要沿用 `--ledger`，單走廊時只接受 `ledger/kucoin-sui-exec.jsonl`。多走廊請省略，由系統逐一分配。舊版的 `--watch` 可以保留。
 
 在與服務相同的工作目錄、帳號和環境下，以下指令只檢查啟動設定和帳本。**保留 `--preflight`**，移除它就會進入實盤監控。
 
@@ -53,6 +66,6 @@ node scripts/watch.ts --preflight --live --confirm-live --usd 10 --paths 1,2 --p
 
 - 缺少新版實盤驗收紀錄時會顯示 `rollout_required_loop`。預演無須私有金鑰或驗收檔。
 - [走廊設定](config/corridors/kucoin-sui.json) 預設本金比例 25%，交易所不留固定 USDT，鏈上保留至少 1 SUI。可用 SUI 低於 2 時，Path 1 將所換 SUI 留在錢包。這些是可調整的起始值。
-- 既有走廊未設定 `ARB_TOTAL_USD_CENTS` 時，原始 `--usd` 為兩路共用的在途上限。`--usd 10` 代表兩路合計最多 10 USDT，已預留與待對帳的本金都計入。明確設定總本金時按比例分配。空字串、零與格式錯誤均會拒絕啟動。
+- 兩所未設定 `ARB_TOTAL_USD_CENTS` 時，各走廊用原始 `--usd` 作為兩路共用的在途上限。若兩所同時啟動，`--usd 10` 代表每所各 10 USDT，兩所合計最高 20 USDT。單次聯合拆單合計仍限 10 USDT。已預留與待對帳的本金都計入。明確設定總本金時按比例分配。空字串、零與格式錯誤均會拒絕啟動。
 - 目前只支援 Sui，未提供跨主機鎖。共用同一交易帳戶或錢包的工作只能由單一 supervisor 執行。
 - 已停用實驗、完整歷史說明與測試可從 [4840726](https://github.com/abclf5566/dex-arb/tree/4840726cff4722b26f184a32dd2915f948e0c1e4) 查閱。近期狀態見 [roadmap](config/roadmap.json)。
