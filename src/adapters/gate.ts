@@ -16,7 +16,7 @@ type Addresses = {currency:string; multichain_addresses:{chain:string;address:st
 type Currency = { currency:string; delisted:boolean; trade_disabled:boolean
     chains?: {name:string;addr:string;deposit_disabled:boolean;withdraw_disabled:boolean}[] }
 
-export async function discoverGate({symbols='ALL', decimalsCache=new Map(), includeSuspended=true, fetch:request=fetch}:Discovery={}) {
+export async function discoverGate({symbols='ALL', decimalsCache=new Map(), includeSuspended=true, fetch:request}:Discovery={}) {
     validate(symbols)
     const call = gateApi(false, request)
     const [data, pairs] = await Promise.all([call<Currency[]>('/spot/currencies'),
@@ -28,7 +28,7 @@ export async function discoverGate({symbols='ALL', decimalsCache=new Map(), incl
         }))
     }))
     return resolveSuiTargets(currencies, markets, symbols, includeSuspended, decimalsCache, async (url,init) => {
-        const res = await request(url,{...init,signal:AbortSignal.timeout(8000)})
+        const res = await (request??fetch)(url,{...init,signal:AbortSignal.timeout(8000)})
         if (!res.ok) throw Error('gate_metadata_unavailable')
         return res.json()
     })

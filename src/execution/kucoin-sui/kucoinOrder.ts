@@ -48,7 +48,7 @@ export async function executeIocOrder(context: OrderContext, order: IocOrder) {
     })).orderId
     if (!validOrderId(orderId)) throw Error('ioc_metadata_mismatch')
     const progress = trackOrderFills(prior, size, decimals, buy)
-    const fill = await pollOrder(k, poll, orderId, snap => assertIocMetadata(snap, oid, symbol, side, orderId), progress)
+    const fill = await pollOrder(k, poll, orderId, symbol, snap => assertIocMetadata(snap, oid, symbol, side, orderId), progress)
     if (fill.id !== orderId || fill.symbol !== symbol || fill.side !== side) throw Error('ioc_metadata_mismatch')
     const dealSize = progress.finish(fill)
     if (buy && dealSize === 0n) return { orderId, fill: null }
@@ -127,13 +127,13 @@ export function orderBounds(price:number, buy:boolean, slippage:number, tick:big
     return { cap, size }
 }
 
-export function pollOrder(k: ExchangePort, poll: OrderContext['poll'], orderId: string,
+export function pollOrder(k: ExchangePort, poll: OrderContext['poll'], orderId: string, symbol:string,
     validate: (snap: Order) => void, progress?: ReturnType<typeof trackOrderFills>) {
     let notFoundCount = 0
     return poll(async () => {
         let snapshot
         try {
-            snapshot = await k.getOrder(orderId)
+            snapshot = await k.getOrder(orderId,symbol)
         } catch (error) {
             if (!isKucoinOrderNotFoundError(error) || ++notFoundCount > MAX_GET_ORDER_NOT_FOUND_RETRIES) throw error
             return undefined

@@ -1,8 +1,9 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { isolatedRollout } from './rolloutFixture.ts'
 import { watchArgs } from '../scripts/watch.ts'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
 import { primary } from '../src/adapters/index.ts'
@@ -38,7 +39,10 @@ test('legacy service arguments accept only the canonical single-corridor ledger'
 })
 test('established pair keeps the original watch amount after resizing, including the execution gate', t => {
     isolate(t)
-    assert.deepEqual(liveLimits(primary, policy, 10), { limit: 1000, source: 'watch_usd', rollout: 'existing' })
+    assert.throws(()=>liveLimits(primary,policy,10),/rollout_required_loop/)
+    isolatedRollout(t)
+    assert.throws(()=>liveLimits({...primary,adapterRevision:1},policy,10),/rollout_required_loop/)
+    assert.deepEqual(liveLimits(primary, policy, 10), { limit: 1000, source: 'watch_usd', rollout: 'loop' })
     const config = { ...defaults, liveTradingEnabled: true, watchUsd: 10 }
     const request = { symbol: 'NAVX', usd: 5 }
     for (const path of [1, 2] as const) assert.equal(session(config, {}, path, request, false, policy).limit, 1000)
@@ -53,7 +57,7 @@ test('established pair keeps the original watch amount after resizing, including
 })
 test('new deployments, changed identities and incomplete or corrupt receipts cannot inherit live access', t => {
     isolate(t)
-    for (const change of [{ id: 'new' }, { exchange: 'other' }, { chain: 'other' }, { account: 'other' }, { wallet: 'other' }, { adapterRevision: 2 }])
+    for (const change of [{ id: 'new' }, { exchange: 'other' }, { chain: 'other' }, { account: 'other' }, { wallet: 'other' }, { adapterRevision: 1 }])
         assert.throws(() => liveLimits({ ...primary, ...change }, policy, 10), /rollout_required_loop/)
     assert.throws(() => liveLimits(primary, { ...policy, enabled: false }, 10), /live_switches_disabled/)
     assert.throws(() => liveLimits(primary, { ...policy, owner: 'other' }, 10), /live_switches_disabled/)
@@ -68,13 +72,16 @@ test('preflight uses live validation without taking locks, scanning or dispatchi
     let calls = 0
     const options = { loadPolicy: () => policy, discoverTargets: async () => { calls++; return [] } }
     const validate = (...extra: string[]) => runCli(watchArgs([...args, '--preflight', ...extra]), options)
+    await assert.rejects(validate(), /rollout_required_loop/)
+    assert.equal(existsSync('ledger'),false)
+    isolatedRollout(t)
     const result = await validate('--watch', '--ledger', ledger)
     assert.equal(result.state, 'preflight_ok')
     assert.ok('limitCents' in result && 'mode' in result && result.mode === 'live' && result.limitCents === 1000)
-    assert.equal(existsSync('ledger'), false)
+    assert.equal(existsSync(ledger+'.watch.lock'), false)
+    assert.equal(existsSync(ledger),false)
     await assert.rejects(validate('--dry-run'), /confirmation_required/)
     await assert.rejects(validate('--concurrency','0'), /invalid_concurrency/)
-    mkdirSync('ledger')
     writeFileSync(ledger, JSON.stringify({tradeId:'old',path:1,usd:3,dryRun:false,state:'manual_reconcile_required'})+'\n')
     await assert.rejects(validate(), /manual_reconcile_required/)
     assert.equal(calls, 0)

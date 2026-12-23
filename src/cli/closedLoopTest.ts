@@ -14,7 +14,7 @@ import { discoverKucoinSuiTargets, validate } from '../execution/kucoin-sui/disc
 import { executePath1, executePath2, type Dependencies } from '../execution/kucoin-sui/engine.ts'
 import { redactErrorMessage } from '../execution/kucoin-sui/kucoinPrivateClient.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../execution/kucoin-sui/riskGuard.ts'
-import { DIRECT_KUCOIN_PROXY } from '../execution/kucoin-sui/socks5Https.ts'
+import { DIRECT_KUCOIN_PROXY } from '../adapters/ccxt.ts'
 
 const str = { type: 'string' } as const
 const flag = { type: 'boolean' } as const

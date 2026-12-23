@@ -3,8 +3,7 @@ import { withSuiSell } from './suiSellFixture.ts'
 import {dryPaths} from './dryPaths.ts'
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { duplexPair, type Duplex } from 'node:stream';
-import net, { createServer } from 'node:net';
+import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -80,62 +79,46 @@ function fixture(first = true, prior = false, output = 2200000000000n) {
     withSuiLoop(deps, events)
     return { deps, events, ledgerPath };
 }
-test('RFC1928 remote hostname and payload', async (t) => {
-    function handle(s: Duplex) {
-        s.once('data', hello => {
-            assert.deepEqual([...hello], [5, 1, 0]);
-            s.write(Buffer.from([5, 0]));
-            s.once('data', packet => {
-                assert.ok(Buffer.isBuffer(packet));
-                assert.deepEqual([...packet.subarray(0, 5)], [5, 1, 0, 3, 12]);
-                assert.equal(packet.subarray(5, -2).toString(), 'test.invalid');
-                s.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
-                s.pipe(s);
-            });
-        });
-    }
-    const server = createServer(handle);
-    let port = 10808;
-    try {
-        server.listen(0, '127.0.0.1');
-        await once(server, 'listening');
-        const addr = server.address();
-        assert.ok(addr && typeof addr === 'object');
-        port = addr.port;
-    }
-    catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EPERM')
-            throw e;
-        const [client, peer] = duplexPair();
-        handle(peer);
-        t.mock.method(net, 'connect', () => { queueMicrotask(() => client.emit('connect')); return client; });
-    }
-    try {
-        const socket = await exec.openSocks5Tunnel('socks5h://127.0.0.1:' + port, 'test.invalid');
-        socket.resume().write('hello');
-        assert.equal(String((await once(socket, 'data'))[0]), 'hello');
-        socket.destroy();
-    }
-    finally {
-        server.close();
-    }
-});
+test('CCXT SOCKS proxy requests remote DNS for the KuCoin host', async t => {
+    let host = ''
+    const server = createServer(socket => {
+        socket.on('error',()=>{})
+        socket.once('data', () => {
+            socket.write(Buffer.from([5,0]))
+            socket.once('data', packet => {
+                if (Buffer.isBuffer(packet) && packet[3]===3) host=packet.subarray(5,5+packet[4]).toString()
+                socket.end(Buffer.from([5,5,0,1,0,0,0,0,0,0]))
+            })
+        })
+    })
+    server.listen(0,'127.0.0.1')
+    await once(server,'listening')
+    t.after(()=>server.close())
+    const addr=server.address()
+    assert.ok(addr && typeof addr==='object')
+    const client=exec.createKucoinPrivateClient({
+        credentials:{apiKey:'mock-key',apiSecret:'mock-secret',passphrase:'mock-phrase'},
+        proxyUrl:'socks5h://127.0.0.1:'+addr.port
+    })
+    await assert.rejects(client.getAccounts(), /kucoin_transport_failed/)
+    assert.equal(host,'api.kucoin.com')
+})
 test('v2 signature, redaction and private destination enforcement', async () => {
     const [apiKey, apiSecret, passphrase] = [1, 2, 3].map(n => Buffer.alloc(12, n).toString('hex'));
     const credentials = { apiKey, apiSecret, passphrase };
-    const h = exec.signKucoinV2Request(credentials, '123', 'post', '/orders?a=b', '{}');
     const mac = (s: string) => createHmac('sha256', apiSecret).update(s).digest('base64');
-    assert.equal(h['KC-API-SIGN'], mac('123POST/orders?a=b{}'));
-    assert.equal(h['KC-API-PASSPHRASE'], mac(passphrase));
     assert.equal(exec.redactCredentials(apiKey + apiSecret + passphrase, Object.values(credentials)), '[redacted]'.repeat(3));
-    let calls = 0, sent: unknown;
-    const client = exec.createKucoinPrivateClient({ credentials, transport: async (method, path, _, body) => {
+    let calls = 0, sent: unknown, signatureValid=false;
+    const client = exec.createKucoinPrivateClient({ credentials, transport: async (method, path, h, body) => {
+        signatureValid = h['KC-API-SIGN']===mac(h['KC-API-TIMESTAMP']+method+path+body) &&
+            h['KC-API-PASSPHRASE']===mac(passphrase) && !h['KC-API-PARTNER']
         sent = { method, path, body: body && JSON.parse(body) };
         calls++; throw Error(apiKey + apiSecret + passphrase); } });
     assert.throws(() => client.submitWithdrawal({ chain: 'sui', address: '0x1', amount: '1', currency: 'NAVX' }));
     assert.equal(calls, 0);
     const address = defaults.whitelistedSuiAddress;
     await assert.rejects(client.submitWithdrawal({ currency: 'NAVX', chain: 'SUI', address, amount: '1' }));
+    assert.ok(signatureValid)
     assert.deepEqual(sent, { method: 'POST', path: '/api/v3/withdrawals', body: {
         currency: 'NAVX', toAddress: address, amount: '1', chain: 'sui',
         withdrawType: 'ADDRESS', isInner: false, feeDeductType: 'INTERNAL'
@@ -557,7 +540,7 @@ test('live SUI calls serialize from build through signing completion',async()=>{
     assert.deepEqual(trace,['1build','1simulate','1sign','1done','2build','2simulate','2sign','2done'])
 })
 
-import { DIRECT_KUCOIN_PROXY } from '../src/execution/kucoin-sui/socks5Https.ts'
+import { DIRECT_KUCOIN_PROXY } from '../src/adapters/ccxt.ts'
 test('CLI accepts explicit direct egress and rejects arbitrary proxies', async () => {
     const args = ['--path','1','--symbol','NAVX','--usd','10','--proxy']
     await assert.rejects(runCli([...args,'https://example.invalid']), /invalid_proxy/)

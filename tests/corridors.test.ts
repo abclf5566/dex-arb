@@ -103,7 +103,7 @@ test('V3 creates only a missing MAIN address and reports the exchange lookup cod
     assert.equal(await resolveLiveDepositAddress(client, 'SUI', owner), address)
     assert.match(requests[0], /GET .*v3\/deposit-addresses/)
     assert.equal(requests[1], 'POST /api/v3/deposit-address/create')
-    assert.equal(await client.getOrderByClientOid('missing'), null)
+    assert.equal(await client.getOrderByClientOid('missing', 'NAVX-USDT'), null)
     assert.deepEqual(misses, [[400, '400100']])
 })
 test('rollout receipts bind to the corridor, revision and account, in order', t => {
@@ -123,7 +123,7 @@ test('rollout receipts bind to the corridor, revision and account, in order', t 
     advance(primary, 'loop', { ids: ['a','b'] }, owner)
     assertStage(primary, 'loop', owner)
     assert.throws(() => assertStage(primary, 'loop', 'other'), /rollout_required_loop/)
-    assert.throws(() => assertStage({ ...primary, adapterRevision: 2 }, 'loop', owner), /rollout_required_loop/)
+    assert.throws(() => assertStage({ ...primary, adapterRevision: primary.adapterRevision+1 }, 'loop', owner), /rollout_required_loop/)
 })
 test('only both fully accounted paths with real deposit and sale transitions qualify', async t => {
     const f = fixture(t)
@@ -143,6 +143,6 @@ test('a generic 404 from a stale route cannot pass the contract or authorize an 
         onLookupMiss: () => { observed = true },
         transport: async () => ({ status: 404, headers: {}, body: JSON.stringify({ code: '404000', msg: 'route missing' }) })
     })
-    await assert.rejects(client.getOrderByClientOid('missing'), /status=404 code=404000/)
+    await assert.rejects(client.getOrderByClientOid('missing', 'NAVX-USDT'), /status=404 code=404000/)
     assert.equal(observed, false)
 })

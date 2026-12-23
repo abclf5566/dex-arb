@@ -1,8 +1,8 @@
-import { createHmac } from 'node:crypto';
-import { createKucoinHttpsTransport, type Transport } from './socks5Https.ts';
+import type { kucoin } from 'ccxt'
+import { ccxtOptions, DIRECT_KUCOIN_PROXY } from '../../adapters/ccxt.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts';
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
-import type { Order, AccountType, Deposit } from './types.ts';
+import type { Order, ExchangePort } from '../../core/ports.ts'
 import { isKucoinRateLimitError, rateLimitBackoffMs, retryAfterMs, defaultSleep, RATE_LIMIT_RETRIES }
     from './kucoinRateLimit.ts';
 export { isKucoinRateLimitError } from './kucoinRateLimit.ts';
@@ -19,27 +19,11 @@ export function redactCredentials(text: string, sensitiveValues: readonly string
         .replace(/sui(?:priv)key1[a-z0-9]+/gi,"[redacted]");
 }
 
-export function signKucoinV2Request(c: Credentials, timestamp: string, method: string, path: string, body = '') {
-    const mac = (s: string) => createHmac('sha256', c.apiSecret).update(s).digest('base64');
-    return {
-        'KC-API-KEY': c.apiKey, 'KC-API-SIGN': mac(timestamp + method.toUpperCase() + path + body),
-             'KC-API-TIMESTAMP': timestamp, 'KC-API-PASSPHRASE': mac(c.passphrase), 'KC-API-KEY-VERSION': '2'
-    };
-}
-function query(params: Record<string, string | number | undefined>) {
-    const q = new URLSearchParams();
-    for (const [k, v] of Object.entries(params))
-        if (v !== undefined)
-            q.set(k, String(v));
-    return q.size ? '?' + q : '';
-}
-
 // Classify the response before truncation/redaction. Never retain the raw payload on an error.
 class OrderNotFoundError extends Error {}
 
 function missingOrder(status: number, code: unknown, msg: unknown) {
-    if (status === 404) return true;
-    if ((status !== 200 && status !== 400) || code !== '400100' || typeof msg !== 'string') return false;
+    if ((status !== 200 && status !== 400 && status !== 404) || code !== '400100' || typeof msg !== 'string') return false;
     const message = msg.trim();
     return /^(?:the\s+)?order\s+(?:does\s+)?not\s+exist\.?$/i.test(message) ||
         /^(?:order_not_exist|(?:validation\.queryOrder\.)?orderNotExist)$/i.test(message);
@@ -49,140 +33,143 @@ export function isKucoinOrderNotFoundError(error: unknown): boolean {
     return error instanceof OrderNotFoundError;
 }
 
-export function createKucoinPrivateClient(options: {
+export type Transport = (method:string, path:string, headers:Record<string,string>, body:string) =>
+    Promise<{status:number; headers:Record<string,unknown>; body:string}>
+type Options = {
     onLookupMiss?: (status: number, code?: string) => void
-    credentials?: Credentials;
-    transport?: Transport;
-    proxyUrl?: string;
-    whitelistedSuiAddress?: string;
-    sleep?: (ms: number) => Promise<unknown>;
-    random?: () => number;
-} = {}) {
-    const sleep = options.sleep ?? defaultSleep, random = options.random ?? Math.random;
-    const transport = options.transport ?? createKucoinHttpsTransport(options.proxyUrl ?? defaults.kucoinProxyUrl);
-    async function call<T>(path: string, input?: object, lookup = false): Promise<T> {
-        const c = options.credentials ?? {
-                apiKey: process.env.KUCOIN_API_KEY!, apiSecret: process.env.KUCOIN_API_SECRET!, passphrase: process.env.KUCOIN_API_PASSPHRASE!
-            };
-        const values = Object.values(c);
-        const method = input ? 'POST' : 'GET', body = input ? JSON.stringify(input) : '';
-        // Only idempotent reads are retried; writes (orders, withdrawals, transfers) fail closed on 429.
-        for (let attempt = 0; ; attempt++) {
-            const retry = method === 'GET' && attempt < RATE_LIMIT_RETRIES;
-            let response, result;
+    credentials?: Credentials
+    transport?: Transport
+    proxyUrl?: string
+    whitelistedSuiAddress?: string
+    sleep?: (ms: number) => Promise<unknown>
+    random?: () => number
+}
+type DepositAddress = {address:string; chain?:string; chainId?:string; currency?:string; memo?:string|null; to?:string}
+type Methods = 'getAccounts'|'innerTransfer'|'placeOrder'|'submitWithdrawal'|'listDeposits'|'listWithdrawals'|'getOrder'|'getOrderByClientOid'
+export type KucoinPrivateClient = Pick<ExchangePort,Methods> & {
+    createDepositAddress?: (currency:string, chain:string)=>Promise<DepositAddress>
+    getDepositAddress: (currency:string, chain:string)=>Promise<DepositAddress[]>
+}
+
+// Capture status and Retry-After on the response that caused the error, never from a shared last-response slot.
+class Rejection extends Error {
+    status: number
+    code: unknown
+    missing: boolean
+    delay?: number
+    constructor(status:number, code:unknown, msg:unknown, delay?:number) {
+        super(typeof msg==='string' ? msg : '')
+        this.status=status
+        this.code=code
+        this.missing=missingOrder(status,code,msg)
+        this.delay=delay
+    }
+}
+const clients = new Map<string,Promise<kucoin>>()
+async function connect(c:Credentials, proxy:string, transport?:Transport) {
+    const {kucoin}=await import('ccxt')
+    const api=new kucoin({...ccxtOptions,apiKey:c.apiKey,secret:c.apiSecret,password:c.passphrase,
+        socksProxy:transport || proxy===DIRECT_KUCOIN_PROXY ? undefined : proxy.replace(/^socks5h:/,'socks5:'),
+        enableRateLimit:!transport})
+    api.options.partner={}
+    if (transport) api.fetchImplementation=async (url:string, init:RequestInit)=>{
+        const {pathname,search}=new URL(url)
+        const res=await transport(init.method!,pathname+search,init.headers as Record<string,string>,String(init.body??''))
+        return new Response(res.body,{status:res.status,headers:res.headers as Record<string,string>})
+    }
+    api.handleErrors=(status,_reason,_url,_method,headers,_body,response)=>{
+        const data=response as {code?:unknown;msg?:unknown}|undefined
+        if(status!==200 || data?.code!=='200000')
+            throw new Rejection(status!,data?.code,data?.msg,retryAfterMs({'retry-after':headers['Retry-After']}))
+        return undefined
+    }
+    return api
+}
+function params(data:Record<string,unknown>) {
+    return Object.fromEntries(Object.entries(data).filter(([,v])=>v!==undefined))
+}
+function pair(symbol?:string) {
+    if(!symbol || !/^[A-Z0-9]+-USDT$/.test(symbol))throw Error('missing_pair')
+    return symbol
+}
+function normalizeOrder(data:Order & {active?:boolean}) {
+    if (typeof data?.active!=='boolean' || (data.isActive!==undefined && data.isActive!==data.active))
+        throw Error('kucoin_order_status_missing')
+    return {...data,isActive:data.active}
+}
+export function createKucoinPrivateClient(options:Options={}) {
+    const proxy=options.proxyUrl??defaults.kucoinProxyUrl
+    if (proxy!==DIRECT_KUCOIN_PROXY && !/^socks5h:\/\/127\.0\.0\.1:\d+$/.test(proxy)) throw Error('invalid_proxy')
+    const sleep=options.sleep??defaultSleep, random=options.random??Math.random
+    let injected:Promise<kucoin>|undefined
+    async function call<T>(send:(api:kucoin)=>Promise<unknown>, mode:'read'|'write'|'lookup'='read'):Promise<T> {
+        const c=options.credentials??{
+            apiKey:process.env.KUCOIN_API_KEY!,apiSecret:process.env.KUCOIN_API_SECRET!,passphrase:process.env.KUCOIN_API_PASSPHRASE!
+        }
+        if(!c.apiKey || !c.apiSecret || !c.passphrase)throw Error('kucoin_credentials_missing')
+        if(options.transport || options.credentials) injected??=connect(c,proxy,options.transport)
+        else if(!clients.has(proxy)) clients.set(proxy,connect(c,proxy))
+        const api=await (injected??clients.get(proxy)!)
+        if(api.apiKey!==c.apiKey || api.secret!==c.apiSecret || api.password!==c.passphrase) throw Error('kucoin_restart_required')
+        const values=Object.values(c)
+        for(let attempt=0;;attempt++){
             try {
-                if (!c.apiKey || !c.apiSecret || !c.passphrase)
-                    throw Error();
-                response = await transport(method, path,
-                    { 'Content-Type': 'application/json', ...signKucoinV2Request(c, String(Date.now()), method, path, body) }, body);
-                if (lookup && response.status === 404 && !options.onLookupMiss) return null as T
-                const parsed = JSON.parse(response.body);
-                result = parsed && typeof parsed === 'object' ? parsed : {};
-            } catch (err) {
-                if (response?.status === 404) throw new OrderNotFoundError('KuCoin request failed (status=404)');
-                if (retry && isKucoinRateLimitError(err, response?.status)) {
-                    await sleep(rateLimitBackoffMs(attempt, retryAfterMs(response?.headers), random));
-                    continue;
+                const response=await send(api) as {code:string;data:T}
+                if(response?.code!=='200000' || response.data==null) throw new Rejection(200,response?.code,undefined)
+                return response.data
+            } catch(error) {
+                const e=error instanceof Rejection ? error : undefined
+                if(mode==='lookup' && e?.missing) {
+                    options.onLookupMiss?.(e.status,String(e.code))
+                    return null as T
                 }
-                throw Error(`KuCoin request failed (${redactErrorMessage(err, values).slice(0, 80)})`);
-            }
-            if (lookup && response.status === 404 && !missingOrder(400, result.code, result.msg)) {
-                const code = /^\d{4,9}$/.test(String(result.code)) ? result.code : 'unknown'
-                throw Error('unverified_order_miss status=404 code=' + code)
-            }
-            const missing = missingOrder(response.status, result.code, result.msg);
-            if (lookup && missing) {
-                options.onLookupMiss?.(response.status, String(result.code))
-                return null as T
-            }
-            const code = String(result.code ?? ''), msg = redactErrorMessage(String(result.msg ?? ''), values);
-            if (response.status !== 200 || result.code !== '200000' || result.data == null && !lookup) {
-                if (retry && isKucoinRateLimitError(msg, response.status, code)) {
-                    await sleep(rateLimitBackoffMs(attempt, retryAfterMs(response.headers), random));
-                    continue;
+                const msg=redactErrorMessage(error,values)
+                if(mode!=='write' && attempt<RATE_LIMIT_RETRIES && isKucoinRateLimitError(msg,e?.status,e?.code)) {
+                    await sleep(rateLimitBackoffMs(attempt,e?.delay,random))
+                    continue
                 }
-                const summary = `KuCoin request failed (status=${response.status}${code ? `, code=${code}` : ''}` +
-                    `${msg ? `, msg=${msg.slice(0, 80)}` : ''})`;
-                const Failure = missing ? OrderNotFoundError : Error;
-                throw new Failure(redactErrorMessage(summary, values));
+                if (!e) throw Error(options.transport ? 'KuCoin request failed ('+msg.slice(0,80)+')' : 'kucoin_transport_failed')
+                const code=String(e.code??'')
+                if(mode==='lookup' && e.status===404) throw Error('unverified_order_miss status=404 code='+(/^\d{4,9}$/.test(code)?code:'unknown'))
+                const Failure=e.missing || e.status===404 && !code ? OrderNotFoundError : Error
+                const reason='status='+e.status+(code?', code='+code:'')+(msg?', msg='+msg.slice(0,80):'')
+                throw new Failure(redactErrorMessage('KuCoin request failed ('+reason+')',values))
             }
-            if (lookup && result.data == null && options.onLookupMiss) throw Error('unverified_order_miss status=200 code=200000')
-            return result.data ?? null;
         }
     }
     return {
-        getAccounts: (currency?: string, type?: AccountType) => call<{
-            currency: string;
-            type: AccountType;
-            available: string;
-            balance?: string;
-        }[]>('/api/v1/accounts' + query({ currency, type })),
-        innerTransfer: (x: {
-            clientOid: string;
-            currency: string;
-            from: AccountType;
-            to: AccountType;
-            amount: string;
-        }) => call<{
-            orderId: string;
-        }>('/api/v2/accounts/inner-transfer', x),
-        placeOrder: (x: {
-            clientOid: string;
-            side: 'buy' | 'sell';
-            symbol: string;
-            type: 'limit' | 'market';
-            funds?: string;
-            size?: string;
-            price?: string;
-            timeInForce?: string;
-        }) => call<{
-            orderId: string;
-        }>('/api/v1/orders', x),
-        getOrder: (id: string) => call<Order>('/api/v1/orders/' + encodeURIComponent(id)),
-        getOrderByClientOid: (id: string) => call<Order | null>('/api/v1/order/client-order/' + encodeURIComponent(id), undefined, true),
-        submitWithdrawal: (x: {
-            currency: string;
-            address: string;
-            amount: string;
-            chain: string;
-            remark?: string;
-        }) => {
-            if (x.chain.toLowerCase() !== 'sui' ||
-                normalizeSuiHexAddress(x.address) !== normalizeSuiHexAddress(options.whitelistedSuiAddress ?? defaults.whitelistedSuiAddress))
-                throw Error('invalid destination');
-            return call<{
-                withdrawalId: string;
-            }>('/api/v3/withdrawals', {
-                currency: x.currency, toAddress: x.address, amount: x.amount,
-                withdrawType: 'ADDRESS', chain: 'sui', isInner: false, feeDeductType: 'INTERNAL',
-                ...(x.remark ? { remark: x.remark } : {})
-            });
+        getAccounts:(currency?:string,type?:'main'|'trade')=>call(api=>api.privateGetAccounts(params({currency,type}))),
+        innerTransfer:({clientOid,currency,from,to,amount})=>call(api=>api.privatePostAccountsUniversalTransfer({
+            clientOid,currency,amount,type:'INTERNAL',fromAccountType:from.toUpperCase(),toAccountType:to.toUpperCase()
+        }),'write'),
+        placeOrder:x=>call(api=>api.privatePostHfOrders(params(x)),'write'),
+        async getOrder(id,symbol) {
+            const market=pair(symbol)
+            const row=await call<Order>(api=>api.privateGetHfOrdersOrderId({orderId:encodeURIComponent(id),symbol:market}))
+            return normalizeOrder(row)
         },
-        listWithdrawals: (currency?: string, startAt?: number) => call<{
-            items: {
-                id: string; address?: string; currency?: string; createdAt?: number; clientOid?: string; remark?: string;
-                chain?: string;
-                status: string;
-                amount: string;
-            }[];
-        }>('/api/v1/withdrawals' + query({ currency, startAt })),
-        createDepositAddress: (currency: string, chain: string) => call<{
-            address: string; chain?: string; chainId?: string; currency?: string; memo?: string | null; to?: string;
-        }>('/api/v3/deposit-address/create', { currency, chain, to: 'main' }),
-        getDepositAddress: (currency: string, chain: string) => call<{
-            address: string;
-            to?: string;
-            chain?: string; chainId?: string;
-            currency?: string;
-            memo?: string | null;
-        }[]>('/api/v3/deposit-addresses' + query({ currency, chain })),
-        listDeposits: (currency?: string, startAt?: number) => call<{
-            items: Deposit[];
-        }>('/api/v1/deposits' + query({ currency, startAt }))
-    };
+        async getOrderByClientOid(id,symbol) {
+            const market=pair(symbol)
+            const row=await call<Order|null>(api=>api.privateGetHfOrdersClientOrderClientOid({
+                clientOid:encodeURIComponent(id),symbol:market
+            }),'lookup')
+            return row===null ? null : normalizeOrder(row)
+        },
+        submitWithdrawal:x=>{
+            if (x.chain.toLowerCase()!=='sui' ||
+                normalizeSuiHexAddress(x.address)!==normalizeSuiHexAddress(options.whitelistedSuiAddress??defaults.whitelistedSuiAddress))
+                throw Error('invalid destination')
+            return call(api=>api.privatePostWithdrawals(params({
+                currency:x.currency,toAddress:x.address,amount:x.amount,withdrawType:'ADDRESS',chain:'sui',
+                isInner:false,feeDeductType:'INTERNAL',remark:x.remark
+            })),'write')
+        },
+        listWithdrawals:(currency?:string,startAt?:number)=>call(api=>api.privateGetWithdrawals(params({currency,startAt}))),
+        listDeposits:(currency?:string,startAt?:number)=>call(api=>api.privateGetDeposits(params({currency,startAt}))),
+        createDepositAddress:(currency,chain)=>call(api=>api.privatePostDepositAddressCreate({currency,chain,to:'main'}),'write'),
+        getDepositAddress:(currency,chain)=>call(api=>api.privateGetDepositAddresses({currency,chain,version:'v3'}))
+    } satisfies Required<KucoinPrivateClient>
 }
-type Client = ReturnType<typeof createKucoinPrivateClient>;
-export type KucoinPrivateClient = Omit<Client, 'createDepositAddress'> & Partial<Pick<Client, 'createDepositAddress'>>;
 
 export function redactErrorMessage(err: unknown, sensitiveValues: readonly string[] = []): string {
     const names = ['GATE_API_KEY','GATE_API_SECRET','KUCOIN_API_KEY', 'KUCOIN_API_SECRET', 'KUCOIN_API_PASSPHRASE', 'SUI_ARB_TEST_01_PRIVATE_KEY'];

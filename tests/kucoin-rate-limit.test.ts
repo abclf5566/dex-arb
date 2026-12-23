@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createKucoinPrivateClient } from '../src/execution/kucoin-sui/kucoinPrivateClient.ts'
 import { pollUntil } from '../src/execution/kucoin-sui/engineHelpers.ts'
 import { isKucoinRateLimitError, rateLimitBackoffMs } from '../src/execution/kucoin-sui/kucoinRateLimit.ts'
-import type { Transport } from '../src/execution/kucoin-sui/socks5Https.ts'
+import type { Transport } from '../src/execution/kucoin-sui/kucoinPrivateClient.ts'
 
 const credentials = { apiKey: 'fake-key', apiSecret: 'fake-value', passphrase: 'fake-pass' }
 const limited = { status: 429, headers: {}, body: JSON.stringify({ code: '429001', msg: 'Too many requests. System-level rate limit exceeded' }) }
@@ -22,8 +22,8 @@ function client(responses: { status: number; headers: Record<string, unknown>; b
 
 const reads: [string, (k: ReturnType<typeof createKucoinPrivateClient>) => Promise<unknown>, unknown][] = [
     ['listDeposits', k => k.listDeposits('SUI'), { items: [] }],
-    ['getOrder', k => k.getOrder('id'), { id: 'id' }],
-    ['getOrderByClientOid', k => k.getOrderByClientOid('oid'), { id: 'id' }],
+    ['getOrder', k => k.getOrder('id', 'NAVX-USDT'), { id: 'id',active:false,isActive:false }],
+    ['getOrderByClientOid', k => k.getOrderByClientOid('oid', 'NAVX-USDT'), { id: 'id',active:false,isActive:false }],
     ['listWithdrawals', k => k.listWithdrawals('IKA'), { items: [] }],
     ['getAccounts', k => k.getAccounts('USDT'), []],
     ['getDepositAddress', k => k.getDepositAddress('SUI', 'sui'), []]

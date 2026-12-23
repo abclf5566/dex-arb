@@ -13,7 +13,7 @@ function missingOrder(code = '400100') {
     return exec.createKucoinPrivateClient({
         credentials: { apiKey: 'mock-key', apiSecret: 'mock-secret', passphrase: 'mock-pass' },
         transport: async () => ({ status: 200, headers: {}, body })
-    }).getOrder('order');
+    }).getOrder('order', 'NAVX-USDT');
 }
 const unfilled = { isActive: false, cancelExist: true, dealSize: '0', dealFunds: '0', fee: '0' };
 

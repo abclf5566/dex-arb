@@ -86,6 +86,7 @@ test('simultaneous SUI and DEEP sells serialize lookup through final poll and ac
 for (const failure of ['zero', 'partial', 'fee', 'transfer', 'place', 'poll', '400100']) {
     test('atomic SUI sell requires reconciliation on ' + failure, async t => {
         const { deps, kucoin, ledgerPath } = closedLoop(t)
+        if (failure === '400100') deps.timeoutMs = 3000 // Include CCXT cold start in this isolated test process.
         const { innerTransfer, placeOrder, getOrder } = kucoin
         let polls = 0
         kucoin.innerTransfer = x => {
@@ -103,7 +104,7 @@ for (const failure of ['zero', 'partial', 'fee', 'transfer', 'place', 'poll', '4
             if (failure === '400100') return createKucoinPrivateClient({
                 credentials: { apiKey: 'mock-key', apiSecret: 'mock-secret', passphrase: 'mock-pass' },
                 transport: async () => ({ status: 400, headers: {}, body: '{"code":"400100","msg":"The order does not exist."}' })
-            }).getOrder(id)
+            }).getOrder(id,'SUI-USDT')
             const fill = await getOrder(id)
             if (failure === 'zero') return { ...fill, dealSize: '0', dealFunds: '0', fee: '0' }
             return failure === 'partial' ? { ...fill, dealSize: '2.9' } : { ...fill, feeCurrency: 'SUI' }

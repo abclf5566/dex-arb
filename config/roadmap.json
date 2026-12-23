@@ -29,7 +29,7 @@
   "inProgress": [
     {
       "id": "RM-014A",
-      "title": "KuCoin／Sui 私有 API 契約和授權小額閉環",
+      "title": "KuCoin revision 2 HF 訂單、V3 內轉契約和授權小額閉環",
       "status": "pending_operator_authorization"
     },
     {
@@ -46,6 +46,11 @@
     }
   ],
   "done": [
+    {
+      "id": "RM-017",
+      "title": "KuCoin、Gate 公私有 API 統一透過 CCXT，移除手簽與自訂代理傳輸",
+      "status": "implemented_offline"
+    },
     {
       "id": "RM-015",
       "title": "Gate CCXT 轉接、充提復查、雙所拆單和 100/300/500 淨利比較",

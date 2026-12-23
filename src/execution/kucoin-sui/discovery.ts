@@ -1,6 +1,6 @@
 import { KUCOIN_SUI_TARGETS, normalizeSuiCoinType } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { withRedactedErrors } from './kucoinPrivateClient.ts'
-import { isKucoinRateLimitError, withRateLimitRetry } from './kucoinRateLimit.ts'
+import { kucoinRead } from '../../strategies/kucoin-sui-arb/clients.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
 
 type Symbols = 'ALL' | string[]
@@ -21,22 +21,19 @@ interface Currency {
     chains?: {chainId:string; contractAddress:string; isDepositEnabled:boolean; isWithdrawEnabled:boolean}[]
 }
 export const discoverKucoinSuiTargets = withRedactedErrors(async function discover({
-    symbols='ALL', includeSuspended=false, fetch:request=fetch, decimalsCache=new Map<string,number>()
+    symbols='ALL', includeSuspended=false, fetch:request, decimalsCache=new Map<string,number>()
 }:Discovery={}) {
     validate(symbols)
     async function json(url:string, init?:RequestInit) {
-        const response=await request(url,{...init,signal:AbortSignal.timeout(10000)})
+        const response=await (request??fetch)(url,{...init,signal:AbortSignal.timeout(10000)})
         if(!response.ok) throw Error('HTTP '+response.status)
         return response.json()
     }
-    async function list<T>(path:string):Promise<T[]> {
-        const data=await withRateLimitRetry(()=>json('https://api.kucoin.com/api/'+path),isKucoinRateLimitError)
-        if(data.code!=='200000'||!Array.isArray(data.data)) throw Error('invalid_kucoin_response')
-        return data.data
-    }
     const [currencies,markets]=await Promise.all([
-        list<Currency>('v3/currencies'),list<{symbol:string;enableTrading:boolean}>('v2/symbols')
+        kucoinRead<Currency[]>(api=>api.publicGetCurrencies(),request),
+        kucoinRead<{symbol:string;enableTrading:boolean}[]>(api=>api.publicGetSymbols(),request)
     ])
+    if (!Array.isArray(currencies) || !Array.isArray(markets)) throw Error('invalid_kucoin_response')
     const active=new Set(markets.filter(x=>x.enableTrading===true).map(x=>x.symbol))
     return resolveSuiTargets(currencies, active, symbols, includeSuspended, decimalsCache, json)
 })

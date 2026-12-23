@@ -1,6 +1,6 @@
 # dex-arb
 
-用 Node.js 24 和 TypeScript 監控跨場套利。支援 KuCoin、Gate 現貨與 Sui，DEX 報價經 Aftermath。Gate 實盤需獨立驗收。預設只預演。新走廊與新轉接器的開發規則見 [AGENTS.md](AGENTS.md)。
+用 Node.js 24 和 TypeScript 監控跨場套利。支援 KuCoin、Gate 現貨與 Sui，DEX 報價經 Aftermath。兩所 CEX 請求均經 CCXT，實盤各自驗收。預設只預演。新走廊與新轉接器的開發規則見 [AGENTS.md](AGENTS.md)。
 
 ## 本機啟動
 
@@ -41,7 +41,7 @@ npm run watch -- --venue=all --dry-run --usd 100 --symbols CETUS,DEEP --max-tick
 
 ## 升級前
 
-既有 KuCoin／Sui 實盤可沿用原有 `WATCH_ARGS`。服務檔預設仍為 `--dry-run`。保留原本的 `--live --confirm-live`、帳戶與錢包開關才會進入實盤。若要沿用 `--ledger`，單走廊時只接受 `ledger/kucoin-sui-exec.jsonl`。多走廊請省略，由系統逐一分配。舊版的 `--watch` 可以保留。
+**本版 KuCoin 轉接器升為 revision 2，切換至 HF 訂單與 V3 內轉。** 實盤升級前須重新完成 [三關驗收](docs/REVIEW_CHECKLIST.md)，舊的實盤服務請先維持原版。通過後可沿用原有 `WATCH_ARGS`。服務檔預設仍為 `--dry-run`。保留原本的 `--live --confirm-live`、帳戶與錢包開關才會進入實盤。若要沿用 `--ledger`，單走廊時只接受 `ledger/kucoin-sui-exec.jsonl`。多走廊請省略，由系統逐一分配。舊版的 `--watch` 可以保留。
 
 在與服務相同的工作目錄、帳號和環境下，以下指令只檢查啟動設定和帳本。**保留 `--preflight`**，移除它就會進入實盤監控。
 
@@ -51,7 +51,7 @@ node scripts/watch.ts --preflight --live --confirm-live --usd 10 --paths 1,2 --p
 
 成功時檢查 `mode=live`、`source`、`limitCents` 和 `remainingCents`。預檢不會連交易所、驗證 API 權限、簽名或派單，也不測試服務鎖。正式啟動請看 `watch_start` 與 `watch_tick` 的 mode、ready 及 `watch_error`。
 
-- 舊走廊沒有驗收檔時顯示 `rollout=existing`。如果已有檔案，系統會核對階段、設定與綁定。新所、新鏈或升版轉接器仍須走完整三關。
+- 缺少新版實盤驗收紀錄時會顯示 `rollout_required_loop`。預演無須私有金鑰或驗收檔。
 - [走廊設定](config/corridors/kucoin-sui.json) 預設本金比例 25%，交易所不留固定 USDT，鏈上保留至少 1 SUI。可用 SUI 低於 2 時，Path 1 將所換 SUI 留在錢包。這些是可調整的起始值。
 - 既有走廊未設定 `ARB_TOTAL_USD_CENTS` 時，原始 `--usd` 為兩路共用的在途上限。`--usd 10` 代表兩路合計最多 10 USDT，已預留與待對帳的本金都計入。明確設定總本金時按比例分配。空字串、零與格式錯誤均會拒絕啟動。
 - 目前只支援 Sui，未提供跨主機鎖。共用同一交易帳戶或錢包的工作只能由單一 supervisor 執行。

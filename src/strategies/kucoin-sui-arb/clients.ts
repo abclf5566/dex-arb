@@ -1,3 +1,4 @@
+import { kucoinMarkets } from '../../adapters/ccxt.ts'
 import { currencyPrecision } from './tokens.ts'
 import type { KucoinChainStatus, KucoinSymbolInfo, L2Orderbook, AftermathQuote } from './types.ts'
 import { isKucoinRateLimitError, withRateLimitRetry } from '../../execution/kucoin-sui/kucoinRateLimit.ts'
@@ -7,26 +8,34 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   if (!response.ok) throw Error('HTTP ' + response.status)
   return response.json()
 }
-// Public market-data GETs retry bounded times on 429 / 429000 / 429001.
-async function kucoin<T>(path: string) {
-  return withRateLimitRetry(async () => {
-    const result = await request<{ code: string; data: T }>('https://api.kucoin.com/api/' + path)
-    if (result.code !== '200000' || !result.data)
-      throw Error('KuCoin request failed' + (result.code ? ' (code=' + result.code + ')' : ''))
-    return result.data
-  }, isKucoinRateLimitError)
+export async function kucoinRead<T>(read:(api:Awaited<ReturnType<typeof kucoinMarkets>>)=>Promise<unknown>, request?:typeof fetch) {
+  const api=await kucoinMarkets(request)
+  return withRateLimitRetry(async()=>{
+    try {
+      const result = await read(api) as {code:string;data:T}
+      if (result?.code!=='200000' || result.data==null) throw Error('kucoin_data_unavailable')
+      return result.data
+    } catch (error) {
+      const message=error instanceof Error ? error.message : ''
+      const code=/"code"\s*:\s*"?(\d{6})/.exec(message)?.[1]
+      if (/\b429\b|too many requests/i.test(message)) throw Error('HTTP 429')
+      throw Error('KuCoin request failed'+(code?' (code='+code+')':''))
+    }
+  },isKucoinRateLimitError)
 }
 export async function fetchKucoinCurrencySui(currency: string): Promise<KucoinChainStatus | null> {
-  const data = await kucoin<{ precision?: number; chains: KucoinChainStatus[] }>('v3/currencies/' + encodeURIComponent(currency))
+  const data = await kucoinRead<{ precision?: number; chains: KucoinChainStatus[] }>(
+    api=>api.publicGetCurrenciesCurrency({currency:encodeURIComponent(currency)}))
   const chain = data.chains.find(c => c.chainId?.toLowerCase() === 'sui')
   if (!chain) return null
   return { ...chain, precision: currencyPrecision(data.precision) }
 }
 export function fetchKucoinSymbol(symbol: string) {
-  return kucoin<KucoinSymbolInfo>('v2/symbols/' + encodeURIComponent(symbol))
+  // CCXT 4.5.98 has a generated list method but no individual symbol method.
+  return kucoinRead<KucoinSymbolInfo>(api=>api.request('symbols/{symbol}',['public'],'GET',{symbol:encodeURIComponent(symbol),version:'v2'}))
 }
-function book(symbol: string, depth: number) {
-  return kucoin<L2Orderbook>('v1/market/orderbook/level2_' + depth + '?symbol=' + encodeURIComponent(symbol))
+function book(symbol: string, depth: 20|100) {
+  return kucoinRead<L2Orderbook>(api=>depth===100 ? api.publicGetMarketOrderbookLevel2100({symbol}) : api.publicGetMarketOrderbookLevel220({symbol}))
 }
 export function fetchKucoinOrderbook(symbol: string) { return book(symbol, 100) }
 export async function fetchKucoinMidPrice(symbol: string) {

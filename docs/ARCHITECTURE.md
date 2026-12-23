@@ -20,9 +20,11 @@ config/corridors/*.json
 4. **新增策略。** 依 [策略契約](../src/strategies/README.md) 建立外掛。所有 Bot 共讀 `corridors` 與 `ledgerFor`。Researcher 產生候選，Coordinator 檢查核准，Executor 才能透過 lifecycle 執行。這三個入口仍是角色骨架，實際監控由 watch 負責。
 5. **測試與驗收。** 參照 [隔離測試](../tests/corridors.test.ts)，覆蓋精度邊界、未知訂單、建址失敗、鎖遺失、低水位、兩路搶額度、重啟對帳與三關拒絕條件。在轉接層加入真端點驗收，依 [上線清單](REVIEW_CHECKLIST.md) 完成。勿複製整個雙向引擎。
 
-## 既有走廊相容性
+## CEX 接線與升級
 
-`liveLimits.ts` 由監控與執行器共用。相容範圍固定為原始 `kucoin-sui`、KuCoin main、Sui 的 `sui-test-01`、原白名單地址及 adapterRevision 1。此範圍且沒有驗收檔才可使用 existing 模式。已有紀錄一律嚴格核對。舊部署沒有綁定資料，無法從帳戶別名判斷 API Key 是否輪替。更換帳戶、金鑰或協定須提升版本並重驗。封閉測試實盤仍需 contract 驗收。
+公開與私有端點均透過 CCXT 4.5.98。共用設定在 `src/adapters/ccxt.ts`，私有客戶端按交易所與連線設定重用。使用 [CCXT 交易所原生方法](https://github.com/ccxt/ccxt/wiki/manual#implicit-api-methods)，保留金額字串、原始委託 ID 與充提網路欄位。單一 KuCoin 交易對規格透過 CCXT 的 request 讀取。Aftermath 與 Sui GraphQL 保留鏈上介面。充提複查、精度取整、白名單、滑點、鎖及帳本仍由本專案負責。
+
+KuCoin revision 2 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid) 和 [Flex Transfer](https://www.kucoin.com/docs-new/rest/account-info/transfer/flex-transfer)。查單會帶入交易對，將 active 對應到引擎的 isActive。只有符合查無訂單業務碼與訊息的回應才能視為不存在。一般 404、空白成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
 
 `source=watch_usd` 僅適用原走廊未宣告總本金時，金額最多小數兩位。watch 保留最初的 `--usd`，每次派單按可用金額縮小，執行時以原上限重讀帳本。單筆 CLI 以該次 `--usd` 為上限。正式小額閉環使用獨立帳本及兩腿合計額度。`source=allocation` 使用已配置的總本金及走廊比例。
 
@@ -34,7 +36,7 @@ config/corridors/*.json
 
 交易精度短期快取，充提狀態每輪重讀。暫停的幣仍參與網路狀態檢查。代幣充提兩向都要開放，A 回充另查 SUI 入金，B 另查 SUI 出金。新買單、鏈上簽送和提幣前再查。若已成交才停提，須人工對帳。重新開放只恢復候選，不會自動重送未決交易。
 
-Gate 使用 CCXT 的原生私有方法，公開行情由 `gateApi.ts` 查詢。共用 `precision.ts` 做整數量化。Gate spot 使用單帳戶核對可用額，不送 KuCoin 式內轉。帳本保留歷史狀態名稱，交易所由 corridorId 判定。Gate 的客製訂單 ID 只能查待成交委託，已送單後必須使用 Gate 訂單 ID 輪詢，未知結果禁止重送。參考 [Gate 現貨](https://www.gate.com/docs/developers/apiv4/en/spot/)、[錢包](https://www.gate.com/docs/developers/apiv4/en/wallet/) 與 [CCXT 手冊](https://github.com/ccxt/ccxt/wiki/manual)。
+Gate 透過 `gateApi.ts` 呼叫 CCXT 的公開與私有方法。共用 `precision.ts` 做整數量化。Gate spot 使用單帳戶核對可用額，不送 KuCoin 式內轉。帳本保留歷史狀態名稱，交易所由 corridorId 判定。Gate 的客製訂單 ID 只能查待成交委託，已送單後必須使用 Gate 訂單 ID 輪詢，未知結果禁止重送。參考 [Gate 現貨](https://www.gate.com/docs/developers/apiv4/en/spot/)、[錢包](https://www.gate.com/docs/developers/apiv4/en/wallet/) 與 [CCXT 手冊](https://github.com/ccxt/ccxt/wiki/manual)。
 
 ## 兩條路徑
 

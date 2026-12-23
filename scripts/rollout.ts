@@ -6,7 +6,7 @@ import { advance, assertStage } from '../src/core/rollout.ts'
 import { discoverKucoinSuiTargets, validate } from '../src/execution/kucoin-sui/discovery.ts'
 import { createKucoinPrivateClient, redactErrorMessage } from '../src/execution/kucoin-sui/kucoinPrivateClient.ts'
 import { resolveLiveDepositAddress } from '../src/execution/kucoin-sui/engineHelpers.ts'
-import { DIRECT_KUCOIN_PROXY } from '../src/execution/kucoin-sui/socks5Https.ts'
+import { DIRECT_KUCOIN_PROXY } from '../src/adapters/ccxt.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from '../src/execution/kucoin-sui/riskGuard.ts'
 import { readBalance } from '../src/execution/kucoin-sui/suiChecks.ts'
 import { baseLot, raw } from '../src/execution/kucoin-sui/amounts.ts'
@@ -53,7 +53,7 @@ async function probe(symbol: string) {
         onLookupMiss(status, code) { miss = { status, code } }
     })
     const [order, accounts, native, info] = await Promise.all([
-        client.getOrderByClientOid(randomUUID().replaceAll('-', '')), client.getAccounts('USDT'),
+        client.getOrderByClientOid(randomUUID().replaceAll('-', ''),token.kucoinSymbol), client.getAccounts('USDT'),
         readBalance(owner, SUI_TOKEN.coinType), fetchKucoinSymbol(token.kucoinSymbol)
     ])
     if (order !== null || !miss || miss.code !== '400100') {

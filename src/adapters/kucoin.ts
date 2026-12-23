@@ -12,8 +12,7 @@ type Rules = Awaited<ReturnType<typeof clients.fetchKucoinSymbol>>
 export function kucoin(profile: Corridor, options: Connection, mock?: KucoinPrivateClient, api = clients) {
     if (profile.account !== 'main') throw Error('unsupported_account')
     const k = mock ?? createKucoinPrivateClient({
-        proxyUrl: options.proxyUrl, whitelistedSuiAddress: options.owner,
-        onLookupMiss: (_, code) => { if (code !== '400100') throw Error('unverified_order_miss') }
+        proxyUrl: options.proxyUrl, whitelistedSuiAddress: options.owner
     })
     const rules = new Map<string, Rules>()
     const market = async (symbol: string) => {

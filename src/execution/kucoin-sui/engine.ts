@@ -13,7 +13,7 @@ import { checkSellFunds } from './marketPlan.ts'
 import { acquireAssetLock, reserveSuiCapacity } from './concurrencyGuards.ts'
 import { assertClosedLoopPlan, consumeClosedLoopCapability, type ClosedLoopCapability } from './closedLoopCapability.ts'
 import { type KucoinPrivateClient, withRedactedErrors } from './kucoinPrivateClient.ts'
-import { DIRECT_KUCOIN_PROXY } from './socks5Https.ts'
+import { DIRECT_KUCOIN_PROXY } from '../../adapters/ccxt.ts'
 import { decimal, raw, fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot, serializeSnapshot as serialize,
     executionFailureInfo, validateDepositAmount,
     snapshotValueUsd, recordAccounting, moveFunds, matchesDepositDigest } from './engineHelpers.ts'

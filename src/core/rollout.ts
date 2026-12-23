@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstatSync, readFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Corridor } from './corridors.ts'
 import { exposure } from './corridors.ts'
@@ -8,14 +8,6 @@ import type { LedgerRecord } from './ledger.ts'
 type Stage = 'checks' | 'contract' | 'loop'
 type Receipt = { stage: Stage; revision: string; binding?: string; at: number; evidence: object }
 const revision = (c: Corridor) => createHash('sha256').update(JSON.stringify(c)).digest('hex')
-// Preserve existing KuCoin receipts across removal of the retired 5 USDT cash-floor field only.
-function matchesRevision(c:Corridor, digest:string) {
-    if (digest===revision(c)) return true
-    if (c.id!=='kucoin-sui' || c.adapterRevision!==1) return false
-    const {nativeFloorRaw,refillBelowRaw,...identity}=c
-    const previous={...identity,cashFloorCents:500,nativeFloorRaw,refillBelowRaw}
-    return revision(previous)===digest
-}
 const binding = (exchange: string, owner: string) => {
     const key = process.env[exchange.toUpperCase() + '_API_KEY']
     if (!owner || !key) throw Error('missing_account_binding')
@@ -34,15 +26,11 @@ function validateEvidence(stage: Stage, evidence: object, c: Corridor) {
 const dir = 'ledger/rollout'
 const receiptPath = (c: Corridor) => join(dir, c.id + '.json')
 
-// An unreadable or incomplete rollout must never look like a pre-rollout installation.
-export function hasReceipt(c: Corridor) {
-    return lstatSync(receiptPath(c), { throwIfNoEntry: false }) !== undefined
-}
 export function assertStage(c: Corridor, stage: Stage, owner?: string) {
     let receipt: Receipt
     try { receipt = JSON.parse(readFileSync(receiptPath(c), 'utf8')) }
     catch { throw Error('rollout_required_' + stage) }
-    if (receipt?.stage !== stage || !matchesRevision(c,receipt.revision) || !receipt.at || !receipt.evidence ||
+    if (receipt?.stage !== stage || receipt.revision !== revision(c) || !receipt.at || !receipt.evidence ||
         (stage !== 'checks' && receipt.binding !== binding(c.exchange, owner ?? ''))) throw Error('rollout_required_' + stage)
     validateEvidence(stage, receipt.evidence,c)
 }

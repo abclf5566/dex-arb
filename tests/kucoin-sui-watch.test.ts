@@ -1,3 +1,4 @@
+import {isolatedRollout} from './rolloutFixture.ts'
 import {dryPaths} from './dryPaths.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -78,6 +79,7 @@ test('production launch forwards live options with an isolated ledger', async t 
         if (total !== undefined) process.env.ARB_TOTAL_USD_CENTS = total
         rmSync(dir, { recursive: true, force: true })
     })
+    isolatedRollout(t)
     d.getPoolAvailableUsd=async()=>100
     d.loadPolicy=()=>({...loadPolicy(dryPaths()),enabled:true,approved:[]})
     let forwarded:unknown
@@ -289,6 +291,7 @@ test('live upgrade shares --usd across slots before the first planned event and 
         if(total!==undefined)process.env.ARB_TOTAL_USD_CENTS=total
         rmSync(dir,{recursive:true,force:true})
     })
+    isolatedRollout(t)
     const args='--watch --live --confirm-live --confirm-over-limit --paths 1,2 --usd 100 --max-ticks 1'.split(' ')
     d.loadPolicy=()=>({...loadPolicy(dryPaths()),enabled:true})
     d.getPoolAvailableUsd=async path=>path===2?60:100

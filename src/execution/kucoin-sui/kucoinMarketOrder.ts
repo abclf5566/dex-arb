@@ -35,7 +35,7 @@ export async function executeMarketOrder(context: OrderContext, order: MarketOrd
     if (!validOrderId(orderId)) throw Error('market_metadata_mismatch')
     // Market sells keep the IOC sell size audit: prior, active and terminal snapshots must agree with the requested size.
     const progress = side === 'sell' ? trackOrderFills(prior, size!, order.decimals ?? 18, false) : undefined
-    const fill = await pollOrder(k, poll, orderId, snap => assertMarketMetadata(snap, oid, symbol, side, orderId), progress)
+    const fill = await pollOrder(k, poll, orderId, symbol, snap => assertMarketMetadata(snap, oid, symbol, side, orderId), progress)
     progress?.finish(fill)
     if (fill.id !== orderId || fill.symbol !== symbol || fill.side !== side) throw Error('market_metadata_mismatch')
     if (!isDecimal(fill.dealSize) || !isDecimal(fill.dealFunds) || !isDecimal(fill.fee)) throw Error('invalid_order_amount')

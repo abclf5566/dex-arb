@@ -1,3 +1,4 @@
+import { ccxtOptions, gatePublic } from './ccxt.ts'
 import type { KucoinChainStatus, KucoinSymbolInfo, L2Orderbook } from '../strategies/kucoin-sui-arb/types.ts'
 import { SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
 import { isDecimal } from '../execution/kucoin-sui/amounts.ts'
@@ -6,12 +7,17 @@ export type GateCall = <T>(path: string, query?: Record<string,string>, privateR
 type Gate = InstanceType<typeof import('ccxt').gate>
 let client: Promise<Gate> | undefined
 
+function gateError(error:unknown) {
+    const label = /"label"\s*:\s*"([A-Z_0-9]{1,64})"/.exec(error instanceof Error ? error.message : '')?.[1]
+    return Error('gate_' + (label ?? 'REQUEST_FAILED'))
+}
+
 // One CCXT rate limiter per process. Keep decimal strings and native order IDs intact.
 async function privateCall(path:string, params:Record<string,string>, body?:object) {
     const {GATE_API_KEY:apiKey,GATE_API_SECRET:secret} = process.env
     if (!apiKey || !secret) throw Error('gate_credentials_missing')
     client ??= import('ccxt').then(({gate})=> new gate({
-        apiKey,secret,enableRateLimit:true,timeout:8000,options:{maxRetriesOnFailure:0}
+        ...ccxtOptions,apiKey,secret,timeout:8000
     }))
     const api = await client
     if (api.apiKey!==apiKey || api.secret!==secret) throw Error('gate_restart_required')
@@ -29,23 +35,30 @@ async function privateCall(path:string, params:Record<string,string>, body?:obje
             if (path.startsWith('/spot/orders/')) return await api.privateSpotGetOrdersOrderId({...params,order_id:path.slice('/spot/orders/'.length)})
         }
     } catch (error) {
-        const label = /"label"\s*:\s*"([A-Z_0-9]{1,64})"/.exec(error instanceof Error ? error.message : '')?.[1]
-        throw Error('gate_' + (label ?? 'REQUEST_FAILED'))
+        throw gateError(error)
     }
     throw Error('unsupported_gate_method')
 }
-export function gateApi(live: boolean, request = fetch): GateCall {
+export function gateApi(live: boolean, request?: typeof fetch): GateCall {
     return async <T>(path: string, params: Record<string,string> = {}, privateRead = false, data?: object) => {
         if (privateRead || data) {
             if (!live) throw Error('gate_private_disabled')
             return await privateCall(path,params,data) as T
         }
-        const query = new URLSearchParams(params).toString()
-        const res = await request('https://api.gateio.ws/api/v4' + path + (query ? '?' + query : ''),{
-            signal:AbortSignal.timeout(8000), redirect:'error'
-        })
-        if (!res.ok) throw Error('gate_http_'+res.status)
-        return res.json()
+        const api=await gatePublic(request)
+        try {
+            if (path==='/spot/currencies') return await api.publicSpotGetCurrencies() as T
+            if (path==='/spot/currency_pairs') return await api.publicSpotGetCurrencyPairs() as T
+            if (path==='/wallet/currency_chains') return await api.publicWalletGetCurrencyChains(params) as T
+            if (path==='/spot/order_book') return await api.publicSpotGetOrderBook(params) as T
+            if (path.startsWith('/spot/currency_pairs/')) {
+                const currency_pair=path.slice('/spot/currency_pairs/'.length)
+                return await api.publicSpotGetCurrencyPairsCurrencyPair({currency_pair}) as T
+            }
+        } catch (error) {
+            throw gateError(error)
+        }
+        throw Error('unsupported_gate_method')
     }
 }
 
