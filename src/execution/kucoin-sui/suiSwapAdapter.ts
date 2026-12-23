@@ -7,12 +7,9 @@ import type { Swap, SuiAdapter, Effects } from './types.ts';
 
 import {verifyEffects,readBalance,readBalanceBreakdown,selectSuiFunding} from "./suiChecks.ts"
 export * from "./suiChecks.ts"
-let submissions=Promise.resolve()
-function serializeSuiSign<T>(submit:()=>Promise<T>){
-    const next=submissions.then(submit)
-    submissions=next.then(()=>{},()=>{})
-    return next
-}
+import { serialize } from '../../core/concurrency.ts'
+import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
+const serializeSuiSign = <T>(owner: string, submit: () => Promise<T>) => serialize('sign:sui:' + normalizeSuiHexAddress(owner), submit)
 export const executeSui = withRedactedErrors(async function executeSui(intent: Swap, adapter: SuiAdapter, live: boolean) {
     if (intent.minOutRaw <= 0n || intent.amountRaw <= 0n || intent.funding !== 'addressBalance')
         throw Error('invalid intent');
@@ -31,7 +28,7 @@ export const executeSui = withRedactedErrors(async function executeSui(intent: S
         await adapter.waitForTransaction?.(result.digest);
         return verifyEffects(intent, result);
     };
-    return live === true ? serializeSuiSign(run) : run();
+    return live === true ? serializeSuiSign(intent.owner, run) : run();
 });
 
 import {Transaction} from '@mysten/sui/transactions'

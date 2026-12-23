@@ -1,5 +1,5 @@
 [Unit]
-Description=KuCoin Sui watch (Tokyo)
+Description=Arbitrage corridor watch (Tokyo)
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=300
@@ -13,7 +13,7 @@ EnvironmentFile=/opt/dex-arb/shared/.env
 Environment=KUCOIN_PROXY=direct
 Environment="WATCH_ARGS=--symbols ALL --paths 1,2 --usd 10 --interval-sec 5 --concurrency 6 --dry-run"
 EnvironmentFile=-/opt/dex-arb/shared/watch.env
-ExecStart=/usr/bin/node /opt/dex-arb/current/scripts/exec-kucoin-sui.ts --watch $WATCH_ARGS
+ExecStart=/usr/bin/node /opt/dex-arb/current/scripts/watch.ts $WATCH_ARGS
 Restart=always
 RestartSec=5
 TimeoutStopSec=120

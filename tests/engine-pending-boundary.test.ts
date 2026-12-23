@@ -55,7 +55,7 @@ for (const transfer of [false, true]) {
         const accounts = kucoin.getAccounts, move = kucoin.innerTransfer;
         if (transfer) {
             kucoin.getAccounts = async asset => asset === 'USDT' ? [
-                { currency: asset, type: 'main', available: moved ? '0' : '20' },
+                { currency: asset, type: 'main', available: moved ? '5' : '25' },
                 { currency: asset, type: 'trade', available: moved ? '20' : '0' }
             ] : accounts(asset);
             kucoin.innerTransfer = async x => {
@@ -263,7 +263,7 @@ test('Path 1 lock loss during the deficit transfer balance read aborts before in
         if (currency !== 'USDT') return [];
         // Snapshot, deficit calculation, then moveFunds destination balance.
         if (++reads === 3) loseLock();
-        return [{ currency, type: 'main', available: '20' }];
+        return [{ currency, type: 'main', available: '25' }];
     };
     const result = await exec.executePath1(request, deps);
     assert.equal(result.detail, 'lock_lost');

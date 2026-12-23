@@ -87,7 +87,7 @@ test('live mocks observe IOC and DEX bounds',async()=>{
             simulateTransaction:async()=>{throw Error()},signAndExecute:async()=>{throw Error()}
         },
         kucoin:{
-            getAccounts:async currency=>currency==='NAVX'?[{type:'main',currency,available:moved?'2200':'0'}]:[{type:'trade',currency:'USDT',available:'20'}],
+            getAccounts:async currency=>currency==='NAVX'?[{type:'main',currency,available:moved?'2200':'0'}]:[{type:'trade',currency:'USDT',available:'25'}],
             innerTransfer:async()=>{moved=true;return {orderId:'transfer'}},
             getOrderByClientOid:async()=>null,
             placeOrder:async x=>{price=Number(x.price);return {orderId:'order'}},

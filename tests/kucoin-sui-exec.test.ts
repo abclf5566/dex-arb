@@ -497,10 +497,10 @@ test('swap effects reject unrelated debits and diverted credits on both paths',(
     assert.throws(()=>check(forward,change(fee,usdc,1n)),/invalid effects/)
 })
 
-test('other path may be active but unresolved losses halt both paths',async()=>{
+test('identified other path may be active but an unattributable loss pauses the corridor',async()=>{
     const {deps,ledgerPath}=fixture()
     const row={...request,path:2 as const,tradeId:'other',at:Date.now(),state:'sui_swap_submitted' as const}
-    exec.appendTransition(row,ledgerPath)
+    exec.appendTransition({...row,corridorId:'kucoin-sui',assetId:KUCOIN_SUI_TARGETS[1].coinType},ledgerPath)
     const settled=await exec.executePath1(request,deps)
     assert.equal(settled.state,'settled')
     assert.ok(Math.abs(settled.realizedUsd!-2.08)<1e-7)
@@ -520,7 +520,7 @@ test('non-atomic Path 2 creates a missing deposit address and settles',async()=>
 
 for (const atomicDepositPtb of [true, false]) test('Path 2 settles at the full available SUI balance, atomic=' + atomicDepositPtb,async()=>{
     const {deps}=fixture(false)
-    const reserve=deps.testPolicy!.reserve
+    const reserve=1_000_000_000n
     const balance=reserve+(atomicDepositPtb ? 1n : 2n)*SUI_GAS_BUFFER_MIST+10_000_000_000n
     const input=availableSuiSwapMist(balance,reserve,atomicDepositPtb)
     assert.equal(input,10_000_000_000n)

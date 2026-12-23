@@ -43,7 +43,7 @@ export function fixture(t: TestContext, path: 1 | 2, swapOutput = path === 1 ? 1
     };
     const kucoin: exec.KucoinPrivateClient = {
         getAccounts: async asset => {
-            if (asset === 'USDT') return [{ currency: asset, type: 'trade', available: '20' }];
+            if (asset === 'USDT') return [{ currency: asset, type: 'trade', available: '25' }];
             return [{ currency, type: path === 1 ? 'main' : 'trade', available: events.includes('transferFunds') ? order.dealSize : '0' }];
         },
         innerTransfer: async () => { events.push('transferFunds'); return { orderId: 'internal' }; },

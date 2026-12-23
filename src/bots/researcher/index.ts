@@ -1,3 +1,5 @@
+import { corridorIds } from '../../core/corridors.ts'
+export { corridors, ledgerFor } from '../../core/corridors.ts'
 import type { Token } from "../../rules/ironRules.ts";
 interface Strategy {
   strategyId: string;
@@ -38,5 +40,5 @@ export function listTargets() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  console.log(JSON.stringify({ bot: config.botId, mode: "research_only", targets: listTargets() }, null, 2));
+  console.log(JSON.stringify({ bot: config.botId, corridorIds, mode: "research_only", targets: listTargets() }, null, 2));
 }

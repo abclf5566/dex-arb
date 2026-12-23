@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { corridors } from '../src/core/corridors.ts'
+import { primary, validateAdapters } from '../src/adapters/index.ts'
 import { validateStrategyModule } from '../src/strategies/contract.ts'
 
 const rules: [string, RegExp][] = [
@@ -60,6 +62,12 @@ function hygiene() {
 const config = (name: string) => JSON.parse(readFileSync('config/' + name + '.json', 'utf8'))
 
 function chains() {
+  if (!primary || primary.exchange !== 'kucoin' || primary.chain !== 'sui') return false
+  for (const c of corridors) validateAdapters(c)
+  for (const bot of readdirSync('src/bots', { withFileTypes: true }).filter(entry => entry.isDirectory())) {
+    const entry = readFileSync(join('src/bots', bot.name, 'index.ts'), 'utf8')
+    if (!entry.includes("from '../../core/corridors.ts'")) return false
+  }
   return config('chains').chains.every((chain: { dexes: { status: string }[], verifiedTokens: unknown[] }) =>
     [...chain.dexes.filter(d => d.status === 'usable'), ...chain.verifiedTokens]
       .every(item => !/PLACEHOLDER|to_verify/.test(JSON.stringify(item))))

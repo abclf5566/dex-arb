@@ -76,8 +76,9 @@ test('simultaneous SUI and DEEP sells serialize lookup through final poll and ac
     assert.deepEqual([a.state, b.state], ['settled', 'settled'])
     assert.deepEqual([...orders.values()].filter(x => x.side === 'sell').map(x => x.symbol).sort(), ['DEEP-USDT', 'SUI-USDT'])
     const ids = trace[0] === 'lookup first-sell' ? ['first-sell', 'second-sell'] : ['second-sell', 'first-sell']
-    // Path 2 then buys SUI back under the same KuCoin funds mutex, after both sells have finished.
-    assert.deepEqual(trace, [...ids.flatMap(id => ['lookup ' + id, 'filled ' + id]), 'lookup second-buy-sui', 'filled second-buy-sui'])
+    // A queued sale cannot slip between the Path 2 sale and its buy-back.
+    ids.splice(ids.indexOf('second-sell') + 1, 0, 'second-buy-sui')
+    assert.deepEqual(trace, ids.flatMap(id => ['lookup ' + id, 'filled ' + id]))
     assert.ok(Math.abs(a.realizedUsd! - ((2.1 - 0.002) - (1.9 + 0.002) + 56_950_439 * 2 / 1e9)) < 1e-12)
     assert.ok(Math.abs(b.realizedUsd! - (2.2 - 0.002 - 1_000_000_001 * 2 / 1e9)) < 1e-12)
 })

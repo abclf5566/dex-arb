@@ -8,8 +8,7 @@ import { estimateReplenish, type ReplenishMarket } from './suiReplenishPlan.ts'
 import { computeDynamicSlippage, formatExecutionDiagnostics, HARD_EXEC_LEG_SLIPPAGE_CAP_BPS, MAX_ORDERBOOK_SLIPPAGE_BPS } from './dynamicSlippage.ts'
 
 export function marketRules(info: KucoinSymbolInfo, decimals: number, sell: boolean) {
-    const tick = toRawUnits(Number(info.priceIncrement ?? '0.0000000001'), 10)
-    if (tick <= 0n) throw Error('invalid_increment')
+    const tick = baseLot(info.priceIncrement ?? '0.0000000001', 10)
     const lot = baseLot(info.baseIncrement, decimals)
     const minSize = sell ? baseMinSizeRaw(info.baseMinSize, decimals, lot) : lot
     const minFunds = sell ? Math.max(Number(info.minFunds ?? 0), Number(info.quoteMinSize ?? 0)) : 0

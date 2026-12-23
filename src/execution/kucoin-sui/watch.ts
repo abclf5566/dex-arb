@@ -1,19 +1,20 @@
+import { bind, primary, validateAdapters } from '../../adapters/index.ts'
+import { budget, cents, exposure, inventory, ledgerFor, type Corridor } from '../../core/corridors.ts'
+import { assertStage } from '../../core/rollout.ts'
+import { reservedSui } from './concurrencyGuards.ts'
 import {parseExecutionDiagnostics} from "./dynamicSlippage.ts"
 import {valid,validate,discoverKucoinSuiTargets} from './discovery.ts'
 export {discoverKucoinSuiTargets}
-import * as fs from 'node:fs'
-import { dirname } from 'node:path'
+import { acquire, signals } from '../../core/watchLock.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { executePath1, executePath2 } from './engine.ts'
-import { createSuiAdapter } from './suiSwapAdapter.ts'
+import type { createSuiAdapter } from './suiSwapAdapter.ts'
 import { DIRECT_KUCOIN_PROXY } from './socks5Https.ts'
 import { availableSuiSwapMist, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from './riskGuard.ts'
 import {scan} from './watchScanner.ts'
-import {readBalance} from './suiSwapAdapter.ts'
-import {createKucoinPrivateClient} from './kucoinPrivateClient.ts'
-import { hasManualReconcile,tradeId,inFlight, loadRecords, riskStats } from './ledger.ts'
+import { tradeId, loadRecords, riskStats } from './ledger.ts'
 import { redactErrorMessage, withRedactedErrors } from './kucoinPrivateClient.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
 
@@ -39,6 +40,7 @@ export interface WatchOptions {
     ledgerPath: string
 }
 export interface WatchDeps {
+    corridor?: Corridor
     lockPath?:string
     getPoolAvailableUsd?:(path:Path,price:number)=>Promise<number>
     discoverTargets?: (symbols: Symbols) => Promise<Target[]>
@@ -52,39 +54,6 @@ export interface WatchDeps {
     now?: () => number
     registerSignals?: (stop:()=>void) => void | (()=>void)
 }
-function acquire(file:string){
-    fs.mkdirSync(dirname(file),{recursive:true})
-    const create=()=>fs.writeFileSync(file,JSON.stringify({pid:process.pid,startedAt:Date.now()}),{flag:'wx'})
-    const busy=()=>Error('watch_daemon_already_running')
-    try { create() } catch(error){
-        if((error as NodeJS.ErrnoException).code!=='EEXIST') throw error
-        const old=fs.statSync(file)
-        let pid:number|undefined
-        try { pid=JSON.parse(fs.readFileSync(file,'utf8')).pid } catch { /* incomplete lock */ }
-        if(pid && Number.isSafeInteger(pid)&&pid>0){
-            try { process.kill(pid,0) } catch(e){
-                if((e as NodeJS.ErrnoException).code!=='ESRCH') throw busy()
-                pid=undefined
-            }
-            if(pid) throw busy()
-        } else if(Date.now()-old.mtimeMs<60000) throw busy()
-        if(fs.statSync(file).ino!==old.ino) throw busy()
-        fs.unlinkSync(file)
-        create()
-    }
-    const inode=fs.statSync(file).ino
-    const owned=()=>fs.statSync(file,{throwIfNoEntry:false})?.ino===inode
-    function pulse(){
-        if(!owned()) throw Error('lock_lost')
-        const time=new Date()
-        fs.utimesSync(file,time,time)
-    }
-    return {pulse,release(){if(owned()) fs.unlinkSync(file)}}
-}
-function signals(stop:()=>void){
-    process.on('SIGINT',stop).on('SIGTERM',stop)
-    return ()=>{process.off('SIGINT',stop).off('SIGTERM',stop)}
-}
 export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions,d:WatchDeps={}){
     const {intervalSec=10,cooldownSec=30,refreshTokensMin=20,paths=[1,2],symbols='ALL',
         usd,minEdgeBps,maxSlippageBps,live,ledgerPath,maxTicks,disableCircuitBreaker}=o
@@ -94,13 +63,18 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     if(!Array.isArray(paths)||!paths.length||!paths.every(x=>x===1||x===2)) throw Error('invalid_paths')
     validate(symbols)
     if(!Number.isFinite(usd)||usd<=0||usd>100||maxTicks!==undefined&&(!Number.isSafeInteger(maxTicks)||maxTicks<1)) throw Error('invalid_arguments')
-    if(live&&ledgerPath!==defaults.ledgerPath) throw Error('live_ledger_override_forbidden')
+    const profile = d.corridor ?? primary
+    validateAdapters(profile)
+    if(live&&ledgerPath!==ledgerFor(profile)) throw Error('live_ledger_override_forbidden')
+    const funding = live && !d.getPoolAvailableUsd ? loadPolicy() : undefined
+    if (funding) assertStage(profile, 'loop', funding.owner)
+    const limit = funding ? budget(profile) : Infinity
     const kucoinProxyUrl = o.kucoinProxyUrl ?? defaults.kucoinProxyUrl
     if (kucoinProxyUrl !== defaults.kucoinProxyUrl && kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
     const config={...defaults,kucoinProxyUrl,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,
         minEdgeBps,maxSlippageBps,ledgerPath,disableCircuitBreaker}
     const now=d.now??Date.now
-    const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),event,...data}))
+    const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),corridor:profile.id,event,...data}))
     const controller=new AbortController()
     const {signal}=controller
     const stop=()=>controller.abort()
@@ -122,23 +96,34 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     if(!Number.isInteger(concurrency)||concurrency<1||concurrency>12)throw Error('invalid_concurrency')
     if(!Number.isFinite(tickTimeoutMs)||tickTimeoutMs<=0)throw Error('invalid_tick_timeout')
     const cache=new Map() as Parameters<typeof scan>[6]
-    const available=d.getPoolAvailableUsd??(async(path:Path,price:number)=>{
-        if(!live)return usd
-        const policy=(d.loadPolicy??loadPolicy)()
-        if(path===2)return Number(availableSuiSwapMist(await readBalance(policy.owner,SUI_TOKEN.coinType),policy.reserve,config.atomicDepositPtb))*price/1e9
-        const client=createKucoinPrivateClient({proxyUrl:config.kucoinProxyUrl,whitelistedSuiAddress:policy.owner})
-        return (await client.getAccounts('USDT')).filter(a=>a.currency==='USDT'&&['main','trade'].includes(a.type))
-            .reduce((n,a)=>n+Number(a.available),0)
-    })
+    const { exchange, chain } = bind(profile, { proxyUrl: kucoinProxyUrl, owner: funding?.owner ?? config.whitelistedSuiAddress, live })
+    const publicApi = { ...clients, fetchKucoinOrderbook: exchange.orderbook, fetchKucoinSymbol: exchange.market,
+        fetchAftermathQuote: chain.quote, fetchKucoinCurrencySui: exchange.network, fetchKucoinMidPrice: exchange.mid, ...d.publicClients }
+    async function levels() {
+        if (!funding) return
+        const [balance, accounts] = await Promise.all([chain.balance(funding.owner, SUI_TOKEN.coinType), exchange.getAccounts('USDT')])
+        const native = inventory(profile, balance, funding.reserve, reservedSui(funding.owner))
+        const cash = accounts.filter(a=>a.currency==='USDT'&&['main','trade'].includes(a.type))
+            .reduce((n,a)=>n+Number(a.available),0) - profile.cashFloorCents / 100
+        if (cash <= 0 || native.retain) log('low_inventory', {cashLow:cash <= 0, nativeLow:native.low, retainNative:native.retain})
+        return {cash, native, swap: availableSuiSwapMist(native.free,native.floor,config.atomicDepositPtb)}
+    }
     type Slot={active?:Promise<void>;tradeId?:string;symbol?:string;reservedUsd:number;cooldownUntil:number}
     const slots:Slot[]=[1,2].map(()=>({reservedUsd:0,cooldownUntil:0}))
     let haltReason:string|undefined,lastResult:Awaited<ReturnType<typeof executePath1>>|Awaited<ReturnType<typeof executePath2>>|undefined
     function halt(reason:string){haltReason??=reason;stop()}
+    let blocked = new Set<string>(), remaining = limit
     function check(){
-        const rows=loadRecords(ledgerPath)
-        if(hasManualReconcile(rows)||inFlight(rows).some(r=>!slots.some(s=>s.tradeId===r.tradeId)))return halt('manual_reconcile_required')
+        const rows = loadRecords(ledgerPath)
+        const active = new Set(slots.flatMap(s => s.tradeId ? [s.tradeId] : []))
+        const state = exposure(rows, profile.id, active)
+        if (state.paused) return halt('manual_reconcile_required')
+        for (const assetId of state.blocked) if (!blocked.has(assetId)) log('asset_paused', {assetId})
+        blocked = state.blocked
+        const unposted = slots.filter(s => s.tradeId && !rows.some(r => r.tradeId === s.tradeId))
+        remaining = limit - state.used - unposted.reduce((sum, s) => sum + cents(s.reservedUsd), 0)
         if(!disableCircuitBreaker){
-            const stats=riskStats(rows,now(),{ignoreActiveInFlight:true})
+            const stats=riskStats(state.riskRows,now(),{ignoreActiveInFlight:true})
             if(stats.dailyPnl<=-defaults.maxDailyLossUsd||stats.failures>=defaults.maxConsecutiveFailures)halt('breaker')
         }
     }
@@ -159,48 +144,60 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             expired.catch(() => {})
             const bounded=<T>(p:Promise<T>)=>Promise.race([p,expired])
             let report:Awaited<ReturnType<typeof scan>>|undefined
-            let period=intervalSec
+            let period=intervalSec, funds: Awaited<ReturnType<typeof levels>>, scanned = 0
             try {
                 // While a live trade is in flight and no slot can dispatch, skip KuCoin scanning to leave rate-limit headroom.
-            const activeSlots=slots.filter(s=>s.active).length
-            const dispatchable=paths.some(p=>!slots[p-1].active&&slots[p-1].cooldownUntil<=now())
-            if(targets&&activeSlots>0&&!dispatchable) log('scan_deferred_active_trade',{tick:ticks,activeSlots})
-            else {
-            if(!targets||now()-lastRefresh>=refreshTokensMin*60000){
-                    const next=(await bounded(discover(symbols))).filter(t=>valid(t.symbol)&&(symbols==='ALL'||symbols.includes(t.symbol)))
-                    const previous=(targets??[]).map(t=>t.symbol), current=next.map(t=>t.symbol)
-                    targets=next
-                    cache.clear()
-                    lastRefresh=now()
-                    log('tokens_refreshed',{count:current.length,added:current.filter(s=>!previous.includes(s)),
-            removed:previous.filter(s=>!current.includes(s))})
+                const activeSlots=slots.filter(s=>s.active).length
+                const dispatchable=paths.some(p=>!slots[p-1].active&&slots[p-1].cooldownUntil<=now())
+                if(targets&&activeSlots>0&&!dispatchable) log('scan_deferred_active_trade',{tick:ticks,activeSlots})
+                else {
+                    if(!targets||now()-lastRefresh>=refreshTokensMin*60000){
+                        const next=(await bounded(discover(symbols))).filter(t=>valid(t.symbol)&&(symbols==='ALL'||symbols.includes(t.symbol)))
+                        const previous=(targets??[]).map(t=>t.symbol), current=next.map(t=>t.symbol)
+                        targets=next
+                        cache.clear()
+                        lastRefresh=now()
+                        log('tokens_refreshed',{count:current.length,added:current.filter(s=>!previous.includes(s)),
+                            removed:previous.filter(s=>!current.includes(s))})
+                    }
+                    const workers=activeSlots>0?Math.min(concurrency,2):concurrency
+                    funds = await bounded(levels())
+                    const candidates = targets.filter(t => !blocked.has(t.coinType))
+                    scanned = candidates.length
+                    const size = Math.min(usd, remaining / 100)
+                    if (size >= Math.min(5, usd) && scanned) report=await bounded(scan(candidates,paths,size,minEdgeBps,
+                        publicApi,abort,cache,workers,config.atomicDepositPtb && !funds?.native.retain))
                 }
-                const workers=activeSlots>0?Math.min(concurrency,2):concurrency
-            report=await bounded(scan(targets,paths,usd,minEdgeBps,{...clients,...d.publicClients},abort,cache,workers,config.atomicDepositPtb))
-            }
                 errors=0
                 const used=new Set<string>()
                 for(const {target,path} of Object.values(report?.winnerByPath??{}).sort((a,b)=>b.edge-a.edge)){
                     const slot=slots[path-1],symbol=target.symbol
                     if(abort.aborted||slot.active||slot.cooldownUntil>now()||used.has(symbol)||slots.some(s=>s.symbol===symbol))continue
-                    const pool=await bounded(available(path,report!.suiPriceUsd))
-                    const size=Math.floor(Math.min(usd,pool-slot.reservedUsd)*100)/100
-                    if(!Number.isFinite(pool)||size<Math.min(5,usd)){log('watch_skip_balance',{path,symbol});continue}
+                    const available = funds ? (path === 1 ? funds.cash : Number(funds.swap) * report!.suiPriceUsd / 1e9) : usd
+                    const pool=d.getPoolAvailableUsd ? await bounded(d.getPoolAvailableUsd(path,report!.suiPriceUsd)) : available
                     check()
+                    if (blocked.has(target.coinType)) continue
+                    const size=Math.floor(Math.min(usd,pool-slot.reservedUsd,remaining/100)*100)/100
+                    if(!Number.isFinite(pool)||size<Math.min(5,usd)){log('watch_skip_balance',{path,symbol});continue}
                     if(abort.aborted)break
                     lock.pulse()
-                    const id=tradeId(path,symbol,size,Date.now())
+                    const id=tradeId(path,profile.id + ':' + target.coinType,size,Date.now())
                     used.add(symbol)
                     Object.assign(slot,{tradeId:id,symbol,reservedUsd:size})
                     const execute=path===1?d.executePath1??executePath1:d.executePath2??executePath2
                     slot.active=(async()=>{
-                        const request={tradeId:id,atomicDepositPtb:config.atomicDepositPtb,symbol,target,usd:size,confirmed:o.confirmOverLimit,dryRun:!live}
-                        const result=await execute(request,{config,sui:(d.createSuiAdapter??createSuiAdapter)(live),publicClients:d.publicClients})
+                        const atomicDepositPtb = config.atomicDepositPtb && (path === 2 || !funds?.native.retain)
+                        const request={tradeId:id,atomicDepositPtb,symbol,target,usd:size,confirmed:o.confirmOverLimit,dryRun:!live}
+                        const result=await execute(request,{config,corridor:profile,
+                            sui:d.createSuiAdapter?.(live),publicClients:d.publicClients})
                         trades++
                         const {state}=result
                         const reason=result.reason===undefined?state:redactErrorMessage(Error(result.reason))
                         const failed=state==='failed'||state==='manual_reconcile_required'
-                        if(state==='manual_reconcile_required'||/manual_reconcile_required|duplicate_or_inflight/.test(reason)
+                        if (state === 'manual_reconcile_required' && result.assetId === target.coinType && result.corridorId === profile.id) {
+                            blocked.add(target.coinType)
+                            log('asset_paused', {assetId:target.coinType})
+                        } else if(state==='manual_reconcile_required'||/manual_reconcile_required|duplicate_or_inflight/.test(reason)
                             ||!disableCircuitBreaker&&(failed||/breaker/.test(reason))){
                             lastResult=result.reason===undefined?result:{...result,reason}
                             halt(state==='manual_reconcile_required'?state:reason)
@@ -209,7 +206,10 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                         log(failed?'watch_warning':'watch_trade',{state,reason,path,symbol,...(result.detail !== undefined ? {detail:result.detail} : {})})
                     })().catch(e=>{
                         const reason=redactErrorMessage(e)
-                        if(/manual_reconcile_required|duplicate_or_inflight/.test(reason)||!disableCircuitBreaker&&/breaker/.test(reason))halt(reason)
+                        if (/manual_reconcile_required|duplicate_or_inflight|asset_inflight/.test(reason)) {
+                            try { check() } catch { halt('ledger_unavailable') }
+                            if (!blocked.has(target.coinType) && reason !== 'asset_inflight') halt(reason)
+                        } else if (!disableCircuitBreaker && /breaker/.test(reason)) halt(reason)
                         log('execution_error',{reason,path,symbol,...parseExecutionDiagnostics(reason)})
                     }).finally(()=>{
                         delete slot.active
@@ -225,10 +225,10 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                 clearTimeout(deadline)
                 timeout.abort()
                 const best=report?.best
-                log('watch_tick',{tick:ticks,durationMs:now()-tickStart,scanned:report?targets?.length:0,bestSymbol:best?.target.symbol??null,
+                log('watch_tick',{tick:ticks,durationMs:now()-tickStart,scanned,bestSymbol:best?.target.symbol??null,
                     bestPath:best?.path??null,bestEdgeBps:best?.edge??null,skippedNoRoute:report?.skippedNoRoute??0,
                     activeSlots:slots.filter(s=>s.active).length,reservedUsd:slots.reduce((n,s)=>n+s.reservedUsd,0),
-                    cacheHits:report?.cacheHits??0,cacheMisses:report?.cacheMisses??0})
+                    failedAssets:report?.failedAssets??0,cacheHits:report?.cacheHits??0,cacheMisses:report?.cacheMisses??0})
             }
             if(ticks<(maxTicks??Infinity))await sleep(Math.max(0,period*1000-(now()-tickStart))/1000)
         }

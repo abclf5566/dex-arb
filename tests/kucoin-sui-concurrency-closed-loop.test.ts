@@ -56,7 +56,7 @@ test('normalization and idempotent releases preserve subsequent locks and reserv
 for (const atomicDepositPtb of [false, true]) test('shared SUI reserve blocks one leg before commitment, atomic=' + atomicDepositPtb, async t => {
     const f = fixture(t)
     const balance = f.deps.balance
-    const tight = atomicDepositPtb ? 1_699_999_999n : 1_799_999_999n
+    const tight = atomicDepositPtb ? 2_199_999_999n : 2_299_999_999n
     const deps = { ...f.deps, balance: async (a: string, c: string) => c === sui ? tight + await balance(a, c) - 10_000_000_000n : balance(a, c) }
     const [a, b] = await Promise.all([executePath1(first, deps), executePath2({ ...second, atomicDepositPtb }, deps)])
     assert.equal(a.state, 'settled')

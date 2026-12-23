@@ -5,7 +5,7 @@
   "description": "KuCoin and Sui arbitrage scanner and guarded execution",
   "type": "module",
   "engines": {
-    "node": ">=18"
+    "node": ">=24"
   },
   "scripts": {
     "exec:kucoin-sui": "node scripts/exec-kucoin-sui.ts",
@@ -14,11 +14,13 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "verify:gates": "node scripts/verify-hard-gates.ts",
-    "check": "node scripts/verify-hard-gates.ts && npm run typecheck && npm test",
+    "check": "node scripts/check.ts",
     "researcher": "node src/bots/researcher/index.ts",
     "executor": "node src/bots/executor/index.ts",
     "coordinator": "node src/bots/coordinator/index.ts",
-    "verify:sui-wallet": "node src/execution/sui/verifyWalletCli.ts"
+    "verify:sui-wallet": "node src/execution/sui/verifyWalletCli.ts",
+    "watch": "node scripts/watch.ts",
+    "rollout": "node scripts/rollout.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

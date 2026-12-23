@@ -1,0 +1,84 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { latestStates, type LedgerRecord } from './ledger.ts'
+
+export interface Corridor {
+    adapterRevision: number
+    id: string
+    exchange: string
+    chain: string
+    account: string
+    wallet: string
+    allocationBps: number
+    cashFloorCents: number
+    nativeFloorRaw: string
+    refillBelowRaw: string
+}
+// A catalog file is public configuration. Credentials and protected settings never belong here.
+const root = fileURLToPath(new URL('../../config/corridors/', import.meta.url))
+const validId = (id: string) => typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,62}$/.test(id)
+const raw = (v: string) => typeof v === 'string' && /^[1-9][0-9]{0,38}$/.test(v)
+export function catalog(dir = root): readonly Readonly<Corridor>[] {
+    let total = 0
+    const routes = new Set<string>()
+    const profiles = readdirSync(dir).filter(x => x.endsWith('.json')).sort().map(file => {
+        const c: Corridor = JSON.parse(readFileSync(join(dir, file), 'utf8'))
+        if (!Number.isSafeInteger(c.adapterRevision) || c.adapterRevision < 1 ||
+            ![c.id, c.exchange, c.chain, c.account, c.wallet].every(validId) || file !== c.id + '.json' ||
+            !Number.isSafeInteger(c.allocationBps) || c.allocationBps < 1 || c.allocationBps > 10000 ||
+            !Number.isSafeInteger(c.cashFloorCents) || c.cashFloorCents < 1 ||
+            !raw(c.nativeFloorRaw) || !raw(c.refillBelowRaw) || BigInt(c.refillBelowRaw) < BigInt(c.nativeFloorRaw))
+            throw Error('invalid_corridor')
+        const route = JSON.stringify([c.exchange, c.account, c.chain, c.wallet])
+        if (routes.has(route)) throw Error('duplicate_corridor')
+        routes.add(route)
+        total += c.allocationBps
+        return Object.freeze(c)
+    })
+    if (total > 10000 || !profiles.length) throw Error('invalid_allocation')
+    return Object.freeze(profiles)
+}
+export const corridors = catalog()
+export const corridorIds = Object.freeze(corridors.map(c => c.id))
+export const ledgerFor = (c: Corridor) => 'ledger/' + c.id + '-exec.jsonl'
+export function budget(c: Corridor, total = process.env.ARB_TOTAL_USD_CENTS) {
+    if (!total || !/^[1-9][0-9]{0,14}$/.test(total)) throw Error('capital_not_configured')
+    return Number(BigInt(total) * BigInt(c.allocationBps) / 10000n)
+}
+export const cents = (usd: number) => {
+    if (!Number.isFinite(usd) || usd <= 0 || !Number.isSafeInteger(Math.ceil(usd * 100))) throw Error('invalid_exposure')
+    const [whole, fraction = ''] = String(usd).split('.')
+    if (String(usd).includes('e')) return Math.ceil(usd * 100)
+    return Number(whole) * 100 + Number(fraction.padEnd(2, '0').slice(0, 2)) + Number(/[1-9]/.test(fraction.slice(2)))
+}
+
+// One append-only ledger per corridor. Do not release principal just because we quarantined an asset.
+export function exposure(rows: LedgerRecord[], corridor: string, active = new Set<string>()) {
+    const blocked = new Set<string>(), isolated = new Set<string>()
+    let used = 0, paused = false
+    for (const row of rows) {
+        if ((row.corridorId ?? 'kucoin-sui') !== corridor) throw Error('ledger_corridor_mismatch')
+    }
+    for (const r of latestStates(rows).values()) {
+        if (r.dryRun || ['settled','aborted'].includes(r.state) || (r.state === 'failed' && Number.isFinite(r.realizedUsd))) continue
+        used += cents(r.usd)
+        if (active.has(r.tradeId) && !['manual_reconcile_required', 'failed'].includes(r.state)) continue
+        if (typeof r.assetId !== 'string' || !r.assetId || !r.corridorId) paused = true
+        else {
+            blocked.add(r.assetId)
+            isolated.add(r.tradeId)
+        }
+    }
+    // Exclude provisional losses only. Final losses are still counted by the corridor breaker.
+    const riskRows = rows.filter(r => !isolated.has(r.tradeId))
+    return { used, blocked, paused, riskRows }
+}
+export function inventory(c: Corridor, balance: bigint, gasFloor: bigint, committed = 0n) {
+    const floor = BigInt(c.nativeFloorRaw) > gasFloor ? BigInt(c.nativeFloorRaw) : gasFloor
+    const free = balance - committed
+    return { floor, free, low: free <= floor, retain: free <= floor || free < BigInt(c.refillBelowRaw) }
+}
+export async function supervise<T>(profiles: readonly Corridor[], run: (profile: Corridor) => Promise<T>) {
+    return Promise.allSettled(profiles.map(c => Promise.resolve().then(() => run(c))))
+}

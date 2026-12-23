@@ -317,7 +317,7 @@ test('P1 atomic SUI credit accepts full or floored credit and uses it for overla
         });
         kucoin.getDepositAddress = async () => [{ currency: 'SUI', address, chain: 'sui' }];
         kucoin.listDeposits = async () => ({ items: [{ currency: 'SUI', address, amount, status: 'SUCCESS', walletTxId: 'digest' }] });
-        exec.appendTransition({ ...request, tradeId: 'overlap', path: 2, state: 'planned', at: Date.now() }, ledgerPath);
+        exec.appendTransition({ ...request, tradeId: 'overlap', path: 2, corridorId: 'kucoin-sui', assetId: '0x2::other::TOKEN', state: 'planned', at: Date.now() }, ledgerPath);
         const result = await exec.executePath1({ ...request, atomicDepositPtb: true }, deps);
         if (amount === '11.12345678' || amount === '11.123456789') {
             assert.equal(result.state, 'settled', result.detail);

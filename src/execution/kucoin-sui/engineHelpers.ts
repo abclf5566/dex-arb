@@ -1,3 +1,4 @@
+import type { ExchangePort } from '../../core/ports.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
 import { assertValidLiveDepositAddress } from './riskGuard.ts'
 import { decimal, raw } from './amounts.ts'
@@ -7,8 +8,6 @@ import { redactErrorMessage } from "./kucoinPrivateClient.ts";
 import { isKucoinRateLimitError, rateLimitBackoffMs, defaultSleep } from './kucoinRateLimit.ts';
 import { clientOid } from './ledger.ts'
 import {Ledger} from '../../ledger/accounting.ts'
-import { utimesSync, mkdirSync, rmdirSync, statSync } from 'node:fs';
-import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import type { KucoinPrivateClient } from './kucoinPrivateClient.ts'
@@ -18,43 +17,12 @@ export function executionFailureInfo(error: unknown) {
     const message = redactErrorMessage(error)
     const known = ['manual_reconcile_required', 'invalid_deposit_address', 'deposit_address_missing',
         'insufficient_sui_gas_reserve', 'inner_transfer_not_credited', 'swap_output_below_minimum']
-    const reason = known.includes(message) ? message : 'execution_failed'
+    const reason = message.startsWith('deposit_address_missing code=') ? 'deposit_address_missing'
+        : known.includes(message) ? message : 'execution_failed'
     return message === reason ? { reason } : { reason, detail: message.slice(0, 480) }
 }
 
-export function acquirePathLock(lock: string) {
-    mkdirSync(dirname(lock), { recursive: true });
-    const existing = statSync(lock, { throwIfNoEntry: false });
-    if (existing) {
-        if (!existing.isDirectory() || Date.now() - existing.mtimeMs <= 60000)
-            throw Error('concurrent_lock');
-        rmdirSync(lock);
-    }
-    try {
-        mkdirSync(lock);
-    } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'EEXIST')
-            throw Error('concurrent_lock');
-        throw Error(redactErrorMessage(err));
-    }
-    const acquired = statSync(lock);
-    function assertLock(){
-        if(statSync(lock,{throwIfNoEntry:false})?.ino!==acquired.ino) throw Error('lock_lost')
-        const now=new Date()
-        utimesSync(lock,now,now)
-    }
-    let lost = false
-    const pulse = setInterval(() => {
-        try { assertLock() }
-        catch { lost = true }
-    }, 10000)
-    function release() {
-        clearInterval(pulse)
-        if (statSync(lock, { throwIfNoEntry: false })?.ino === acquired.ino)
-            rmdirSync(lock);
-    }
-    return { assertLock, release, isLost: () => lost };
-}
+export { acquirePathLock } from '../../core/concurrency.ts'
 
 // Transient KuCoin 429/429000/429001 reads back off exponentially inside the deadline instead of failing the trade.
 export async function pollUntil<T>(read: () => Promise<T | undefined>, timeout: number, interval: number,
@@ -79,7 +47,7 @@ export async function pollUntil<T>(read: () => Promise<T | undefined>, timeout: 
     throw Error();
 }
 
-export async function takeSnapshot(k: KucoinPrivateClient, balance: typeof readBalance, owner: string,
+export async function takeSnapshot(k: ExchangePort, balance: typeof readBalance, owner: string,
     currency: string, coinType: string, includeSui: boolean) {
     async function total(symbol: string) {
         const accounts = await k.getAccounts(symbol)
@@ -113,8 +81,8 @@ export function recordAccounting(file: string, status: 'confirmed' | 'failed', t
     })
 }
 
-export async function moveFunds(k: KucoinPrivateClient, assertLock: () => void, interval: number,
-    x: Parameters<KucoinPrivateClient['innerTransfer']>[0]) {
+export async function moveFunds(k: ExchangePort, assertLock: () => void, interval: number,
+    x: Parameters<ExchangePort['innerTransfer']>[0]) {
     const available=async()=>raw((await k.getAccounts(x.currency)).find(a=>a.currency===x.currency&&a.type===x.to)?.available??'0',18)
     const required=await available()+raw(x.amount,18)
     assertLock()
@@ -126,7 +94,7 @@ export async function moveFunds(k: KucoinPrivateClient, assertLock: () => void, 
     throw Error('inner_transfer_not_credited')
 }
 
-type Withdrawal = Awaited<ReturnType<KucoinPrivateClient['listWithdrawals']>>['items'][number];
+type Withdrawal = Awaited<ReturnType<ExchangePort['listWithdrawals']>>['items'][number];
 
 export function matchesWithdrawal(prior: Withdrawal, currency: string, owner: string, bought: bigint, decimals: number) {
     try {
@@ -146,30 +114,32 @@ export function matchesDepositDigest(walletTxId: string, digest: string) {
 
 export async function resolveLiveDepositAddress(k: KucoinPrivateClient, currency: string, owner: string): Promise<string> {
     const list = await k.getDepositAddress(currency, 'sui');
-    const entry = list.find(x => (x.chain?.toLowerCase() === 'sui' || x.chainId?.toLowerCase() === 'sui') &&
+    const entry = list.find(x => (x.chainId ?? x.chain)?.toLowerCase() === 'sui' && (x.to ?? 'main').toLowerCase() === 'main' &&
         (!x.currency || x.currency === currency) && (x.memo == null || x.memo === ''));
     if (entry) return assertValidLiveDepositAddress(entry.address, owner);
     let address: string | undefined;
     if (typeof k.createDepositAddress === 'function') {
         try {
             const created = await k.createDepositAddress(currency, 'sui');
-            if (created?.address && !created.memo && (!('currency' in created) || created.currency === currency) &&
+            if (created?.address && !created.memo && (created.to ?? 'main').toLowerCase() === 'main' &&
+                (!('currency' in created) || created.currency === currency) &&
                 [created.chain, created.chainId].every(v => v == null || v.toLowerCase() === 'sui'))
                 address = created.address;
-        } catch {
-            throw Error('deposit_address_missing');
+        } catch (error) {
+            const code = /\bcode=([0-9]+)\b/.exec(redactErrorMessage(error))
+            throw Error('deposit_address_missing' + (code ? ' code=' + code[1] : ''));
         }
     }
     if (!address) throw Error('deposit_address_missing');
     return assertValidLiveDepositAddress(address, owner);
 }
 
-export async function fundUsdtTrade(k: KucoinPrivateClient, usd: number, id: string, interval: number, beforeTransfer: () => void) {
+export async function fundUsdtTrade(k: ExchangePort, usd: number, id: string, interval: number, beforeTransfer: () => void, floorCents = 0) {
     const accounts = await k.getAccounts('USDT')
     const available = (type: string) => raw(accounts.find(x => x.type === type && x.currency === 'USDT')?.available ?? '0', 12)
     const deficit = toRawUnits(usd, 12) - available('trade')
+    if (available('main') - deficit < BigInt(floorCents) * 10n ** 10n) return false
     if (deficit <= 0n) return true
-    if (available('main') < deficit) return false
     await moveFunds(k, beforeTransfer, interval, {
         clientOid: clientOid(id, 'in-usdt'), currency: 'USDT', from: 'main', to: 'trade', amount: decimal(deficit, 12)
     })

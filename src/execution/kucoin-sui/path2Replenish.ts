@@ -1,8 +1,8 @@
+import type { ExchangePort } from '../../core/ports.ts'
 import { decimal } from './amounts.ts'
 import { matchesWithdrawal, moveFunds } from './engineHelpers.ts'
 import { executeMarketOrder, marketBuyReceived } from './kucoinMarketOrder.ts'
 import type { OrderContext } from './kucoinOrder.ts'
-import type { KucoinPrivateClient } from './kucoinPrivateClient.ts'
 import { clientOid } from './ledger.ts'
 import type { ReplenishMarket } from './suiReplenishPlan.ts'
 import { guardMarketBuy } from './unwindSlippage.ts'
@@ -14,17 +14,17 @@ type ReplenishState = 'kucoin_sui_buy_submitted' | 'kucoin_sui_bought' | 'kucoin
 
 export interface ReplenishContext {
     orders: OrderContext
-    k: KucoinPrivateClient
+    k: ExchangePort
     market: ReplenishMarket
     owner: string
+    overlap: () => boolean
     unwindBps: number
     publicClients?: Parameters<typeof guardMarketBuy>[3]
-    move: (x: Parameters<KucoinPrivateClient['innerTransfer']>[0]) => ReturnType<typeof moveFunds>
+    move: (x: Parameters<ExchangePort['innerTransfer']>[0]) => ReturnType<typeof moveFunds>
     balance: typeof readBalance
     start: number
     assertLock: () => void
     poll: <T>(read: () => Promise<T | undefined>) => Promise<T>
-    overlap: () => boolean
     record: (state: ReplenishState, extra?: { reference: string }) => void
 }
 
@@ -68,9 +68,9 @@ export async function confirmSuiReturn(ctx: ReplenishContext, sent: Awaited<Retu
         if (item && ['FAILURE', 'FAILED', 'CANCELLED'].includes(item.status)) throw Error('withdrawal_failed')
         if (item?.status !== 'SUCCESS') return undefined
         const delta = await ctx.balance(owner, SUI_TOKEN.coinType) - sent.baseline
-        if (delta >= sent.expected - tolerance) return delta
-        // A concurrent Path 1 also spends wallet SUI on gas, so an overlapped receipt uses the confirmed withdrawal amount.
-        return ctx.overlap() && delta > 0n ? sent.expected : undefined
+        if (delta < sent.expected - tolerance) return undefined
+        // Never attribute an overlapping Path 1 refill to the Path 2 withdrawal.
+        return delta > sent.expected && ctx.overlap() ? sent.expected : delta
     })
     ctx.record('withdrawal_confirmed_onchain', { reference: sent.withdrawalId })
     return received

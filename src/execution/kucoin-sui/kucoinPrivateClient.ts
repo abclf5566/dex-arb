@@ -50,6 +50,7 @@ export function isKucoinOrderNotFoundError(error: unknown): boolean {
 }
 
 export function createKucoinPrivateClient(options: {
+    onLookupMiss?: (status: number, code?: string) => void
     credentials?: Credentials;
     transport?: Transport;
     proxyUrl?: string;
@@ -74,7 +75,7 @@ export function createKucoinPrivateClient(options: {
                     throw Error();
                 response = await transport(method, path,
                     { 'Content-Type': 'application/json', ...signKucoinV2Request(c, String(Date.now()), method, path, body) }, body);
-                if (lookup && response.status === 404) return null as T;
+                if (lookup && response.status === 404 && !options.onLookupMiss) return null as T
                 const parsed = JSON.parse(response.body);
                 result = parsed && typeof parsed === 'object' ? parsed : {};
             } catch (err) {
@@ -85,8 +86,15 @@ export function createKucoinPrivateClient(options: {
                 }
                 throw Error(`KuCoin request failed (${redactErrorMessage(err, values).slice(0, 80)})`);
             }
+            if (lookup && response.status === 404 && !missingOrder(400, result.code, result.msg)) {
+                const code = /^\d{4,9}$/.test(String(result.code)) ? result.code : 'unknown'
+                throw Error('unverified_order_miss status=404 code=' + code)
+            }
             const missing = missingOrder(response.status, result.code, result.msg);
-            if (lookup && missing) return null as T;
+            if (lookup && missing) {
+                options.onLookupMiss?.(response.status, String(result.code))
+                return null as T
+            }
             const code = String(result.code ?? ''), msg = redactErrorMessage(String(result.msg ?? ''), values);
             if (response.status !== 200 || result.code !== '200000' || result.data == null && !lookup) {
                 if (retry && isKucoinRateLimitError(msg, response.status, code)) {
@@ -98,6 +106,7 @@ export function createKucoinPrivateClient(options: {
                 const Failure = missing ? OrderNotFoundError : Error;
                 throw new Failure(redactErrorMessage(summary, values));
             }
+            if (lookup && result.data == null && options.onLookupMiss) throw Error('unverified_order_miss status=200 code=200000')
             return result.data ?? null;
         }
     }
@@ -158,14 +167,15 @@ export function createKucoinPrivateClient(options: {
             }[];
         }>('/api/v1/withdrawals' + query({ currency, startAt })),
         createDepositAddress: (currency: string, chain: string) => call<{
-            address: string; chain?: string; chainId?: string; currency?: string; memo?: string | null;
-        }>('/api/v1/deposit-addresses', { currency, chain }),
+            address: string; chain?: string; chainId?: string; currency?: string; memo?: string | null; to?: string;
+        }>('/api/v3/deposit-address/create', { currency, chain, to: 'main' }),
         getDepositAddress: (currency: string, chain: string) => call<{
             address: string;
+            to?: string;
             chain?: string; chainId?: string;
             currency?: string;
             memo?: string | null;
-        }[]>('/api/v2/deposit-addresses' + query({ currency, chain })),
+        }[]>('/api/v3/deposit-addresses' + query({ currency, chain })),
         listDeposits: (currency?: string, startAt?: number) => call<{
             items: Deposit[];
         }>('/api/v1/deposits' + query({ currency, startAt }))

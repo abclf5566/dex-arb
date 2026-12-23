@@ -1,46 +1,25 @@
-# 交接與發布前安全審查契約
+# 驗收與發布
 
-鏈上套利研究員於交接前逐項自查，套利錢包執行官於發布前獨立複核。兩階段均以本頁為唯一審查清單。任何未通過或無法確認的項目均阻擋放行。
+## 每次交付
 
-## 自動檢查
+執行 `npm run check`。八關涵蓋機密、鏈與走廊設定、策略、風控規則、文件、檔案大小、退役碼隔離、測試獨立性，另有型別檢查及全部測試。Windows 經 Docker 使用 Linux 檔案系統測權限、符號連結及部署腳本。commit hook 檢查已暫存的版本。例行檢查不發出實盤請求、不啟動全面安全審計、不重做資金閉環。
 
-執行 `npm run check`，確認下列八項 Hard Gates 全過、`tsc --noEmit` 零錯誤且全部測試通過。
+## 新所、新鏈、協定或帳戶異動
 
-1. Secret hygiene 掃描密鑰、助記詞與敏感日誌。
-2. Chain config integrity 排除可用 DEX 與已驗證代幣中的待核對資料。
-3. Strategy isolation 驗證策略入口、模組契約與錢包引用。
-4. Rules config 核對 20 USDT 上限、禁用名稱配對、禁止記錄私鑰與未核准外轉。
-5. Docs & Roadmap sync 檢查兩份文件、README 與路線圖 JSON。
-6. Module size & readability 限制來源檔 300 行，非註解且無網址的程式行最多 160 字元。
-7. Archive boundary 禁止現役程式引用封存模組。
-8. Live-config-independent tests 排除測試直接依賴實盤設定與固定開關值。
+以下是目前 KuCoin／Sui 的流程。先停用同帳戶其他實盤執行者，使用同一份受控工作目錄、操作者帳戶及持久化 ledger。使用 Node.js 24 與完整開發依賴。`npm ci --omit=dev` 的純執行環境缺少型別檢查工具。驗收用相同版本的獨立工作副本，切勿在運作中的 release 裝依賴。
 
-## 人工複核
+1. 由負責人執行 `npm run rollout -- checks`，完成八關、型別與全測試後才建立第一階段紀錄。這會重新開始該走廊驗收，例行發版請使用 `npm run check`。
+2. 取得帳戶持有人明確授權後，選擇支援 Sui 且尚未建立 MAIN 地址的代幣。執行 `npm run rollout -- contract --symbol TOKEN --create-address`，把 TOKEN 換成核准代幣。這會真實建立地址。必須以隨機 clientOid 驗到查無訂單回碼、實讀雙端餘額、最小單位和 tick，並在建立後重新查到同一地址。既有地址不算建立證據。失敗先查原因，不反覆建立。原有查單路徑仍是 KuCoin 舊版，若回碼變動須調整轉接器再驗。
+3. 經資金授權，確認開關、原有地址白名單、充提最低量、gas、`ARB_TOTAL_USD_CENTS` 及兩端水位。先執行 README 的閉環預演。真實驗收命令在下方，兩腿各限 1 至 2.5 USDT，合計上限 5 USDT。交易可能損失本金或支付費用。不得自動加碼或為通過而放寬風控。
 
-- [ ] 研究員以鏈上 canonical token ID（Sui 的完整 `coinType`）及 `decimals` 核對交易所與 DEX 兩端。禁止以名稱或 ticker 配對。
-- [ ] 執行官對外部 txKind / PTB 先執行 `simulateTransaction`，確認 `verifyEffects()` 遍歷所有 `balanceChanges`，逐筆比對持有人、收款地址、幣種、數量、方向與 gas。缺漏、額外異動或模擬失敗一律拒簽。
-- [ ] 以隔離環境確認 `liveTradingEnabled=true` 與 `false` 都能通過測試。程式提交不得改動 `config/wallets.json`、`config/rules.json`、`src/bots/executor/bot.config.json` 或 `ledger/`。
-- [ ] 退役或 No-Go 模組在同一提交移入 `archive/`，確認 `src/` 與 `scripts/` 零匯入。核對架構、指令與路線圖符合本次變更。
-
-## 必填交接紀錄（固定五行）
-
-```text
-Commit hash: <完整雜湊>
-Changed files: <變更路徑>
-Docs & roadmap sync: <同步內容>
-Archive status: <封存項目與引用檢查結果>
-Verification results: <八項結果、型別錯誤數、測試通過數與人工複核結果>
+```sh
+npm run test:closed-loop -- --mode both --path1-symbol CETUS --path2-symbol DEEP --usd 2 --atomic-deposit-ptb --execute
 ```
 
-## RM-013 第一階段｜發布前後
+範例代幣不保證當前額度能通過。預設獨立帳本在 Linux 的 `/tmp/dex-arb-closed-loop-test.jsonl`，可指定正式 ledger 外的持久化絕對路徑。務必保留同份測試帳本。有未決交易先對帳。若 Path 1 自動留底、資產未入帳、缺任一轉帳或賣單、任一路徑未結算，均不放行。
 
-- [ ] 版本內的 `config/wallets.json`、`config/rules.json`、`src/bots/executor/bot.config.json` 依序連結至 `/opt/dex-arb/shared/config/{wallets.json,rules.json,bot.config.json}`，保留版本內的 `config/chains.json` 與 `config/roadmap.json`。
-- [ ] 部署與回復前確認三個共享檔及 `shared/ledger` 目錄齊全，`shared/.env` 與 `shared/config/wallets.json` 必須是一般檔案，禁止符號連結，權限須為 `chmod 600`。查詢狀態時即使沒有心跳紀錄也能完成。
-- [ ] 服務以 `User=ubuntu`、`Group=ubuntu` 執行，300 秒內最多啟動 5 次。`WATCH_ARGS` 預設含 `--dry-run`。實盤參數可在 `/opt/dex-arb/shared/watch.env` 設定 `WATCH_ARGS=...`，或使用 systemd 的 `/etc/systemd/system/dex-arb-watch.service.d/override.conf`。部署不覆寫這兩個檔案。
-- [ ] 連線前驗證 `VPS_SSH_HOST`，只允許英數字與 `._@-`，首字元不可為 `-`。
+驗收紀錄在 `ledger/rollout/<id>.json`，僅記當前階段，綁定設定摘要、帳戶和錢包識別。設定變更、API Key 輪替或提升 adapterRevision 後須重驗。這是本機作業紀錄，應限制寫入權限。禁止複製其他帳戶的紀錄或手改。通過後仍需原有實盤開關和 `--live --confirm-live`。敏感資料由操作者注入，不寫入版本庫。
 
-- [ ] 每份工作副本執行一次 `git config core.hooksPath .githooks`，確認提交前的 `npm run check` 失敗會阻擋提交。
-- [ ] 複核 `engineHelpers.ts` 的路徑鎖、快照與帳務測試，確認測試不依賴實盤設定。
-- [ ] 確認東京 VPS（13.114.119.8）使用 `--proxy direct` 或 `KUCOIN_PROXY=direct`，本機保留 SOCKS5 預設值。
-- [ ] 確認共享目錄及服務預演參數，執行 `scripts/deploy-vps.sh [commit-ish] --dry-run`，核對版本後才移除預覽旗標部署。
-- [ ] 以 `scripts/deploy-vps.sh --status` 核對 `current`、服務狀態與新 `watch_tick`。若自動回復，確認舊版已重啟；手動回復使用 `scripts/deploy-vps.sh --rollback [release-sha]`。
+## 東京發布與回滾
+
+由套利錢包執行官在乾淨 Linux 工作副本執行 `scripts/deploy-vps.sh --dry-run`。確認版本、共享設定、驗收紀錄及 watch.env，獲授權後才正式發布。保留 `/opt/dex-arb/shared/` 的 .env、config、ledger、watch.env 和 systemd override。服務使用 ubuntu 帳戶，預設預演。檢查每條走廊的 watch_tick、asset_paused、corridor_paused。腳本會在心跳逾時時回滾。查詢用 `scripts/deploy-vps.sh --status`，授權回滾用 `scripts/deploy-vps.sh --rollback <release>`。舊版不認識新的走廊限制，回滾前需關閉實盤並完成對帳。

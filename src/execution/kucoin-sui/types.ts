@@ -13,12 +13,8 @@ export interface KucoinSuiExecConfig {
     kucoinProxyUrl: string;
     ledgerPath: string;
 }
-type Common = 'planned' | 'sui_swap_submitted' | 'settled' | 'aborted' | 'failed' | 'manual_reconcile_required';
-type DepositSale = 'sui_swap_confirmed' | 'kucoin_deposit_credited' | 'kucoin_sell_transfer_pending' | 'kucoin_sell_submitted'
-export type Path1State = Common | DepositSale | 'kucoin_transfer_pending'
-     | 'kucoin_order_placed' | 'kucoin_order_filled' | 'kucoin_withdraw_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
-export type Path2State = Common | DepositSale | 'sui_deposit_submitted' | 'kucoin_sui_buy_submitted' | 'kucoin_sui_bought' |
-    'kucoin_sui_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
+import type { LedgerRecord, Path1State, Path2State } from '../../core/ledger.ts'
+export type { LedgerRecord, Path1State, Path2State }
 
 export interface ResolvedSuiTarget { symbol: string; coinType: string; decimals: number; kucoinCurrency: string; kucoinSymbol: string }
 export interface Path1Request {
@@ -34,23 +30,6 @@ export interface Path1Request {
 }
 export type Path2Request = Path1Request;
 
-export interface LedgerRecord {
-    tradeId: string;
-    path: 1 | 2;
-    symbol: string;
-    usd: number;
-    dryRun: boolean;
-    at: number;
-    state: Path1State | Path2State;
-    reason?: string;
-    detail?: string;
-    before?:Record<string,string>; after?:Record<string,string>;
-    realizedUsd?: number;
-    realizedBps?: number;
-    suiDeltaRaw?: string;
-    reference?: string;
-    edgeBps?: number;
-}
 export type Path1Result = LedgerRecord & {
     path: 1;
     state: Path1State;
@@ -61,43 +40,9 @@ export type Path2Result = LedgerRecord & {
 };
 export type AccountType = 'main' | 'trade';
 
-export interface Order {
-    clientOid?: string;
-    type?: string;
-    timeInForce?: string;
-    size?: string;
-    funds?: string;
-    id: string;
-    isActive: boolean;
-    dealSize: string;
-    dealFunds: string;
-    fee: string;
-    feeCurrency: string;
-    symbol: string;
-    side: string;
-}
-
-export interface Deposit {
-    walletTxId: string;
-    status: string;
-    amount: string;
-    currency: string;
-    address: string;
-}
-
-export interface Swap {
-    completeRoute?: unknown
-    kind: 'swap' | 'transfer';
-    owner: string;
-    recipient: string;
-    coinIn: string;
-    coinOut: string;
-    amountRaw: bigint;
-    minOutRaw: bigint;
-    funding: 'addressBalance';
-    protocols: string[];
-    poolId?: string;
-}
+import type { Order, Deposit, AtomicIntent } from '../../core/ports.ts'
+export type { Order, Deposit }
+export interface Swap extends AtomicIntent { funding: 'addressBalance' }
 
 export interface Effects {
     success: boolean;

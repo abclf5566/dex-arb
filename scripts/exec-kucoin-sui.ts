@@ -1,7 +1,8 @@
+import { ledgerFor } from '../src/core/corridors.ts'
 import { realpathSync } from 'node:fs'
 import { DIRECT_KUCOIN_PROXY } from '../src/execution/kucoin-sui/socks5Https.ts'
 import { parseArgs } from 'node:util';
-import { runWatchLoop, type WatchDeps, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, createSuiAdapter, executePath1, executePath2, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/kucoin-sui/index.ts';
+import { runWatchLoop, type WatchDeps, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, executePath1, executePath2, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/kucoin-sui/index.ts';
 import {pathToFileURL} from 'node:url'
 export async function runCli(args:string[], deps: WatchDeps = {}) {
     try {
@@ -15,7 +16,8 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         });
         const kucoinProxyUrl = v.proxy ?? process.env.KUCOIN_PROXY ?? defaults.kucoinProxyUrl
         if (kucoinProxyUrl !== defaults.kucoinProxyUrl && kucoinProxyUrl !== DIRECT_KUCOIN_PROXY) throw Error('invalid_proxy')
-        if(v.live && v.ledger!==undefined && v.ledger!==defaults.ledgerPath)throw Error('live_ledger_override_forbidden')
+        const ledger = deps.corridor ? ledgerFor(deps.corridor) : defaults.ledgerPath
+        if(v.live && v.ledger!==undefined && v.ledger!==ledger)throw Error('live_ledger_override_forbidden')
         const simulations = [v['simulate-ptb'], v['simulate-transfer'], v['simulate-roundtrip']].filter(Boolean).length
         if (simulations > 1 || (simulations && v.live)) throw Error('invalid_arguments')
         if (v.live) {
@@ -23,7 +25,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
             if ((deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
         }
         const config = {
-            ...defaults, kucoinProxyUrl, atomicDepositPtb:v['atomic-deposit-ptb']===true, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? defaults.ledgerPath
+            ...defaults, kucoinProxyUrl, atomicDepositPtb:v['atomic-deposit-ptb']===true, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? ledger
         };
         if(!Number.isFinite(config.minEdgeBps)||config.minEdgeBps < 10||config.minEdgeBps>10000||!Number.isInteger(config.maxSlippageBps)||config.maxSlippageBps < 1||config.maxSlippageBps > 200)throw Error('invalid_limits')
         if (v.watch) {
@@ -40,7 +42,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         if (v['simulate-transfer']) return await simulateTransferPtb(Number(v.usd ?? 1))
         if (!v.symbol || !v.usd || !simulations && !['1','2'].includes(v.path ?? '')) throw Error('invalid_arguments')
         if (v['simulate-roundtrip']) return await simulateRoundTripPtb(v.symbol, Number(v.usd), config.maxSlippageBps)
-        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps,{atomicDepositPtb:config.atomicDepositPtb,recipient:v.recipient}):await (v.path === '1' ? deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],confirmed:v['confirm-over-limit'],dryRun: !v.live }, { config,sui:(deps.createSuiAdapter ?? createSuiAdapter)(v.live) });
+        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps,{atomicDepositPtb:config.atomicDepositPtb,recipient:v.recipient}):await (v.path === '1' ? deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],confirmed:v['confirm-over-limit'],dryRun: !v.live }, { config,sui:deps.createSuiAdapter?.(v.live ?? false) });
         return result
     } catch (err) {
         throw Error(redactErrorMessage(err))
@@ -55,6 +57,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
 }
 catch (err) {
     const message = redactErrorMessage(err)
-    console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_proxy','invalid_concurrency','invalid_tick_timeout','invalid_refresh_interval','invalid_deposit_address','invalid_interval','invalid_cooldown','invalid_symbols','invalid_paths','watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required','live_switches_disabled'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
+    console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_proxy','invalid_concurrency','invalid_tick_timeout','invalid_refresh_interval','invalid_deposit_address','invalid_interval','invalid_cooldown','invalid_symbols','invalid_paths','watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required','live_switches_disabled',
+        'rollout_required_loop','rollout_required_contract','capital_not_configured','corridor_cap_exceeded','missing_account_binding'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
     process.exitCode = 1;
 }

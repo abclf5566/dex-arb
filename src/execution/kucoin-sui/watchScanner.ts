@@ -22,13 +22,20 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
             else active--
         }
     }
+    // Coalesce the two native-market reads for this tick only, including their failures.
+    function once<T>(read: (symbol: string) => Promise<T>) {
+        let result: Promise<T> | undefined
+        return (symbol: string) => result ??= kucoin(() => read(symbol))
+    }
+    const native = { ...api, fetchKucoinCurrencySui: once(api.fetchKucoinCurrencySui),
+        fetchKucoinSymbol: once(api.fetchKucoinSymbol), fetchKucoinOrderbook: once(api.fetchKucoinOrderbook) }
     const [suiPriceUsd, sui, replenish] = await Promise.all([
         kucoin(()=>api.fetchKucoinMidPrice('SUI-USDT')),
-        atomicDepositPtb && paths.includes(1) ? kucoin(() => fetchSuiMarket(api)).catch(() => undefined) : undefined,
+        atomicDepositPtb && paths.includes(1) ? fetchSuiMarket(native).catch(() => undefined) : undefined,
         // Path 2 closes SUI -> SUI, so its edge needs the SUI buy-back book and KuCoin SUI withdrawal settings.
-        paths.includes(2) ? kucoin(() => fetchSuiReplenishMarket(api)).catch(() => undefined) : undefined
+        paths.includes(2) ? fetchSuiReplenishMarket(native).catch(() => undefined) : undefined
     ])
-    let best:Candidate|undefined, cacheHits=0,cacheMisses=0, skippedNoRoute=0
+    let best:Candidate|undefined, failedAssets=0, cacheHits=0,cacheMisses=0, skippedNoRoute=0
     const bestByPath:Partial<Record<Path,Candidate>>={},winnerByPath:typeof bestByPath={}
     let index=0
     async function worker(){
@@ -39,9 +46,11 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         const cached=cache.get(symbol)
         if(cached) cacheHits++
         else cacheMisses++
-        const [[chain,info],book]=await Promise.all([
+        const data=await Promise.all([
             cached??Promise.all([kucoin(()=>api.fetchKucoinCurrencySui(symbol)),kucoin(()=>api.fetchKucoinSymbol(kucoinSymbol))]),
-            kucoin(()=>api.fetchKucoinOrderbook(kucoinSymbol))])
+            kucoin(()=>api.fetchKucoinOrderbook(kucoinSymbol))]).catch(() => undefined)
+        if (!data) { failedAssets++; continue }
+        const [[chain,info],book] = data
         if(signal.aborted)return
         const gate=validateTokenGate(target,chain,info)
         if(!chain||!gate.ok||!verifyTokenIdentity('sui',target,{...target,coinType:chain.contractAddress}).ok) continue
@@ -73,5 +82,5 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
       }
       }
     await Promise.all(Array.from({length:Math.min(targets.length,concurrency)},worker))
-    return {bestByPath,winnerByPath,best,skippedNoRoute,suiPriceUsd,cacheHits,cacheMisses}
+    return {bestByPath,winnerByPath,best,failedAssets,skippedNoRoute,suiPriceUsd,cacheHits,cacheMisses}
 }

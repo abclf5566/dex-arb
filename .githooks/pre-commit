@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export ARB_CHECK_STAGED=1
 npm run check

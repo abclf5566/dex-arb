@@ -3,6 +3,7 @@
 *.seed
 .env
 .env.*
+ledger/rollout/
 ledger/*.json
 ledger/*.jsonl
 node_modules/

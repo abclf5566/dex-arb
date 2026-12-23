@@ -254,3 +254,23 @@ for(const missing of ['chain','info']){
         assert.deepEqual([chains,infos,cache.size],[2,2,1])
     })
 }
+
+test('quarantined best asset cannot starve the second choice, even after a restart',async()=>{
+    const {o,d,calls,logs}=fixture()
+    const row={...record,path:1,state:'manual_reconcile_required',corridorId:'kucoin-sui',assetId:targets[1].coinType,realizedUsd:-100}
+    writeFileSync(o.ledgerPath, JSON.stringify(row)+'\n')
+    const result=await runWatchLoop(o,d)
+    assert.equal(result.exitCode,0)
+    assert.deepEqual(calls,['1NAVX'])
+    assert.match(logs.join(''),/asset_paused/)
+})
+test('one failed token book leaves healthy assets eligible',async()=>{
+    const {o,d,calls}=fixture()
+    const book=d.publicClients!.fetchKucoinOrderbook!
+    d.publicClients!.fetchKucoinOrderbook=async symbol=>{
+        if(symbol===targets[1].kucoinSymbol)throw Error('book_unavailable')
+        return book(symbol)
+    }
+    await runWatchLoop(o,d)
+    assert.deepEqual(calls,['1NAVX'])
+})

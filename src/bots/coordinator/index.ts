@@ -1,3 +1,5 @@
+import { corridorIds } from '../../core/corridors.ts'
+export { corridors, ledgerFor } from '../../core/corridors.ts'
 interface Trade {
   walletId: string;
   strategyId: string;
@@ -86,5 +88,6 @@ export class Coordinator {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  console.log(JSON.stringify({ bot: config.botId, newStrategyPolicy: config.newStrategyPolicy, maxAutoExecuteUsdt: config.maxAutoExecuteUsdt }, null, 2));
+  console.log(JSON.stringify({ bot: config.botId, corridorIds,
+    newStrategyPolicy: config.newStrategyPolicy, maxAutoExecuteUsdt: config.maxAutoExecuteUsdt }, null, 2));
 }

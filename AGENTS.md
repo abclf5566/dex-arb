@@ -1,21 +1,13 @@
-# AGENTS.md — `/workspace/dex-arb`
+# dex-arb 交接規則
 
-接手前必讀 2 份檔（30 秒對齊）：
-1. `docs/ARCHITECTURE.md` — 系統架構、資料流、策略外掛與部署拓撲。
-2. `docs/REVIEW_CHECKLIST.md` — 交付前逐條必檢項目。
+先讀本頁和 [架構](docs/ARCHITECTURE.md)。需要上線或更動交易協定時再讀 [驗收](docs/REVIEW_CHECKLIST.md)。歷史實驗、舊發版紀錄按需從 Git 取回。例行交接只看本次 diff 與測試結果。全面安全審計獨立排程，待使用者指定再做。
 
-## 不可踩的硬紅線
+## 所有 Bot 與 Agent 都遵守
 
-- **模組精簡與單一真相**：`src/**/*.ts` 單檔軟上限 `<= 250` 行、硬閘門 `<= 300` 行；非註解／URL 單行 `<= 160` 字元；嚴禁跨檔複製核心掃描／評估／風控邏輯。
-- **歸檔隔離（Subtract Before You Add）**：嚴禁 `src/` 與 `scripts/` import `archive/`；結案或 No-Go 策略必須同 commit 移入 `archive/` 或刪除。
-- **唯一識別碼鐵律**：所有資產與池子 ID、decimals 一律走鏈上驗證註冊表（fail-closed），禁止以代幣名稱、ticker 或字串結尾比對。
-- **Sui 實盤併發鎖**：`serializeSuiSign` 臨界區必須完整包住 `build → simulate → signAndExecute`，避免 addressBalance / gas 併發衝突。
-- **測試獨立於實盤設定**：所有單元測試一律使用隔離 fixture，禁止依賴硬碟設定檔的 `liveTradingEnabled === false`；實盤開啟狀態下 `npm run check` 必須 100% 全綠。
-- **零機密外洩**：嚴禁印出、寫入日誌或提交任何私鑰、助記詞、API Key 或受保護實盤設定（`config/wallets.json`、`config/rules.json`、`src/bots/executor/bot.config.json`、`ledger/`）。
-
-## 標準驗證與交付
-
-- **寫碼規範**：一律經 OpenAI Codex CLI（依共用技能 `Use Codex to write code` 顯式設定 `model_reasoning_effort`：一般 `medium`、核心／風控／併發 `high`，核心改動後針對 `git diff` 跑一次 `--sandbox read-only` 自審）。
-- **本機必檢**：每次提交必過 `npm run check`（已掛載 `.githooks/pre-commit`，涵蓋 8/8 Hard Gates、`tsc --noEmit` 與全單元測試）。
-- **同 Commit 文件同步**：任何架構、策略或狀態異動，必須在同一筆 commit 同步更新 `docs/ARCHITECTURE.md`、`README.md`、`config/roadmap.json`。
-- **不可變 VPS 發布**：東京實盤主機（`lightsail-kucoin-tokyo`）一律由 `@套利錢包執行官` 經 `scripts/deploy-vps.sh` 發布與回滾；嚴禁手動 `scp` 或在 VPS 直接改檔。
+1. Researcher 只讀研究，Coordinator 分派與風控，Executor 負責受控執行。共讀 `src/core/corridors.ts`。禁止各自保存額度、狀態機、交易鎖、滑點公式或另開下單入口。
+2. 新交易所只加一個 `ExchangePort`，新鏈只加一個 `DexPort`，在 `src/adapters/index.ts` 各自註冊。相容兩端再配 `config/corridors/<id>.json`。禁止複製 `kucoin-sui`、依交易所和鏈的組合寫分支或在 Bot 內呼叫私有 API。
+3. 依 [擴充步驟](docs/ARCHITECTURE.md#擴充步驟) 先寫隔離測試。能力不符先補共用介面，沒有原生實作就拒絕啟用。協定或資金語意改變時提升相關走廊的 `adapterRevision`，重過三關。禁止手填驗收紀錄或用 mock 解鎖。
+4. 資產使用鏈上 canonical ID、decimals 與核對過的池 ID。符號只供顯示和市場索引。所有下單經轉接層取整。Sui 簽名鎖涵蓋建構、模擬、核對 effects、簽送與等待可見。交易不確定時保留本金並對帳，禁止重送。
+5. 不輸出或提交金鑰、助記詞、API 參數原文、`.env`、`config/wallets.json`、`config/rules.json`、`src/bots/executor/bot.config.json`、`ledger/`。測試用隔離 fixture。沒有明確授權不得建立真地址、動用資金、發送通知或部署。
+6. `src/**/*.ts` 目標 250 行，最多 300 行。一般程式行最多 160 字元。停用碼留在 Git 歷史，現役程式禁止 import archive。架構、策略與狀態變更同一提交同步 README、架構文件和 roadmap。
+7. 提交前跑 `npm run check`。交接只列 commit、改動範圍、測試、未驗收事項。東京 VPS 僅由套利錢包執行官經 `scripts/deploy-vps.sh` 發布或回滾，禁止手改 VPS 或 scp 覆寫。

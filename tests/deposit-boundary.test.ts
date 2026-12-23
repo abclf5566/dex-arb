@@ -181,7 +181,7 @@ for (const path of [1, 2] as const) {
     })
 }
 
-test('watch ranks usable credits and lots, fetching SUI metadata only for atomic P1', async t => {
+test('watch ranks usable credits and lots, sharing one SUI metadata request per tick', async t => {
     const { api, chain, suiChain } = await setup(t, 2)
     const reads: string[] = []
     api.fetchKucoinCurrencySui = async asset => {
@@ -199,7 +199,7 @@ test('watch ranks usable credits and lots, fetching SUI metadata only for atomic
     assert.equal(nonAtomic.winnerByPath[2], undefined)
     { const suiSymbol = api.fetchKucoinSymbol! as (s?: string) => ReturnType<NonNullable<typeof api.fetchKucoinSymbol>>, base = market('0.01'); api.fetchKucoinSymbol = async (s?: string) => s === 'SUI-USDT' ? { ...await suiSymbol(s), baseIncrement: '0.0001', baseMinSize: '0.0001' } : base() }
     const atomic = await tick(true)
-    assert.equal(reads.filter(x => x === 'SUI').length, 3)
+    assert.equal(reads.filter(x => x === 'SUI').length, 2)
     assert.ok(atomic.bestByPath[1]!.edge < 0)
     assert.equal(atomic.winnerByPath[1], undefined)
     const plan = await verify(2, request, config, [], api)

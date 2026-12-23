@@ -100,7 +100,7 @@ test('physical hook and Tokyo watch service',()=>{
     const unit=readFileSync('deploy/dex-arb-watch.service','utf8')
     for(const field of ['Restart=always','RestartSec=5','/opt/dex-arb/current','/opt/dex-arb/shared/.env',
         'KUCOIN_PROXY=direct','User=ubuntu','Group=ubuntu','StartLimitIntervalSec=300','StartLimitBurst=5',
-        'ExecStart=/usr/bin/node /opt/dex-arb/current/scripts/exec-kucoin-sui.ts --watch $WATCH_ARGS']) assert.ok(unit.includes(field))
+        'ExecStart=/usr/bin/node /opt/dex-arb/current/scripts/watch.ts $WATCH_ARGS']) assert.ok(unit.includes(field))
     assert.match(unit,/^Environment="WATCH_ARGS=.* --dry-run"$/m)
     assert.ok(unit.indexOf('EnvironmentFile=-/opt/dex-arb/shared/watch.env') >
         unit.indexOf('EnvironmentFile=/opt/dex-arb/shared/.env'))

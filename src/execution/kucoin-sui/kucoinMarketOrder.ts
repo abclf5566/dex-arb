@@ -1,10 +1,7 @@
 import { isDecimal, raw } from './amounts.ts'
-import { isKucoinOrderNotFoundError } from './kucoinPrivateClient.ts'
 import { clientOid } from './ledger.ts'
-import { trackOrderFills, validOrderId, type OrderContext } from './kucoinOrder.ts'
+import { pollOrder, trackOrderFills, validOrderId, type OrderContext } from './kucoinOrder.ts'
 import type { Order } from './types.ts'
-
-const MAX_GET_ORDER_NOT_FOUND_RETRIES = 5
 
 export interface MarketOrder {
     side: 'buy' | 'sell'
@@ -38,20 +35,7 @@ export async function executeMarketOrder(context: OrderContext, order: MarketOrd
     if (!validOrderId(orderId)) throw Error('market_metadata_mismatch')
     // Market sells keep the IOC sell size audit: prior, active and terminal snapshots must agree with the requested size.
     const progress = side === 'sell' ? trackOrderFills(prior, size!, order.decimals ?? 18, false) : undefined
-    let notFoundCount = 0
-    const fill = await poll(async () => {
-        let snapshot: Order
-        try {
-            snapshot = await k.getOrder(orderId)
-        } catch (error) {
-            if (!isKucoinOrderNotFoundError(error) || ++notFoundCount > MAX_GET_ORDER_NOT_FOUND_RETRIES) throw error
-            return undefined
-        }
-        notFoundCount = 0
-        assertMarketMetadata(snapshot, oid, symbol, side, orderId)
-        if (snapshot.isActive === false) return snapshot
-        progress?.observe(snapshot)
-    })
+    const fill = await pollOrder(k, poll, orderId, snap => assertMarketMetadata(snap, oid, symbol, side, orderId), progress)
     progress?.finish(fill)
     if (fill.id !== orderId || fill.symbol !== symbol || fill.side !== side) throw Error('market_metadata_mismatch')
     if (!isDecimal(fill.dealSize) || !isDecimal(fill.dealFunds) || !isDecimal(fill.fee)) throw Error('invalid_order_amount')

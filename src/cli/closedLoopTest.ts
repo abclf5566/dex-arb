@@ -1,3 +1,8 @@
+import { exposure } from '../core/corridors.ts'
+import { loadRecords } from '../core/ledger.ts'
+import { advance, verifyLoop } from '../core/rollout.ts'
+import { primary } from '../adapters/index.ts'
+import { loadPolicy } from '../execution/kucoin-sui/riskGuard.ts'
 import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -54,6 +59,8 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
     const options = parseClosedLoopArgs(argv, repoRoot)
     const { mode, legs, totalUsd, ledgerPath, kucoinProxyUrl, execute, allowLossTest, atomicDepositPtb } = options
     const dryRun = !execute
+    if (execute && !deps.testPolicy && (mode !== 'both' || !atomicDepositPtb || legs.some(l => l.usd < 1))) throw Error('invalid_live_loop')
+    if (execute && !deps.testPolicy && exposure(loadRecords(ledgerPath), primary.id).used) throw Error('unresolved_loop')
     const config = { ...engine.config, ledgerPath, kucoinProxyUrl, atomicDepositPtb, liveTradingEnabled: execute }
     const targets = await discoverTargets({ symbols: legs.map(leg => leg.symbol) })
     // Resolve the whole run before dispatching either leg.
@@ -80,6 +87,10 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
     try {
         const result = await runClosedLoopTest(process.argv.slice(2))
+        if (!result.dryRun && result.exitCode === 0) {
+            const evidence = verifyLoop(primary, loadRecords(result.ledgerPath), result.results.map(r => r.tradeId))
+            advance(primary, 'loop', evidence, loadPolicy().owner)
+        }
         console.log(JSON.stringify(result))
         process.exitCode = result.exitCode
     } catch (error) {

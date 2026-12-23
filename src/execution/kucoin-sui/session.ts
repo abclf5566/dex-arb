@@ -1,0 +1,42 @@
+import { bind, primary, validateAdapters } from '../../adapters/index.ts'
+import { budget, exposure, ledgerFor, inventory } from '../../core/corridors.ts'
+import { loadRecords } from '../../core/ledger.ts'
+import { assertStage } from '../../core/rollout.ts'
+import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
+import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
+import { kucoin } from '../../adapters/kucoin.ts'
+import { sui } from '../../adapters/sui.ts'
+import { reservedSui } from './concurrencyGuards.ts'
+import type { loadPolicy } from './riskGuard.ts'
+import type { KucoinSuiExecConfig, Path1Request } from './types.ts'
+import type { Dependencies } from './engine.ts'
+
+export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2, r: Path1Request,
+    dry: boolean, policy?: ReturnType<typeof loadPolicy>) {
+    const { whitelistedSuiAddress: owner } = c
+    const profile = deps.corridor ?? primary
+    validateAdapters(profile)
+    const live = !dry && !deps.testPolicy
+    if (live) {
+        assertStage(profile, deps.closedLoop ? 'contract' : 'loop', owner)
+        if (deps.closedLoop) {
+            if (r.usd < 1 || deps.closedLoop.totalUsd > 5) throw Error('invalid_live_loop')
+            if (exposure(loadRecords(ledgerFor(profile)), profile.id).used) throw Error('unresolved_production_trade')
+        }
+    }
+    const limit = live ? budget(profile) : deps.testCapitalCents ?? Infinity
+    const api = { ...clients, ...deps.publicClients }
+    const options = { owner, proxyUrl: c.kucoinProxyUrl, live }
+    const { exchange, chain } = deps.kucoin || deps.sui || deps.publicClients || deps.balance ? {
+        exchange: kucoin(profile, options, deps.kucoin, api),
+        chain: sui(profile, options, deps.sui, deps.balance, api.fetchAftermathQuote)
+    } : bind(profile, options)
+    const marketData = {
+        ...api, fetchKucoinOrderbook: exchange.orderbook, fetchAftermathQuote: chain.quote, fetchKucoinSymbol: exchange.market,
+        fetchKucoinCurrencySui: exchange.network, fetchKucoinMidPrice: exchange.mid
+    }
+    const reserve = policy?.reserve ?? 0n
+    const floor = path === 1 ? reserve : inventory(profile, 0n, reserve).floor
+    const retain = async () => inventory(profile, await chain.balance(owner, SUI_TOKEN.coinType), reserve, reservedSui(owner)).retain
+    return { profile, exchange, chain, marketData, backend: chain.backend, limit, floor, retain }
+}

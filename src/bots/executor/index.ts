@@ -1,3 +1,5 @@
+import { corridorIds } from '../../core/corridors.ts'
+export { corridors, ledgerFor } from '../../core/corridors.ts'
 import type { Token, AddressLists, ApprovalInput, TransferInput } from "../../rules/ironRules.ts";
 import type { LedgerInput } from "../../ledger/accounting.ts";
 interface Plan extends ApprovalInput {
@@ -115,5 +117,5 @@ export function recordDryRun(ledger: Ledger, result: LedgerInput) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  console.log(safeStringify({ bot: config.botId, mode: config.mode, live: executeLive() }));
+  console.log(safeStringify({ bot: config.botId, corridorIds, mode: config.mode, live: executeLive() }));
 }
