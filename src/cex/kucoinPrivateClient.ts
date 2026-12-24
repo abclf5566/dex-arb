@@ -68,8 +68,9 @@ export function createKucoinPrivateClient(options:Options={}) {
     }
     return {
         getAccounts:(currency?:string,type?:'main'|'trade')=>call(api=>api.privateGetAccounts(params({currency,type}))),
-        innerTransfer:({clientOid,currency,from,to,amount})=>call(api=>api.privatePostAccountsUniversalTransfer({
-            clientOid,currency,amount,type:'INTERNAL',fromAccountType:from.toUpperCase(),toAccountType:to.toUpperCase()
+        // V2 inner-transfer: single-account main<->trade, needs no Universal Transfer API permission.
+        innerTransfer:({clientOid,currency,from,to,amount})=>call(api=>api.privatePostAccountsInnerTransfer({
+            clientOid,currency,from,to,amount
         }),'write'),
         placeOrder:x=>call(api=>api.privatePostHfOrders(params(x)),'write'),
         async getOrder(id,symbol) {

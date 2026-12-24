@@ -72,7 +72,7 @@ npm run watch -- --venue=all --dry-run --usd 100 --symbols CETUS,DEEP --max-tick
 
 ## 升級前
 
-**本版 KuCoin 和 Gate 均使用 revision 3，更新帳戶交易費與提幣費驗證。** KuCoin 改用 HF 訂單與 V3 內轉。Gate 使用共用的查單、費率限制與本金規則。 實盤升級前須重新完成 [三關驗收](docs/REVIEW_CHECKLIST.md)，舊的實盤服務請先維持原版。通過後可沿用原有 `WATCH_ARGS`。服務檔預設仍為 `--dry-run`。保留原本的 `--live --confirm-live`、帳戶與錢包開關才會進入實盤。若要沿用 `--ledger`，單走廊時只接受 `ledger/kucoin-sui-exec.jsonl`。多走廊請省略，由系統逐一分配。舊版的 `--watch` 可以保留。
+**本版 KuCoin 和 Gate 均使用 revision 3，更新帳戶交易費與提幣費驗證。** KuCoin 改用 HF 訂單；內轉使用 V2 inner-transfer（同一帳戶 main 與 trade 之間，只需一般交易權限，不需 Universal Transfer 權限）。Gate 使用共用的查單、費率限制與本金規則。 實盤升級前須重新完成 [三關驗收](docs/REVIEW_CHECKLIST.md)，舊的實盤服務請先維持原版。通過後可沿用原有 `WATCH_ARGS`。服務檔預設仍為 `--dry-run`。保留原本的 `--live --confirm-live`、帳戶與錢包開關才會進入實盤。若要沿用 `--ledger`，單走廊時只接受 `ledger/kucoin-sui-exec.jsonl`。多走廊請省略，由系統逐一分配。舊版的 `--watch` 可以保留。
 
 在與服務相同的工作目錄、帳號和環境下，以下指令只檢查啟動設定和帳本。**保留 `--preflight`**，移除它就會進入實盤監控。
 

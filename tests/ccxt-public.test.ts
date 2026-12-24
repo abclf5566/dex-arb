@@ -42,6 +42,6 @@ test('CEX calls cannot silently fall back to the retired REST clients', async()=
         if(!file.endsWith('.ts'))continue
         const src=readFileSync(join(root,file),'utf8')
         assert.doesNotMatch(src,/api\.(?:kucoin\.com|gateio\.ws|gate\.com)\b|signKucoinV2Request|openSocks5Tunnel/,file)
-        assert.doesNotMatch(src,/\b(?:privatePostOrders|privateGetOrdersOrderId|privateGetOrderClientOrderClientOid|privatePostAccountsInnerTransfer)\(/,file)
+        assert.doesNotMatch(src,/\b(?:privatePostOrders|privateGetOrdersOrderId|privateGetOrderClientOrderClientOid|privatePostAccountsUniversalTransfer)\(/,file)
     }
 })

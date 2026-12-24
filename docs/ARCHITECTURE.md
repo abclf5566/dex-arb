@@ -24,7 +24,7 @@ config/corridors/*.json
 
 公開與私有端點均透過 CCXT 4.5.98。共用設定在 `src/cex/ccxtFactory.ts`，私有客戶端按交易所與連線設定重用。使用 [CCXT 交易所原生方法](https://github.com/ccxt/ccxt/wiki/manual#implicit-api-methods)，保留金額字串、原始委託 ID 與充提網路欄位。單一 KuCoin 交易對規格透過 CCXT 的 request 讀取。Aftermath 與 Sui GraphQL 保留鏈上介面。充提複查、精度取整、白名單、滑點、鎖及帳本仍由本專案負責。
 
-KuCoin revision 3 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid) 和 [Flex Transfer](https://www.kucoin.com/docs-new/rest/account-info/transfer/flex-transfer)。查單會帶入交易對，將 active 對應到引擎的 isActive。只有 HF 查單回 HTTP 200 且 `data` 明確為 `null`，或符合舊版查無訂單業務碼與訊息的回應，才能視為不存在。一般 404、省略 `data` 的成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
+KuCoin revision 3 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid)。內轉使用 V2 POST /api/v2/accounts/inner-transfer，請求帶 clientOid、currency、from、to、amount（from/to 為小寫 main/trade），回應 data.orderId；不使用需要 Universal Transfer 權限的 V3 universal-transfer。查單會帶入交易對，將 active 對應到引擎的 isActive。只有 HF 查單回 HTTP 200 且 `data` 明確為 `null`，或符合舊版查無訂單業務碼與訊息的回應，才能視為不存在。一般 404、省略 `data` 的成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
 
 `src/cex/baseExchange.ts` 提供共用行情型別、精度快照與查單輪詢。委託必須經 `iocOrder.ts` 或 `marketOrder.ts`，精度由 `precision.ts` 統一處理。舊帳本的事件名稱為相容性保留，走廊 ID 才是場地識別。Sui 的回補與入帳核對留在執行層。
 

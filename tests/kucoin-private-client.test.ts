@@ -115,19 +115,19 @@ test('CCXT HF submits IOC, polls both IDs with the correct pair and normalizes a
     await assert.rejects(response({code:'200000',data:{id:'123'}}).getOrder('123','NAVX-USDT'),/status_missing/)
 })
 
-test('CCXT flex transfer and wallet endpoints preserve exact amounts, types and versions',async()=>{
+test('CCXT V2 inner transfer and wallet endpoints preserve exact amounts, types and versions',async()=>{
     const seen:string[]=[]
     const client=createKucoinPrivateClient({credentials,transport:async(method,path,_,body)=>{
         seen.push(method+' '+path)
-        if(method==='POST')assert.deepEqual(JSON.parse(body),{type:'INTERNAL',clientOid:'transfer',currency:'USDT',
-            amount:'0.123456789012',fromAccountType:'MAIN',toAccountType:'TRADE'})
+        if(method==='POST')assert.deepEqual(JSON.parse(body),{clientOid:'transfer',currency:'USDT',
+            from:'main',to:'trade',amount:'0.123456789012'})
         return {status:200,headers:{},body:JSON.stringify({code:'200000',data:{orderId:'1'}})}
     }})
     await client.innerTransfer({clientOid:'transfer',currency:'USDT',amount:'0.123456789012',from:'main',to:'trade'})
     await client.getAccounts('USDT')
     await client.listDeposits('SUI',1234)
     await client.listWithdrawals('NAVX',5678)
-    assert.deepEqual(seen,['POST /api/v3/accounts/universal-transfer','GET /api/v1/accounts?currency=USDT',
+    assert.deepEqual(seen,['POST /api/v2/accounts/inner-transfer','GET /api/v1/accounts?currency=USDT',
         'GET /api/v1/deposits?currency=SUI&startAt=1234','GET /api/v1/withdrawals?currency=NAVX&startAt=5678'])
 })
 
