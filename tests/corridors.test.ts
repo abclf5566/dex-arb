@@ -146,3 +146,31 @@ test('a generic 404 from a stale route cannot pass the contract or authorize an 
     await assert.rejects(client.getOrderByClientOid('missing', 'NAVX-USDT'), /status=404 code=404000/)
     assert.equal(observed, false)
 })
+
+test('KuCoin contract accepts the HF data:null miss only with HTTP 200 and keeps legacy 400100', t => {
+    const cwd = process.cwd(), previous = process.env.KUCOIN_API_KEY
+    t.after(() => {
+        process.chdir(cwd)
+        if (previous === undefined) delete process.env.KUCOIN_API_KEY
+        else process.env.KUCOIN_API_KEY = previous
+    })
+    process.env.KUCOIN_API_KEY = 'fixture'
+    const base = { created: true, balances: true, lot: '0.01', tick: '0.01' }
+    const contract = (miss: { status: number; code: string }) => {
+        process.chdir(fixture(t).dir)
+        advance(primary, 'checks', { passed: true })
+        advance(primary, 'contract', { ...base, miss }, owner)
+        assertStage(primary, 'contract', owner)
+    }
+    contract({ status: 200, code: '200000' })
+    for (const status of [200, 400, 404]) contract({ status, code: '400100' })
+    for (const miss of [{ status: 400, code: '200000' }, { status: 404, code: '200000' }, { status: 200, code: '400006' }]) {
+        process.chdir(fixture(t).dir)
+        advance(primary, 'checks', { passed: true })
+        assert.throws(() => advance(primary, 'contract', { ...base, miss }, owner), /invalid_rollout_evidence/)
+    }
+    process.chdir(fixture(t).dir)
+    advance(primary, 'checks', { passed: true })
+    assert.throws(() => advance(primary, 'contract', { ...base, created: false, miss: { status: 200, code: '200000' } }, owner),
+        /invalid_rollout_evidence/)
+})

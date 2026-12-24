@@ -17,9 +17,11 @@ function validateEvidence(stage: Stage, evidence: object, c: Corridor) {
     const data = evidence as { passed?: boolean; created?: boolean; addressVerified?: boolean; balances?: boolean; lot?: string; tick?: string
         miss?: { status: number; code: string }; ids?: string[] }
     const valid = stage === 'checks' ? data.passed === true : stage === 'contract'
-        ? (c.exchange==='gate' ? data.addressVerified===true && data.miss?.code==='ORDER_NOT_FOUND'
-            : data.created===true && data.miss?.code==='400100')
-            && data.balances === true && data.lot && data.tick && data.miss && [200,400,404].includes(data.miss.status)
+        ? (c.exchange==='gate'
+            ? data.addressVerified===true && data.miss?.code==='ORDER_NOT_FOUND' && [200,400,404].includes(data.miss?.status ?? 0)
+            : data.created===true && (data.miss?.code==='200000' && data.miss.status===200 ||
+                data.miss?.code==='400100' && [200,400,404].includes(data.miss.status)))
+            && data.balances === true && !!data.lot && !!data.tick
         : Array.isArray(data.ids) && data.ids.length === 2 && new Set(data.ids).size === 2 && data.ids.every(id => typeof id === 'string' && id)
     if (!valid) throw Error('invalid_rollout_evidence')
 }

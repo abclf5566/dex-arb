@@ -1,6 +1,6 @@
 import type { kucoin } from 'ccxt'
 import { privateApi, proxyFor, type ClientOptions } from './ccxtFactory.ts'
-import { ExchangeError, OrderNotFoundError, redactErrorMessage } from './errors.ts'
+import { ExchangeError, OrderNotFoundError, isOrderNotFound, redactErrorMessage } from './errors.ts'
 import { runRequest } from './rateLimiter.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../execution/kucoin-sui/riskGuard.ts'
 import { normalizeSuiHexAddress } from '../execution/sui/walletKey.ts'
@@ -38,10 +38,19 @@ export function createKucoinPrivateClient(options:Options={}) {
         try {
             return await runRequest(mode==='write'?'write':'read',async()=>{
                 const response=await send(api) as {code:string;data:T}
+                // KuCoin HF order lookup returns HTTP 200 {code:'200000',data:null} for a missing order.
+                if(response?.code==='200000' && response.data===null && (mode==='lookup' || mode==='poll')) {
+                    if(mode==='lookup') {
+                        options.onLookupMiss?.(200,'200000')
+                        return null as T
+                    }
+                    throw new OrderNotFoundError(new ExchangeError('kucoin',200,'200000','order_not_exist'))
+                }
                 if(response?.code!=='200000' || response.data==null)throw new ExchangeError('kucoin',200,response?.code,undefined)
                 return response.data
             },options)
         } catch(error) {
+            if (isOrderNotFound(error)) throw error
             if (!(error instanceof ExchangeError)) {
                 const msg=redactErrorMessage(error,Object.values(options.credentials??{}))
                 throw Error(options.transport?'KuCoin request failed ('+msg.slice(0,80)+')':'kucoin_transport_failed')

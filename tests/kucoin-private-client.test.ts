@@ -77,7 +77,7 @@ test('Transport text cannot impersonate a missing order', async () => {
 
 test('KuCoin order lookup distinguishes missing orders from failures',async()=>{
     await assert.rejects(lookup(null,404),/unverified_order_miss/)
-    await assert.rejects(lookup({code:'200000',data:null}),/code=200000/)
+    assert.equal(await lookup({code:'200000',data:null}),null)
     assert.deepEqual(await lookup({code:'200000',data:{id:'found',active:false}}),{id:'found',active:false,isActive:false})
     await assert.rejects(lookup({code:'400100', msg:'Preorder not existent'}), /code=400100/)
     await assert.rejects(lookup(null),/status=200/)
@@ -141,3 +141,40 @@ test('parallel CCXT errors preserve their own status and cannot authorize a dupl
         api.getOrderByClientOid('absent','SUI-USDT').then(result=>assert.equal(result,null))
     ])
 })
+
+test('KuCoin HF HTTP 200 data:null marks a missing order only on order lookup and polling', async () => {
+    const misses: unknown[] = [];
+    const client = createKucoinPrivateClient({ credentials, onLookupMiss: (...args) => misses.push(args),
+        transport: async () => ({ status: 200, headers: {}, body: JSON.stringify({ code: '200000', data: null }) }) });
+    assert.equal(await client.getOrderByClientOid('nonexistent1234567890', 'HAEDAL-USDT'), null);
+    assert.deepEqual(misses, [[200, '200000']]);
+    await assert.rejects(client.getOrder('000000000000000000000000', 'HAEDAL-USDT'), error => {
+        assert.ok(isOrderNotFound(error));
+        assert.equal(error.status, 200);
+        assert.equal(error.code, '200000');
+        assert.match(error.message, /status=200, code=200000/);
+        return true;
+    });
+});
+
+test('KuCoin HF missing-order handling stays fail-closed for omitted data and non-order reads', async () => {
+    const misses: unknown[] = [];
+    const client = createKucoinPrivateClient({ credentials, onLookupMiss: (...args) => misses.push(args),
+        transport: async () => ({ status: 200, headers: {}, body: JSON.stringify({ code: '200000' }) }) });
+    await assert.rejects(client.getOrderByClientOid('oid', 'HAEDAL-USDT'), error => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, 'KuCoin request failed (status=200, code=200000)');
+        return !isOrderNotFound(error);
+    });
+    await assert.rejects(client.getOrder('id', 'HAEDAL-USDT'), error => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, 'KuCoin request failed (status=200, code=200000)');
+        return !isOrderNotFound(error);
+    });
+    assert.deepEqual(misses, []);
+    const nullData = response({ code: '200000', data: null });
+    await assert.rejects(nullData.getAccounts('USDT'), /status=200, code=200000/);
+    await assert.rejects(nullData.getDepositAddress('HAEDAL', 'sui'), /status=200, code=200000/);
+    await assert.rejects(nullData.placeOrder({ symbol: 'HAEDAL-USDT', side: 'buy', type: 'limit', clientOid: 'oid',
+        price: '0.01', size: '1', timeInForce: 'IOC' }), /status=200, code=200000/);
+});

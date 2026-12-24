@@ -24,13 +24,13 @@ config/corridors/*.json
 
 公開與私有端點均透過 CCXT 4.5.98。共用設定在 `src/cex/ccxtFactory.ts`，私有客戶端按交易所與連線設定重用。使用 [CCXT 交易所原生方法](https://github.com/ccxt/ccxt/wiki/manual#implicit-api-methods)，保留金額字串、原始委託 ID 與充提網路欄位。單一 KuCoin 交易對規格透過 CCXT 的 request 讀取。Aftermath 與 Sui GraphQL 保留鏈上介面。充提複查、精度取整、白名單、滑點、鎖及帳本仍由本專案負責。
 
-KuCoin revision 3 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid) 和 [Flex Transfer](https://www.kucoin.com/docs-new/rest/account-info/transfer/flex-transfer)。查單會帶入交易對，將 active 對應到引擎的 isActive。只有符合查無訂單業務碼與訊息的回應才能視為不存在。一般 404、空白成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
+KuCoin revision 3 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid) 和 [Flex Transfer](https://www.kucoin.com/docs-new/rest/account-info/transfer/flex-transfer)。查單會帶入交易對，將 active 對應到引擎的 isActive。只有 HF 查單回 HTTP 200 且 `data` 明確為 `null`，或符合舊版查無訂單業務碼與訊息的回應，才能視為不存在。一般 404、省略 `data` 的成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
 
 `src/cex/baseExchange.ts` 提供共用行情型別、精度快照與查單輪詢。委託必須經 `iocOrder.ts` 或 `marketOrder.ts`，精度由 `precision.ts` 統一處理。舊帳本的事件名稱為相容性保留，走廊 ID 才是場地識別。Sui 的回補與入帳核對留在執行層。
 
 `ccxtFactory.ts` 依交易所、公開或私有權限、代理方式重用 CCXT 實例。公開請求不帶金鑰，私有請求使用該交易所的環境變數。金鑰不符時拒絕重用舊連線。CLI、watch、實盤執行、契約驗收及小額閉環均使用 `proxyFor`。測試傳輸獨立於生產快取。
 
-`errors.ts` 按單次回應判斷 HTTP 狀態和原始業務碼。KuCoin 需 400100 且訊息明確指向無單，Gate 需 ORDER_NOT_FOUND，且 HTTP 狀態必須是 200、400 或 404。一般 404 不視為無單。已提交委託查無結果時最多再查五次，仍未確認則進入對帳。限流由 `rateLimiter.ts` 統一處理，僅冪等讀取重試，使用 1、2、4、8 秒退避加隨機延遲，並採計秒數型 Retry-After，最多 30 秒。CCXT 內部自動重試關閉，避免重複重試。新增交易所時須補上專屬業務碼和授權驗收測試。
+`errors.ts` 按單次回應判斷 HTTP 狀態和原始業務碼。KuCoin HF 查單在 HTTP 200 回 `{"code":"200000","data":null}` 時視為無單：按 clientOid 查單回傳空值並記錄該狀態與業務碼，按訂單 ID 查單拋出查無訂單錯誤；`data` 省略或為其他空值不算無單，帳戶、下單、地址等非查單呼叫仍拒絕。舊版 KuCoin 需 400100 且訊息明確指向無單，Gate 需 ORDER_NOT_FOUND，且 HTTP 狀態必須是 200、400 或 404。KuCoin 契約驗收接受 HTTP 200 的 `200000` 或舊版 `400100` 查無回碼。一般 404 不視為無單。已提交委託查無結果時最多再查五次，仍未確認則進入對帳。限流由 `rateLimiter.ts` 統一處理，僅冪等讀取重試，使用 1、2、4、8 秒退避加隨機延遲，並採計秒數型 Retry-After，最多 30 秒。CCXT 內部自動重試關閉，避免重複重試。新增交易所時須補上專屬業務碼和授權驗收測試。
 
 兩所未宣告總本金時都使用 `source=watch_usd`，金額最多小數兩位。每條走廊獨立計額，單次拆單另有總額限制。watch 保留最初的 `--usd`，每次派單按可用金額縮小，執行時以原上限重讀帳本。單筆 CLI 以該次 `--usd` 為上限。小額閉環使用獨立帳本。KuCoin 兩腿共用上限，Gate 逐腿驗收。`source=allocation` 使用已配置的總本金及走廊比例。
 
