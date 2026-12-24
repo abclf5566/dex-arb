@@ -3,21 +3,7 @@ export interface SuiToken {
     coinType: string;
     decimals: number;
 }
-export interface SuiPairConfig {
-    baseAsset: SuiToken;
-    target: SuiToken;
-}
-export interface SuiPoolSnapshot {
-    id: string;
-    type: string;
-    sqrtPriceX64: bigint;
-    liquidity: bigint;
-    feePpm: number;
-    paused: boolean;
-    coinA: unknown;
-    coinB: unknown;
-}
-export interface VenueQuote {
+export interface ArbitrageLeg {
     venue: string;
     tokenIn: SuiToken;
     tokenOut: SuiToken;
@@ -25,8 +11,6 @@ export interface VenueQuote {
     amountOut: number;
     spotRate?: number;
     feeBps?: number;
-}
-export interface ArbitrageLeg extends VenueQuote {
 }
 export interface NetProfitBreakdown {
     baseAssetSymbol?: string;
@@ -57,20 +41,6 @@ export interface VenuePairEvaluation {
     leg2: ArbitrageLeg;
     reasons: string[];
     breakdown?: NetProfitBreakdown;
-}
-export interface ScanCycleReport {
-    baseFilter?: "usdc" | "sui" | "all";
-    suiPriceInUsdc?: number;
-    timestamp: string;
-    errors: string[];
-    skippedPools?: string[];
-    evaluations: VenuePairEvaluation[];
-    network?: {
-        gasCostSui: number;
-        checkpoint: unknown;
-        epoch: unknown;
-    };
-    suiPriceInBase?: number;
 }
 export interface SuiPtbFlashLoanSpec {
     fundingModes: ["address_balance", "coin_object"];

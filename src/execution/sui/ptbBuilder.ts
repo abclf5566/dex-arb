@@ -1,5 +1,4 @@
 import { Transaction } from '@mysten/sui/transactions'
-import { SuiGraphQLClient } from '@mysten/sui/graphql'
 import { normalizeSuiHexAddress } from './walletKey.ts'
 import { resolveVerifiedSuiToken } from './tokenRegistry.ts'
 
@@ -22,15 +21,6 @@ export interface SuiBuiltPtb {
     amountRaw: bigint
     strategyId?: string
   }
-}
-
-export interface SuiSimulationResult {
-  ok: boolean
-  fundingMode: 'address_balance'
-  gasUsedMist: bigint | null
-  gasCostSui: number | null
-  statusError: string | null
-  balanceChanges: Array<{ coinType: string; address: string; amount: string }>
 }
 
 function verified(type: string) {
@@ -64,35 +54,6 @@ export function buildSuiAddressBalancePtb(input: SuiPtbBuildInput): SuiBuiltPtb 
   tx.moveCall({ target: '0x2::balance::send_funds', typeArguments, arguments: [balance, tx.pure.address(sender)] })
   return { tx, metadata: { fundingMode: 'address_balance', usesGasSplit: false, sender, baseCoinType,
     coinTypes, amountBase, amountRaw, strategyId: input.routeSummary?.strategyId } }
-}
-
-export function assertAddressBalance({ metadata, tx }: SuiBuiltPtb) {
-  const { commands, inputs } = tx.getData()
-  if (commands.some(cmd => cmd.SplitCoins?.coin.$kind === 'GasCoin')
-    || !inputs.some(input => input.$kind === 'FundsWithdrawal'))
-    throw new Error('address_balance_required')
-  if (metadata.fundingMode !== 'address_balance' || metadata.usesGasSplit !== false)
-    throw new Error('address_balance_required')
-}
-
-export async function simulateAddressBalancePtb(built: SuiBuiltPtb, options?: {
-  endpoint?: string
-  client?: Pick<SuiGraphQLClient, 'simulateTransaction'>
-}): Promise<SuiSimulationResult> {
-  assertAddressBalance(built)
-  const client = options?.client ?? new SuiGraphQLClient({
-    url: options?.endpoint ?? 'https://graphql.mainnet.sui.io/graphql', network: 'mainnet'
-  })
-  const result = await client.simulateTransaction({ transaction: built.tx, include: { effects: true, balanceChanges: true } })
-  const tx = result.Transaction ?? result.FailedTransaction
-  const gas = tx.effects?.gasUsed
-  const net = gas ? BigInt(gas.computationCost) + BigInt(gas.storageCost) - BigInt(gas.storageRebate) : null
-  const gasUsedMist = net !== null && net < 0n ? 0n : net
-  const ok = result.$kind === 'Transaction' && tx.status?.success === true
-  return { ok, fundingMode: 'address_balance', gasUsedMist,
-    gasCostSui: gasUsedMist === null ? null : Number(gasUsedMist) / 1e9,
-    statusError: ok ? null : tx.status?.error?.message ?? 'simulation_failed',
-    balanceChanges: tx.balanceChanges ?? [] }
 }
 
 export type StrategyPtbInput = Omit<SuiPtbBuildInput, 'baseCoinType'> & { baseCoinType?: string }

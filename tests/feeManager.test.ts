@@ -48,7 +48,7 @@ import type {GateCall} from '../src/cex/gateApi.ts'
 import {gateMarkets} from '../src/cex/gateApi.ts'
 test('one Gate bulk read, no cross-chain fallback, per-symbol isolation and venue separation',async()=>{
     let reads=0
-    const gate:GateCall=async<T>(path:string,query?:Record<string,string>,auth?:boolean,body?:object)=>{
+    const gate:GateCall=async<T>(path:string,_query?:Record<string,string>,auth?:boolean,body?:object)=>{
         assert.ok(auth && !body)
         if(path==='/wallet/fee')return {maker_fee:'0',taker_fee:'0.0015'} as T
         assert.equal(path,'/wallet/withdraw_status')

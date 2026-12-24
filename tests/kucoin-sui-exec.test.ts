@@ -1,4 +1,4 @@
-import { withSuiLoop, withSuiReplenishMarket } from './suiLoopFixture.ts'
+import { withSuiLoop } from './suiLoopFixture.ts'
 import { withSuiSell } from './suiSellFixture.ts'
 import {dryPaths} from './dryPaths.ts'
 import test from 'node:test';

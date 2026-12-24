@@ -172,7 +172,7 @@ export function redactSensitiveData(value: unknown, seen = new WeakMap<object, u
 
 export function safeStringify(value: unknown) {
   const ancestors: object[] = [];
-  return JSON.stringify(redactSensitiveData(value), function (key, v) {
+  return JSON.stringify(redactSensitiveData(value), function (_key, v) {
     if (typeof v === "bigint") return v.toString();
     if (v !== null && typeof v === "object") {
       while (ancestors.length && ancestors[ancestors.length - 1] !== this) ancestors.pop();

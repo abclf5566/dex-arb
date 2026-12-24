@@ -1,7 +1,7 @@
 import type * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { takerBps } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import { evaluateQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts'
-import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
+import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type { KucoinChainStatus, KucoinSymbolInfo } from '../../strategies/kucoin-sui-arb/types.ts'
 import { baseLot, baseMinSizeRaw, planOutput } from './amounts.ts'
 import { estimateReplenish, type ReplenishMarket } from './suiReplenishPlan.ts'

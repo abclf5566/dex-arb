@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { snapshot, childEnv } from '../scripts/gate-fee-watch.ts'
-import type { GateCall } from '../src/cex/gateApi.ts'
+import { snapshot, childEnv, snapshotPlan } from '../scripts/gate-fee-watch.ts'
+import { gateApi, type GateCall } from '../src/cex/gateApi.ts'
 
 const mock = (rate='0%',fixed='0.023',calls:string[]=[]):GateCall => async <T>(path:string,query?:Record<string,string>,auth?:boolean)=>{
     calls.push(path)
@@ -26,17 +26,19 @@ test('unverified rates cannot start the scan',async()=>{
     await assert.rejects(snapshot(mock(),['UNKNOWN']))
 })
 
-import { feeArgs } from '../scripts/gate-fee-watch.ts'
-import { gateApi } from '../src/cex/gateApi.ts'
-test('watch only allows bounded public scans after the snapshot',()=>{
-    const args=['--venue=all','--dry-run','--gate-fees','--symbols','ALL','--usd','50']
-    const plan=feeArgs(args)
-    assert.equal(plan.list,'ALL')
-    assert.ok(!plan.args.includes('--gate-fees'))
-    assert.ok(plan.args.includes('--dry-run'))
-    for(const extra of [['--live'],['--confirm-live'],['--max-ticks','0'],['--venue=kucoin'],['--symbols','--live']])
-        assert.throws(()=>feeArgs([...args,...extra]))
-    assert.throws(()=>feeArgs(args.filter(a=>a!=='--dry-run')))
+test('snapshot CLI always builds a ten-tick dry run and rejects option injection',()=>{
+    const {symbols,args}=snapshotPlan(['CETUS,DEEP','50'])
+    assert.deepEqual(symbols,['CETUS','DEEP'])
+    assert.deepEqual(args,['--venue=all','--dry-run','--usd','50','--symbols','CETUS,DEEP',
+        '--paths','1,2','--interval-sec','5','--concurrency','6','--min-edge-bps','50','--max-ticks','10','--atomic-deposit-ptb'])
+    assert.deepEqual(snapshotPlan([]),snapshotPlan(['CETUS,DEEP,CHIRP','50']))
+    for(const option of ['--live','--confirm-live','--max-ticks','--venue=kucoin','--symbols','--gate-fees']) {
+        assert.throws(()=>snapshotPlan([option]))
+        assert.throws(()=>snapshotPlan(['DEEP',option]))
+        assert.throws(()=>snapshotPlan(['DEEP','50',option]))
+    }
+    for(const invalid of [['ALL'],['ABC,ALL'],['DEEP','4'],['DEEP','NaN'],['DEEP','50','--max-ticks','10000']])
+        assert.throws(()=>snapshotPlan(invalid))
 })
 test('CCXT sends a single signed GET and public network reads; failed symbols never inherit estimates',async()=>{
     let reads=0
@@ -56,5 +58,4 @@ test('CCXT sends a single signed GET and public network reads; failed symbols ne
     assert.equal(reads,1)
     assert.deepEqual(skipped,['OTHER'])
     assert.deepEqual(result,{SUI:'0.004',DEEP:'0.004'})
-    assert.throws(()=>feeArgs(['--gate-fees','--dry-run','--venue=gate','--max-ticks','10000']))
 })

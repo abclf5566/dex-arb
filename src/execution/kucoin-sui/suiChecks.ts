@@ -1,7 +1,7 @@
 import { withRedactedErrors } from '../../cex/errors.ts';
 import { setTimeout as delay } from 'node:timers/promises';
-import { KUCOIN_SUI_TARGETS, SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
-import type { Swap, SuiAdapter, Effects } from './types.ts';
+import { SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
+import type { Swap, Effects } from './types.ts';
 
 type BalanceBreakdown = { totalBalance: bigint; coinBalance: bigint; addressBalance: bigint };
 

@@ -13,7 +13,6 @@ import {
 import { discoverKucoinSuiTargets, validate } from '../execution/kucoin-sui/discovery.ts'
 import { executePath1, executePath2, type Dependencies } from '../execution/kucoin-sui/engine.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
-import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../execution/kucoin-sui/riskGuard.ts'
 import { proxyFor } from '../cex/ccxtFactory.ts'
 
 const str = { type: 'string' } as const

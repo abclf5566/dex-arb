@@ -12,7 +12,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Ed25519Keypair } from "@mysten/sui/keypairs/ed25519";
 import { Ledger } from "../src/ledger/accounting.ts";
-import { executeLive as live, executeWhitelistedSuiToUsdcSwap as liveSwap, verifyWalletAddressMatch as verify } from "../src/bots/executor/index.ts";
+import { verifyWalletAddressMatch as verify } from "../src/bots/executor/index.ts";
 import { type WalletConfigFile, normalizeSuiHexAddress } from "../src/execution/sui/walletKey.ts";
 import { SUI_COIN_TYPE as sui, NATIVE_USDC_COIN_TYPE as usdc } from "../src/execution/sui/swapSuiToUsdc.ts";
 import type { LiveDeps } from "../src/execution/sui/executor.ts";

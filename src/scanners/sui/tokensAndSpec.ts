@@ -1,4 +1,4 @@
-import type { SuiToken, SuiPairConfig, SuiPtbFlashLoanSpec } from './types.ts';
+import type { SuiToken, SuiPtbFlashLoanSpec } from './types.ts';
 export const spec: SuiPtbFlashLoanSpec = {
     fundingModes: ['address_balance', 'coin_object'],
     fundingSupport: 'Use Sui address balance via coinWithBalance withdrawal or fund with a coin object.',

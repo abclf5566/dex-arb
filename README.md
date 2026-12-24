@@ -13,7 +13,7 @@ npm run check
 npm run watch -- --dry-run --usd 10 --symbols CETUS,DEEP --max-ticks 1 --atomic-deposit-ptb
 ```
 
-最後一行只讀公開市場資料，需可連線至 KuCoin、Sui 和 Aftermath。找 `tokens_refreshed`、`watch_tick` 的 `scanned`、`failedAssets` 和 `skippedNoRoute`。負利差或沒有合格標的時不派單。閉環預演若回傳 `rejected`、`edge_or_slippage` 和 exit code 1，表示已取得報價，但利差或滑點不符合門檻。移除 `--max-ticks 1` 可持續監控，Ctrl+C 結束並等待執行中的工作。
+未設定 KuCoin 唯讀費率金鑰時，最後一行只讀公開市場資料。需可連線至 KuCoin、Sui 和 Aftermath。找 `tokens_refreshed`、`watch_tick` 的 `scanned`、`failedAssets` 和 `skippedNoRoute`。負利差或沒有合格標的時不派單。閉環預演若回傳 `rejected`、`edge_or_slippage` 和 exit code 1，表示已取得報價，但利差或滑點不符合門檻。移除 `--max-ticks 1` 可持續監控，Ctrl+C 結束並等待執行中的工作。
 
 | 需求 | 指令或文件 |
 | --- | --- |
@@ -25,6 +25,8 @@ npm run watch -- --dry-run --usd 10 --symbols CETUS,DEEP --max-ticks 1 --atomic-
 | 新增場地、上線門檻、回滾 | [驗收與發布](docs/REVIEW_CHECKLIST.md) |
 
 ## 兩所費率預演
+
+日常掃描使用 `npm run watch`。只想用一次 Gate 提幣費快照預演指定幣種，可執行 `node scripts/gate-fee-watch.ts CETUS,DEEP 50`。這個入口固定預演 10 輪，將快照當作估值。掃描全部幣種請使用主入口的 `--symbols ALL`。
 
 `watch --dry-run` 依本機專用唯讀金鑰自動選擇來源，不必加交易所費率參數。請勿給予交易或提幣權限，勿把金鑰貼入指令、版本庫或日誌。
 

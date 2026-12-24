@@ -7,4 +7,3 @@ import * as sui from './sui-ptb-sui-base/index.ts'
 const plugins = [usdc, sui] as const satisfies readonly Required<StrategyPlugin>[]
 export const getSuiStrategyPlugins = () => plugins.filter(plugin => plugin.chain === 'sui')
 export const getStrategyPluginById = (id: string) => [...plugins, kucoin].find(plugin => plugin.id === id)
-export const getSolanaStrategyPlugins = () => []

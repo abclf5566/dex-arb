@@ -65,6 +65,8 @@ Gate revision 3 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法
 
 ## 費率來源與有效期
 
+新增交易所的費率讀取接入 `feeReader.ts` 和 `feeManager.ts`。`scripts/gate-fee-watch.ts` 僅保留指定幣種的限次快照預演。全市場探索由 `scripts/watch.ts` 使用轉接器註冊表處理。
+
 `feeManager.ts` 統一固定費檢核、現貨費率與快取。預演明確使用 `--dry-run` 且有專用憑證時，`feeReader.ts` 的 Worker 接收限定的費率查詢。只傳入對應憑證及代理設定，掃描端只取標準化結果。Worker 屬同程序，並非獨立的安全邊界。實盤執行建立新的轉接器直接讀取帳戶費率，不使用預演快取。每個交易對使用普通 taker 費率，不預先扣除優惠。
 
 - Gate 使用 [Wallet](https://www.gate.com/docs/developers/apiv4/en/wallet/) 的 /wallet/fee 及 /wallet/withdraw_status。預演將提幣費清單共用五分鐘，逐幣核對 SUI。多鏈不借用其他鏈或幣種預設費率。

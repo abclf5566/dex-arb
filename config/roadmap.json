@@ -47,6 +47,11 @@
   ],
   "done": [
     {
+      "id": "RM-019",
+      "title": "移除未接線的 Gate 參數解析、舊 Sui 預檢與模擬程式，啟用 TypeScript 未使用程式碼檢查",
+      "status": "implemented_offline"
+    },
+    {
       "id": "RM-018",
       "title": "CEX 共用 CCXT 工廠、代理、退避、查單、金額取整、契約驗收與本金規則",
       "status": "implemented_offline"
