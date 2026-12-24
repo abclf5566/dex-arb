@@ -24,6 +24,16 @@ npm run watch -- --dry-run --usd 10 --symbols CETUS,DEEP --max-ticks 1 --atomic-
 | 共用引擎、走廊、故障排查 | [系統架構](docs/ARCHITECTURE.md) |
 | 新增場地、上線門檻、回滾 | [驗收與發布](docs/REVIEW_CHECKLIST.md) |
 
+## Gate 提幣費預演
+
+在本機以專用 Wallet 唯讀金鑰設定 GATE_FEE_KEY 與 GATE_FEE_SECRET。請勿啟用交易或提幣權限。執行下列指令前確認已切換至含此功能的分支。
+
+```sh
+npm run watch -- --venue=all --dry-run --gate-fees --symbols CETUS,DEEP,CHIRP --usd 50 --max-ticks 10
+```
+
+也可使用 `--venue=gate` 或 `--symbols ALL`。啟動時透過 CCXT 簽名查詢一次 Gate 提幣費，依 SUI 網路核對。查看 `gate_fee_snapshot` 的 fees 與 skipped。僅接受正固定費且比例為零的費率。SUI 費率缺失或全部代幣不可用時停止。掃描子程序不繼承 Gate 金鑰或先前手填估值。此模式只支援預演，每次 1 至 10 輪，重啟才更新費率。現貨交易費仍使用公開資料。
+
 ## 兩所聯合掃描
 
 ```sh
@@ -35,7 +45,7 @@ npm run watch -- --venue=all --dry-run --usd 100 --symbols CETUS,DEEP --max-tick
 - Path 1（A）以可用 USDT 和剩餘額度限制首次報價。帳戶可用 80 USDT、設定 100 時，最多用 80。交易精度與手續費可能留下零頭。鏈上低水位會保留 SUI。
 - Path 2（B）以 SUI 換代幣後充到交易所賣出，可用賣款全部買回 SUI、提回錢包。聯合模式比較單所與兩所拆單。
 - 以 `--usd 100` 掃描。每個方案的 100 USDT 淨利為正才試 300。300 淨利為正且不低於 100 淨利才試 500。比較單位是 USDT，實盤不因試算而自動放大上限。單筆原有核准限制仍有效。
-- 預演不讀真實帳戶。Gate 公開 API 無法提供完整提幣費，預演可用 `GATE_ESTIMATED_FEE_SUI` 和 `GATE_ESTIMATED_FEE_CETUS` 等環境變數提供正數估值，單位為所提幣種。缺值時排除受影響路徑。預演使用公開市場費率，不能當作已驗證收益。實盤忽略估值，改讀帳戶費率。
+- 預設預演不讀真實帳戶。Gate 公開 API 無法提供完整提幣費，預演可用 `GATE_ESTIMATED_FEE_SUI` 和 `GATE_ESTIMATED_FEE_CETUS` 等環境變數提供正數估值，單位為所提幣種。缺值時排除受影響路徑。預演使用公開市場費率，不能當作已驗證收益。實盤忽略估值，改讀帳戶費率。
 - 查 `transfer_paused`、`transfer_resumed`、`native_route_unavailable`、`withdrawal_fee_unavailable`、`size_comparison` 與 `route_comparison`。聯合報告分開呈現 `researchBest` 及符合額度的 `selected`。第一腿結算後會重查第二腿，原始合計收益不保證實現。
 - Gate 驗收與設定見 [驗收與發布](docs/REVIEW_CHECKLIST.md#gate-走廊)。本次僅完成離線測試及公開資料連通驗證。
 

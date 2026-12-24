@@ -27,6 +27,10 @@ export function watchArgs(argv: string[], profiles: readonly Corridor[] = [prima
 
 async function main() {
     const argv = process.argv.slice(2)
+    if (argv.includes('--gate-fees')) {
+        const { feeWatch } = await import('./gate-fee-watch.ts')
+        return feeWatch(argv)
+    }
     const selector = argv.find(arg => arg.startsWith('--venue='))
     const profiles = selector === '--venue=all' ? corridors : selector ? corridors.filter(c => c.exchange === selector.slice(8)) : [primary]
     if (!profiles.length) throw Error('unknown_venue')
