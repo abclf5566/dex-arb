@@ -32,7 +32,7 @@ export function withRedactedErrors<A extends unknown[],R>(operation:(...args:A)=
 // Never classify a KuCoin parameter error as an order miss from the numeric code alone.
 function missingOrder(venue:string,status:number,code:unknown,msg:unknown) {
     if (![200,400,404].includes(status))return false
-    if (venue==='gate')return code==='ORDER_NOT_FOUND'
+    if (venue==='gate')return code==='ORDER_NOT_FOUND' || code==='CLIENT_ID_NOT_FOUND'
     if (venue!=='kucoin'||code!=='400100'||typeof msg!=='string')return false
     return /^(?:the\s+)?order\s+(?:does\s+)?not\s+exist\.?$/i.test(msg.trim()) ||
         /^(?:order_not_exist|(?:validation\.queryOrder\.)?orderNotExist)$/i.test(msg.trim())

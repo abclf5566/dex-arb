@@ -18,7 +18,8 @@ function validateEvidence(stage: Stage, evidence: object, c: Corridor) {
         miss?: { status: number; code: string }; ids?: string[] }
     const valid = stage === 'checks' ? data.passed === true : stage === 'contract'
         ? (c.exchange==='gate'
-            ? data.addressVerified===true && data.miss?.code==='ORDER_NOT_FOUND' && [200,400,404].includes(data.miss?.status ?? 0)
+            ? data.addressVerified===true && ['ORDER_NOT_FOUND','CLIENT_ID_NOT_FOUND'].includes(data.miss?.code ?? '') &&
+                [200,400,404].includes(data.miss?.status ?? 0)
             : data.created===true && (data.miss?.code==='200000' && data.miss.status===200 ||
                 data.miss?.code==='400100' && [200,400,404].includes(data.miss.status)))
             && data.balances === true && !!data.lot && !!data.tick

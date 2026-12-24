@@ -143,3 +143,48 @@ test('closed-loop and watch use the selected venue proxy, explicit override wins
     const override=await runCli([...args,'--proxy','direct'],{corridor:profile})
     assert.ok('privateEgress' in override && override.privateEgress==='direct')
 })
+
+test('Gate treats CLIENT_ID_NOT_FOUND as a miss for clientOid lookups and ORDER_NOT_FOUND as a miss by order ID',async()=>{
+    let status=404, label='CLIENT_ID_NOT_FOUND'
+    const misses:unknown[]=[]
+    const api=gateApi(true,undefined,{...noDelay,credentials:fake,transport:async()=>({
+        status,headers:{},body:JSON.stringify({label})
+    })})
+    const client=gate(profile,{...direct,onLookupMiss:(...args)=>misses.push(args)},api)
+    assert.equal(await client.getOrderByClientOid('nonexistent1234567890',pair),null)
+    assert.deepEqual(misses,[[404,'CLIENT_ID_NOT_FOUND']])
+    status=200
+    label='ORDER_NOT_FOUND'
+    assert.equal(await client.getOrderByClientOid('abc',pair),null)
+    assert.deepEqual(misses.at(-1),[200,'ORDER_NOT_FOUND'])
+    for(const bad of ['INVALID_PARAM_VALUE','INVALID_CURRENCY']){
+        status=404
+        label=bad
+        await assert.rejects(client.getOrderByClientOid('abc',pair),error=>!isOrderNotFound(error) && /gate_INVALID/.test(String(error)))
+    }
+    status=500
+    label='CLIENT_ID_NOT_FOUND'
+    await assert.rejects(client.getOrderByClientOid('abc',pair),error=>!isOrderNotFound(error))
+    assert.equal(misses.length,2)
+    let placedText=''
+    const placed=gate(profile,direct,(async(path:string,_q:unknown,_p:boolean,body?:Record<string,string>)=>{
+        if(path.startsWith('/spot/currency_pairs/'))return {id:'CETUS_USDT',min_quote_amount:'3',min_base_amount:'1',
+            precision:6,amount_precision:0,trade_status:'tradable',fee:'0.2'}
+        if(path==='/wallet/fee')return {taker_fee:'0.0015'}
+        if(path==='/spot/orders' && body){placedText=body.text;return {id:'456'}}
+        if(path==='/spot/orders/456' && status===200)return {id:'456',text:placedText,currency_pair:'CETUS_USDT',status:'closed',
+            type:'limit',side:'buy',amount:'4',time_in_force:'ioc',filled_amount:'4',filled_total:'4',fee:'0.01',fee_currency:'CETUS'}
+        return api(path,{},true)
+    }) as typeof api)
+    await placed.placeOrder({symbol:pair,type:'limit',side:'buy',clientOid:'id',size:'4',price:'1',timeInForce:'IOC'})
+    status=200
+    assert.equal((await placed.getOrder('456')).id,'456')
+    status=404
+    label='ORDER_NOT_FOUND'
+    await assert.rejects(placed.getOrder('456'),isOrderNotFound)
+    label='CLIENT_ID_NOT_FOUND'
+    await assert.rejects(placed.getOrder('456'),isOrderNotFound)
+    label='INVALID_PARAM_VALUE'
+    await assert.rejects(placed.getOrder('456'),error=>!isOrderNotFound(error) && /gate_INVALID_PARAM_VALUE/.test(String(error)))
+    await assert.rejects(placed.getOrder('456'),error=>!isOrderNotFound(error) && /gate_INVALID_PARAM_VALUE/.test(String(error)))
+})

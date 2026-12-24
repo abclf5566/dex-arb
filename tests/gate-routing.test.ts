@@ -204,3 +204,48 @@ test('Gate loop evidence requires two separate completed paths in order',()=>{
     assert.throws(()=>verifyLoop(profile,[one[0],...two,...one.slice(1)],['a','b']),/sequential/)
     assert.throws(()=>verifyLoop(profile,[...one,...two.map(x=>({...x,usd:5.01}))],['a','b']),/incomplete_loop/)
 })
+
+test('Gate deposit address waits for first-time async generation, bounded and fail-closed',async()=>{
+    const pending={currency:'CETUS',address:'New address is being generated for you, please wait a moment and refresh this page. ',
+        multichain_addresses:[{chain:'SUI',address:'',payment_id:'',obtain_failed:1}]}
+    const ready={currency:'CETUS',multichain_addresses:[{chain:'SUI',address,payment_id:'',obtain_failed:0}]}
+    const run=async(responses:unknown[])=>{
+        let calls=0
+        const waits:number[]=[]
+        const call=(async(path:string)=>{
+            assert.equal(path,'/wallet/deposit_address')
+            return responses[Math.min(calls++,responses.length-1)]
+        }) as GateCall
+        const client=gate(profile,{...opts,sleep:async ms=>{waits.push(ms)}},call)
+        const result=client.depositAddress('CETUS',owner)
+        return {result,calls:()=>calls,waits}
+    }
+    const ok=await run([pending,pending,ready])
+    assert.equal(await ok.result,address)
+    assert.equal(ok.calls(),3)
+    assert.deepEqual(ok.waits,[1500,1500])
+    const stuck=await run([pending])
+    await assert.rejects(stuck.result,/deposit_address_missing/)
+    assert.equal(stuck.calls(),5)
+    assert.equal(stuck.waits.length,4)
+    const emptyReady=await run([{...ready,multichain_addresses:[{chain:'SUI',address:'',obtain_failed:0}]}])
+    await assert.rejects(emptyReady.result,/invalid_deposit_address/)
+    assert.equal(emptyReady.calls(),1)
+    const other=await run([{...pending,multichain_addresses:[{chain:'SUI',address:'',obtain_failed:2}]}])
+    await assert.rejects(other.result,/deposit_address_missing/)
+    assert.equal(other.calls(),1)
+    for(const bad of [
+        {...pending,currency:'DEEP'},
+        {...pending,multichain_addresses:[{chain:'ETH',address:'',obtain_failed:1}]},
+        {...pending,multichain_addresses:[{chain:'SUI',address:'',payment_id:'memo',obtain_failed:1}]},
+        {...pending,multichain_addresses:[]}
+    ]){
+        const r=await run([bad,ready])
+        await assert.rejects(r.result,/deposit_address_missing/)
+        assert.equal(r.calls(),1)
+        assert.equal(r.waits.length,0)
+    }
+    const later=await run([pending,{...pending,currency:'DEEP'},ready])
+    await assert.rejects(later.result,/deposit_address_missing/)
+    assert.equal(later.calls(),2)
+})

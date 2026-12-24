@@ -35,7 +35,10 @@ export async function discoverGate({symbols='ALL', decimalsCache=new Map(), incl
     })
 }
 const orderText = (oid:string) => 't-' + createHash('sha256').update(oid).digest('hex').slice(0,28)
-export function gate(profile: Corridor, options: Connection, call:GateCall = gateApi(options.live,undefined,{proxyUrl:options.proxyUrl})) {
+type GateOptions = Connection & {sleep?:(ms:number)=>Promise<void>; depositRetryMs?:number}
+export function gate(profile: Corridor, options: GateOptions, call:GateCall = gateApi(options.live,undefined,{proxyUrl:options.proxyUrl})) {
+    const sleep=options.sleep ?? ((ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms)))
+    const depositRetryMs=options.depositRetryMs ?? 1500
     if (profile.account !== 'spot' || profile.chain !== 'sui') throw Error('unsupported_account')
     const api = gateMarkets(call, options.live)
     const byId = new Map<string,{symbol:string;oid:string}>()
@@ -68,10 +71,15 @@ export function gate(profile: Corridor, options: Connection, call:GateCall = gat
         },
         async innerTransfer() { throw Error('gate_spot_single_account') },
         async depositAddress(currency, owner) {
-            const data = await call<Addresses>('/wallet/deposit_address',{currency},true)
-            const found = data.multichain_addresses?.find(x=>x.chain==='SUI' && x.obtain_failed===0 && !x.payment_id)
-            if (!found || data.currency!==currency) throw Error('deposit_address_missing')
-            return assertValidLiveDepositAddress(found.address,owner)
+            // Gate generates a new currency's address asynchronously: first reads return obtain_failed 1 with an empty address.
+            for (let attempt=1; ; attempt++) {
+                const data = await call<Addresses>('/wallet/deposit_address',{currency},true)
+                const entry = data.multichain_addresses?.find(x=>x.chain==='SUI' && !x.payment_id)
+                if (!entry || data.currency!==currency) throw Error('deposit_address_missing')
+                if (entry.obtain_failed===0) return assertValidLiveDepositAddress(entry.address,owner)
+                if (entry.obtain_failed!==1 || attempt===5) throw Error('deposit_address_missing')
+                await sleep(depositRetryMs)
+            }
         },
         async getOrderByClientOid(oid,symbol) {
             if (!symbol) throw Error('missing_pair')

@@ -8,7 +8,7 @@ import { resolveLiveDepositAddress } from '../src/cex/kucoin.ts'
 import { appendTransition, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import { budget, catalog, exposure, inventory, supervise } from '../src/core/corridors.ts'
 import { advance, assertStage, verifyLoop } from '../src/core/rollout.ts'
-import { primary } from '../src/adapters/index.ts'
+import { primary, corridorFor } from '../src/adapters/index.ts'
 import { quantize } from '../src/cex/precision.ts'
 import { runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
 import { fixture, first, second, owner, sui, address } from './closedLoopFixture.ts'
@@ -173,4 +173,34 @@ test('KuCoin contract accepts the HF data:null miss only with HTTP 200 and keeps
     advance(primary, 'checks', { passed: true })
     assert.throws(() => advance(primary, 'contract', { ...base, created: false, miss: { status: 200, code: '200000' } }, owner),
         /invalid_rollout_evidence/)
+})
+
+test('Gate contract accepts ORDER_NOT_FOUND and CLIENT_ID_NOT_FOUND misses only with 200/400/404 and a verified address', t => {
+    const cwd = process.cwd(), previous = process.env.GATE_API_KEY
+    t.after(() => {
+        process.chdir(cwd)
+        if (previous === undefined) delete process.env.GATE_API_KEY
+        else process.env.GATE_API_KEY = previous
+    })
+    process.env.GATE_API_KEY = 'fixture'
+    const gateProfile = corridorFor('gate')
+    const base = { addressVerified: true, balances: true, lot: '0.01', tick: '0.01' }
+    for (const code of ['ORDER_NOT_FOUND', 'CLIENT_ID_NOT_FOUND']) for (const status of [200, 400, 404]) {
+        process.chdir(fixture(t).dir)
+        advance(gateProfile, 'checks', { passed: true })
+        advance(gateProfile, 'contract', { ...base, miss: { status, code } }, owner)
+        assertStage(gateProfile, 'contract', owner)
+    }
+    const rejected = [
+        { ...base, miss: { status: 500, code: 'CLIENT_ID_NOT_FOUND' } },
+        { ...base, miss: { status: 404, code: 'INVALID_PARAM_VALUE' } },
+        { ...base, miss: { status: 404, code: 'ORDER_NOT_FOUND ' } },
+        { ...base, addressVerified: false, miss: { status: 404, code: 'CLIENT_ID_NOT_FOUND' } },
+        { ...base }
+    ]
+    for (const evidence of rejected) {
+        process.chdir(fixture(t).dir)
+        advance(gateProfile, 'checks', { passed: true })
+        assert.throws(() => advance(gateProfile, 'contract', evidence, owner), /invalid_rollout_evidence/)
+    }
 })
