@@ -1,3 +1,5 @@
+import {gateFees,gateTerms,type GateTerms} from './feeManager.ts'
+import {accountTrade,accountWithdrawal,feeReaderEnabled} from './feeReader.ts'
 import { privateApi, publicClient, type ClientOptions } from './ccxtFactory.ts'
 import { ExchangeError, OrderNotFoundError } from './errors.ts'
 import { runRequest } from './rateLimiter.ts'
@@ -17,7 +19,7 @@ export function gateApi(live:boolean,request?:typeof fetch,options:ClientOptions
                 if (path === '/withdrawals') return await api.privateWithdrawalsPostWithdrawals(body)
             } else if(privateRead) {
                 if (path === '/spot/accounts') return await api.privateSpotGetAccounts(params)
-                if (path === '/spot/fee') return await api.privateSpotGetFee(params)
+                if (path === '/wallet/fee') return await api.privateWalletGetFee(params)
                 if (path === '/wallet/deposit_address') return await api.privateWalletGetDepositAddress(params)
                 if (path === '/wallet/withdraw_status') return await api.privateWalletGetWithdrawStatus(params)
                 if (path === '/wallet/withdrawals') return await api.privateWalletGetWithdrawals(params)
@@ -57,8 +59,6 @@ export const pair = (symbol:string) => {
 }
 type Chain = { chain:string; contract_address:string; decimal:string; is_tag:number; is_disabled:number
     is_deposit_disabled:number; is_withdraw_disabled:number; withdraw_amount_min:string }
-type Fees = { currency:string; withdraw_fix:string; withdraw_percent:string; withdraw_amount_mini:string
-    withdraw_fix_on_chains?:Record<string,string>; withdraw_percent_on_chains?:Record<string,string> }
 type Pair = { id:string; trade_status:string; amount_precision:number; precision:number; min_base_amount:string; min_quote_amount:string; fee:string }
 export const step = (n:number) => {
     if (!Number.isInteger(n) || n < 0 || n > 18) throw Error('invalid_gate_increment')
@@ -72,20 +72,25 @@ export function gateMarkets(call: GateCall, authenticated: boolean) {
         const places = Number(chain.decimal)
         if (!/^\d+$/.test(chain.decimal) || places > 18) throw Error('gate_precision_missing')
         let fee = '', min = chain.withdraw_amount_min
-        if (authenticated && chain.is_withdraw_disabled===0 && (chain.is_deposit_disabled===0 || currency==='SUI')) {
-            const fees = (await call<Fees[]>('/wallet/withdraw_status',{currency},true)).find(x=>x.currency===currency)
-            if (!fees) throw Error('gate_fee_missing')
-            const fixed = fees.withdraw_fix_on_chains?.SUI ?? (chains.length === 1 ? fees.withdraw_fix : undefined)
-            const rate = fees.withdraw_percent_on_chains?.SUI ?? (chains.length === 1 ? fees.withdraw_percent : undefined)
-            if (!isDecimal(fixed) || !/^0(\.0+)?%?$/.test(rate ?? '')) throw Error('gate_fee_unverified')
-            fee = fixed
-            if (!isDecimal(min)) min = fees.withdraw_amount_mini
+        const account=authenticated||feeReaderEnabled('gate')
+        if (account && chain.is_withdraw_disabled===0 && (chain.is_deposit_disabled===0 || currency==='SUI')) {
+            const single=chains.length===1
+            let terms
+            if(authenticated) {
+                const rows=(await call<GateTerms[]>('/wallet/withdraw_status',{currency},true)).filter(x=>x.currency===currency)
+                if(rows.length!==1)throw Error('gate_fee_missing')
+                terms=gateTerms(rows[0],single)
+                if(!terms.fee)throw Error('gate_fee_unverified')
+            } else terms=await accountWithdrawal(currency,single)
+            fee=terms.fee
+            if(!isDecimal(min) && isDecimal(terms.min))min=terms.min
         }
-        if (!authenticated) {
+        if (!account) {
             const estimate = process.env['GATE_ESTIMATED_FEE_' + currency]
-            if (isDecimal(estimate) && Number(estimate)>0) fee=estimate
+            if (isDecimal(estimate) && Number(estimate)>0 && Number.isFinite(Number(estimate))) fee=estimate
         }
-        return { chainId:'sui', contractAddress:currency === 'SUI' && !chain.contract_address ? SUI_TOKEN.coinType : chain.contract_address,
+        const withdrawalSource=fee ? (account?'account':'estimated') : 'missing'
+        return { withdrawalSource, chainId:'sui', contractAddress:currency === 'SUI' && !chain.contract_address ? SUI_TOKEN.coinType : chain.contract_address,
             precision:places, withdrawPrecision:places, isDepositEnabled:chain.is_deposit_disabled === 0,
             isWithdrawEnabled:chain.is_withdraw_disabled === 0, withdrawalMinFee:fee, withdrawalMinSize:min }
     }
@@ -93,11 +98,12 @@ export function gateMarkets(call: GateCall, authenticated: boolean) {
         const id = pair(symbol)
         const data = await call<Pair>('/spot/currency_pairs/'+id)
         if (data.id !== id || !isDecimal(data.min_quote_amount) || !isDecimal(data.min_base_amount)) throw Error('gate_invalid_pair')
-        const rate = authenticated ? (await call<{taker_fee:string}>('/spot/fee',{currency_pair:id},true)).taker_fee : data.fee
-        if (!isDecimal(rate)) throw Error('gate_fee_missing')
-        const takerFeeBps = Math.ceil(Number(rate)*(authenticated ? 10000 : 100))
+        const fees=authenticated ? await gateFees(call,symbol) : feeReaderEnabled('gate') ? await accountTrade('gate',symbol) : undefined
+        if(!fees && !isDecimal(data.fee))throw Error('gate_fee_missing')
+        const takerFeeBps=fees?.takerFeeBps ?? Math.ceil(Number(data.fee)*100)
         if (!Number.isSafeInteger(takerFeeBps) || takerFeeBps > 1000) throw Error('gate_fee_invalid')
-        return { enableTrading:data.trade_status==='tradable', feeCategory:0, takerFeeBps, baseIncrement:step(data.amount_precision),
+        return { ...fees, tradeSource:fees?'account':'public', enableTrading:data.trade_status==='tradable', feeCategory:0,
+            takerFeeBps, baseIncrement:step(data.amount_precision),
             priceIncrement:step(data.precision), quoteIncrement:step(Math.min(8,data.amount_precision+data.precision)),
             baseMinSize:data.min_base_amount, minFunds:data.min_quote_amount }
     }

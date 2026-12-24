@@ -51,7 +51,8 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         const target=targets[index++]
         if(signal.aborted) break
         const {symbol,kucoinSymbol}=target
-        const cached=cache.get(target.coinType + ':' + symbol)
+        const entry=cache.get(target.coinType + ':' + symbol)
+        const cached=entry?.tradeExpiresAt!==undefined && entry.tradeExpiresAt<=Date.now() ? undefined : entry
         if(cached) cacheHits++
         else cacheMisses++
         const data=await Promise.all([

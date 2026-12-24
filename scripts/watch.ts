@@ -27,14 +27,20 @@ export function watchArgs(argv: string[], profiles: readonly Corridor[] = [prima
 
 async function main() {
     const argv = process.argv.slice(2)
-    if (argv.includes('--gate-fees')) {
-        const { feeWatch } = await import('./gate-fee-watch.ts')
-        return feeWatch(argv)
-    }
     const selector = argv.find(arg => arg.startsWith('--venue='))
     const profiles = selector === '--venue=all' ? corridors : selector ? corridors.filter(c => c.exchange === selector.slice(8)) : [primary]
     if (!profiles.length) throw Error('unknown_venue')
     const args = watchArgs(argv.filter(arg => arg !== selector), profiles)
+    if(args.includes('--dry-run') && !args.includes('--live')) {
+        const {startFeeReader,feeReaderEnabled}=await import('../src/cex/feeReader.ts')
+        const proxy=args.find(a=>a.startsWith('--proxy='))?.slice(8)??(args.includes('--proxy')?args[args.indexOf('--proxy')+1]:undefined)
+        startFeeReader(profiles.map(p=>p.exchange),proxy)
+        for(const {exchange} of profiles) {
+            const account=(exchange==='gate'||exchange==='kucoin') && feeReaderEnabled(exchange)
+            console.log(JSON.stringify({event:'fee_sources',exchange,trade:account?'account':exchange==='kucoin'?'category':'public',
+                withdrawal:exchange==='kucoin'?'public':account?'account':'missing_or_estimated'}))
+        }
+    }
     const router=profiles.length>1 ? coordinator(profiles.length) : undefined
     if ((router || selector==='--venue=gate') && !args.includes('--atomic-deposit-ptb')) args.push('--atomic-deposit-ptb')
     const results = await supervise(profiles, async corridor => {

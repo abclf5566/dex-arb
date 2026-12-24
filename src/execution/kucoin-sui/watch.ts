@@ -1,3 +1,4 @@
+import {feeTTL,observeFees} from '../../cex/feeManager.ts'
 import { bind, discoveries, primary, validateAdapters } from '../../adapters/index.ts'
 import { cents, exposure, inventory, ledgerFor, type Corridor } from '../../core/corridors.ts'
 import type { coordinator } from './coordinator.ts'
@@ -97,10 +98,11 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const {concurrency=6,tickTimeoutMs=30000}=o
     if(!Number.isInteger(concurrency)||concurrency<1||concurrency>12)throw Error('invalid_concurrency')
     if(!Number.isFinite(tickTimeoutMs)||tickTimeoutMs<=0)throw Error('invalid_tick_timeout')
+    let marketRefresh=0
     const cache=new Map() as Parameters<typeof scan>[6]
     const { exchange, chain } = bind(profile, { proxyUrl, owner: funding?.owner ?? config.whitelistedSuiAddress, live })
-    const publicApi = { ...clients, fetchKucoinOrderbook: exchange.orderbook, fetchKucoinSymbol: exchange.market,
-        fetchAftermathQuote: chain.quote, fetchKucoinCurrencySui: exchange.network, fetchKucoinMidPrice: exchange.mid, ...d.publicClients }
+    const publicApi = { ...clients, fetchKucoinOrderbook: exchange.orderbook, ...observeFees(exchange,log),
+        fetchAftermathQuote: chain.quote, fetchKucoinMidPrice: exchange.mid, ...d.publicClients }
     async function levels() {
         if (!funding || d.getPoolAvailableUsd) return
         const [balance, accounts] = await Promise.all([chain.balance(funding.owner, SUI_TOKEN.coinType), exchange.getAccounts('USDT')])
@@ -172,6 +174,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                         log('tokens_refreshed',{count:current.length,added:current.filter(s=>!previous.includes(s)),
                             removed:previous.filter(s=>!current.includes(s))})
                     }
+                    if(tickStart>=marketRefresh){ cache.clear();marketRefresh=tickStart+feeTTL.status }
                     const workers=activeSlots>0?Math.min(concurrency,2):concurrency
                     funds = await bounded(levels())
                     const candidates = targets.filter(t => !blocked.has(t.coinType))

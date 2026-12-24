@@ -16,7 +16,8 @@ export function redactCredentials(text:string, sensitiveValues:readonly string[]
 }
 
 export function redactErrorMessage(err:unknown, sensitiveValues:readonly string[] = []) {
-    const names=['GATE_API_KEY','GATE_API_SECRET','KUCOIN_API_KEY','KUCOIN_API_SECRET','KUCOIN_API_PASSPHRASE','SUI_ARB_TEST_01_PRIVATE_KEY']
+    const names=['GATE_FEE_KEY','GATE_FEE_SECRET','KUCOIN_FEE_KEY','KUCOIN_FEE_SECRET','KUCOIN_FEE_PASSPHRASE',
+        'GATE_API_KEY','GATE_API_SECRET','KUCOIN_API_KEY','KUCOIN_API_SECRET','KUCOIN_API_PASSPHRASE','SUI_ARB_TEST_01_PRIVATE_KEY']
     const message=err instanceof Error ? err.message : typeof err==='string' ? err : 'unknown_error'
     return redactCredentials(message,[...sensitiveValues,...names.map(name=>process.env[name]??'')])
 }

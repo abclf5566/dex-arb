@@ -10,12 +10,18 @@ export interface NetworkStatus {
   contractAddress: string
   isDepositEnabled: boolean
   isWithdrawEnabled: boolean
+  withdrawalSource?: 'account'|'public'|'estimated'|'missing'
+  withdrawFeeRate?: string
   withdrawalMinFee: string | number
   withdrawalMinSize: string | number
 }
 export interface MarketRules {
   enableTrading: boolean
   feeCategory: number
+  tradeExpiresAt?: number
+  tradeSource?: 'account'|'public'|'category'
+  makerFeeRate?: string
+  takerFeeRate?: string
   takerFeeBps?: number
   priceIncrement?: string
   baseIncrement?: string

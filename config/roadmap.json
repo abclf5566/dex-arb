@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-23",
+  "updatedAt": "2026-12-24",
   "rules": {
     "writers": [
       "researcher",
@@ -29,12 +29,12 @@
   "inProgress": [
     {
       "id": "RM-014A",
-      "title": "KuCoin revision 2 HF 訂單、V3 內轉契約和授權小額閉環",
+      "title": "KuCoin revision 3 帳戶費率、提幣費檢核和授權小額閉環",
       "status": "pending_operator_authorization"
     },
     {
       "id": "RM-015A",
-      "title": "Gate revision 2 帳戶契約與兩路依序實盤驗收",
+      "title": "Gate revision 3 Wallet 費率查詢與兩路依序實盤驗收",
       "status": "pending_operator_authorization"
     }
   ],

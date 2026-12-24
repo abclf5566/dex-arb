@@ -10,7 +10,7 @@
 
 ## 升級既有 KuCoin／Sui 服務
 
-保留原共享設定和帳本。KuCoin revision 2 已更換委託、查單與內轉協定，先確認舊版沒有未結委託、在途或待對帳交易，再在受控環境重新完成以下三關。舊版驗收紀錄不適用。不要刪除或偽造驗收紀錄。核對 [README 預檢](../README.md#升級前)，確認額度來源與交易模式。預檢只讀設定與帳本，不用它代替實盤驗收，也不要把 `--preflight` 寫入常駐服務。
+保留原共享設定和帳本。KuCoin revision 3 已更新交易費與提幣費規則，先確認舊版沒有未結委託、在途或待對帳交易，再在受控環境重新完成以下三關。舊版驗收紀錄不適用。不要刪除或偽造驗收紀錄。核對 [README 預檢](../README.md#升級前)，確認額度來源與交易模式。預檢只讀設定與帳本，不用它代替實盤驗收，也不要把 `--preflight` 寫入常駐服務。
 
 服務啟動後檢查 `watch_start` 的 mode 和 source。掃描逾時或餘額讀取失敗會送出 `ready=false`，部署腳本不接受這種心跳。相容既有回滾版本時，舊版沒有 ready 欄位的心跳仍有效。正常心跳只代表監控循環正在運作，實際下單狀態另查 `watch_trade`、`execution_error` 及帳本。
 
@@ -32,7 +32,7 @@ npm run test:closed-loop -- --mode both --path1-symbol CETUS --path2-symbol DEEP
 
 ## Gate 走廊
 
-Gate revision 2 使用獨立的 `gate-sui` 設定、交易帳本與驗收紀錄。先執行 `npm run rollout -- checks --venue gate`，不會重設 KuCoin 驗收。Gate 私有 API 使用 `GATE_API_KEY` 和 `GATE_API_SECRET`。正式啟動須保留實盤開關及白名單。未設定總本金時以該走廊原始 `--usd` 為在途上限。禁止把金鑰寫進命令列或版本庫。
+Gate revision 3 使用獨立的 `gate-sui` 設定、交易帳本與驗收紀錄。先執行 `npm run rollout -- checks --venue gate`，不會重設 KuCoin 驗收。Gate 私有 API 使用 `GATE_API_KEY` 和 `GATE_API_SECRET`。正式啟動須保留實盤開關及白名單。未設定總本金時以該走廊原始 `--usd` 為在途上限。禁止把金鑰寫進命令列或版本庫。
 
 1. 取得授權後，以 `npm run rollout -- contract --venue gate --symbol CETUS --create-address` 驗證查無訂單、費率、餘額、交易步進與 SUI 網路地址。Gate 用讀取地址端點取得並再次比對地址，僅證明地址可取得，無法證明是首次建立。若需要 tag 或費率無法確定，不放行。
 2. 先以 `npm run test:closed-loop -- --venue gate --mode both --usd 5 --atomic-deposit-ptb` 預演。預演需要前述費率估值。確認兩個交易對當時的最小下單、入金、提幣量和地址。另取得動用資金的明確授權後，才可加上 `--execute`。同次驗收依序完成 A、B，各 1 至 5 USDT，兩次名目合計最多 10 USDT。若 A 未結算、低水位留底或缺回充賣出紀錄，不得放行。B 需買回並確認錢包實收。未確認款項先人工對帳。

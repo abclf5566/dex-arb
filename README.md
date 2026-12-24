@@ -24,15 +24,22 @@ npm run watch -- --dry-run --usd 10 --symbols CETUS,DEEP --max-ticks 1 --atomic-
 | 共用引擎、走廊、故障排查 | [系統架構](docs/ARCHITECTURE.md) |
 | 新增場地、上線門檻、回滾 | [驗收與發布](docs/REVIEW_CHECKLIST.md) |
 
-## Gate 提幣費預演
+## 兩所費率預演
 
-在本機以專用 Wallet 唯讀金鑰設定 GATE_FEE_KEY 與 GATE_FEE_SECRET。請勿啟用交易或提幣權限。執行下列指令前確認已切換至含此功能的分支。
+`watch --dry-run` 依本機專用唯讀金鑰自動選擇來源，不必加交易所費率參數。請勿給予交易或提幣權限，勿把金鑰貼入指令、版本庫或日誌。
+
+| 場地 | 唯讀環境變數 | 未設定時 |
+| --- | --- | --- |
+| Gate | GATE_FEE_KEY、GATE_FEE_SECRET，Wallet 讀取 | 公開現貨費率。提幣費缺失時排除相關路徑，既有手動估值會標為 estimated |
+| KuCoin | KUCOIN_FEE_KEY、KUCOIN_FEE_SECRET、KUCOIN_FEE_PASSPHRASE，General 讀取 | 依 feeCategory 估算交易費，使用公開 Sui 提幣資料 |
+
+部分金鑰欄位缺失會拒絕啟動。已配置的帳戶查詢失敗時不回退到估值。預演不會自動使用實盤 API 金鑰。KuCoin 預設走本地 SOCKS5，Gate 預設直連。可按交易所設定 KUCOIN_PROXY、GATE_PROXY。
 
 ```sh
-npm run watch -- --venue=all --dry-run --gate-fees --symbols CETUS,DEEP,CHIRP --usd 50 --max-ticks 10
+npm run watch -- --venue=all --dry-run --symbols CETUS,DEEP,CHIRP --usd 50 --paths 1,2 --max-ticks 10
 ```
 
-也可使用 `--venue=gate` 或 `--symbols ALL`。啟動時透過 CCXT 簽名查詢一次 Gate 提幣費，依 SUI 網路核對。查看 `gate_fee_snapshot` 的 fees 與 skipped。僅接受正固定費且比例為零的費率。SUI 費率缺失或全部代幣不可用時停止。掃描子程序不繼承 Gate 金鑰或先前手填估值。此模式只支援預演，每次 1 至 10 輪，重啟才更新費率。現貨交易費仍使用公開資料。
+先看 `fee_sources` 的預定來源，再看 `fee_observed` 的實際回傳值及其變更。交易費的 takerFeeBps 採整數向上取整，提幣費 fixed 單位為該幣種。出現 `fee_read_failed` 時檢查唯讀權限與代理。非零比例、比例未知或固定費無法核實時不採用該提幣路徑。模擬收益未涵蓋所有折扣、返佣或手續費扣款幣別差異。
 
 ## 兩所聯合掃描
 
@@ -45,7 +52,6 @@ npm run watch -- --venue=all --dry-run --usd 100 --symbols CETUS,DEEP --max-tick
 - Path 1（A）以可用 USDT 和剩餘額度限制首次報價。帳戶可用 80 USDT、設定 100 時，最多用 80。交易精度與手續費可能留下零頭。鏈上低水位會保留 SUI。
 - Path 2（B）以 SUI 換代幣後充到交易所賣出，可用賣款全部買回 SUI、提回錢包。聯合模式比較單所與兩所拆單。
 - 以 `--usd 100` 掃描。每個方案的 100 USDT 淨利為正才試 300。300 淨利為正且不低於 100 淨利才試 500。比較單位是 USDT，實盤不因試算而自動放大上限。單筆原有核准限制仍有效。
-- 預設預演不讀真實帳戶。Gate 公開 API 無法提供完整提幣費，預演可用 `GATE_ESTIMATED_FEE_SUI` 和 `GATE_ESTIMATED_FEE_CETUS` 等環境變數提供正數估值，單位為所提幣種。缺值時排除受影響路徑。預演使用公開市場費率，不能當作已驗證收益。實盤忽略估值，改讀帳戶費率。
 - 查 `transfer_paused`、`transfer_resumed`、`native_route_unavailable`、`withdrawal_fee_unavailable`、`size_comparison` 與 `route_comparison`。聯合報告分開呈現 `researchBest` 及符合額度的 `selected`。第一腿結算後會重查第二腿，原始合計收益不保證實現。
 - Gate 驗收與設定見 [驗收與發布](docs/REVIEW_CHECKLIST.md#gate-走廊)。本次僅完成離線測試及公開資料連通驗證。
 
@@ -64,7 +70,7 @@ npm run watch -- --venue=all --dry-run --usd 100 --symbols CETUS,DEEP --max-tick
 
 ## 升級前
 
-**本版 KuCoin 和 Gate 均使用 revision 2。** KuCoin 改用 HF 訂單與 V3 內轉。Gate 使用共用的查單、費率限制與本金規則。 實盤升級前須重新完成 [三關驗收](docs/REVIEW_CHECKLIST.md)，舊的實盤服務請先維持原版。通過後可沿用原有 `WATCH_ARGS`。服務檔預設仍為 `--dry-run`。保留原本的 `--live --confirm-live`、帳戶與錢包開關才會進入實盤。若要沿用 `--ledger`，單走廊時只接受 `ledger/kucoin-sui-exec.jsonl`。多走廊請省略，由系統逐一分配。舊版的 `--watch` 可以保留。
+**本版 KuCoin 和 Gate 均使用 revision 3，更新帳戶交易費與提幣費驗證。** KuCoin 改用 HF 訂單與 V3 內轉。Gate 使用共用的查單、費率限制與本金規則。 實盤升級前須重新完成 [三關驗收](docs/REVIEW_CHECKLIST.md)，舊的實盤服務請先維持原版。通過後可沿用原有 `WATCH_ARGS`。服務檔預設仍為 `--dry-run`。保留原本的 `--live --confirm-live`、帳戶與錢包開關才會進入實盤。若要沿用 `--ledger`，單走廊時只接受 `ledger/kucoin-sui-exec.jsonl`。多走廊請省略，由系統逐一分配。舊版的 `--watch` 可以保留。
 
 在與服務相同的工作目錄、帳號和環境下，以下指令只檢查啟動設定和帳本。**保留 `--preflight`**，移除它就會進入實盤監控。
 

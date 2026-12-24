@@ -1,3 +1,4 @@
+import { fixedFee } from './feeManager.ts'
 import { publicClient } from './ccxtFactory.ts'
 import { ExchangeError } from './errors.ts'
 import { runRequest } from './rateLimiter.ts'
@@ -22,7 +23,8 @@ export async function fetchKucoinCurrencySui(currency: string): Promise<NetworkS
     api=>api.publicGetCurrenciesCurrency({currency:encodeURIComponent(currency)}))
   const chain = data.chains.find(c => c.chainId?.toLowerCase() === 'sui')
   if (!chain) return null
-  return { ...chain, precision: currencyPrecision(data.precision) }
+  const fee=fixedFee(chain.withdrawalMinFee,chain.withdrawFeeRate)
+  return { ...chain, withdrawalMinFee:fee, withdrawalSource:fee?'public':'missing', precision: currencyPrecision(data.precision) }
 }
 export function fetchKucoinSymbol(symbol: string) {
   // CCXT 4.5.98 has a generated list method but no individual symbol method.

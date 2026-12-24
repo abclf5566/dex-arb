@@ -24,7 +24,7 @@ config/corridors/*.json
 
 公開與私有端點均透過 CCXT 4.5.98。共用設定在 `src/cex/ccxtFactory.ts`，私有客戶端按交易所與連線設定重用。使用 [CCXT 交易所原生方法](https://github.com/ccxt/ccxt/wiki/manual#implicit-api-methods)，保留金額字串、原始委託 ID 與充提網路欄位。單一 KuCoin 交易對規格透過 CCXT 的 request 讀取。Aftermath 與 Sui GraphQL 保留鏈上介面。充提複查、精度取整、白名單、滑點、鎖及帳本仍由本專案負責。
 
-KuCoin revision 2 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid) 和 [Flex Transfer](https://www.kucoin.com/docs-new/rest/account-info/transfer/flex-transfer)。查單會帶入交易對，將 active 對應到引擎的 isActive。只有符合查無訂單業務碼與訊息的回應才能視為不存在。一般 404、空白成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
+KuCoin revision 3 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid) 和 [Flex Transfer](https://www.kucoin.com/docs-new/rest/account-info/transfer/flex-transfer)。查單會帶入交易對，將 active 對應到引擎的 isActive。只有符合查無訂單業務碼與訊息的回應才能視為不存在。一般 404、空白成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
 
 `src/cex/baseExchange.ts` 提供共用行情型別、精度快照與查單輪詢。委託必須經 `iocOrder.ts` 或 `marketOrder.ts`，精度由 `precision.ts` 統一處理。舊帳本的事件名稱為相容性保留，走廊 ID 才是場地識別。Sui 的回補與入帳核對留在執行層。
 
@@ -42,7 +42,7 @@ KuCoin revision 2 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-t
 
 交易精度短期快取，充提狀態每輪重讀。暫停的幣仍參與網路狀態檢查。代幣充提兩向都要開放，A 回充另查 SUI 入金，B 另查 SUI 出金。新買單、鏈上簽送和提幣前再查。若已成交才停提，須人工對帳。重新開放只恢復候選，不會自動重送未決交易。
 
-Gate revision 2 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法。共用 `precision.ts` 做整數量化。Gate spot 使用單帳戶核對可用額，不送 KuCoin 式內轉。帳本保留歷史狀態名稱，交易所由 corridorId 判定。Gate 的客製訂單 ID 只能查待成交委託，已送單後必須使用 Gate 訂單 ID 輪詢，未知結果禁止重送。參考 [Gate 現貨](https://www.gate.com/docs/developers/apiv4/en/spot/)、[錢包](https://www.gate.com/docs/developers/apiv4/en/wallet/) 與 [CCXT 手冊](https://github.com/ccxt/ccxt/wiki/manual)。
+Gate revision 3 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法。共用 `precision.ts` 做整數量化。Gate spot 使用單帳戶核對可用額，不送 KuCoin 式內轉。帳本保留歷史狀態名稱，交易所由 corridorId 判定。Gate 的客製訂單 ID 只能查待成交委託，已送單後必須使用 Gate 訂單 ID 輪詢，未知結果禁止重送。參考 [Gate 現貨](https://www.gate.com/docs/developers/apiv4/en/spot/)、[錢包](https://www.gate.com/docs/developers/apiv4/en/wallet/) 與 [CCXT 手冊](https://github.com/ccxt/ccxt/wiki/manual)。
 
 ## 兩條路徑
 
@@ -61,3 +61,12 @@ Gate revision 2 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法
 | `corridor_cap_exceeded` | 有總本金時，美分上限等於總本金乘 allocationBps 除以 10000 向下取整。雙路共用一桶，預留和待對帳皆占用。只在短鎖內重讀帳本與記錄 planned。 |
 
 每條走廊使用 `ledger/<id>-exec.jsonl` 和相鄰的會計檔，舊 KuCoin 檔名不變。監控鎖、路徑鎖和預算鎖落在檔案系統。簽名、資產、資金與原生幣預留在程序內共享，禁止多程序對同一帳戶同時操作。歷史紀錄為單走廊追加檔，沒有跨主機分散式協調。生產資金仍以歷史事件、交易所與鏈上回執共同對帳。
+
+
+## 費率來源與有效期
+
+`feeManager.ts` 統一固定費檢核、現貨費率與快取。預演明確使用 `--dry-run` 且有專用憑證時，`feeReader.ts` 的 Worker 接收限定的費率查詢。只傳入對應憑證及代理設定，掃描端只取標準化結果。Worker 屬同程序，並非獨立的安全邊界。實盤執行建立新的轉接器直接讀取帳戶費率，不使用預演快取。每個交易對使用普通 taker 費率，不預先扣除優惠。
+
+- Gate 使用 [Wallet](https://www.gate.com/docs/developers/apiv4/en/wallet/) 的 /wallet/fee 及 /wallet/withdraw_status。預演將提幣費清單共用五分鐘，逐幣核對 SUI。多鏈不借用其他鏈或幣種預設費率。
+- KuCoin 走 [trade-fees](https://www.kucoin.com/docs-new/rest/account-info/trade-fee/get-actual-fee-spot-margin/)，提幣使用 [公開幣種資料](https://www.kucoin.com/docs-new/rest/spot-trading/market-data/get-currency)。withdrawFeeRate 必須明確為零才使用 withdrawalMinFee。
+- 預演帳戶交易費按交易所及交易對快取三十分鐘。市場資料最多快取三十秒。充提開關每輪查詢，成交簿、DEX 報價與執行前複核不共用長期快取。刷新失敗不沿用過期費率。
