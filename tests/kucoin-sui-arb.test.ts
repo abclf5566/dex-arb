@@ -10,6 +10,7 @@ const chain = {
   isDepositEnabled: true,
   isWithdrawEnabled: true,
   withdrawalMinFee: '1',
+  withdrawFeeRate: '0',
   withdrawalMinSize: '2'
 }
 const info = { enableTrading: true, feeCategory: 1 }

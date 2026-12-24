@@ -78,7 +78,7 @@ test('Gate binds SUI network fee, account taker fee, precision and unknown statu
         if(path==='/wallet/currency_chains')return [{chain:'SUI',decimal:'8',is_tag:0,is_disabled:0,
             is_deposit_disabled:0,is_withdraw_disabled:enabled,contract_address:first.target.coinType,withdraw_amount_min:'2'}]
         if(path==='/wallet/withdraw_status')return [{currency:'CETUS',withdraw_fix_on_chains:{SUI:'0.19'},withdraw_percent:'0%'}]
-        if(path==='/spot/fee')return {taker_fee:'0.0015'}
+        if(path==='/wallet/fee')return {taker_fee:'0.0015'}
         return {id:'CETUS_USDT',min_quote_amount:'3',min_base_amount:'1',precision:6,amount_precision:0,trade_status:'tradable'}
     }) as GateCall
     const api=gateMarkets(call,true)
