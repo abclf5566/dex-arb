@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify,
     type Dependencies, type Swap } from '../src/execution/kucoin-sui/index.ts'
-import { guardMarketSell, unwindFloor, unwindSwap } from '../src/execution/kucoin-sui/unwindSlippage.ts'
+import { unwindFloor, unwindSwap } from '../src/execution/kucoin-sui/unwindSlippage.ts'
 import { fixture, first, second, sui, address, owner } from './closedLoopFixture.ts'
 
 const entryOut = 3_056_950_444n
@@ -107,7 +107,7 @@ test('configured unwind tolerance is bounded by the 200 bps hard cap', async t =
 })
 
 for (const [label, bid] of [['1 tick', 0.6999], ['5 ticks', 0.6995], ['50 bps', 0.6965], ['100 bps', 0.693]] as const) {
-    test('Path 1 SUI-USDT sell-back after ' + label + ' drift passes the crash guard and fills with a market sell', async t => {
+    test('Path 1 SUI-USDT sell-back after ' + label + ' drift fills with a market sell', async t => {
         const f = setup(t, 0, bid)
         const result = await executePath1(atomic, f.deps)
         assert.equal(result.state, 'settled', result.detail ?? result.reason)
@@ -123,17 +123,56 @@ test('Path 1 SUI-USDT sell-back uses a market sell while the fresh bid stays abo
     assert.deepEqual([sell.type, sell.price], ['market', undefined])
 })
 
-test('Path 1 SUI-USDT sell-back crash beyond 200 bps or an empty book fails closed', async t => {
-    const crash = setup(t, 0, 0.7 * 0.97)
-    const a = await executePath1(atomic, crash.deps)
-    assert.equal(a.state, 'manual_reconcile_required')
-    assert.equal(a.detail, 'unwind_price_crash')
-    assert.equal(crash.sells().length, 0)
-    await assert.rejects(guardMarketSell('SUI-USDT', 3, 0.7, 200,
-        { fetchKucoinOrderbook: async () => ({ bids: [], asks: [] }) }), /unwind_book_empty/)
+for (const mode of ['partial', 'unknown'] as const) {
+    test('Path 2 thin book: ' + mode + ' sale stops before SUI buy-back and is never resubmitted', async t => {
+        const f = fixture(t)
+        const api = f.deps.publicClients
+        const book = api.fetchKucoinOrderbook
+        api.fetchKucoinOrderbook = async symbol => symbol === 'DEEP-USDT' &&
+            loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited')
+            ? { bids: [[0.2, 0.5]], asks: [] } : book(symbol)
+        const { placeOrder, getOrder } = f.kucoin
+        let attempts = 0
+        f.kucoin.placeOrder = async order => {
+            attempts++
+            const ack = await placeOrder(order)
+            if (mode === 'unknown') throw Error('lost_sell_response')
+            return ack
+        }
+        f.kucoin.getOrder = async id => ({ ...await getOrder(id), dealSize: '0.5', dealFunds: '0.1' })
+        const request = { ...second, atomicDepositPtb: true }
+        const result = await executePath2(request, f.deps)
+        assert.equal(result.state, 'manual_reconcile_required')
+        assert.equal(result.detail, mode === 'partial' ? 'sell_fill_mismatch' : 'lost_sell_response')
+        assert.equal(loadRecords(f.ledgerPath).at(-2)?.state, 'kucoin_sell_submitted')
+        assert.ok(!f.events.includes('buy-sui') && !f.events.includes('withdraw-sui'))
+        await assert.rejects(executePath2(request, f.deps), /manual_reconcile_required|duplicate_or_inflight/)
+        assert.equal(attempts, 1)
+    })
+}
+
+test('Path 1 books actual proceeds after a 50% drop, not the entry or estimated bid', async t => {
+    const f = fixture(t, entryOut, '3.05695044', 0.7)
+    const api = f.deps.publicClients
+    const book = api.fetchKucoinOrderbook
+    api.fetchKucoinOrderbook = async symbol => symbol === 'SUI-USDT' &&
+        loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited')
+        ? { bids: [[0.36, 100]], asks: [[0.37, 100]] } : book(symbol)
+    const deps: Dependencies = { ...f.deps, sharedWallet: true }
+    const get = f.kucoin.getOrder
+    f.kucoin.getOrder = async id => {
+        const fill = await get(id)
+        return fill.side === 'sell' ? { ...fill, dealFunds: '1.05' } : fill
+    }
+    const result = await executePath1(atomic, deps)
+    assert.equal(result.state, 'settled', result.detail ?? result.reason)
+    assert.equal(f.orders.get('first-sell')?.size, '3')
+    const dust = 3_056_950_440n - 3_000_000_000n
+    const expected = (1.05 - 0.002) - (1.9 + 0.002) + Number(dust - 2n) * 2 / 1e9
+    assert.ok(Math.abs(result.realizedUsd! - expected) < 1e-12, String(result.realizedUsd) + ' vs ' + expected)
 })
 
-test('Path 2 post-deposit token sell passes the crash guard and fills with a market sell on a moderate fresh bid drop', async t => {
+test('Path 2 post-deposit token sell fills with a market sell on a moderate fresh bid drop', async t => {
     const f = fixture(t, 1_100_000_000n, '1.1', 2)
     const api = f.deps.publicClients
     const book = api.fetchKucoinOrderbook

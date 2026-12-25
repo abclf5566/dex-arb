@@ -1,8 +1,8 @@
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { walkOrderbookBuyQuote, walkOrderbookSellBase } from '../../strategies/kucoin-sui-arb/calculator.ts'
+import { walkOrderbookBuyQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import type { KucoinSuiExecConfig } from './types.ts'
 
-// Coins already withdrawn to Sui or credited on KuCoin must be unwound; only an extreme drop still fails closed.
+// Only the Path 1 DEX swap and Path 2 SUI buy-back use this cap.
 export const POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS = 200
 
 export function unwindSlippageBps(c: KucoinSuiExecConfig) {
@@ -28,20 +28,6 @@ export async function unwindSwap(plan: Parameters<typeof unwindFloor>[0] & { coi
     if (fresh.coinOutRaw < floor) throw Error('slippage_exceeded')
     const buffered = fresh.coinOutRaw * BigInt(10000 - plan.dexSlippageBps) / 10000n
     return { completeRoute: fresh.completeRoute, minOutRaw: buffered > floor ? buffered : floor }
-}
-
-// Before the market sell, the fresh bid book must absorb the whole size at or above the crash floor below the entry best bid.
-export async function guardMarketSell(symbol: string, size: number, entryBid: number, bps: number,
-    overrides: Partial<typeof clients> = {}) {
-    const book = await ({ ...clients, ...overrides }).fetchKucoinOrderbook(symbol)
-    const bids = book?.bids
-    const bid = Number(bids?.[0]?.[0])
-    if (!Array.isArray(bids) || !bids.length || !(bid > 0)) throw Error('unwind_book_empty')
-    const floor = entryBid * (1 - bps / 10000)
-    if (!(entryBid > 0) || !(size > 0) || bid < floor) throw Error('unwind_price_crash')
-    const sweep = walkOrderbookSellBase(bids.filter(level => Number(level[0]) >= floor), size)
-    if (!sweep.ok || sweep.vwapPrice < floor) throw Error('unwind_price_crash')
-    return sweep.vwapPrice
 }
 
 // Before the Path 2 SUI buy-back, the fresh ask book must fill the funds within the spike ceiling above the entry best ask.

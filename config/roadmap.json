@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-25",
+  "updatedAt": "2026-12-26",
   "rules": {
     "writers": [
       "researcher",
@@ -29,12 +29,12 @@
   "inProgress": [
     {
       "id": "RM-014A",
-      "title": "KuCoin revision 3 帳戶費率、提幣費檢核和授權小額閉環",
+      "title": "KuCoin revision 4 帳戶費率、提幣費檢核和授權小額閉環",
       "status": "pending_operator_authorization"
     },
     {
       "id": "RM-015A",
-      "title": "Gate revision 3 Wallet 費率查詢與兩路依序實盤驗收",
+      "title": "Gate revision 4 Wallet 費率查詢與兩路依序實盤驗收",
       "status": "pending_operator_authorization"
     }
   ],
@@ -46,6 +46,11 @@
     }
   ],
   "done": [
+    {
+      "id": "RM-021",
+      "title": "KuCoin、Gate 入帳後只要有有效買盤即送一次無跌幅上限的市價賣單，未全額成交或結果不明停下對帳",
+      "status": "implemented_offline"
+    },
     {
       "id": "RM-020",
       "title": "Path 1 回充改為換回錢包後獨立乾淨 SUI 轉帳，避免交易所漏掃複雜 PTB 入帳",

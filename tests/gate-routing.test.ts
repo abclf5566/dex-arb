@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { OrderNotFoundError, ExchangeError } from '../src/cex/errors.ts'
+import { executeMarketOrder } from '../src/cex/marketOrder.ts'
 import { gate } from '../src/cex/gate.ts'
 import { gateMarkets, gateApi, type GateCall } from '../src/cex/gateApi.ts'
 import { corridorFor } from '../src/adapters/index.ts'
@@ -111,6 +112,42 @@ test('Gate order identity, withdrawal destination, deposit network and status',a
     assert.equal((await k.submitWithdrawal(withdrawal)).withdrawalId,'w')
     await assert.rejects(k.submitWithdrawal({...withdrawal,address}),/invalid_destination/)
 })
+for (const mode of ['thin', 'invalid', 'existing'] as const) {
+    test('Gate market sale with ' + mode + ' bid or order state', async () => {
+        const writes: Record<string,string>[] = []
+        let reads = 0, lookups = 0
+        const call = (async (path:string, _params:unknown, _private:boolean, body:Record<string,string>) => {
+            if (path === '/spot/order_book') {
+                reads++
+                const bids = [['0', '10'], ['NaN','8'], ['0.1','0'], ['0.2','-1'], ['Infinity','5']]
+                if (mode === 'thin') bids.push(['0.05','0.01'])
+                return { bids, asks: [] }
+            }
+            if (path === '/spot/currency_pairs/CETUS_USDT') return { id:'CETUS_USDT', min_quote_amount:'3', min_base_amount:'1',
+                precision:6, amount_precision:0, trade_status:'tradable', fee:'0.2' }
+            if (path === '/spot/orders') { writes.push(body); return {id:'456'} }
+            if (path.startsWith('/spot/orders/t-')) {
+                lookups++
+                if (mode !== 'existing') throw new OrderNotFoundError(new ExchangeError('gate',404,'ORDER_NOT_FOUND',''))
+                text = path.split('/').at(-1)!
+            } else assert.equal(path, '/spot/orders/456')
+            return {id:'456',text:writes[0]?.text ?? text, currency_pair:'CETUS_USDT', type:'market', side:'sell', status:'closed',
+                amount:'100', filled_amount:'100', filled_total:'5', fee:'0.01', fee_currency:'USDT'}
+        }) as GateCall
+        let text = ''
+        const sell = () => executeMarketOrder({
+            k:gate(profile,opts,call), id:'gate-test', usd:100, assertCanCommit:()=>{}, markPending:()=>{}, record:()=>{},
+            poll:async read => (await read())!
+        }, {symbol:'CETUS-USDT',side:'sell',step:'sell',size:'100',decimals:9})
+        if (mode === 'invalid') await assert.rejects(sell(), /unwind_book_empty/)
+        else assert.equal((await sell()).fill.dealFunds, '5')
+        assert.equal(lookups, 1)
+        assert.equal(reads, mode === 'existing' ? 0 : 1)
+        assert.deepEqual(writes.map(x=>[x.type,x.side,x.amount,x.price,x.time_in_force]),
+            mode === 'thin' ? [['market','sell','100',undefined,'ioc']] : [])
+    })
+}
+
 test('Gate funded acceptance is sequential with five per leg, separate from KuCoin',()=>{
     const args=['--venue','gate','--usd','5']
     const parsed=parseClosedLoopArgs(args)

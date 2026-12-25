@@ -5,7 +5,7 @@ import { lifecycle } from '../../core/engine.ts'
 import { ledgerFor, type Corridor } from '../../core/corridors.ts'
 import { primary } from '../../adapters/index.ts'
 import { floorToLot } from './amounts.ts'
-import { guardMarketSell, unwindSlippageBps, unwindSwap } from './unwindSlippage.ts'
+import { unwindSlippageBps, unwindSwap } from './unwindSlippage.ts'
 import { executeIocOrder } from '../../cex/iocOrder.ts'
 import { executeMarketOrder, marketSellProceeds } from '../../cex/marketOrder.ts'
 import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
@@ -133,7 +133,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 normalizeSuiHexAddress(x.address)===recipient&&x.status==='SUCCESS'))
             return validateDepositAmount(deposit.amount, output, decimals, plan.depositPrecision)
         }
-        async function prepareSale(creditedRaw: bigint, market: typeof tokenMarket, entryBid: number) {
+        async function prepareSale(creditedRaw: bigint, market: typeof tokenMarket) {
             const { currency, decimals, lot, minSize, minFunds } = market
             const sellableRaw = floorToLot(creditedRaw, lot)
             if (sellableRaw < lot || sellableRaw < minSize) throw Error('sell_size_below_lot')
@@ -143,7 +143,6 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             record('kucoin_sell_transfer_pending')
             await move({ clientOid: clientOid(id, path === 1 ? 'p1-in-sui' : 'p2-in-tok'), currency, from: 'main', to: 'trade', amount: tokens })
             return async () => {
-                await guardMarketSell(market.symbol, Number(sellableRaw) / 10 ** decimals, entryBid, unwindBps, ctx.marketData)
                 const size = decimal(sellableRaw, decimals)
                 const { fill } = await executeMarketOrder(orders, { ...market, side: 'sell', step: 'sell', size })
                 const netUsdtRaw = marketSellProceeds(fill, size, decimals)
@@ -235,7 +234,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 if (!suiSell) throw Error('missing_sui_sell_plan')
                 const sell = await prepareSale(deposit.creditedRaw, {
                     ...suiSell, currency: 'SUI', symbol: 'SUI-USDT', decimals: SUI_TOKEN.decimals
-                }, plan.suiSellPrice ?? suiSell.limitPrice)
+                })
                 const { recovered, dust } = await serializeFunds(sell)
                 return await settle(transfer.digest!, result.gas + transfer.gas, recovered - spent, dust)
             }
@@ -262,7 +261,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 poll: <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval),
                 record: (state: LedgerRecord['state'], extra?: { reference: string }) => { record(state, extra) }
             }
-            const sell = await prepareSale(deposit.creditedRaw, tokenMarket, plan.price)
+            const sell = await prepareSale(deposit.creditedRaw, tokenMarket)
             const sent = await serializeFunds(async () => {
                 const sold = await sell()
                 return submitSuiReplenishment(replenish, sold.netUsdtRaw)

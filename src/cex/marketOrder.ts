@@ -19,6 +19,11 @@ function assertMarketMetadata(snap: Order, oid: string, symbol: string, side: st
         ('symbol' in snap && snap.symbol !== symbol) || ('side' in snap && snap.side !== side)) throw Error('market_metadata_mismatch')
 }
 
+function positiveLevel(value: unknown) {
+    if (typeof value !== 'number' && !isDecimal(value)) return false
+    return Number.isFinite(Number(value)) && Number(value) > 0
+}
+
 // Market orders are never resent: an existing clientOid is adopted, and any incomplete fill fails closed.
 export async function executeMarketOrder(context: OrderContext, order: MarketOrder) {
     const { k, id, poll, assertCanCommit, markPending, record } = context
@@ -27,6 +32,13 @@ export async function executeMarketOrder(context: OrderContext, order: MarketOrd
         throw Error('invalid_market_order')
     const oid = clientOid(id, step)
     const prior = await k.getOrderByClientOid(oid, symbol)
+    // Only new post-credit sells need a bid. Always reconcile an existing order, even if the book has emptied.
+    if (side === 'sell' && prior === null) {
+        const bids = (await k.orderbook(symbol))?.bids
+        const tradable = Array.isArray(bids) && bids.some(level => Array.isArray(level) && level.length === 2 &&
+            positiveLevel(level[0]) && positiveLevel(level[1]))
+        if (!tradable) throw Error('unwind_book_empty')
+    }
     markPending()
     if (prior !== null) assertMarketMetadata(prior, oid, symbol, side)
     else assertCanCommit(false)

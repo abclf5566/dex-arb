@@ -24,7 +24,7 @@ config/corridors/*.json
 
 公開與私有端點均透過 CCXT 4.5.98。共用設定在 `src/cex/ccxtFactory.ts`，私有客戶端按交易所與連線設定重用。使用 [CCXT 交易所原生方法](https://github.com/ccxt/ccxt/wiki/manual#implicit-api-methods)，保留金額字串、原始委託 ID 與充提網路欄位。單一 KuCoin 交易對規格透過 CCXT 的 request 讀取。Aftermath 與 Sui GraphQL 保留鏈上介面。充提複查、精度取整、白名單、滑點、鎖及帳本仍由本專案負責。
 
-KuCoin revision 3 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid)。內轉使用 V2 POST /api/v2/accounts/inner-transfer，請求帶 clientOid、currency、from、to、amount（from/to 為小寫 main/trade），回應 data.orderId；不使用需要 Universal Transfer 權限的 V3 universal-transfer。查單會帶入交易對，將 active 對應到引擎的 isActive。只有 HF 查單回 HTTP 200 且 `data` 明確為 `null`，或符合舊版查無訂單業務碼與訊息的回應，才能視為不存在。一般 404、省略 `data` 的成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
+KuCoin revision 4 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid)。內轉使用 V2 POST /api/v2/accounts/inner-transfer，請求帶 clientOid、currency、from、to、amount（from/to 為小寫 main/trade），回應 data.orderId；不使用需要 Universal Transfer 權限的 V3 universal-transfer。查單會帶入交易對，將 active 對應到引擎的 isActive。只有 HF 查單回 HTTP 200 且 `data` 明確為 `null`，或符合舊版查無訂單業務碼與訊息的回應，才能視為不存在。一般 404、省略 `data` 的成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
 
 `src/cex/baseExchange.ts` 提供共用行情型別、精度快照與查單輪詢。委託必須經 `iocOrder.ts` 或 `marketOrder.ts`，精度由 `precision.ts` 統一處理。舊帳本的事件名稱為相容性保留，走廊 ID 才是場地識別。Sui 的回補與入帳核對留在執行層。
 
@@ -42,13 +42,19 @@ KuCoin revision 3 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-t
 
 交易精度短期快取，充提狀態每輪重讀。暫停的幣仍參與網路狀態檢查。代幣充提兩向都要開放，A 回充另查 SUI 入金，B 另查 SUI 出金。新買單、鏈上簽送和提幣前再查。若已成交才停提，須人工對帳。重新開放只恢復候選，不會自動重送未決交易。
 
-Gate revision 3 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法。共用 `precision.ts` 做整數量化。Gate spot 使用單帳戶核對可用額，不送 KuCoin 式內轉。帳本保留歷史狀態名稱，交易所由 corridorId 判定。Gate 的客製訂單 ID 只能查待成交委託，已送單後必須使用 Gate 訂單 ID 輪詢，未知結果禁止重送。參考 [Gate 現貨](https://www.gate.com/docs/developers/apiv4/en/spot/)、[錢包](https://www.gate.com/docs/developers/apiv4/en/wallet/) 與 [CCXT 手冊](https://github.com/ccxt/ccxt/wiki/manual)。
+Gate revision 4 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法。共用 `precision.ts` 做整數量化。Gate spot 使用單帳戶核對可用額，不送 KuCoin 式內轉。帳本保留歷史狀態名稱，交易所由 corridorId 判定。Gate 的客製訂單 ID 只能查待成交委託，已送單後必須使用 Gate 訂單 ID 輪詢，未知結果禁止重送。參考 [Gate 現貨](https://www.gate.com/docs/developers/apiv4/en/spot/)、[錢包](https://www.gate.com/docs/developers/apiv4/en/wallet/) 與 [CCXT 手冊](https://github.com/ccxt/ccxt/wiki/manual)。
 
 ## 兩條路徑
 
 - Path 1 用所選交易所的 USDT 限價 IOC 買入，實際成交量扣費後內轉提幣，到帳後刷新報價換回 SUI。若啟用 atomic 且水位足夠，先把 SUI 換回機器人錢包，再另送一筆只含拆分與轉帳的乾淨 SUI 轉帳到交易所 SUI 充幣地址，以第二筆 digest 匹配到帳，再內轉賣出。拆成兩筆是為了避免 KuCoin、Gate 等交易所的入帳索引漏掃 STEAMM/Suilend 等複雜 DEX PTB。換回成功後先記錄 `sui_swap_confirmed`，送出轉帳前記錄 `sui_deposit_submitted`；轉帳失敗或中斷一律進入人工對帳，不會沿用換回的 digest，也不會重送。回充路徑預留兩筆交易的 gas。低水位時以錢包為收款人，不再賣出，損益含持有 SUI 的估值，不能當成已收回的 USDT。
 - Path 2 在鏈上把 SUI 換成代幣，充到主帳戶，內轉後賣出。賣單、買回 SUI、劃轉與提交提幣連續持有帳戶資金鎖。交易所回報成功後仍需錢包增量達標。重疊期間以預期回補量為可認列上限。實際收益以淨回補 SUI 扣除投入和 gas 計算。
 - 兩路各有一個 slot。同一輪合併共用的 SUI 市場請求。單一代幣盤口失敗只跳過該幣。派單前重取市場資料和實際數量，並驗證深度、成本和最低輸出。
+
+### 入帳後的市價賣出
+
+兩條路徑由 `prepareSale` 核對本次入帳、數量步進及交易所最低下單要求。`src/cex/marketOrder.ts` 先用 clientOid 查單，已有委託時直接核對成交。只有確認查無委託才重讀該所買盤。至少一檔價格與數量均為有限正數就送一筆市價賣單，不要求深度覆蓋整筆，不設最低賣價。可成交量與實收 USDT 以交易所回報為準。
+
+無有效買盤時不送單。部分成交、零成交、回應不明或讀取失敗一律停下對帳，不續賣剩餘數量。Path 2 未確認賣出全額前不得啟動回購。`unwindSlippageBps` 的 200 bps 上限仍用於 Path 1 鏈上換回 SUI 和 Path 2 買回 SUI。
 
 ## 失敗與本金
 

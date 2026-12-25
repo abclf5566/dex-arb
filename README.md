@@ -72,9 +72,15 @@ npm run watch -- --venue=all --dry-run --usd 100 --symbols CETUS,DEEP --max-tick
 
 兩所共用 CCXT 初始化、錯誤分類、查單輪詢、委託精度及限流退避。讀取遇到限流最多重試 4 次。下單、提幣、內轉、建址和 Gate 取得充幣地址都不自動重送。金鑰變更後請重新啟動，並依驗收規則重新綁定。
 
+## 入帳後賣回 USDT
+
+Path 1 回充後賣 SUI，Path 2 入帳後賣目標幣。確認入帳及交易規格後，只要有有效買盤，就按本次可賣數量送一次市價單。**沒有跌幅上限，即使跌幅超過 2% 或買盤深度不足仍會送單，可能大幅虧損或只成交一部分。** 不會賣出原有庫存。
+
+沒有有效買盤、部分成交、零成交或結果不明時，進入 `manual_reconcile_required`，不重送。Path 2 僅在確認全額成交後才用實收 USDT 買回 SUI。進場深度、DEX 最低輸出、回購 SUI 漲幅與充提檢查維持原規則。
+
 ## 升級前
 
-**本版 KuCoin 和 Gate 均使用 revision 3，更新帳戶交易費與提幣費驗證。** KuCoin 改用 HF 訂單；內轉使用 V2 inner-transfer（同一帳戶 main 與 trade 之間，只需一般交易權限，不需 Universal Transfer 權限）。Gate 使用共用的查單、費率限制與本金規則。 實盤升級前須重新完成 [三關驗收](docs/REVIEW_CHECKLIST.md)，舊的實盤服務請先維持原版。通過後可沿用原有 `WATCH_ARGS`。服務檔預設仍為 `--dry-run`。保留原本的 `--live --confirm-live`、帳戶與錢包開關才會進入實盤。若要沿用 `--ledger`，單走廊時只接受 `ledger/kucoin-sui-exec.jsonl`。多走廊請省略，由系統逐一分配。舊版的 `--watch` 可以保留。
+**KuCoin 和 Gate 已升至 revision 4。舊版驗收紀錄無法啟動實盤。** KuCoin 改用 HF 訂單；內轉使用 V2 inner-transfer（同一帳戶 main 與 trade 之間，只需一般交易權限，不需 Universal Transfer 權限）。Gate 使用共用的查單、費率限制與本金規則。 實盤升級前須重新完成 [三關驗收](docs/REVIEW_CHECKLIST.md)，舊的實盤服務請先維持原版。通過後可沿用原有 `WATCH_ARGS`。服務檔預設仍為 `--dry-run`。保留原本的 `--live --confirm-live`、帳戶與錢包開關才會進入實盤。若要沿用 `--ledger`，單走廊時只接受 `ledger/kucoin-sui-exec.jsonl`。多走廊請省略，由系統逐一分配。舊版的 `--watch` 可以保留。
 
 在與服務相同的工作目錄、帳號和環境下，以下指令只檢查啟動設定和帳本。**保留 `--preflight`**，移除它就會進入實盤監控。
 

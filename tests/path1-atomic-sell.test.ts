@@ -186,7 +186,7 @@ test('a positive edge below the production threshold is ranked but never funded'
     assert.deepEqual(events, [])
 })
 
-test('only authorized loss test sells 3 of 3.05695044 SUI with a market order after the crash guard', async t => {
+test('only authorized loss test sells 3 of 3.05695044 SUI with a market order after checking for a valid bid', async t => {
     const f = closedLoop(t, 0.651)
     const args = [...f.args, '--mode', 'path1', '--symbol', 'CETUS', '--usd', '2', '--atomic-deposit-ptb', '--execute']
     const blocked = await runClosedLoopTest(args, f.deps)
