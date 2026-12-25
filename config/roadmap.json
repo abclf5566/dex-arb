@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-24",
+  "updatedAt": "2026-12-25",
   "rules": {
     "writers": [
       "researcher",
@@ -46,6 +46,12 @@
     }
   ],
   "done": [
+    {
+      "id": "RM-020",
+      "title": "Path 1 回充改為換回錢包後獨立乾淨 SUI 轉帳，避免交易所漏掃複雜 PTB 入帳",
+      "owner": "鏈上套利研究員",
+      "status": "implemented_offline"
+    },
     {
       "id": "RM-019",
       "title": "移除未接線的 Gate 參數解析、舊 Sui 預檢與模擬程式，啟用 TypeScript 未使用程式碼檢查",

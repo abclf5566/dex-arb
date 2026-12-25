@@ -67,7 +67,7 @@ export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1',
         getDepositAddress: async currency => [{ currency, chain: 'sui', address }],
         listDeposits: async currency => ({ items: [{
             currency: currency!, address, status: 'SUCCESS', amount: currency === 'SUI' ? credit : '2.2',
-            walletTxId: currency === 'SUI' ? 'p1' : events.includes('transfer') ? 'transfer' : 'p2'
+            walletTxId: currency === 'SUI' ? (events.includes('transfer') ? 'transfer' : 'p1') : events.includes('transfer') ? 'transfer' : 'p2'
         }] })
     }
     let intent: Swap
@@ -77,7 +77,7 @@ export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1',
         balanceChanges: [
             { owner, coinType: intent.coinIn, amount: -intent.amountRaw },
             { owner, coinType: sui, amount: -1n },
-            { owner: intent.recipient, coinType: intent.coinOut, amount: intent.coinOut === sui ? output : 2_200_000n }
+            { owner: intent.recipient, coinType: intent.coinOut, amount: intent.kind === 'transfer' ? intent.amountRaw : intent.coinOut === sui ? output : 2_200_000n }
         ]
     })
     const adapter: SuiAdapter = {

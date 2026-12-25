@@ -54,7 +54,7 @@ function fixture(first = true, prior = false, output = 2200000000000n) {
         sui: {
             build: async (x) => {
                 intent = x;
-                if (first) assert.equal(x.amountRaw, 1908540999999n);
+                if (first && x.kind === 'swap') assert.equal(x.amountRaw, 1908540999999n);
                 assert.ok(x.minOutRaw > 0n);
                 return { bytes: new Uint8Array([1]), funding: 'addressBalance', onChainMinOutRaw: x.minOutRaw };
             }, simulateTransaction: async () => { events.push('simulate'); return effects(); }, signAndExecute: async () => { events.push(intent.kind); return effects(); }
@@ -391,7 +391,7 @@ for(const first of [true,false]){
     for(const create of [false,true]) test('atomic credit and settlement '+run.name+' create='+create,async()=>{
         const {deps,events}=fixture(first)
         const k=deps.kucoin!,build=deps.sui!.build
-        deps.sui!.build=async i=>{assert.equal(i.recipient,remote);return build(i)}
+        deps.sui!.build=async i=>{assert.equal(i.recipient,!first||i.kind==='transfer'?remote:i.owner);return build(i)}
         k.getDepositAddress=async currency=>{
             events.push('destination')
             return [{currency,chain:'sui',address:remote,memo:''}]
@@ -420,7 +420,7 @@ for(const first of [true,false]){
         assert.equal(result.state,'settled')
         assert.equal(result.reference,'digest')
         assert.deepEqual(events.filter(e=>e!=='balance'),first?
-            ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1968','withdraw','simulate','swap','credit','test-p1-in-sui 11','lookup','sell']:
+            ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1968','withdraw','simulate','swap','simulate','transfer','credit','test-p1-in-sui 11','lookup','sell']:
             ['destination','simulate','swap','credit','test-p2-in-tok 2200','lookup','sell','lookup', 'buy', 'buy-sui', 'xfer-sui', 'test-xfer-sui 10.88', 'withdraw', 'withdraw-sui'])
         if(first)assert.equal(result.realizedUsd,2.058)
     })

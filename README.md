@@ -24,6 +24,8 @@ npm run watch -- --dry-run --usd 10 --symbols CETUS,DEEP --max-ticks 1 --atomic-
 | 共用引擎、走廊、故障排查 | [系統架構](docs/ARCHITECTURE.md) |
 | 新增場地、上線門檻、回滾 | [驗收與發布](docs/REVIEW_CHECKLIST.md) |
 
+Path 1 回充（`--atomic-deposit-ptb`）改為兩筆交易：先把目標幣換回機器人錢包的 SUI，再以獨立的乾淨 SUI 轉帳送到交易所充幣地址，並以轉帳 digest 對帳入帳。低水位 `retain_native` 仍只換回錢包、不轉出。
+
 ## 兩所費率預演
 
 日常掃描使用 `npm run watch`。只想用一次 Gate 提幣費快照預演指定幣種，可執行 `node scripts/gate-fee-watch.ts CETUS,DEEP 50`。這個入口固定預演 10 輪，將快照當作估值。掃描全部幣種請使用主入口的 `--symbols ALL`。

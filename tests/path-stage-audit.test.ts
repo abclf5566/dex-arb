@@ -321,7 +321,7 @@ test('P1 atomic SUI credit accepts full or floored credit and uses it for overla
         const result = await exec.executePath1({ ...request, atomicDepositPtb: true }, deps);
         if (amount === '11.12345678' || amount === '11.123456789') {
             assert.equal(result.state, 'settled', result.detail);
-            assert.equal(result.realizedUsd, (22.2 - 0.022) - (19.9 + 0.02) + (Number(raw(amount, 9)) - 11_100_000_000 - 1) * 2 / 1e9);
+            assert.equal(result.realizedUsd, (22.2 - 0.022) - (19.9 + 0.02) + (Number(raw(amount, 9)) - 11_100_000_000 - 2) * 2 / 1e9);
         } else {
             assertManual(result);
             assert.equal(result.detail, 'deposit_amount_mismatch');

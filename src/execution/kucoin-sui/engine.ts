@@ -123,7 +123,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
             }, adapter, true);
         }
-        const required = path === 1 ? SUI_GAS_BUFFER_MIST : amount + path2GasBuffer(atomicDepositPtb)
+        // Path 1 returning to the CEX sends a swap and a separate SUI deposit transfer.
+        const required = path === 1 ? (atomicDepositPtb ? 2n : 1n) * SUI_GAS_BUFFER_MIST : amount + path2GasBuffer(atomicDepositPtb)
         const gas = async () => assertGasReserve(await balance(owner, SUI_TOKEN.coinType), transferredInput ? SUI_GAS_BUFFER_MIST : required, floor)
         const move = moveFunds.bind(null, k, assertLock, interval)
         async function credit(currency:string,recipient:string,digest:string,output:bigint,decimals:number){
@@ -215,19 +216,28 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                     atomicDepositPtb = false
                     suiRecipient = owner
                 }
-                const result=await swap(delta>bought?bought:delta,suiRecipient)
+                // Path 1 always swaps back to the bot wallet; a CEX return is a separate clean SUI transfer.
+                const result=await swap(delta>bought?bought:delta)
                 const spent = Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0)
                 if (!atomicDepositPtb) return await settle(result.digest!, result.gas, -spent, result.output)
                 record('sui_swap_confirmed', { reference: result.digest })
-                const deposit = await credit('SUI', suiRecipient, result.digest!, result.output, SUI_TOKEN.decimals)
-                record('kucoin_deposit_credited', { reference: result.digest })
+                transferredInput = true
+                submittedDigest = undefined // A later transfer failure must not inherit the confirmed swap digest.
+                await gas()
+                record('sui_deposit_submitted')
+                const transfer = await executeSui({
+                    kind: 'transfer', owner, recipient: suiRecipient, coinIn: SUI_TOKEN.coinType, coinOut: SUI_TOKEN.coinType,
+                    amountRaw: result.output, minOutRaw: result.output, protocols: [], funding: 'addressBalance'
+                }, adapter, true)
+                const deposit = await credit('SUI', suiRecipient, transfer.digest!, result.output, SUI_TOKEN.decimals)
+                record('kucoin_deposit_credited', { reference: transfer.digest })
                 const suiSell = plan.suiSell
                 if (!suiSell) throw Error('missing_sui_sell_plan')
                 const sell = await prepareSale(deposit.creditedRaw, {
                     ...suiSell, currency: 'SUI', symbol: 'SUI-USDT', decimals: SUI_TOKEN.decimals
                 }, plan.suiSellPrice ?? suiSell.limitPrice)
                 const { recovered, dust } = await serializeFunds(sell)
-                return await settle(result.digest!, result.gas, recovered - spent, dust)
+                return await settle(transfer.digest!, result.gas + transfer.gas, recovered - spent, dust)
             }
             const recipient = await k.depositAddress(currency, owner)
             const result = await swap(amount,atomicDepositPtb?recipient:owner);

@@ -195,7 +195,7 @@ test('Gate loop evidence requires two separate completed paths in order',()=>{
     const common={corridorId:profile.id,dryRun:false,symbol:'CETUS',assetId:first.target.coinType,usd:5,
         before:{sui:'10'},after:{sui:'11'},reference:'digest',realizedUsd:0.02,at:1}
     const a=['planned','kucoin_order_placed','kucoin_order_filled','kucoin_withdraw_transfer_pending','withdrawal_submitted',
-        'withdrawal_confirmed_onchain','sui_swap_confirmed','kucoin_deposit_credited','kucoin_sell_transfer_pending','kucoin_sell_submitted','settled'] as const
+        'withdrawal_confirmed_onchain','sui_swap_confirmed','sui_deposit_submitted','kucoin_deposit_credited','kucoin_sell_transfer_pending','kucoin_sell_submitted','settled'] as const
     const b=['planned','sui_swap_submitted','sui_swap_confirmed','sui_deposit_submitted','kucoin_deposit_credited','kucoin_sell_transfer_pending',
         'kucoin_sell_submitted','kucoin_sui_bought','kucoin_sui_transfer_pending','withdrawal_submitted','withdrawal_confirmed_onchain','settled'] as const
     const one=a.map(state=>({...common,path:1 as const,state,tradeId:'a'}))

@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { executePath1, loadRecords, verifyEffects, buildPtb, type Swap } from '../src/execution/kucoin-sui/index.ts'
+import { fixture, first, cetus, sui, address, owner } from './closedLoopFixture.ts'
+
+const atomic = { ...first, atomicDepositPtb: true }
+const states = (ledgerPath: string) => loadRecords(ledgerPath).filter(r => r.tradeId === 'first')
+
+test('Path 1 return_to_cex swaps to the wallet, then sends a clean SUI transfer credited by its own digest', async t => {
+    const f = fixture(t, 3_056_950_444n, '3.05695044', 0.7)
+    const build = t.mock.method(f.adapter, 'build')
+    const result = await executePath1(atomic, f.deps)
+    assert.equal(result.state, 'settled', result.detail)
+    assert.equal(result.disposition, 'return_to_cex')
+    const intents = build.mock.calls.map(c => c.arguments[0])
+    assert.deepEqual(intents.map(i => [i.kind, i.coinIn, i.recipient]), [['swap', cetus.coinType, owner], ['transfer', sui, address]])
+    assert.equal(intents[1].amountRaw, 3_056_950_444n)
+    assert.equal(intents[1].minOutRaw, 3_056_950_444n)
+    const rows = states(f.ledgerPath)
+    assert.deepEqual(rows.map(r => r.state).slice(5), [
+        'withdrawal_confirmed_onchain', 'sui_swap_submitted', 'sui_swap_confirmed', 'sui_deposit_submitted',
+        'kucoin_deposit_credited', 'kucoin_sell_transfer_pending', 'kucoin_sell_submitted', 'settled'
+    ])
+    assert.equal(rows.find(r => r.state === 'sui_swap_confirmed')?.reference, 'p1')
+    assert.equal(rows.find(r => r.state === 'kucoin_deposit_credited')?.reference, 'transfer')
+    assert.equal(result.reference, 'transfer')
+    // Both Sui transactions pay 1 mist of gas in the fixture.
+    assert.ok(f.events.includes('wait-p1') && f.events.includes('wait-transfer'))
+})
+
+test('Path 1 retain_native executes only the swap to the wallet', async t => {
+    for (const request of [first, atomic]) {
+        const f = fixture(t, 3_056_950_444n, '3.05695044', 0.7)
+        const build = t.mock.method(f.adapter, 'build')
+        if (request === atomic) {
+            const { balance } = f.deps
+            f.deps.balance = async (a, coin) => coin === sui ? 950_000_000n : balance(a, coin)
+        }
+        const result = await executePath1(request, f.deps)
+        assert.equal(result.state, 'settled', result.detail)
+        assert.equal(result.disposition, 'retain_native')
+        assert.deepEqual(build.mock.calls.map(c => [c.arguments[0].kind, c.arguments[0].recipient]), [['swap', owner]])
+        assert.ok(!f.events.includes('transfer'))
+        assert.ok(!states(f.ledgerPath).some(r => r.state === 'sui_deposit_submitted'))
+    }
+})
+
+for (const stage of ['pre-broadcast', 'post-broadcast'] as const) {
+    test('Path 1 transfer failure ' + stage + ' requires reconciliation without reusing the swap digest', async t => {
+        const f = fixture(t, 3_056_950_444n, '3.05695044', 0.7)
+        const build = f.adapter.build, wait = f.adapter.waitForTransaction!
+        let transfers = 0
+        f.adapter.build = async i => {
+            if (i.kind === 'transfer') {
+                transfers++
+                if (stage === 'pre-broadcast') throw Error('transfer_build_failed')
+            }
+            return build(i)
+        }
+        f.adapter.waitForTransaction = async id => {
+            if (stage === 'post-broadcast' && id === 'transfer') throw Error('transfer_wait_timeout')
+            return wait(id)
+        }
+        const result = await executePath1(atomic, f.deps)
+        assert.equal(result.state, 'manual_reconcile_required')
+        assert.equal(result.reference, stage === 'pre-broadcast' ? undefined : 'transfer')
+        assert.notEqual(result.reference, 'p1')
+        const rows = states(f.ledgerPath).map(r => r.state)
+        assert.deepEqual(rows.slice(-3), ['sui_swap_confirmed', 'sui_deposit_submitted', 'manual_reconcile_required'])
+        assert.equal(transfers, 1)
+        assert.ok(!f.events.includes('sell'))
+        // An unresolved transfer blocks any new trade instead of resending.
+        await assert.rejects(executePath1({ ...atomic, tradeId: 'again' }, f.deps), /manual_reconcile_required/)
+        assert.equal(transfers, 1)
+    })
+}
+
+const deposit: Swap = {
+    owner: '0x1', recipient: '0x3', kind: 'transfer', funding: 'addressBalance', protocols: [],
+    coinIn: sui, coinOut: sui, amountRaw: 3_056_950_444n, minOutRaw: 3_056_950_444n
+}
+
+test('SUI deposit transfer PTB only splits the amount and transfers it to the CEX address', () => {
+    for (const fromGas of [false, true]) {
+        const { commands } = buildPtb(deposit, [], '', '', fromGas).getData()
+        const names = commands.map(c => c.SplitCoins ? 'SplitCoins' : c.TransferObjects ? 'TransferObjects' : c.MoveCall?.function)
+        assert.deepEqual(names, fromGas
+            ? ['SplitCoins', 'into_balance', 'from_balance', 'TransferObjects']
+            : ['redeem_funds', 'from_balance', 'TransferObjects'])
+        const target = commands.at(-1)!.TransferObjects
+        assert.ok(target)
+    }
+    const coinFunded = buildPtb(deposit, ['0x9']).getData().commands
+    assert.equal(coinFunded[0].SplitCoins?.coin.$kind, 'Input')
+})
+
+test('SUI deposit transfer effects require exact recipient credit and owner spend of amount plus gas', () => {
+    const gas = 2_000_000n, amount = deposit.amountRaw
+    const effects = (ownerDelta: bigint, received: bigint, extra: { owner: string; coinType: string; amount: bigint }[] = []) => ({
+        success: true, digest: 'deposit', gasEffects: { netRaw: gas },
+        balanceChanges: [
+            { owner: '0x1', coinType: sui, amount: ownerDelta },
+            { owner: '0x3', coinType: sui, amount: received },
+            ...extra
+        ]
+    })
+    const verified = verifyEffects(deposit, effects(-(amount + gas), amount))
+    assert.equal(verified.output, amount)
+    assert.equal(verified.gas, gas)
+    for (const bad of [
+        effects(-(amount + gas) - 1n, amount),
+        effects(-(amount + gas) + 1n, amount),
+        effects(-(amount + gas), amount - 1n),
+        effects(-(amount + gas), amount + 1n),
+        effects(-(amount + gas), amount, [{ owner: '0x4', coinType: sui, amount: 1n }])
+    ]) assert.throws(() => verifyEffects(deposit, bad), /invalid effects/)
+})

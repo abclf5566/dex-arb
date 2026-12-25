@@ -3,7 +3,7 @@ import test, { type TestContext } from 'node:test'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify,
     type Dependencies, type Swap } from '../src/execution/kucoin-sui/index.ts'
 import { guardMarketSell, unwindFloor, unwindSwap } from '../src/execution/kucoin-sui/unwindSlippage.ts'
-import { fixture, first, second, sui, address } from './closedLoopFixture.ts'
+import { fixture, first, second, sui, address, owner } from './closedLoopFixture.ts'
 
 const entryOut = 3_056_950_444n
 const planAmount = 1_998_000_000n
@@ -41,7 +41,7 @@ function setup(t: TestContext, driftBps: number, sellBidAfterCredit?: number) {
         const rt = i.completeRoute as { tag?: string } | undefined
         if (i.kind !== 'swap' || !rt?.tag) return e
         const out = BigInt(rt.tag.slice(6))
-        return { ...e, balanceChanges: e.balanceChanges.map(c => c.coinType === sui && c.owner === i.recipient ? { ...c, amount: out } : c) }
+        return { ...e, balanceChanges: e.balanceChanges.map(c => c.coinType === sui && c.owner === i.recipient && c.amount > 0n ? { ...c, amount: out } : c) }
     }
     const simulate = f.adapter.simulateTransaction
     f.adapter.simulateTransaction = async b => driftOutput(await simulate(b))
@@ -79,7 +79,9 @@ for (const bps of [60, 100, 150, 195]) {
         assert.ok(swap.minOutRaw <= drift(bps))
         const floor = unwindFloor({ amount: planAmount, minimumOutputRaw: 0n, quote: { coinOutRaw: entryOut } }, swap.amountRaw, 200)
         assert.ok(swap.minOutRaw >= floor && swap.minOutRaw < entryOut * swap.amountRaw / planAmount)
-        assert.equal(swap.recipient, address)
+        assert.equal(swap.recipient, owner)
+        const sent = f.intents.find(i => i.kind === 'transfer')!
+        assert.deepEqual([sent.coinIn, sent.recipient], [sui, address])
     })
 }
 

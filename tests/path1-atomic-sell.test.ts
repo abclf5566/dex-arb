@@ -7,7 +7,7 @@ import {
     loadRecords, scan, verify, type Dependencies
 } from '../src/execution/kucoin-sui/index.ts'
 import * as clients from '../src/strategies/kucoin-sui-arb/clients.ts'
-import { fixture, first, second, cetus, sui, address } from './closedLoopFixture.ts'
+import { fixture, first, second, cetus, sui, address, owner } from './closedLoopFixture.ts'
 import { suiMarket } from './suiSellFixture.ts'
 
 const atomic = { ...first, atomicDepositPtb: true }
@@ -31,7 +31,9 @@ test('atomic CETUS settles recovered USDT, leaving only the credited sub-lot in 
     assert.equal(result.state, 'settled', result.detail)
     assert.equal(result.realizedUsd, 0.196 - 2e-9 + 0.05695044 * 2)
     const [swap] = build.mock.calls[0].arguments
-    assert.deepEqual([swap.coinIn, swap.coinOut, swap.recipient], [cetus.coinType, sui, address])
+    assert.deepEqual([swap.coinIn, swap.coinOut, swap.recipient], [cetus.coinType, sui, owner])
+    const sent = build.mock.calls[1].arguments[0]
+    assert.deepEqual([sent.kind, sent.coinIn, sent.recipient, sent.amountRaw], ['transfer', sui, address, 3_056_950_444n])
     assert.deepEqual(transfer.mock.calls[1].arguments[0], {
         clientOid: 'first-p1-in-sui', currency: 'SUI', from: 'main', to: 'trade', amount: '3'
     })
@@ -41,7 +43,7 @@ test('atomic CETUS settles recovered USDT, leaving only the credited sub-lot in 
     assert.equal(orders.get('first-sell')?.size, '3')
     assert.deepEqual(loadRecords(ledgerPath).map(r => r.state), [
         'planned', 'kucoin_order_placed', 'kucoin_order_filled', 'kucoin_withdraw_transfer_pending', 'withdrawal_submitted',
-        'withdrawal_confirmed_onchain', 'sui_swap_submitted', 'sui_swap_confirmed', 'kucoin_deposit_credited',
+        'withdrawal_confirmed_onchain', 'sui_swap_submitted', 'sui_swap_confirmed', 'sui_deposit_submitted', 'kucoin_deposit_credited',
         'kucoin_sell_transfer_pending', 'kucoin_sell_submitted', 'settled'
     ])
 })
@@ -79,7 +81,7 @@ test('simultaneous SUI and DEEP sells serialize lookup through final poll and ac
     // A queued sale cannot slip between the Path 2 sale and its buy-back.
     ids.splice(ids.indexOf('second-sell') + 1, 0, 'second-buy-sui')
     assert.deepEqual(trace, ids.flatMap(id => ['lookup ' + id, 'filled ' + id]))
-    assert.ok(Math.abs(a.realizedUsd! - ((2.1 - 0.002) - (1.9 + 0.002) + 56_950_439 * 2 / 1e9)) < 1e-12)
+    assert.ok(Math.abs(a.realizedUsd! - ((2.1 - 0.002) - (1.9 + 0.002) + 56_950_438 * 2 / 1e9)) < 1e-12)
     assert.ok(Math.abs(b.realizedUsd! - (2.2 - 0.002 - 1_000_000_001 * 2 / 1e9)) < 1e-12)
 })
 

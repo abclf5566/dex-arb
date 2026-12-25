@@ -50,7 +50,8 @@ export function advance(c: Corridor, stage: Stage, evidence: object, owner?: str
 }
 const flow = {
     1: ['planned','kucoin_order_placed','kucoin_order_filled','kucoin_withdraw_transfer_pending','withdrawal_submitted',
-        'withdrawal_confirmed_onchain','sui_swap_confirmed','kucoin_deposit_credited','kucoin_sell_transfer_pending','kucoin_sell_submitted','settled'],
+        'withdrawal_confirmed_onchain','sui_swap_confirmed','sui_deposit_submitted',
+        'kucoin_deposit_credited','kucoin_sell_transfer_pending','kucoin_sell_submitted','settled'],
     2: ['planned','sui_swap_submitted','sui_swap_confirmed','sui_deposit_submitted','kucoin_deposit_credited','kucoin_sell_transfer_pending',
         'kucoin_sell_submitted','kucoin_sui_bought','kucoin_sui_transfer_pending','withdrawal_submitted','withdrawal_confirmed_onchain','settled']
 }
