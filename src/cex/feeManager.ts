@@ -1,3 +1,4 @@
+import { tradingFee } from './unified.ts'
 import type {SpotExchange} from './baseExchange.ts'
 import {privateApi,type ClientOptions} from './ccxtFactory.ts'
 import {runRequest} from './rateLimiter.ts'
@@ -36,7 +37,7 @@ export function kucoinFees(options:ClientOptions) {
     return async(symbol:string)=>{
         if(!/^[A-Z0-9]+-USDT$/.test(symbol))throw Error('invalid_fee_pair')
         const api=await (client??=privateApi('kucoin',options.proxyUrl,process.env,options).catch(e=>{client=undefined;throw e}))
-        const response=await runRequest('read',()=>api.privateGetTradeFees({symbols:symbol}),options)
+        const response=await runRequest('read',()=>tradingFee(api,symbol),options)
         const rows=response.data
         if(response.code!=='200000'||!Array.isArray(rows)||rows.length!==1||rows[0].symbol!==symbol)throw Error('kucoin_fee_missing')
         return tradeRate(rows[0].makerFeeRate,rows[0].takerFeeRate)

@@ -34,7 +34,10 @@ export function kucoin(profile: Corridor, options: Connection, mock?: KucoinPriv
         getAccounts: k.getAccounts, getOrderByClientOid: k.getOrderByClientOid, getOrder: k.getOrder,
         innerTransfer: k.innerTransfer, submitWithdrawal: k.submitWithdrawal,
         depositAddress,
-        placeOrder: async order => k.placeOrder((await prepare(order)).snapped)
+        async placeOrder(order) {
+            const {snapped,info} = await prepare(order)
+            return k.placeOrder(snapped,info)
+        }
     } satisfies ExchangePort
     return { ...exchange, network: api.fetchKucoinCurrencySui, mid: api.fetchKucoinMidPrice } satisfies SpotExchange
 }

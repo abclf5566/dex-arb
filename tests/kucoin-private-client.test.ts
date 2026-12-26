@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {createKucoinPrivateClient} from '../src/cex/kucoinPrivateClient.ts'
 import {isOrderNotFound} from '../src/cex/errors.ts'
 
+const steps={baseIncrement:'0.01',priceIncrement:'0.0001',quoteIncrement:'0.000001'}
 const credentials={apiKey:'fake-key',apiSecret:'fake-value',passphrase:'fake-pass'}
 function lookup(payload:unknown,status=200){
     return response(payload,status).getOrderByClientOid('oid', 'NAVX-USDT')
@@ -107,7 +108,7 @@ test('CCXT HF submits IOC, polls both IDs with the correct pair and normalizes a
         const data=method==='POST'?{orderId:'123'}:{active:path.includes('client-order'),id:'123'}
         return {status:200,headers:{},body:JSON.stringify({code:'200000',data})}
     }})
-    await client.placeOrder({symbol:'NAVX-USDT',side:'buy',type:'limit',clientOid:'oid',price:'0.0123',size:'14.25',timeInForce:'IOC'})
+    await client.placeOrder({symbol:'NAVX-USDT',side:'buy',type:'limit',clientOid:'oid',price:'0.0123',size:'14.25',timeInForce:'IOC'}, steps)
     assert.equal((await client.getOrderByClientOid('oid','NAVX-USDT'))?.isActive,true)
     assert.equal((await client.getOrder('123','NAVX-USDT')).isActive,false)
     assert.deepEqual(seen,['POST /api/v1/hf/orders','GET /api/v1/hf/orders/client-order/oid?symbol=NAVX-USDT',
@@ -176,5 +177,5 @@ test('KuCoin HF missing-order handling stays fail-closed for omitted data and no
     await assert.rejects(nullData.getAccounts('USDT'), /status=200, code=200000/);
     await assert.rejects(nullData.getDepositAddress('HAEDAL', 'sui'), /status=200, code=200000/);
     await assert.rejects(nullData.placeOrder({ symbol: 'HAEDAL-USDT', side: 'buy', type: 'limit', clientOid: 'oid',
-        price: '0.01', size: '1', timeInForce: 'IOC' }), /status=200, code=200000/);
+        price: '0.01', size: '1', timeInForce: 'IOC' }, steps), /status=200, code=200000/);
 });

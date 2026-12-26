@@ -6,7 +6,7 @@
 
 1. Researcher 只讀研究，Coordinator 分派與風控，Executor 負責受控執行。共讀 `src/core/corridors.ts`。禁止各自保存額度、狀態機、交易鎖、滑點公式或另開下單入口。
 2. 新交易所依 `src/cex/baseExchange.ts` 實作 `SpotExchange`，透過 `ccxtFactory.ts` 建立客戶端，共用 `rateLimiter.ts`、`errors.ts`、`orderRules` 和 `pollOrder`，新鏈只加一個 `DexPort`，在 `src/adapters/index.ts` 各自註冊。相容兩端再配 `config/corridors/<id>.json`。禁止複製 `kucoin-sui`、依交易所和鏈的組合寫分支或在 Bot 內呼叫私有 API。
-3. 依 [擴充步驟](docs/ARCHITECTURE.md#擴充步驟) 先寫隔離測試。能力不符先補共用介面，沒有原生實作就拒絕啟用。協定或資金語意改變時提升相關走廊的 `adapterRevision`，重過三關。禁止手填驗收紀錄或用 mock 解鎖。CEX 所有網路呼叫走 CCXT，轉接器保留原始精度、業務碼和網路核對。不得恢復舊版 KuCoin 手簽或免驗收分支。新增交易所須覆蓋 `tests/cex.test.ts` 的代理隔離、查無訂單、讀取限流、寫入不重送和預演禁止私有操作。
+3. 依 [擴充步驟](docs/ARCHITECTURE.md#擴充步驟) 先寫隔離測試。能力不符先補共用介面，沒有原生實作就拒絕啟用。協定或資金語意改變時提升相關走廊的 `adapterRevision`，重過三關。禁止手填驗收紀錄或用 mock 解鎖。CEX 優先使用 CCXT Unified API 和 `src/cex/unified.ts`。統一方法無法保留原始精度、業務碼、帳戶或網路語意時，才用 CCXT 原生方法，並記錄原因和補契約測試。所有 Bot 共用入帳後的分批賣出與對帳規則。不得恢復舊版 KuCoin 手簽或免驗收分支。新增交易所須覆蓋 `tests/cex.test.ts` 的代理隔離、查無訂單、讀取限流、寫入不重送和預演禁止私有操作。
 4. 資產使用鏈上 canonical ID、decimals 與核對過的池 ID。符號只供顯示和市場索引。所有下單經轉接層取整。Sui 簽名鎖涵蓋建構、模擬、核對 effects、簽送與等待可見。交易不確定時保留本金並對帳，禁止重送。
 5. 不輸出或提交金鑰、助記詞、API 參數原文、`.env`、`config/wallets.json`、`config/rules.json`、`src/bots/executor/bot.config.json`、`ledger/`。測試用隔離 fixture。沒有明確授權不得建立真地址、動用資金、發送通知或部署。
 6. `src/**/*.ts` 目標 250 行，最多 300 行。一般程式行最多 160 字元。停用碼留在 Git 歷史，現役程式禁止 import archive。架構、策略與狀態變更同一提交同步 README、架構文件和 roadmap。

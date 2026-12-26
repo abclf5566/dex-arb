@@ -6,8 +6,8 @@ import { ledgerFor, type Corridor } from '../../core/corridors.ts'
 import { primary } from '../../adapters/index.ts'
 import { floorToLot } from './amounts.ts'
 import { unwindSlippageBps, unwindSwap } from './unwindSlippage.ts'
-import { executeIocOrder } from '../../cex/iocOrder.ts'
-import { executeMarketOrder, marketSellProceeds } from '../../cex/marketOrder.ts'
+import { executeIocBuy } from '../../cex/iocOrder.ts'
+import { sellCredited } from '../../cex/marketOrder.ts'
 import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
 import { checkSellFunds } from './marketPlan.ts'
 import { acquireAssetLock, reserveSuiCapacity } from './concurrencyGuards.ts'
@@ -143,9 +143,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             record('kucoin_sell_transfer_pending')
             await move({ clientOid: clientOid(id, path === 1 ? 'p1-in-sui' : 'p2-in-tok'), currency, from: 'main', to: 'trade', amount: tokens })
             return async () => {
-                const size = decimal(sellableRaw, decimals)
-                const { fill } = await executeMarketOrder(orders, { ...market, side: 'sell', step: 'sell', size })
-                const netUsdtRaw = marketSellProceeds(fill, size, decimals)
+                const netUsdtRaw = await sellCredited(orders, market, sellableRaw)
                 return { recovered: Number(netUsdtRaw) / 1e18, netUsdtRaw, dust: creditedRaw - sellableRaw }
             }
         }
@@ -183,7 +181,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                         markPending()
                         record('kucoin_transfer_pending')
                     })
-                    return funded ? executeIocOrder(orders, { ...tokenMarket, side: 'buy' }) : undefined
+                    return funded ? executeIocBuy(orders, tokenMarket) : undefined
                 })
                 if (!buy) return record('aborted', { reason: 'insufficient_kucoin_usdt' })
                 const { orderId, fill } = buy

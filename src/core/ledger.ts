@@ -2,7 +2,8 @@ import { closeSync, constants, fsyncSync, mkdirSync, openSync, readFileSync, wri
 import { dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 type Common = 'planned' | 'sui_swap_submitted' | 'settled' | 'aborted' | 'failed' | 'manual_reconcile_required';
-type DepositSale = 'sui_swap_confirmed' | 'sui_deposit_submitted' | 'kucoin_deposit_credited' | 'kucoin_sell_transfer_pending' | 'kucoin_sell_submitted'
+type DepositSale = 'sell_slice_filled' |
+    'sui_swap_confirmed' | 'sui_deposit_submitted' | 'kucoin_deposit_credited' | 'kucoin_sell_transfer_pending' | 'kucoin_sell_submitted'
 export type Path1State = Common | DepositSale | 'kucoin_transfer_pending'
      | 'kucoin_order_placed' | 'kucoin_order_filled' | 'kucoin_withdraw_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
 export type Path2State = Common | DepositSale | 'kucoin_sui_buy_submitted' | 'kucoin_sui_bought' |
@@ -26,6 +27,9 @@ export interface LedgerRecord {
     realizedBps?: number;
     suiDeltaRaw?: string;
     reference?: string;
+    sellSize?: string;
+    netUsdt?: string;
+    remainingSize?: string;
     edgeBps?: number;
 }
 

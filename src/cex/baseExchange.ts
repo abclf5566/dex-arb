@@ -1,5 +1,5 @@
 import { isOrderNotFound } from './errors.ts'
-import type { ExchangePort, OrderRequest, Order } from '../core/ports.ts'
+import type { Levels, ExchangePort, OrderRequest, Order } from '../core/ports.ts'
 import { quantize } from './precision.ts'
 
 export interface NetworkStatus {
@@ -30,7 +30,7 @@ export interface MarketRules {
   quoteIncrement?: string
   minFunds?: string
 }
-export type Levels = readonly (readonly (number | string)[])[]
+export type { Levels }
 export interface L2Orderbook { asks: Levels; bids: Levels }
 
 export interface SpotExchange extends ExchangePort {

@@ -1,6 +1,6 @@
 import type { ExchangePort } from '../core/ports.ts'
 import { toRawUnits } from '../strategies/kucoin-sui-arb/tokens.ts'
-import { decimal, floorToLot, isDecimal, raw } from '../execution/kucoin-sui/amounts.ts'
+import { decimal, isDecimal, raw } from '../execution/kucoin-sui/amounts.ts'
 import { pollOrder } from './baseExchange.ts'
 import { clientOid } from '../core/ledger.ts'
 import type { Order } from '../core/ports.ts'
@@ -13,7 +13,8 @@ export interface OrderContext {
     assertCanCommit: (newBuy: boolean) => void
     beforeBuy?: () => Promise<void>
     markPending: () => void
-    record: (state: 'kucoin_order_placed' | 'kucoin_sell_submitted', extra: { reference: string }) => void
+    record: (state: 'kucoin_order_placed' | 'kucoin_sell_submitted' | 'sell_slice_filled',
+        extra: { reference: string; sellSize?: string; netUsdt?: string; remainingSize?: string }) => void
 }
 
 type IocOrder = {
@@ -24,45 +25,46 @@ type IocOrder = {
     tick: bigint
     lot: bigint
     takerFeeBps: number
-} & ({ side: 'buy'; tokens?: never } | { side: 'sell'; tokens: string })
+}
 
-export async function executeIocOrder(context: OrderContext, order: IocOrder) {
+export async function executeIocBuy(context: OrderContext, order: IocOrder) {
     const { k, id, usd, poll, assertCanCommit, markPending, record } = context
-    const { side, symbol, currency, decimals, limitPrice, tick, lot, takerFeeBps, tokens } = order
-    const buy = side === 'buy'
+    const { symbol, currency, decimals, limitPrice, tick, lot, takerFeeBps } = order
+    const side = 'buy'
     const oid = clientOid(id, side)
     const prior = await k.getOrderByClientOid(oid, symbol)
     if (prior !== null) {
         markPending()
         assertIocMetadata(prior, oid, symbol, side)
     }
-    const { cap, size } = orderBounds(limitPrice, buy, 0, tick, lot, usd, decimals, takerFeeBps, tokens)
-    if (buy && !prior) await context.beforeBuy?.()
-    assertCanCommit(buy && prior === null)
+    const cap = BigInt(Math.round(limitPrice * 1e10)) / tick * tick
+    const budget = toRawUnits(usd, 10 + decimals) * 10000n / BigInt(10000 + takerFeeBps)
+    if (cap <= 0n || budget < cap * lot) throw Error('invalid_order_size')
+    const size = decimal(budget / cap / lot * lot, decimals)
+    if (!prior) await context.beforeBuy?.()
+    assertCanCommit(prior === null)
     markPending()
-    record(buy ? 'kucoin_order_placed' : 'kucoin_sell_submitted', { reference: oid })
+    record('kucoin_order_placed', { reference: oid })
     const orderId = prior?.id ?? (await k.placeOrder({
         clientOid: oid, side, symbol, type: 'limit', timeInForce: 'IOC', size, price: decimal(cap, 10)
     })).orderId
     if (!validOrderId(orderId)) throw Error('ioc_metadata_mismatch')
-    const progress = trackOrderFills(prior, size, decimals, buy)
+    const progress = trackOrderFills(prior, size, decimals, true)
     const fill = await pollOrder(k, poll, orderId, symbol, snap => assertIocMetadata(snap, oid, symbol, side, orderId), progress)
     if (fill.id !== orderId || fill.symbol !== symbol || fill.side !== side) throw Error('ioc_metadata_mismatch')
     const dealSize = progress.finish(fill)
-    if (buy && dealSize === 0n) return { orderId, fill: null }
+    if (dealSize === 0n) return { orderId, fill: null }
     const funds = Number(fill.dealFunds)
     if (!Number.isFinite(funds) || funds <= 0 || !Number.isFinite(Number(fill.fee))) throw Error('invalid_order_amount')
-    if (buy) {
-        if (![currency, 'USDT'].includes(fill.feeCurrency)) throw Error('invalid_order_fee')
-        const spent = raw(fill.dealFunds, 18) + (fill.feeCurrency === 'USDT' ? raw(fill.fee, 18) : 0n)
-        if (spent > toRawUnits(usd, 18)) throw Error('buy_budget_exceeded')
-    } else if (fill.feeCurrency !== 'USDT') throw Error('sell_fill_mismatch')
+    if (![currency, 'USDT'].includes(fill.feeCurrency)) throw Error('invalid_order_fee')
+    const spent = raw(fill.dealFunds, 18) + (fill.feeCurrency === 'USDT' ? raw(fill.fee, 18) : 0n)
+    if (spent > toRawUnits(usd, 18)) throw Error('buy_budget_exceeded')
     return { orderId, fill }
 }
 
 export const validOrderId = (id: unknown) => typeof id === 'string' && id.trim() !== '';
 
-export function assertIocMetadata(snap: Order, oid: string, symbol: string, side: string, orderId?: string) {
+function assertIocMetadata(snap: Order, oid: string, symbol: string, side: string, orderId?: string) {
     // A reused order's lookup supplies the ID that all subsequent polls must match.
     const invalidId = orderId === undefined ? !validOrderId(snap.id) : 'id' in snap && snap.id !== orderId;
     if (('timeInForce' in snap && snap.timeInForce !== 'IOC') || ('type' in snap && snap.type !== 'limit') ||
@@ -108,19 +110,4 @@ export function trackOrderFills(prior: Order | null, size: string, d: number, bu
     }
     if (prior !== null) observe(prior);
     return { observe, finish };
-}
-
-export function orderBounds(price:number, buy:boolean, slippage:number, tick:bigint, lot:bigint,
-    usd:number, d:number, takerFeeBps:number, tokens?:string) {
-    const limit = price * (1 + (buy ? 1 : -1) * slippage / 10000);
-    // Zero slippage receives a snapped price. Recover its raw integer before directional tick rounding.
-    const bound = BigInt((slippage === 0 ? Math.round : buy ? Math.floor : Math.ceil)(limit * 1e10));
-    const cap = (buy ? bound : bound + tick - 1n) / tick * tick;
-    const effectiveBudgetRaw = toRawUnits(usd, 10 + d) * 10000n / BigInt(10000 + takerFeeBps);
-    if (cap <= 0n) throw Error();
-    const sizeRaw = tokens !== undefined ? floorToLot(raw(tokens, d), lot) : effectiveBudgetRaw / cap / lot * lot;
-    const size = decimal(sizeRaw, d);
-    if (sizeRaw <= 0n)
-        throw Error();
-    return { cap, size }
 }

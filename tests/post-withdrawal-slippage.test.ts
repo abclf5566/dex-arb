@@ -139,7 +139,7 @@ for (const mode of ['partial', 'unknown'] as const) {
             if (mode === 'unknown') throw Error('lost_sell_response')
             return ack
         }
-        f.kucoin.getOrder = async id => ({ ...await getOrder(id), dealSize: '0.5', dealFunds: '0.1' })
+        f.kucoin.getOrder = async id => ({ ...await getOrder(id), dealSize: '0.25', dealFunds: '0.05' })
         const request = { ...second, atomicDepositPtb: true }
         const result = await executePath2(request, f.deps)
         assert.equal(result.state, 'manual_reconcile_required')

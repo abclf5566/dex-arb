@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { OrderNotFoundError, ExchangeError } from '../src/cex/errors.ts'
-import { executeMarketOrder } from '../src/cex/marketOrder.ts'
+import { sellCredited } from '../src/cex/marketOrder.ts'
 import { gate } from '../src/cex/gate.ts'
 import { gateMarkets, gateApi, type GateCall } from '../src/cex/gateApi.ts'
 import { corridorFor } from '../src/adapters/index.ts'
@@ -96,7 +96,7 @@ test('Gate order identity, withdrawal destination, deposit network and status',a
         if(path.startsWith('/spot/currency_pairs/'))return {id:'CETUS_USDT',min_quote_amount:'3',min_base_amount:'1',
             precision:6,amount_precision:0,trade_status:'tradable',fee:'0.2'}
         if(path==='/spot/orders'){placed=body;return {id:'456'}}
-        if(path==='/spot/orders/456')return {...placed,id:'456',status:'closed',fee:'0.01',fee_currency:'CETUS',filled_amount:'4',filled_total:'4'}
+        if(path==='/spot/orders/456')return {...placed,text:placed!.clientOid,currency_pair:'CETUS_USDT',amount:placed!.size,time_in_force:'ioc',id:'456',status:'closed',fee:'0.01',fee_currency:'CETUS',filled_amount:'4',filled_total:'4'}
         if(path==='/wallet/deposit_address')return {currency:'CETUS',multichain_addresses:[{chain:'SUI',obtain_failed:0,address}]}
         if(path==='/withdrawals'){assert.equal(body.chain,'SUI');return {id:'w'}}
         throw new OrderNotFoundError(new ExchangeError('gate',404,'ORDER_NOT_FOUND',''))
@@ -112,7 +112,7 @@ test('Gate order identity, withdrawal destination, deposit network and status',a
     assert.equal((await k.submitWithdrawal(withdrawal)).withdrawalId,'w')
     await assert.rejects(k.submitWithdrawal({...withdrawal,address}),/invalid_destination/)
 })
-for (const mode of ['thin', 'invalid', 'existing'] as const) {
+for (const mode of ['thin', 'invalid', 'existing', 'split'] as const) {
     test('Gate market sale with ' + mode + ' bid or order state', async () => {
         const writes: Record<string,string>[] = []
         let reads = 0, lookups = 0
@@ -120,31 +120,40 @@ for (const mode of ['thin', 'invalid', 'existing'] as const) {
             if (path === '/spot/order_book') {
                 reads++
                 const bids = [['0', '10'], ['NaN','8'], ['0.1','0'], ['0.2','-1'], ['Infinity','5']]
+                if (mode === 'split') bids.push(['1','40'],['0.5','100'])
                 if (mode === 'thin') bids.push(['0.05','0.01'])
                 return { bids, asks: [] }
             }
             if (path === '/spot/currency_pairs/CETUS_USDT') return { id:'CETUS_USDT', min_quote_amount:'3', min_base_amount:'1',
                 precision:6, amount_precision:0, trade_status:'tradable', fee:'0.2' }
-            if (path === '/spot/orders') { writes.push(body); return {id:'456'} }
+            if (path === '/spot/orders') { writes.push(body); return {id:String(455+writes.length)} }
             if (path.startsWith('/spot/orders/t-')) {
                 lookups++
                 if (mode !== 'existing') throw new OrderNotFoundError(new ExchangeError('gate',404,'ORDER_NOT_FOUND',''))
                 text = path.split('/').at(-1)!
-            } else assert.equal(path, '/spot/orders/456')
-            return {id:'456',text:writes[0]?.text ?? text, currency_pair:'CETUS_USDT', type:'market', side:'sell', status:'closed',
-                amount:'100', filled_amount:'100', filled_total:'5', fee:'0.01', fee_currency:'USDT'}
+            } else assert.equal(path, '/spot/orders/'+(455+writes.length))
+            const amount = writes.at(-1)?.size ?? '100'
+            return {id:String(455+writes.length),text:writes.at(-1)?.clientOid ?? text, currency_pair:'CETUS_USDT', type:'market', side:'sell', status:'closed',
+                amount, filled_amount:amount, filled_total:'5', fee:'0.01', fee_currency:'USDT'}
         }) as GateCall
         let text = ''
-        const sell = () => executeMarketOrder({
+        const sell = () => sellCredited({
             k:gate(profile,opts,call), id:'gate-test', usd:100, assertCanCommit:()=>{}, markPending:()=>{}, record:()=>{},
             poll:async read => (await read())!
-        }, {symbol:'CETUS-USDT',side:'sell',step:'sell',size:'100',decimals:9})
+        }, {symbol:'CETUS-USDT',decimals:0,lot:1n,minSize:1n,minFunds:3},100n)
+        if (mode === 'split') {
+            assert.equal(await sell(), 3n * 499n * 10n ** 16n)
+            assert.deepEqual(writes.map(x=>x.size),['40','40','20'])
+            assert.equal(new Set(writes.map(x=>x.clientOid)).size,3)
+            assert.deepEqual([lookups,reads],[3,3])
+            return
+        }
         if (mode === 'invalid') await assert.rejects(sell(), /unwind_book_empty/)
-        else assert.equal((await sell()).fill.dealFunds, '5')
+        else assert.equal(await sell(), 499n * 10n ** 16n)
         assert.equal(lookups, 1)
         assert.equal(reads, mode === 'existing' ? 0 : 1)
-        assert.deepEqual(writes.map(x=>[x.type,x.side,x.amount,x.price,x.time_in_force]),
-            mode === 'thin' ? [['market','sell','100',undefined,'ioc']] : [])
+        assert.deepEqual(writes.map(x=>[x.type,x.side,x.size,x.price]),
+            mode === 'thin' ? [['market','sell','100',undefined]] : [])
     })
 }
 
@@ -223,7 +232,8 @@ test('CCXT private transport preserves native names and sends a withdrawal only 
     })
     const call=gateApi(true)
     await assert.rejects(call('/spot/orders/t-unknown',{currency_pair:'CETUS_USDT'},true),/^Error: gate_ORDER_NOT_FOUND$/)
-    await call('/spot/orders',{},true,{currency_pair:'CETUS_USDT',amount:'5',side:'buy',type:'limit',price:'1'})
+    await call('/spot/orders',{},true,{symbol:'CETUS-USDT',size:'5',side:'buy',type:'limit',price:'1',timeInForce:'IOC',
+        clientOid:'t-'+'c'.repeat(28)},{baseIncrement:'0.01',priceIncrement:'0.0001',quoteIncrement:'0.000001'})
     await assert.rejects(call('/withdrawals',{},true,{chain:'SUI',currency:'SUI',amount:'1'}),/^Error: gate_WITHDRAW_DISABLED$/)
     assert.deepEqual(requests,['GET /api/v4/spot/orders/t-unknown','POST /api/v4/spot/orders','POST /api/v4/withdrawals'])
 })

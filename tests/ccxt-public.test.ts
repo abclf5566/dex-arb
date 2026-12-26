@@ -11,7 +11,7 @@ test('CCXT market discovery and L2 use public endpoints without private headers'
         assert.ok(!headers.has('KEY') && !headers.has('KC-API-KEY') && !headers.has('SIGN'))
         const {hostname,pathname,search}=new URL(String(url))
         seen.push(pathname+search)
-        if(hostname==='api.gateio.ws')return Response.json([{chain:'SUI'}])
+        if(hostname==='api.gateio.ws')return Response.json(pathname.endsWith('order_book') ? {current:1700000000000,bids:[['1','2']], asks:[]} : [{chain:'SUI'}])
         return Response.json({code:'200000',data:pathname.endsWith('currencies')?[]:{chains:[],bids:[],asks:[]}})
     }
     t.mock.method(globalThis,'fetch',request)
@@ -26,12 +26,12 @@ test('CCXT market discovery and L2 use public endpoints without private headers'
     await gate('/spot/currency_pairs')
     await gate('/spot/currency_pairs/NAVX_USDT')
     await gate('/wallet/currency_chains',{currency:'NAVX'})
-    await gate('/spot/order_book',{currency_pair:'NAVX_USDT',limit:'100'})
+    assert.deepEqual(await gate('/spot/order_book',{currency_pair:'NAVX_USDT',limit:'100'}),{bids:[[1,2]],asks:[]})
     assert.deepEqual(seen,[
         '/api/v3/currencies','/api/v2/symbols','/api/v3/currencies/NAVX','/api/v2/symbols/NAVX-USDT',
         '/api/v1/market/orderbook/level2_100?symbol=NAVX-USDT','/api/v4/spot/currencies','/api/v4/spot/currency_pairs',
         '/api/v4/spot/currency_pairs/NAVX_USDT','/api/v4/wallet/currency_chains?currency=NAVX',
-        '/api/v4/spot/order_book?currency_pair=NAVX_USDT&limit=100'
+        '/api/v4/spot/order_book?currency_pair=NAVX_USDT&limit=100&with_id=true'
     ])
 })
 

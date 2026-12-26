@@ -49,7 +49,7 @@ async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:
     const api=new ccxt[venue]({
         ...auth, enableRateLimit:true, timeout:10000, verbose:false, fetchHistoryCacheSize:0,
         setLastRequest:()=>{},enableLastHttpResponse:false,enableLastJsonResponse:false,enableLastResponseHeaders:false,
-        options:{maxRetriesOnFailure:0},socksProxy:!request && proxy!==DIRECT ? proxy.replace(/^socks5h:/,'socks5:') : undefined
+        options:{maxRetriesOnFailure:0,uta:false,unifiedAccount:false},socksProxy:!request && proxy!==DIRECT ? proxy.replace(/^socks5h:/,'socks5:') : undefined
     })
     api.options.partner={}
     if(request || !auth)api.fetchImplementation=(url:string,init:RequestInit)=>(request??fetch)(url,{...init,redirect:'error'})

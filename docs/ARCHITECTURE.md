@@ -22,9 +22,9 @@ config/corridors/*.json
 
 ## CEX 接線與升級
 
-公開與私有端點均透過 CCXT 4.5.98。共用設定在 `src/cex/ccxtFactory.ts`，私有客戶端按交易所與連線設定重用。使用 [CCXT 交易所原生方法](https://github.com/ccxt/ccxt/wiki/manual#implicit-api-methods)，保留金額字串、原始委託 ID 與充提網路欄位。單一 KuCoin 交易對規格透過 CCXT 的 request 讀取。Aftermath 與 Sui GraphQL 保留鏈上介面。充提複查、精度取整、白名單、滑點、鎖及帳本仍由本專案負責。
+公開與私有端點均透過 CCXT 4.5.98。共用設定在 `src/cex/ccxtFactory.ts`，私有客戶端按交易所與連線設定重用。兩所共用 src/cex/unified.ts 的 fetchOrderBook、fetchTradingFee、createOrder，Gate 查單使用 fetchOrder。以交易對 ID 和本次訂單規格註冊現貨市場，避免另拉全市場或探測帳戶模式。同所同交易對的規格設定與送單依序執行，避免非同步格式化時套到其他委託的步進。送單前比對 CCXT 格式化結果與整數取整金額，精度改變就拒絕。費率與查單仍驗證 info 原始欄位。KuCoin HF 查單須區分明確空值與省略欄位。帳戶、V2 內轉、地址、充提與網路狀態等使用 [CCXT 交易所原生方法](https://github.com/ccxt/ccxt/wiki/manual#implicit-api-methods)，保留金額字串、原始委託 ID 與充提網路欄位。單一 KuCoin 交易對規格透過 CCXT 的 request 讀取。Aftermath 與 Sui GraphQL 保留鏈上介面。充提複查、精度取整、白名單、滑點、鎖及帳本仍由本專案負責。
 
-KuCoin revision 4 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid)。內轉使用 V2 POST /api/v2/accounts/inner-transfer，請求帶 clientOid、currency、from、to、amount（from/to 為小寫 main/trade），回應 data.orderId；不使用需要 Universal Transfer 權限的 V3 universal-transfer。查單會帶入交易對，將 active 對應到引擎的 isActive。只有 HF 查單回 HTTP 200 且 `data` 明確為 `null`，或符合舊版查無訂單業務碼與訊息的回應，才能視為不存在。一般 404、省略 `data` 的成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
+KuCoin revision 5 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid)。內轉使用 V2 POST /api/v2/accounts/inner-transfer，請求帶 clientOid、currency、from、to、amount（from/to 為小寫 main/trade），回應 data.orderId；不使用需要 Universal Transfer 權限的 V3 universal-transfer。查單會帶入交易對，將 active 對應到引擎的 isActive。只有 HF 查單回 HTTP 200 且 `data` 明確為 `null`，或符合舊版查無訂單業務碼與訊息的回應，才能視為不存在。一般 404、省略 `data` 的成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
 
 `src/cex/baseExchange.ts` 提供共用行情型別、精度快照與查單輪詢。委託必須經 `iocOrder.ts` 或 `marketOrder.ts`，精度由 `precision.ts` 統一處理。舊帳本的事件名稱為相容性保留，走廊 ID 才是場地識別。Sui 的回補與入帳核對留在執行層。
 
@@ -42,7 +42,7 @@ KuCoin revision 4 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-t
 
 交易精度短期快取，充提狀態每輪重讀。暫停的幣仍參與網路狀態檢查。代幣充提兩向都要開放，A 回充另查 SUI 入金，B 另查 SUI 出金。新買單、鏈上簽送和提幣前再查。若已成交才停提，須人工對帳。重新開放只恢復候選，不會自動重送未決交易。
 
-Gate revision 4 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法。共用 `precision.ts` 做整數量化。Gate spot 使用單帳戶核對可用額，不送 KuCoin 式內轉。帳本保留歷史狀態名稱，交易所由 corridorId 判定。Gate 的客製訂單 ID 只能查待成交委託，已送單後必須使用 Gate 訂單 ID 輪詢，未知結果禁止重送。參考 [Gate 現貨](https://www.gate.com/docs/developers/apiv4/en/spot/)、[錢包](https://www.gate.com/docs/developers/apiv4/en/wallet/) 與 [CCXT 手冊](https://github.com/ccxt/ccxt/wiki/manual)。
+Gate revision 5 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法。共用 `precision.ts` 做整數量化。Gate spot 使用單帳戶核對可用額，不送 KuCoin 式內轉。帳本保留歷史狀態名稱，交易所由 corridorId 判定。Gate 的客製訂單 ID 只能查待成交委託，已送單後必須使用 Gate 訂單 ID 輪詢，未知結果禁止重送。參考 [Gate 現貨](https://www.gate.com/docs/developers/apiv4/en/spot/)、[錢包](https://www.gate.com/docs/developers/apiv4/en/wallet/) 與 [CCXT 手冊](https://github.com/ccxt/ccxt/wiki/manual)。
 
 ## 兩條路徑
 
@@ -52,7 +52,9 @@ Gate revision 4 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法
 
 ### 入帳後的市價賣出
 
-兩條路徑由 `prepareSale` 核對本次入帳、數量步進及交易所最低下單要求。`src/cex/marketOrder.ts` 先用 clientOid 查單，已有委託時直接核對成交。只有確認查無委託才重讀該所買盤。至少一檔價格與數量均為有限正數就送一筆市價賣單，不要求深度覆蓋整筆，不設最低賣價。可成交量與實收 USDT 以交易所回報為準。
+兩條路徑由 `prepareSale` 核對本次入帳、數量步進及交易所最低下單要求。`src/cex/marketOrder.ts` 先用 clientOid 查單，已有委託時直接核對成交。只有確認查無委託才重讀該所買盤。有效買盤的價格和數量都必須是有限正數。核心 exitPlanner.ts 與掃描共用 orderbook.ts 的逐檔成交模擬。以最新最高買價為基準，剩餘量 VWAP 低逾 2% 或可見深度不足時分批。每批優先使用最佳買價下方 2% 內可見量，至少按剩餘批數均分並向下取整。調整批量讓本批與尾批符合步進、最小數量及估算最低金額。無法分兩筆或已是第三筆時，有有效買盤就送出全餘量，不設價格下限。
+
+批次沿用整筆資金鎖。以 sell、sell2、sell3 產生獨立 clientOid，每筆送單前記錄數量。每批全成才寫入 sell_slice_filled，保存已售量、扣費後 USDT、剩餘量，再重新讀盤。單筆完成沿用原帳本流程。Path 2 使用整數累加扣費後收入，只回購一次。進場保留限價 IOC，Gate 市價單帶交易所需要的 ioc 有效期，沒有掛限價賣單。
 
 無有效買盤時不送單。部分成交、零成交、回應不明或讀取失敗一律停下對帳，不續賣剩餘數量。Path 2 未確認賣出全額前不得啟動回購。`unwindSlippageBps` 的 200 bps 上限仍用於 Path 1 鏈上換回 SUI 和 Path 2 買回 SUI。
 

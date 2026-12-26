@@ -1,10 +1,11 @@
+import { submitSpot, type Steps } from './unified.ts'
 import type { kucoin } from 'ccxt'
 import { privateApi, proxyFor, type ClientOptions } from './ccxtFactory.ts'
 import { ExchangeError, OrderNotFoundError, isOrderNotFound, redactErrorMessage } from './errors.ts'
 import { runRequest } from './rateLimiter.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../execution/kucoin-sui/riskGuard.ts'
 import { normalizeSuiHexAddress } from '../execution/sui/walletKey.ts'
-import type { Order, ExchangePort } from '../core/ports.ts'
+import type { Order, ExchangePort, OrderRequest } from '../core/ports.ts'
 
 interface Options extends ClientOptions {
     live?:boolean
@@ -12,8 +13,9 @@ interface Options extends ClientOptions {
     whitelistedSuiAddress?:string
 }
 type DepositAddress = {address:string; chain?:string; chainId?:string; currency?:string; memo?:string|null; to?:string}
-type Methods = 'getAccounts'|'innerTransfer'|'placeOrder'|'submitWithdrawal'|'listDeposits'|'listWithdrawals'|'getOrder'|'getOrderByClientOid'
+type Methods = 'getAccounts'|'innerTransfer'|'submitWithdrawal'|'listDeposits'|'listWithdrawals'|'getOrder'|'getOrderByClientOid'
 export type KucoinPrivateClient = Pick<ExchangePort,Methods> & {
+    placeOrder: (order:OrderRequest, steps?:Steps)=>Promise<{orderId:string}>
     createDepositAddress?: (currency:string, chain:string)=>Promise<DepositAddress>
     getDepositAddress: (currency:string, chain:string)=>Promise<DepositAddress[]>
 }
@@ -32,12 +34,17 @@ function normalizeOrder(data:Order & {active?:boolean}) {
 }
 export function createKucoinPrivateClient(options:Options={}) {
     const proxy=proxyFor('kucoin',options.proxyUrl)
-    async function call<T>(send:(api:kucoin)=>Promise<unknown>,mode:'read'|'write'|'lookup'|'poll'='read'):Promise<T> {
+    async function call<T>(send:(api:kucoin)=>Promise<unknown>,mode:'read'|'write'|'lookup'|'poll'|'order'='read'):Promise<T> {
         if(options.live===false || !options.live && !options.transport && !options.credentials)throw Error('kucoin_private_disabled')
         const api=await privateApi('kucoin',proxy,process.env,options)
         try {
-            return await runRequest(mode==='write'?'write':'read',async()=>{
-                const response=await send(api) as {code:string;data:T}
+            return await runRequest(mode==='write'||mode==='order'?'write':'read',async()=>{
+                const result = await send(api)
+                if (mode === 'order') {
+                    if (!(result as {orderId?:string})?.orderId) throw new ExchangeError('kucoin',200,'200000',undefined)
+                    return result as T
+                }
+                const response=result as {code:string;data:T}
                 // KuCoin HF order lookup returns HTTP 200 {code:'200000',data:null} for a missing order.
                 if(response?.code==='200000' && response.data===null && (mode==='lookup' || mode==='poll')) {
                     if(mode==='lookup') {
@@ -72,7 +79,7 @@ export function createKucoinPrivateClient(options:Options={}) {
         innerTransfer:({clientOid,currency,from,to,amount})=>call(api=>api.privatePostAccountsInnerTransfer({
             clientOid,currency,from,to,amount
         }),'write'),
-        placeOrder:x=>call(api=>api.privatePostHfOrders(params(x)),'write'),
+        placeOrder:(x,steps)=>call(api=>submitSpot(api,x,steps ?? {}),'order'),
         async getOrder(id,symbol) {
             const market=pair(symbol)
             const row=await call<Order>(api=>api.privateGetHfOrdersOrderId({orderId:encodeURIComponent(id),symbol:market}),'poll')

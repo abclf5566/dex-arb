@@ -106,9 +106,8 @@ export function gate(profile: Corridor, options: GateOptions, call:GateCall = ga
             if (raw(amount,18)!==raw((order.size ?? order.funds)!,18) ||
                 order.price && raw(order.price,18)!==raw(snapped.price!,18)) throw Error('gate_rules_changed')
             const data = await call<{id:string}>('/spot/orders',{},true,{
-                currency_pair:pair(order.symbol),account:'spot',type:order.type,side:order.side,amount,
-                price:snapped.price,time_in_force:'ioc',text:orderText(order.clientOid)
-            })
+                ...snapped,clientOid:orderText(order.clientOid)
+            },info)
             if (!data.id) throw Error('gate_missing_order_id')
             byId.set(data.id,{symbol:order.symbol,oid:order.clientOid})
             return {orderId:data.id}

@@ -2,7 +2,7 @@ import type { ExchangePort } from '../../core/ports.ts'
 import type { Order } from '../../core/ports.ts'
 import { decimal, raw } from './amounts.ts'
 import { matchesWithdrawal, moveFunds } from './engineHelpers.ts'
-import { executeMarketOrder } from '../../cex/marketOrder.ts'
+import { buyWithFunds } from '../../cex/marketOrder.ts'
 import type { OrderContext } from '../../cex/iocOrder.ts'
 import { clientOid } from './ledger.ts'
 import type { ReplenishMarket } from './suiReplenishPlan.ts'
@@ -45,7 +45,7 @@ export async function submitSuiReplenishment(ctx: ReplenishContext, netUsdtRaw: 
     await checkNative()
     await guardMarketBuy(Number(funds), market.entryAsk, ctx.unwindBps, ctx.publicClients)
     record('kucoin_sui_buy_submitted', { reference: clientOid(id, 'buy-sui') })
-    const { fill } = await executeMarketOrder(orders, { side: 'buy', symbol: 'SUI-USDT', step: 'buy-sui', funds })
+    const fill = await buyWithFunds(orders, 'SUI-USDT', 'buy-sui', funds)
     const bought = marketBuyReceived(fill, funds)
     const withdrawRaw = bought / market.withdrawUnit * market.withdrawUnit
     if (withdrawRaw < market.withdrawMinMist || withdrawRaw <= market.withdrawFeeMist) throw Error('sui_withdraw_below_min_size')

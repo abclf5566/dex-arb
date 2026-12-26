@@ -29,12 +29,12 @@
   "inProgress": [
     {
       "id": "RM-014A",
-      "title": "KuCoin revision 4 帳戶費率、提幣費檢核和授權小額閉環",
+      "title": "KuCoin revision 5 帳戶費率、提幣費檢核和授權小額閉環",
       "status": "pending_operator_authorization"
     },
     {
       "id": "RM-015A",
-      "title": "Gate revision 4 Wallet 費率查詢與兩路依序實盤驗收",
+      "title": "Gate revision 5 Wallet 費率查詢與兩路依序實盤驗收",
       "status": "pending_operator_authorization"
     }
   ],
@@ -46,6 +46,11 @@
     }
   ],
   "done": [
+    {
+      "id": "RM-022",
+      "title": "兩所共用 CCXT 現貨下單、盤口與費率。入帳後按剩餘量 VWAP 動態分批市價賣出，最多三筆，逐批全成才續賣",
+      "status": "implemented_offline"
+    },
     {
       "id": "RM-021",
       "title": "KuCoin、Gate 入帳後只要有有效買盤即送一次無跌幅上限的市價賣單，未全額成交或結果不明停下對帳",

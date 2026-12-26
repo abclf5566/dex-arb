@@ -59,7 +59,7 @@ export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1',
             if (x.symbol === 'SUI-USDT' && x.side === 'sell') soldSui = true
             if (x.symbol === 'SUI-USDT' && x.side === 'sell') return { ...x, id, isActive: false, dealSize: x.size!,
                 dealFunds: (Number(x.size) * bid).toFixed(8), fee: '0.002', feeCurrency: 'USDT' }
-            const amount = x.side === 'buy' ? '1.9' : '2.2'
+            const amount = x.side === 'buy' ? '1.9' : x.size!
             return { ...x, id, isActive: false, dealSize: amount, dealFunds: amount, fee: '0.002', feeCurrency: 'USDT' }
         },
         listWithdrawals: async () => ({ items: [] }),

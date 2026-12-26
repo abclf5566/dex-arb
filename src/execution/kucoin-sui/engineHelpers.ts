@@ -2,7 +2,6 @@ import type { ExchangePort } from '../../core/ports.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
 import { decimal, raw } from './amounts.ts'
 export { decimal, raw, validateDepositAmount } from './amounts.ts'
-export { assertIocMetadata, orderBounds, trackOrderFills, validOrderId } from '../../cex/iocOrder.ts'
 import { ExchangeError, redactErrorMessage } from '../../cex/errors.ts'
 import { isRateLimitError, rateLimitBackoffMs, defaultSleep } from '../../cex/rateLimiter.ts';
 import { clientOid } from './ledger.ts'

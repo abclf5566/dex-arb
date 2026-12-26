@@ -51,9 +51,11 @@ for (const path of [1, 2] as const) {
             const result = await run({ ...(path === 1 ? first : second), atomicDepositPtb: true }, f.deps)
             if (canSell) {
                 assert.equal(result.state, 'settled', result.detail ?? result.reason)
-                assert.equal(f.events.filter(e => e === 'sell').length, 1)
-                assert.deepEqual(sells(f.orders).map(x => [x.symbol, x.type, x.price, x.size]),
-                    [[symbol, 'market', undefined, path === 1 ? '3' : '2.2']])
+                const count = label === 'high impact' || label === 'only one tiny bid' && path === 2 ? 3 : 1
+                const placed = sells(f.orders)
+                assert.equal(f.events.filter(e => e === 'sell').length, count)
+                assert.ok(placed.every(x => x.symbol === symbol && x.type === 'market' && !x.price))
+                assert.equal(placed.reduce((sum, x) => sum + Number(x.size), 0).toFixed(6), path === 1 ? '3.000000' : '2.200000')
                 return
             }
             assert.equal(result.state, 'manual_reconcile_required')

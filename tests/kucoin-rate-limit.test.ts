@@ -67,7 +67,8 @@ test('GET honours Retry-After and gives up after bounded retries', async () => {
 })
 
 const writes: [string, (k: ReturnType<typeof createKucoinPrivateClient>) => Promise<unknown>][] = [
-    ['placeOrder', k => k.placeOrder({ clientOid: 'o', side: 'buy', symbol: 'IKA-USDT', type: 'limit', size: '1', price: '1' })],
+    ['placeOrder', k => k.placeOrder({ clientOid: 'o', side: 'buy', symbol: 'IKA-USDT', type: 'limit', size: '1', price: '1', timeInForce:'IOC' },
+        {baseIncrement:'0.01',priceIncrement:'0.0001',quoteIncrement:'0.000001'})],
     ['submitWithdrawal', k => k.submitWithdrawal({ currency: 'IKA', address: '0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07', amount: '1', chain: 'sui' })],
     ['innerTransfer', k => k.innerTransfer({ clientOid: 't', currency: 'USDT', from: 'main', to: 'trade', amount: '1' })],
     ['createDepositAddress', k => k.createDepositAddress!('SUI', 'sui')]

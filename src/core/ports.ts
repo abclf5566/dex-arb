@@ -1,6 +1,6 @@
 import type { Corridor } from './corridors.ts'
 
-type Levels = readonly (readonly (number | string)[])[]
+export type Levels = readonly (readonly (number | string)[])[]
 type Transfer = { currency: string; amount: string; from: 'main' | 'trade'; to: 'main' | 'trade'; clientOid: string }
 type Withdrawal = { currency: string; chain: string; amount: string; address: string; remark?: string }
 type Account = { currency: string; type: 'main' | 'trade'; available: string; balance?: string }

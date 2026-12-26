@@ -1,3 +1,5 @@
+import { depth, midpoint, spotSymbol, submitSpot, tradingFee, type Steps } from './unified.ts'
+import type { OrderRequest } from '../core/ports.ts'
 import {gateFees,gateTerms,type GateTerms} from './feeManager.ts'
 import {accountTrade,accountWithdrawal,feeReaderEnabled} from './feeReader.ts'
 import { privateApi, publicClient, type ClientOptions } from './ccxtFactory.ts'
@@ -7,32 +9,32 @@ import type { NetworkStatus, MarketRules, L2Orderbook } from './baseExchange.ts'
 import { SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
 import { isDecimal } from '../execution/kucoin-sui/amounts.ts'
 
-export type GateCall = <T>(path: string, query?: Record<string,string>, privateRead?: boolean, data?: object) => Promise<T>
+export type GateCall = <T>(path: string, query?: Record<string,string>, privateRead?: boolean, data?: object, steps?: Steps) => Promise<T>
 
 export function gateApi(live:boolean,request?:typeof fetch,options:ClientOptions={}):GateCall {
-    return async <T>(path:string,params:Record<string,string>={},privateRead=false,body?:object)=>{
+    return async <T>(path:string,params:Record<string,string>={},privateRead=false,body?:object,steps?:Steps)=>{
         if((privateRead || body) && !live)throw Error('gate_private_disabled')
         const api=privateRead || body ? await privateApi('gate',options.proxyUrl,process.env,options) : await publicClient('gate',request)
         async function send() {
             if (body) {
-                if (path === '/spot/orders') return await api.privateSpotPostOrders(body)
+                if (path === '/spot/orders' && steps) return submitSpot(api,body as OrderRequest,steps)
                 if (path === '/withdrawals') return await api.privateWithdrawalsPostWithdrawals(body)
             } else if(privateRead) {
                 if (path === '/spot/accounts') return await api.privateSpotGetAccounts(params)
-                if (path === '/wallet/fee') return await api.privateWalletGetFee(params)
+                if (path === '/wallet/fee') return await tradingFee(api,params.currency_pair)
                 if (path === '/wallet/deposit_address') return await api.privateWalletGetDepositAddress(params)
                 if (path === '/wallet/withdraw_status') return await api.privateWalletGetWithdrawStatus(params)
                 if (path === '/wallet/withdrawals') return await api.privateWalletGetWithdrawals(params)
                 if (path === '/wallet/deposits') return await api.privateWalletGetDeposits(params)
                 if (path.startsWith('/spot/orders/')) {
                     const order_id=path.slice('/spot/orders/'.length)
-                    return await api.privateSpotGetOrdersOrderId({...params,order_id})
+                    return (await api.fetchOrder(order_id,spotSymbol(api,params.currency_pair))).info
                 }
             } else {
                 if (path==='/spot/currencies') return await api.publicSpotGetCurrencies() as T
                 if (path==='/spot/currency_pairs') return await api.publicSpotGetCurrencyPairs() as T
                 if (path==='/wallet/currency_chains') return await api.publicWalletGetCurrencyChains(params) as T
-                if (path==='/spot/order_book') return await api.publicSpotGetOrderBook(params) as T
+                if (path==='/spot/order_book') return await depth(api,params.currency_pair,Number(params.limit))
                 if (path.startsWith('/spot/currency_pairs/')) {
                     const currency_pair=path.slice('/spot/currency_pairs/'.length)
                     return await api.publicSpotGetCurrencyPairsCurrencyPair({currency_pair}) as T
@@ -108,11 +110,6 @@ export function gateMarkets(call: GateCall, authenticated: boolean) {
             baseMinSize:data.min_base_amount, minFunds:data.min_quote_amount }
     }
     const orderbook = (symbol:string) => call<L2Orderbook>('/spot/order_book',{currency_pair:pair(symbol),limit:'100'})
-    async function mid(symbol:string) {
-        const book = await orderbook(symbol)
-        const bid = Number(book.bids[0]?.[0]), ask = Number(book.asks[0]?.[0])
-        if (!(bid > 0 && ask >= bid && Number.isFinite(ask))) throw Error('invalid_gate_mid')
-        return (bid+ask)/2
-    }
+    const mid = async (symbol:string) => midpoint(await orderbook(symbol))
     return { market, network, orderbook, mid }
 }

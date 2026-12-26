@@ -50,8 +50,9 @@ test('Gate GET backs off, uses Retry-After, and every write is sent once',async(
     }})
     assert.deepEqual(await call('/spot/accounts',{},true),[])
     assert.deepEqual(sleeps,[3000,3000])
-    for(const path of ['/spot/orders','/withdrawals'])
-        await assert.rejects(call(path,{},true,{amount:'1'}),/TOO_FAST/)
+    await assert.rejects(call('/spot/orders',{},true,{symbol:'CETUS-USDT',type:'market',side:'sell',size:'1',clientOid:'t-'+'a'.repeat(28)},
+        {baseIncrement:'0.01',priceIncrement:'0.0001',quoteIncrement:'0.000001'}),/TOO_FAST/)
+    await assert.rejects(call('/withdrawals',{},true,{amount:'1'}),/TOO_FAST/)
     assert.equal(attempts,5)
     assert.equal(sleeps.length,2)
 })
@@ -171,10 +172,10 @@ test('Gate treats CLIENT_ID_NOT_FOUND as a miss for clientOid lookups and ORDER_
         if(path.startsWith('/spot/currency_pairs/'))return {id:'CETUS_USDT',min_quote_amount:'3',min_base_amount:'1',
             precision:6,amount_precision:0,trade_status:'tradable',fee:'0.2'}
         if(path==='/wallet/fee')return {taker_fee:'0.0015'}
-        if(path==='/spot/orders' && body){placedText=body.text;return {id:'456'}}
+        if(path==='/spot/orders' && body){placedText=body.clientOid;return {id:'456'}}
         if(path==='/spot/orders/456' && status===200)return {id:'456',text:placedText,currency_pair:'CETUS_USDT',status:'closed',
             type:'limit',side:'buy',amount:'4',time_in_force:'ioc',filled_amount:'4',filled_total:'4',fee:'0.01',fee_currency:'CETUS'}
-        return api(path,{},true)
+        return api(path,{currency_pair:'CETUS_USDT'},true)
     }) as typeof api)
     await placed.placeOrder({symbol:pair,type:'limit',side:'buy',clientOid:'id',size:'4',price:'1',timeInForce:'IOC'})
     status=200
