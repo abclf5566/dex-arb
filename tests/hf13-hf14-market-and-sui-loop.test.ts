@@ -67,18 +67,18 @@ for (const path of [1, 2] as const) {
 }
 
 // HF14: the Path 2 entry gate prices the SUI buy-back with the KuCoin withdrawalMinFee read from SUI chain settings.
-function priced(t: Parameters<typeof engineFixture>[0], bid: number, withdrawFee: string) {
+function priced(t: Parameters<typeof engineFixture>[0], bid: number) {
     const f = engineFixture(t, 2)
     const api = f.deps.publicClients!
     const book = api.fetchKucoinOrderbook!
     api.fetchKucoinOrderbook = async s => s === 'SUI-USDT' ? book(s) : { asks: [[0.01, 100000]], bids: [[bid, 100000]] }
     f.order.dealFunds = (2200 * bid).toFixed(8)
     return { ...f, api, plan: (fee: string) => verify(2, request, defaults, [], withSuiReplenishMarket(api, { withdrawFee: fee }))
-        .catch((e: Error) => e), fee: withdrawFee }
+        .catch((e: Error) => e) }
 }
 
 test('HF14 rejects a Path 2 trade profitable before the 0.5 SUI withdrawal fee and approves one still above minEdge', async t => {
-    const thin = priced(t, 0.0095, '0.5')
+    const thin = priced(t, 0.0095)
     const before = await thin.plan('0')
     assert.ok(!(before instanceof Error) && before.edge >= defaults.minEdgeBps, String(before instanceof Error ? before.message : before.edge))
     const after = await thin.plan('0.5')
@@ -87,18 +87,19 @@ test('HF14 rejects a Path 2 trade profitable before the 0.5 SUI withdrawal fee a
     await assert.rejects(executePath2(request, thin.deps), /edge_or_slippage/)
     assert.deepEqual(thin.events, [])
 
-    const good = priced(t, 0.0099, '0.5')
+    const good = priced(t, 0.0099)
     const zero = await good.plan('0'), half = await good.plan('0.5')
     assert.ok(!(zero instanceof Error) && !(half instanceof Error))
     if (zero instanceof Error || half instanceof Error) return
     assert.ok(half.edge >= defaults.minEdgeBps)
+    assert.equal(half.scanEdge, half.edge)
     // 0.5 SUI of the 10 SUI spent is exactly 500 bps of edge.
     assert.ok(Math.abs(zero.edge - half.edge - 500) < 1e-6, zero.edge + ' ' + half.edge)
     assert.equal(half.replenish?.withdrawFeeMist, 500_000_000n)
 })
 
 test('HF14 Path 2 closes SUI -> TOKEN -> USDT -> SUI buy-back -> withdrawal to sui-test-01 with exact SUI profit', async t => {
-    const f = priced(t, 0.0099, '0.5')
+    const f = priced(t, 0.0099)
     Object.assign(f.api, withSuiReplenishMarket(f.api, { withdrawFee: '0.5' }))
     const withdrawals: Parameters<KucoinPrivateClient['submitWithdrawal']>[0][] = []
     const submit = f.kucoin.submitWithdrawal
@@ -135,7 +136,7 @@ test('HF14 Path 2 closes SUI -> TOKEN -> USDT -> SUI buy-back -> withdrawal to s
 })
 
 test('HF14 withdrawal failure after the SUI buy-back fails closed to manual reconciliation', async t => {
-    const f = priced(t, 0.0099, '0.5')
+    const f = priced(t, 0.0099)
     Object.assign(f.api, withSuiReplenishMarket(f.api, { withdrawFee: '0.5' }))
     const submit = f.kucoin.submitWithdrawal
     f.kucoin.submitWithdrawal = async x => { if (x.currency === 'SUI') throw Error('withdrawal_failed'); return submit(x) }
@@ -146,7 +147,7 @@ test('HF14 withdrawal failure after the SUI buy-back fails closed to manual reco
 })
 
 test('HF14 SUI buy-back failure fails closed without any SUI withdrawal', async t => {
-    const f = priced(t, 0.0099, '0.5')
+    const f = priced(t, 0.0099)
     Object.assign(f.api, withSuiReplenishMarket(f.api, { withdrawFee: '0.5' }))
     const place = f.kucoin.placeOrder
     f.kucoin.placeOrder = async x => { if (x.symbol === 'SUI-USDT' && x.side === 'buy') throw Error('buy_sui_failed'); return place(x) }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as exec from '../src/execution/kucoin-sui/index.ts';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN, toRawUnits } from '../src/strategies/kucoin-sui-arb/tokens.ts';
-import { decimal, raw, validateDepositAmount } from '../src/execution/kucoin-sui/engineHelpers.ts';
+import { decimal, raw, validateDepositAmount } from '../src/execution/kucoin-sui/amounts.ts';
 import { fetchKucoinCurrencySui } from '../src/strategies/kucoin-sui-arb/clients.ts';
 import { fixture, request, target } from './engineFixture.ts';
 
@@ -268,7 +268,7 @@ for (const path of [1, 2] as const) {
         assert.ok(full.edge >= config.minEdgeBps);
         assert.equal(full.extraBudgetBps, Math.min(300, Math.floor(full.edge * 0.7)));
         // Production applies no loss-test floor; each leg stays within the 150 bps hard leg cap.
-        assert.ok(full.kucoinExtraBps <= 150 && full.dexSlippageBps <= 150);
+        assert.ok(full.cexExtraBps <= 150 && full.dexSlippageBps <= 150);
         api.fetchKucoinCurrencySui = async () => ({ ...chain, precision: 0 });
         // Path 2 buys SUI back near 4.2 USDT, so the credit truncated to 5 no longer returns the SUI spent.
         Object.assign(api, withSuiReplenishMarket(api, path === 2 ? { suiAsk: 4.2 } : {}));

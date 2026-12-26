@@ -20,9 +20,8 @@ export function computeDynamicSlippage(path:1|2, bestPrice:number, orderbookSlip
         const ticks = (units + (path === 1 ? tick - 1n : 0n)) / tick
         cexLimitPrice = Number(ticks * tick) / 1e10
     }
-    const cexLimitSlippageBps = sign * (cexLimitPrice / bestPrice - 1) * 10000
-    return { slippageBps, extraBudgetBps, cexExtraBps, dexSlippageBps, cexLimitPrice,
-        cexLimitSlippageBps, effectiveSlippageBps: cexLimitSlippageBps }
+    const effectiveSlippageBps = sign * (cexLimitPrice / bestPrice - 1) * 10000
+    return { slippageBps, extraBudgetBps, cexExtraBps, dexSlippageBps, cexLimitPrice, effectiveSlippageBps }
 }
 
 const keys = ['edgeBps','slippageBps','effectiveSlippageBps'] as const

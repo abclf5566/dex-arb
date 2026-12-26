@@ -44,7 +44,7 @@ function fixture(first = true, prior = false, output = 2200000000000n) {
     };
     let reads = 0;
     const deps: exec.Dependencies = {
-        testPolicy:{...exec.loadPolicy(dryPaths()),enabled:true,approved:[]},
+        testPolicy:{...exec.loadPolicy(dryPaths()),enabled:true},
         config: { ledgerPath, liveTradingEnabled: true }, intervalMs: 0, publicClients,
         balance: async (_,type) => {
             if(type===SUI_TOKEN.coinType)return 100000000000n+(events.includes('swap')?11000000000n:0n);

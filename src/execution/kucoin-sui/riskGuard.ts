@@ -2,13 +2,12 @@ import { LOCAL_SOCKS } from '../../cex/ccxtFactory.ts'
 import { fetchSuiMarket, marketRules, planMarketQuote } from './marketPlan.ts'
 import { fetchSuiReplenishMarket } from './suiReplenishPlan.ts'
 import { unwindSlippageBps } from './unwindSlippage.ts'
-export { expectedDepositRaw, floorToLot } from './amounts.ts'
 import { withRedactedErrors } from '../../cex/errors.ts';
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
 import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
-import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts';
+import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
-import { defaultLedger, hasManualReconcile,riskStats } from './ledger.ts';
+import { defaultLedger, hasManualReconcile,riskStats } from '../../core/ledger.ts';
 import type { KucoinSuiExecConfig, LedgerRecord, Path1Request } from './types.ts';
 export const DEFAULT_KUCOIN_SUI_EXEC_CONFIG: KucoinSuiExecConfig = Object.freeze({
     atomicDepositPtb:false, disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50,
@@ -93,7 +92,7 @@ export function swapMinOut(plan: Awaited<ReturnType<typeof verify>>, input: bigi
 }
 
 import {readFileSync} from 'node:fs'
-import {verifyTokenIdentity,validateTransferDestination} from '../../rules/validation.ts'
+import {verifyTokenIdentity} from '../../rules/validation.ts'
 export function loadPolicy(paths?:{wallets:string;executor:string;rules:string}){
     const read=(path:string)=>JSON.parse(readFileSync(paths?path:new URL(path,import.meta.url),'utf8'))
     const w=read(paths?.wallets??'../../../config/wallets.json'), b=read(paths?.executor??'../../bots/executor/bot.config.json'),
@@ -103,11 +102,7 @@ export function loadPolicy(paths?:{wallets:string;executor:string;rules:string})
     if(!Number.isFinite(reserve)||reserve<0.5) throw Error('invalid_reserve')
     return {enabled:[w,b,r].every(x=>x.liveTradingEnabled===true)&&w.mode==='live'&&b.mode==='live'&&wallet.enabled===true,
         owner:normalizeSuiHexAddress(wallet.publicAddress),reserve:BigInt(Math.ceil(reserve*1e9)),
-        cap:Math.min(20,r.maxAutoExecuteUsdt,b.maxAutoExecuteUsdt),approved:w.approvedExternalAddresses as {chain:string,address:string}[]}
-}
-export function assertDepositAddress(address:string,approved=loadPolicy().approved){
-    if(validateTransferDestination({chain:'sui',toAddress:address,approvedExternalAddresses:approved}).destinationType!=='approved_external')
-        throw Error('deposit_address_not_whitelisted')
+        cap:Math.min(20,r.maxAutoExecuteUsdt,b.maxAutoExecuteUsdt)}
 }
 export function assertGasReserve(balance:bigint,spend:bigint,reserve=loadPolicy().reserve){
     if(balance<reserve+spend) throw Error('insufficient_sui_gas_reserve')

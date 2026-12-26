@@ -4,7 +4,7 @@ import { cents, exposure, inventory, ledgerFor, type Corridor } from '../../core
 import type { coordinator } from './coordinator.ts'
 import { liveLimits } from './liveLimits.ts'
 import { reservedSui } from './concurrencyGuards.ts'
-import {parseExecutionDiagnostics} from "./dynamicSlippage.ts"
+import {parseExecutionDiagnostics} from "../../core/dynamicSlippage.ts"
 import {valid,validate,discoverKucoinSuiTargets} from './discovery.ts'
 export {discoverKucoinSuiTargets}
 import { acquire, signals } from '../../core/watchLock.ts'
@@ -16,7 +16,7 @@ import type { createSuiAdapter } from './suiSwapAdapter.ts'
 import { proxyFor } from '../../cex/ccxtFactory.ts'
 import { availableSuiSwapMist, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from './riskGuard.ts'
 import {scan, reportStatus} from './watchScanner.ts'
-import { tradeId, loadRecords, riskStats } from './ledger.ts'
+import { tradeId, loadRecords, riskStats } from '../../core/ledger.ts'
 import { redactErrorMessage, withRedactedErrors } from '../../cex/errors.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
 

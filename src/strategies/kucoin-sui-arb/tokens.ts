@@ -1,3 +1,5 @@
+export { SUI as SUI_TOKEN, USDC as USDC_TOKEN } from '../../execution/sui/tokenRegistry.ts'
+
 export const SUI_GAS_SUI = 0.0035
 export const REBALANCE_AMORTIZATION_BPS = 25
 export const SUI_USDT_TAKER_FEE_BPS = 10
@@ -9,12 +11,6 @@ export function normalizeSuiCoinType(coinType: string) {
 export function canonicalCoinTypeMatches(a: string, b: string) {
   const normalized = normalizeSuiCoinType(a)
   return !!normalized && normalized === normalizeSuiCoinType(b)
-}
-export const SUI_TOKEN = { symbol: 'SUI', decimals: 9, coinType: normalizeSuiCoinType('0x2::sui::SUI') }
-export const USDC_TOKEN = {
-  symbol: 'USDC',
-  decimals: 6,
-  coinType: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC'
 }
 function target(symbol: string, coinType: string, decimals = 9) {
   return { symbol, coinType, decimals, kucoinCurrency: symbol, kucoinSymbol: symbol + '-USDT' }

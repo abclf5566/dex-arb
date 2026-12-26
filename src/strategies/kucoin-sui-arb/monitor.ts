@@ -1,11 +1,10 @@
-import { evaluatePath1Quote, evaluatePath2Quote, prepareBuy, validateTokenGate } from './evaluator.ts'
 import { appendFileSync, mkdirSync, lstatSync, readFileSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import * as api from './clients.ts'
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN, toRawUnits } from './tokens.ts'
-import { aggregatePaperLatencySummary, evaluatePath2Settlement } from './calculator.ts'
+import { aggregatePaperLatencySummary, evaluatePath2Settlement, evaluatePath1, evaluatePath2, prepareBuy, validateTokenGate } from './calculator.ts'
 import type { MonitorOptions, ScanRoundResult, PaperSignalRecord, PaperLatencyCheck } from './types.ts'
 
 const unavailable = () => null
@@ -33,7 +32,8 @@ async function scan(options: MonitorOptions, record: (signal: PaperSignalRecord,
       const common = { token, tradeSizeUsd, gate, suiPriceUsd: suiPriceUsd ?? 0 }
       const forward = gate.ok && suiPriceUsd ? await quote(SUI_TOKEN, target, tradeSizeUsd / suiPriceUsd) : null
       const signal = {
-        ...evaluatePath2Quote({ ...common, dexProtocols: forward?.protocols, bids: book?.bids ?? [], minEdgeBps: options.minEdgeBps }, forward?.amountOut ?? 0),
+        ...evaluatePath2({ ...common, dexProtocols: forward?.protocols, bids: book?.bids ?? [],
+          minEdgeBps: options.minEdgeBps, tokenOutDex: forward?.amountOut ?? 0 }),
         checkedAt: new Date().toISOString(),
         signalId: randomUUID()
       }
@@ -47,15 +47,11 @@ async function scan(options: MonitorOptions, record: (signal: PaperSignalRecord,
       }
       const buy = prepareBuy(input)
       const reverse = buy.status === 'ok' ? await quote(target, SUI_TOKEN, buy.netTokenToDex) : null
-      round.path1.push(evaluatePath1Quote({ ...input, dexProtocols: reverse?.protocols }, reverse?.amountOut ?? 0))
+      round.path1.push(evaluatePath1({ ...input, dexProtocols: reverse?.protocols, dexSuiOut: reverse?.amountOut ?? 0 }))
     }
   }))
   return round
 }
-export function runScanOnce(options: MonitorOptions = {}) {
-  return scan(options, () => { })
-}
-
 function paperWriter(path: string) {
   if (!path.endsWith('.jsonl')) throw Error('Expected a paper JSONL path')
   mkdirSync(dirname(path), { recursive: true })

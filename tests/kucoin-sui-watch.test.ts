@@ -81,7 +81,7 @@ test('production launch forwards live options with an isolated ledger', async t 
     })
     isolatedRollout(t)
     d.getPoolAvailableUsd=async()=>100
-    d.loadPolicy=()=>({...loadPolicy(dryPaths()),enabled:true,approved:[]})
+    d.loadPolicy=()=>({...loadPolicy(dryPaths()),enabled:true})
     let forwarded:unknown
     d.executePath2=async(r,{config:c}={})=>{
         forwarded=[r.confirmed,r.usd,c?.minEdgeBps,c?.liveTradingEnabled,r.dryRun,c?.disableCircuitBreaker,c?.ledgerPath && resolve(c.ledgerPath)]

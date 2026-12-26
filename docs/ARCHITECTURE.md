@@ -8,9 +8,11 @@ config/corridors/*.json
        └─ lifecycle → 重查額度 → planned → 執行 → settled / aborted / manual_reconcile_required
 ```
 
-`src/core` 是所有 Bot 的共用邊界。`ports.ts` 定義合約，`engine.ts` 負責交易生命週期，`ledger.ts` 負責追加事件與風控統計，`dynamicSlippage.ts` 分配滑點，`concurrency.ts` 管理互斥和預留。`corridors.ts` 管配置、金額與隔離。`rollout.ts` 管三關。舊匯入路徑只保留相容層。
+`src/core` 是所有 Bot 的共用邊界。`ports.ts` 定義合約，`engine.ts` 負責交易生命週期，`ledger.ts` 負責追加事件與風控統計，`dynamicSlippage.ts` 分配滑點，`concurrency.ts` 管理互斥和預留。`corridors.ts` 管配置、金額與隔離。`rollout.ts` 管三關。執行層直接匯入共用帳本、盤口和滑點模組。內部估價使用 `cexLimitPrice`、`cexExtraBps` 和 `effectiveSlippageBps`。Path 2 每個候選量只模擬一次賣出與回購，掃描與執行各自讀取新盤口。
 
 目前有 KuCoin、Gate 兩個交易所及 Sui 鏈。`src/execution/kucoin-sui` 仍含現有雙向交易的特有步驟、Sui PTB、提幣與入帳驗證。`src/strategies/kucoin-sui-arb` 使用 KuCoin 公開深度和 Aftermath 路由。此版沒有改成 WebSocket 或全鏈池掃描。新鏈需實作自己的最終性、gas 和原子交易，並將目前仍綁 Sui 的探索、估價與結算能力抽成共用介面，才能與既有交易所組合。
+
+Sui 掃描與執行共用 `src/execution/sui/tokenRegistry.ts` 的六種固定代幣。只有明列的合約能通過這份清單，動態發現的走廊代幣仍另行驗證。SUI 和 USDC 本位的 PTB 外掛各自指定狀態、基礎資產和目標，透過 `src/strategies/suiPtb.ts` 共用建構邏輯。雙向 CEX 路徑的報價與計算集中在 `kucoin-sui-arb/calculator.ts`。
 
 ## 擴充步驟
 

@@ -1,11 +1,10 @@
 import type * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { takerBps } from '../../strategies/kucoin-sui-arb/calculator.ts'
-import { evaluateQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts'
+import { takerBps, evaluateQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type { KucoinChainStatus, KucoinSymbolInfo } from '../../strategies/kucoin-sui-arb/types.ts'
 import { baseLot, baseMinSizeRaw, planOutput } from './amounts.ts'
-import { estimateReplenish, type ReplenishMarket } from './suiReplenishPlan.ts'
-import { computeDynamicSlippage, formatExecutionDiagnostics, HARD_EXEC_LEG_SLIPPAGE_CAP_BPS, MAX_ORDERBOOK_SLIPPAGE_BPS } from './dynamicSlippage.ts'
+import { estimateReplenishEdge, type ReplenishMarket } from './suiReplenishPlan.ts'
+import { computeDynamicSlippage, formatExecutionDiagnostics, HARD_EXEC_LEG_SLIPPAGE_CAP_BPS, MAX_ORDERBOOK_SLIPPAGE_BPS } from '../../core/dynamicSlippage.ts'
 
 export function marketRules(info: KucoinSymbolInfo, decimals: number, sell: boolean) {
     const tick = baseLot(info.priceIncrement ?? '0.0000000001', 10)
@@ -31,7 +30,7 @@ function checkedLimit(path: 1 | 2, price: number, slip: number, edge: number, ti
     const dynamic = computeDynamicSlippage(path, price, slip, edge, tick, floor)
     const limit = MAX_ORDERBOOK_SLIPPAGE_BPS + HARD_EXEC_LEG_SLIPPAGE_CAP_BPS + Number(tick) / 1e10 / price * 10000
     if (!Number.isFinite(edge) || edge < minEdge || !Number.isFinite(slip) || slip > MAX_ORDERBOOK_SLIPPAGE_BPS ||
-        !(price > 0) || !(dynamic.kucoinLimitPrice > 0) || !(dynamic.kucoinLimitSlippageBps <= limit))
+        !(price > 0) || !(dynamic.cexLimitPrice > 0) || !(dynamic.effectiveSlippageBps <= limit))
         throw Error('edge_or_slippage' + formatExecutionDiagnostics({ ...dynamic, edgeBps: edge, slippageBps: slip }))
     return dynamic
 }
@@ -41,6 +40,7 @@ export function checkSellFunds(size: bigint, decimals: number, price: number, mi
         throw Error('sell_size_below_min_funds')
 }
 
+type EvaluatedQuote = NonNullable<ReturnType<typeof evaluateQuote>>
 interface MarketQuote {
     path: 1 | 2
     input: Parameters<typeof evaluateQuote>[0]
@@ -66,30 +66,31 @@ export function planMarketQuote(quote: MarketQuote) {
     if (!quoted) throw Error('quote')
     const replenish = path === 2 ? quote.replenish : undefined
     if (path === 2 && !replenish) throw Error('sui_replenish_unavailable')
-    const loopEdge = (sellableRaw: bigint) => {
-        const evaluated = evaluateQuote(context, target, 2, sellableRaw)
-        const proceeds = evaluated && 'netProceedsUsd' in evaluated ? evaluated.netProceedsUsd : undefined
-        if (proceeds === undefined || !replenish) throw Error('quote')
-        return estimateReplenish(replenish, proceeds, input.tradeSizeUsd / input.suiPriceUsd).edge
+    const loopEdge = (evaluated: EvaluatedQuote) => {
+        if (!replenish) return evaluated.edge
+        const proceeds = 'netProceedsUsd' in evaluated ? evaluated.netProceedsUsd : undefined
+        if (proceeds === undefined) throw Error('quote')
+        return estimateReplenishEdge(replenish, proceeds, input.tradeSizeUsd / input.suiPriceUsd)
     }
-    const result = replenish ? { ...quoted, edge: loopEdge(output.sellableRaw), scanEdge: loopEdge(output.sellableRaw) } : quoted
-    const { edge, price, slippageBps, suiSellPrice, suiSellSlippageBps } = result
+    const edge = loopEdge(quoted)
+    const { price, slippageBps, suiSellPrice, suiSellSlippageBps } = quoted
     const dynamic = checkedLimit(path, price, slippageBps, edge, rules.tick, floor, minEdge)
     let suiSell
     if (sui) {
         if (suiSellPrice === undefined || suiSellSlippageBps === undefined) throw Error('quote')
         const limit = checkedLimit(2, suiSellPrice, suiSellSlippageBps, edge, sui.rules.tick, floor, minEdge)
-        checkSellFunds(output.sellableRaw, SUI_TOKEN.decimals, limit.kucoinLimitPrice, sui.rules.minFunds)
-        suiSell = { ...sui.rules, limitPrice: limit.kucoinLimitPrice, slippageBps: suiSellSlippageBps }
+        checkSellFunds(output.sellableRaw, SUI_TOKEN.decimals, limit.cexLimitPrice, sui.rules.minFunds)
+        suiSell = { ...sui.rules, limitPrice: limit.cexLimitPrice, slippageBps: suiSellSlippageBps }
     } else if (path === 2) {
-        checkSellFunds(output.sellableRaw, target.decimals, dynamic.kucoinLimitPrice, rules.minFunds)
+        checkSellFunds(output.sellableRaw, target.decimals, dynamic.cexLimitPrice, rules.minFunds)
     }
     const relaxed = quote.scanOnly ? output.requiredOutputRaw : relaxedOutputFloor({
         path, context, target, outputRaw, output, receiving, chain: path === 2 ? chain : sui?.chain, minEdge, floor, edge,
-        replenish, loopEdge,
-        limitPrice: suiSell?.limitPrice ?? dynamic.kucoinLimitPrice,
+        loopEdge,
+        limitPrice: suiSell?.limitPrice ?? dynamic.cexLimitPrice,
         dexSlippageBps: dynamic.dexSlippageBps })
-    return { ...rules, ...output, ...dynamic, ...result, suiSell, requiredOutputRaw: relaxed }
+    return { ...rules, ...output, ...dynamic, ...quoted, edge, scanEdge: replenish ? edge : quoted.scanEdge, suiSell,
+        requiredOutputRaw: relaxed }
 }
 
 interface RelaxInput {
@@ -105,8 +106,7 @@ interface RelaxInput {
     edge: number
     limitPrice: number
     dexSlippageBps: number
-    replenish?: ReplenishMarket
-    loopEdge: (sellableRaw: bigint) => number
+    loopEdge: (evaluated: EvaluatedQuote) => number
 }
 
 // The quoted lot boundary is kept only while the next lower lot would fall below the edge threshold.
@@ -129,14 +129,10 @@ function relaxedOutputFloor(q: RelaxInput) {
         catch { return undefined }
         const evaluated = evaluateQuote(q.context, q.target, q.path, candidate.sellableRaw)
         if (!evaluated) return undefined
-        let candidateEdge = evaluated.edge
-        if (q.replenish) {
-            try { candidateEdge = q.loopEdge(candidate.sellableRaw) }
-            catch { return undefined }
-        }
-        if (!(candidateEdge >= q.minEdge)) return undefined
-        try { checkSellFunds(candidate.sellableRaw, decimals, q.limitPrice, rules.minFunds) }
-        catch { return undefined }
+        try {
+            if (!(q.loopEdge(evaluated) >= q.minEdge)) return undefined
+            checkSellFunds(candidate.sellableRaw, decimals, q.limitPrice, rules.minFunds)
+        } catch { return undefined }
         return candidate
     }
     // Smallest lot count whose approved credit boundary drops to the slippage floor.

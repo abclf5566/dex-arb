@@ -206,8 +206,3 @@ export interface TransferInput extends AddressLists {
   chain?: string;
   toAddress?: string;
 }
-
-export function sanitizeLogRecord(value: unknown): unknown {
-  return JSON.parse(safeStringify(value), (key, item: unknown) =>
-    /secret|password|authorization|api[-_]?key|access[-_]?token|^seed$/i.test(key) ? REDACTED : item)
-}

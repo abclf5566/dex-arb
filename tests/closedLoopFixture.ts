@@ -93,7 +93,7 @@ export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1',
     const deps = {
         discoverTargets: async () => [cetus, deep],
         config: { ledgerPath, liveTradingEnabled: true },
-        testPolicy: { enabled: true, owner, reserve: 500_000_000n, cap: 20, approved: [] },
+        testPolicy: { enabled: true, owner, reserve: 500_000_000n, cap: 20 },
         intervalMs: 0, timeoutMs: 100, kucoin, sui: adapter,
         balance: async (_: string, coin: string): Promise<bigint> => coin === sui ? 10_000_000_000n :
             coin === cetus.coinType && events.includes('withdraw') ? 1_900_000_000n : 0n,

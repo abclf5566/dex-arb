@@ -82,10 +82,10 @@ export function planOutput(path: 1 | 2, output: bigint, tokenDecimals: number, l
     // A whole lot can fall between two credit units. The first usable credit is the next unit.
     const unit = depositUnit(decimals, depositPrecision)
     const requiredOutputRaw = (sellableRaw + unit - 1n) / unit * unit
-    if (requiredOutputRaw < minimumDepositRaw(chain.depositMinSize, decimals)) throw Error('below_deposit_min_size')
+    const depositMin = minimumDepositRaw(chain.depositMinSize, decimals)
+    if (requiredOutputRaw < depositMin) throw Error('below_deposit_min_size')
     const floor = minBaseSizeRaw > lot ? minBaseSizeRaw : lot
     const aligned = (floor + lot - 1n) / lot * lot
-    const depositMin = minimumDepositRaw(chain.depositMinSize, decimals)
     const minimumOutputRaw = [(aligned + unit - 1n) / unit * unit, depositMin].reduce((a, b) => a > b ? a : b)
     return { sellableRaw, requiredOutputRaw, depositPrecision, minimumOutputRaw }
 }

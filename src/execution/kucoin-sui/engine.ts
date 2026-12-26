@@ -4,7 +4,7 @@ import { session } from './session.ts'
 import { lifecycle } from '../../core/engine.ts'
 import { ledgerFor, type Corridor } from '../../core/corridors.ts'
 import { primary } from '../../adapters/index.ts'
-import { floorToLot } from './amounts.ts'
+import { decimal, raw, floorToLot, validateDepositAmount } from './amounts.ts'
 import { unwindSlippageBps, unwindSwap } from './unwindSlippage.ts'
 import { executeIocBuy } from '../../cex/iocOrder.ts'
 import { sellCredited } from '../../cex/marketOrder.ts'
@@ -15,14 +15,13 @@ import { assertClosedLoopPlan, consumeClosedLoopCapability, type ClosedLoopCapab
 import type { KucoinPrivateClient } from '../../cex/kucoinPrivateClient.ts'
 import { withRedactedErrors } from '../../cex/errors.ts'
 import { proxyFor } from '../../cex/ccxtFactory.ts'
-import { decimal, raw, fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot, serializeSnapshot as serialize,
-    executionFailureInfo, validateDepositAmount,
-    snapshotValueUsd, recordAccounting, moveFunds, matchesDepositDigest } from './engineHelpers.ts'
+import { fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot, serializeSnapshot as serialize,
+    executionFailureInfo, snapshotValueUsd, recordAccounting, moveFunds, matchesDepositDigest } from './engineHelpers.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST, swapMinOut,
     loadPolicy, path2GasBuffer, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
-import { loadRecords, tradeId, clientOid, inFlight } from './ledger.ts';
+import { loadRecords, tradeId, clientOid, inFlight } from '../../core/ledger.ts';
 import { executeSui, pollReceipt, readBalance } from './suiSwapAdapter.ts';
 import type { Path1Request, Path1Result, Path2Result, LedgerRecord, KucoinSuiExecConfig, SuiAdapter } from './types.ts';
 export interface Dependencies {
@@ -109,7 +108,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const orders = { k, id, usd: r.usd, poll, assertCanCommit, markPending, record, beforeBuy:checkTransfers }
         const unwindBps = unwindSlippageBps(c)
         const tokenMarket = {
-            currency, symbol: t.kucoinSymbol, decimals: d, limitPrice: plan.kucoinLimitPrice, tick: plan.tick,
+            currency, symbol: t.kucoinSymbol, decimals: d, limitPrice: plan.cexLimitPrice, tick: plan.tick,
             lot: plan.lot, minSize: plan.minSize, minFunds: plan.minFunds, takerFeeBps: plan.takerFeeBps
         }
         async function swap(input: bigint, recipient:string=owner) {

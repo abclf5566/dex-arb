@@ -1,5 +1,5 @@
 import type * as calc from './calculator.ts'
-export type { NetworkStatus as KucoinChainStatus, MarketRules as KucoinSymbolInfo, Levels, L2Orderbook } from '../../cex/baseExchange.ts'
+export type { NetworkStatus as KucoinChainStatus, MarketRules as KucoinSymbolInfo, Levels } from '../../cex/baseExchange.ts'
 import type { Levels } from '../../cex/baseExchange.ts'
 export interface AftermathQuote { completeRoute?: unknown; poolId?: string; coinOutRaw: bigint; protocols: string[] }
 export type GateResult = { ok: true; takerFeeBps: number } | { ok: false; blockReason: string }
@@ -16,7 +16,6 @@ export type Path2Evaluation = ReturnType<typeof calc.evaluatePath2>
 export type Path1Evaluation = ReturnType<typeof calc.evaluatePath1>
 export type PaperSignalRecord = Path2Evaluation & { signalId: string; checkedAt: string }
 export type PaperLatencyCheck = ReturnType<typeof calc.evaluatePath2Settlement> & { signalId?: string }
-export type PaperLatencySummary = ReturnType<typeof calc.aggregatePaperLatencySummary>
 export interface ScanRoundResult {
   suiPriceUsd: number | null
   usdcPriceUsd: number | null

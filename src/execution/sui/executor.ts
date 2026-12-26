@@ -1,15 +1,30 @@
 import { readFileSync } from "node:fs";
 import { isStrategyStatusActive } from "../../strategies/contract.ts";
-import { resolveVerifiedSuiToken as resolve } from "./tokenRegistry.ts";
+import { SUI as sui, USDC as usdc, resolveVerifiedSuiToken as resolve } from "./tokenRegistry.ts";
 import type { Transaction } from "@mysten/sui/transactions";
 import { evaluatePlan } from "../../bots/executor/index.ts";
 import { Ledger } from "../../ledger/accounting.ts";
 import { verifyTokenIdentity, redactSensitiveData } from "../../rules/ironRules.ts";
 import { loadWalletsConfig, loadSuiKeypairFromEnv, normalizeSuiHexAddress as hex } from "./walletKey.ts";
 import type { Env } from "./walletKey.ts";
-import type { SuiExecutionTransport } from "./transport.ts";
-import { SUI_COIN_TYPE as SUI, NATIVE_USDC_COIN_TYPE as USDC } from "./swapSuiToUsdc.ts";
-import type { SwapRequest } from "./swapSuiToUsdc.ts";
+
+const SUI = sui.coinType, USDC = usdc.coinType
+
+interface SuiExecutionTransport {
+  getCoinBalance(address:string, coinType:string): Promise<bigint>;
+  executeSignedTransaction(txBytesBase64:string, signature:string): Promise<{
+    txHash:string; status:"confirmed"|"failed"; gasPaidSui?:number;
+  }>;
+}
+
+interface SwapRequest extends Omit<LiveRequest,"baseCoinType"|"plannedSuiSpend"> {
+  amountSui:number;
+  inputCoinType:string;
+  outputCoinType:string;
+  minAmountOutUsdc:number;
+  slippageBps:number;
+  maxSlippageBps:number;
+}
 
 export interface LiveRequest {
   walletId:string;

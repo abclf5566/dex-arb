@@ -1,5 +1,5 @@
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { walkOrderbookBuyQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
+import { walkOrderbookBuyQuote } from '../../core/orderbook.ts'
 import type { KucoinSuiExecConfig } from './types.ts'
 
 // Only the Path 1 DEX swap and Path 2 SUI buy-back use this cap.

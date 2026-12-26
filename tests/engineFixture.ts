@@ -56,7 +56,7 @@ export function fixture(t: TestContext, path: 1 | 2, swapOutput = path === 1 ? 1
         listDeposits: async () => ({ items: [{ currency, address, amount: '2200', walletTxId: 'digest:0', status: 'SUCCESS' }] })
     };
     const deps: exec.Dependencies = {
-        testPolicy: { enabled: true, owner: exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG.whitelistedSuiAddress, reserve: 500000000n, cap: 20, approved: [] },
+        testPolicy: { enabled: true, owner: exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG.whitelistedSuiAddress, reserve: 500000000n, cap: 20 },
         config: { ledgerPath, liveTradingEnabled: true, atomicDepositPtb: path === 2 },
         intervalMs: 0, timeoutMs: 1000, kucoin, sui,
         balance: async (_, type) => {

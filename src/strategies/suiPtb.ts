@@ -1,5 +1,8 @@
-import type { SuiToken, SuiPtbFlashLoanSpec } from './types.ts';
-export const spec: SuiPtbFlashLoanSpec = {
+import { strategyBuilder } from '../execution/sui/ptbBuilder.ts'
+import { evaluateRoundTripArbitrage as evaluate } from '../scanners/sui/netProfit.ts'
+import type { SuiPtbFlashLoanSpec, SuiToken } from '../scanners/sui/types.ts'
+
+const spec: SuiPtbFlashLoanSpec = {
     fundingModes: ['address_balance', 'coin_object'],
     fundingSupport: 'Use Sui address balance via coinWithBalance withdrawal or fund with a coin object.',
     deepBook: { originalPackageId: '0x2c8d603bc51326b8c13cef9dd07031a408a48dddb541963357661df5d3204809',
@@ -13,12 +16,17 @@ export const spec: SuiPtbFlashLoanSpec = {
     invariant: 'In one PTB settle vault::FlashLoan or FlashSwapReceipt (standard pool fee), ' +
         'then enforce endingBase > startingBase + gasBuffer or abort atomically with zero unilateral inventory.'
 };
-function token(symbol: string, address: string, decimals: number): SuiToken {
-    return { symbol, coinType: '0x' + address.padStart(64, '0') + '::' + symbol.toLowerCase() + '::' + symbol, decimals };
+
+export function suiPtbStrategy(id: string, baseAsset: SuiToken, targets: SuiToken[]) {
+  const ptbFundingSource = 'address_balance' as const
+  const buildPtbSpec = () => ({ ...spec, fundingMode: ptbFundingSource, addressBalanceWithdrawal: true } as const)
+  return {
+    chain: 'sui' as const, dexes: ['Cetus', 'Turbos', 'DeepBook', 'CetusRouter', 'Aftermath'],
+    pairs: targets.map(target => ({ target, baseAsset })), tradeSizes: [10, 20, 100, 500],
+    ptbFundingSource, evaluate, dryRunQuote: evaluate, buildPtbSpec,
+    buildPlan(input: Parameters<typeof evaluate>[0]) {
+      return { strategyId: id, baseAsset, dryRun: true, evaluation: evaluate(input), ptb: buildPtbSpec() }
+    },
+    buildArbitragePtb: strategyBuilder(id, baseAsset.coinType, ptbFundingSource)
+  }
 }
-export const USDC = token('USDC', 'dba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7', 6);
-export const SUI = token('SUI', '2', 9);
-export const DEEP = token('DEEP', 'deeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270', 6);
-export const WAL = token('WAL', '356a26eb9e012a68958082340d4c4116e7f55615cf27affcff209cf0ae544f59', 9);
-export const USDSUI = token('USDSUI', '44f838219cf67b058f3b37907b655f226153c18e33dfcd0da559a844fea9b1c1', 6);
-export const CETUS = token('CETUS', '06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b', 9);

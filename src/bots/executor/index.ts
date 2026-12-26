@@ -1,7 +1,6 @@
 import { corridorIds } from '../../core/corridors.ts'
 export { corridors, ledgerFor } from '../../core/corridors.ts'
 import type { Token, AddressLists, ApprovalInput, TransferInput } from "../../rules/ironRules.ts";
-import type { LedgerInput } from "../../ledger/accounting.ts";
 interface Plan extends ApprovalInput {
   walletId: string;
   strategyId: string;
@@ -22,7 +21,7 @@ import {
   redactSensitiveData,
   safeStringify,
 } from "../../rules/ironRules.ts";
-import { Ledger, toCircuitBreakerHistory } from "../../ledger/accounting.ts";
+import { type Ledger, toCircuitBreakerHistory } from "../../ledger/accounting.ts";
 
 let cached: {botId:string;mode:string;liveTradingEnabled:boolean} | undefined
 function readConfig() {
@@ -89,7 +88,7 @@ export function evaluatePlan(plan: Plan, opts: AddressLists & {
 }
 
 import { executeSuiPtbLive } from "../../execution/sui/executor.ts";
-export { executeWhitelistedSuiToUsdcSwap } from "../../execution/sui/swapSuiToUsdc.ts";
+export { executeReplenishment as executeWhitelistedSuiToUsdcSwap } from "../../execution/sui/executor.ts";
 export { verifyWalletAddressMatch } from "../../execution/sui/walletKey.ts";
 
 type LiveArgs = Parameters<typeof executeSuiPtbLive>;
@@ -108,12 +107,6 @@ export function scaffoldRefusal(enabled:boolean): {executed:false; refused:true;
       ? "live_execution_not_implemented_in_scaffold"
       : "live_trading_disabled_until_configured_and_approved_by_user",
   } as const;
-}
-
-/** Record a dry-run result in the idempotent ledger. */
-export function recordDryRun(ledger: Ledger, result: LedgerInput) {
-  if (!(ledger instanceof Ledger)) throw new TypeError("ledger must be a Ledger");
-  return ledger.record({ ...result, dryRun: true });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

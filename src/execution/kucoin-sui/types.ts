@@ -29,7 +29,6 @@ export interface Path1Request {
     tradeId?: string;
     confirmed?: boolean;
 }
-export type Path2Request = Path1Request;
 
 export type Path1Result = LedgerRecord & {
     path: 1;
@@ -39,10 +38,9 @@ export type Path2Result = LedgerRecord & {
     path: 2;
     state: Path2State;
 };
-export type AccountType = 'main' | 'trade';
 
-import type { Order, Deposit, AtomicIntent } from '../../core/ports.ts'
-export type { Order, Deposit }
+import type { AtomicIntent } from '../../core/ports.ts'
+export type { Order } from '../../core/ports.ts'
 export interface Swap extends AtomicIntent { funding: 'addressBalance' }
 
 export interface Effects {

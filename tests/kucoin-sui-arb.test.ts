@@ -1,3 +1,4 @@
+import { walkOrderbookBuyQuote, walkOrderbookSellBase } from '../src/core/orderbook.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as arb from '../src/strategies/kucoin-sui-arb/index.ts'
@@ -31,10 +32,10 @@ test('alert only and canonical gates', () => {
     assert.equal(arb.validateTokenGate(target, chain, { ...info, ...change }).ok, false)
 })
 test('depth and VWAP', () => {
-  assert.deepEqual(arb.walkOrderbookBuyQuote([[1, 1], [2, 2]], 3), { ok: true, baseGross: 2, vwapPrice: 1.5, levelsUsed: 2 })
-  const sale = arb.walkOrderbookSellBase([[2, 1], [1, 2]], 2)
+  assert.deepEqual(walkOrderbookBuyQuote([[1, 1], [2, 2]], 3), { ok: true, baseGross: 2, vwapPrice: 1.5, levelsUsed: 2 })
+  const sale = walkOrderbookSellBase([[2, 1], [1, 2]], 2)
   assert.ok(sale.ok && sale.quoteGross === 3)
-  assert.equal(arb.walkOrderbookBuyQuote([[0, 1]], 1).ok, false)
+  assert.equal(walkOrderbookBuyQuote([[0, 1]], 1).ok, false)
   assert.equal(arb.evaluatePath2({ ...input, bids: [[2, 1]] }).triggered, false)
 })
 test('locked settlement and latency statistics', () => {

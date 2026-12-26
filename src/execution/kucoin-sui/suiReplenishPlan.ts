@@ -1,5 +1,6 @@
 import type * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { takerBps, walkOrderbookBuyQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
+import { walkOrderbookBuyQuote } from '../../core/orderbook.ts'
+import { takerBps } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import { SUI_GAS_SUI, SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type { Levels } from '../../strategies/kucoin-sui-arb/types.ts'
 import { baseLot } from './amounts.ts'
@@ -48,7 +49,7 @@ export async function fetchSuiReplenishMarket(api: typeof clients): Promise<Repl
 }
 
 // Net USDT proceeds buy SUI on the ask book; taker fee, withdrawal fee and 8-decimal truncation reduce the SUI returned.
-export function estimateReplenish(market: ReplenishMarket, netProceedsUsd: number, spentSui: number, gasSui = SUI_GAS_SUI) {
+export function estimateReplenishEdge(market: ReplenishMarket, netProceedsUsd: number, spentSui: number) {
     if (!(netProceedsUsd >= market.minFunds) || !(netProceedsUsd > 0)) throw Error('sui_buyback_below_min_funds')
     const buy = walkOrderbookBuyQuote(market.asks, netProceedsUsd)
     if (!buy.ok) throw Error('quote')
@@ -59,5 +60,5 @@ export function estimateReplenish(market: ReplenishMarket, netProceedsUsd: numbe
     if (receivedSuiMist <= 0n) throw Error('sui_withdraw_fee_exceeds_balance')
     const receivedSui = Number(receivedSuiMist) / 1e9
     if (!(spentSui > 0)) throw Error('quote')
-    return { boughtSuiMist, receivedSuiMist, edge: (receivedSui - spentSui - gasSui) / spentSui * 10000 }
+    return (receivedSui - spentSui - SUI_GAS_SUI) / spentSui * 10000
 }

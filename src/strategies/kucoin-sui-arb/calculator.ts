@@ -1,6 +1,5 @@
 import { walkOrderbookBuyQuote, walkOrderbookSellBase } from '../../core/orderbook.ts'
-export { walkOrderbookBuyQuote, walkOrderbookSellBase }
-import { canonicalCoinTypeMatches, SUI_GAS_SUI, REBALANCE_AMORTIZATION_BPS, SUI_USDT_TAKER_FEE_BPS } from './tokens.ts'
+import { canonicalCoinTypeMatches, SUI_GAS_SUI, REBALANCE_AMORTIZATION_BPS, SUI_USDT_TAKER_FEE_BPS, SUI_TOKEN, toRawUnits } from './tokens.ts'
 import type { KucoinChainStatus, KucoinSymbolInfo, Levels,
      GateResult, BuyInput, Path2Input, Path2Evaluation, PaperLatencyCheck, Path1Evaluation } from './types.ts'
 
@@ -180,4 +179,32 @@ export function aggregatePaperLatencySummary(signals: Path2Evaluation[], settlem
     byDelay: byDelay(settlements),
     byToken: Object.fromEntries([...tokens].map(token => [token, byDelay(settlements.filter(r => r.token === token))]))
   }
+}
+
+type Context = BuyInput & Omit<Path2Input, 'tokenOutDex'>
+type Target = { coinType: string; decimals: number }
+
+export function prepareQuote(input: Context, target: Target, path: 1 | 2) {
+  if (path === 2) {
+    return { coinIn: SUI_TOKEN.coinType, coinOut: target.coinType, amount: toRawUnits(input.tradeSizeUsd / input.suiPriceUsd, 9) }
+  }
+  const buy = prepareBuy(input)
+  if (buy.status !== 'ok' || buy.netTokenToDex < input.withdrawalMinSize) return null
+  return { coinIn: target.coinType, coinOut: SUI_TOKEN.coinType, amount: toRawUnits(buy.netTokenToDex, target.decimals) }
+}
+
+export function evaluateQuote(input: Context, target: Target, path: 1 | 2, raw: bigint) {
+  const result = path === 1 ? evaluatePath1({ ...input, dexSuiOut: Number(raw) / 1e9 })
+    : evaluatePath2({ ...input, tokenOutDex: Number(raw) / 10 ** target.decimals })
+  if (result.status !== 'ok') return null
+  const price = Number((path === 1 ? input.asks : input.bids)[0][0])
+  const slippageBps = ('kucoinBidVwap' in result ? 1 - result.kucoinBidVwap / price : result.kucoinAskVwap / price - 1) * 10000
+  const edge = 'netProfitBpsRaw' in result ? result.netProfitBpsRaw : result.netProfitUsdRoundTripUsdt / input.tradeSizeUsd * 10000
+  const scanEdge = 'netProfitBpsRaw' in result || input.suiBids !== undefined ? edge : result.netProfitBpsRoundTripUsdt
+  if ('suiBidVwap' in result && result.suiBidVwap !== undefined && input.suiBids) {
+    const suiSellPrice = Number(input.suiBids[0][0])
+    const suiSellSlippageBps = (1 - result.suiBidVwap / suiSellPrice) * 10000
+    return { price, slippageBps, edge, scanEdge, suiSellPrice, suiSellSlippageBps }
+  }
+  return { price, slippageBps, edge, scanEdge, ...('netProceedsUsd' in result ? { netProceedsUsd: result.netProceedsUsd } : {}) }
 }

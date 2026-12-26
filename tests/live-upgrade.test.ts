@@ -15,7 +15,7 @@ import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/kuc
 
 const ledger = ledgerFor(primary)
 const args = ['--usd','10','--live','--confirm-live','--paths','1,2','--proxy','direct','--atomic-deposit-ptb']
-const policy = { enabled: true, owner: defaults.whitelistedSuiAddress, cap: 20, reserve: 500000000n, approved: [] }
+const policy = { enabled: true, owner: defaults.whitelistedSuiAddress, cap: 20, reserve: 500000000n }
 function isolate(t: TestContext) {
     const cwd = process.cwd(), dir = mkdtempSync(join(tmpdir(), 'upgrade-'))
     const oldTotal = process.env.ARB_TOTAL_USD_CENTS

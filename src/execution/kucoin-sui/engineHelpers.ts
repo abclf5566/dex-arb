@@ -1,10 +1,9 @@
 import type { ExchangePort } from '../../core/ports.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
 import { decimal, raw } from './amounts.ts'
-export { decimal, raw, validateDepositAmount } from './amounts.ts'
 import { ExchangeError, redactErrorMessage } from '../../cex/errors.ts'
 import { isRateLimitError, rateLimitBackoffMs, defaultSleep } from '../../cex/rateLimiter.ts';
-import { clientOid } from './ledger.ts'
+import { clientOid } from '../../core/ledger.ts'
 import {Ledger} from '../../ledger/accounting.ts'
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
@@ -19,8 +18,6 @@ export function executionFailureInfo(error: unknown) {
         : known.includes(message) ? message : 'execution_failed'
     return message === reason ? { reason } : { reason, detail: message.slice(0, 480) }
 }
-
-export { acquirePathLock } from '../../core/concurrency.ts'
 
 // A CCXT read already consumed its retry budget. Only back off here for an unhandled limiter response.
 export async function pollUntil<T>(read: () => Promise<T | undefined>, timeout: number, interval: number,

@@ -2,7 +2,7 @@ import { ladder, single, summary, type Choice, type Curve } from '../../core/rou
 import { fetchSuiMarket, marketRules, planMarketQuote } from './marketPlan.ts'
 import { fetchSuiReplenishMarket } from './suiReplenishPlan.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/evaluator.ts'
+import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import { verifyTokenIdentity } from '../../rules/validation.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type {ResolvedSuiTarget as Target} from './types.ts'

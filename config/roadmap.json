@@ -47,6 +47,11 @@
   ],
   "done": [
     {
+      "id": "RM-023",
+      "title": "移除未使用的函式和轉接檔，統一 Sui 代幣清單與 PTB 策略建構，消除同一候選量的重複估價",
+      "status": "implemented_offline"
+    },
+    {
       "id": "RM-022",
       "title": "兩所共用 CCXT 現貨下單、盤口與費率。入帳後按剩餘量 VWAP 動態分批市價賣出，最多三筆，逐批全成才續賣",
       "status": "implemented_offline"

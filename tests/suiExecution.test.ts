@@ -1,10 +1,9 @@
 import {dryPaths} from './dryPaths.ts'
-import { SUI, USDC, WAL, USDSUI, DEEP, CETUS } from "../src/scanners/sui/tokensAndSpec.ts";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executeSuiPtbLiveWithPaths, executeReplenishmentWithPaths } from "../src/execution/sui/executor.ts";
-import { resolveVerifiedSuiToken } from "../src/execution/sui/tokenRegistry.ts";
+import { SUI, USDC, WAL, USDSUI, DEEP, CETUS, resolveVerifiedSuiToken } from "../src/execution/sui/tokenRegistry.ts";
 const dir = mkdtempSync(join(tmpdir(),"execution-"));
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
 import { Transaction } from "@mysten/sui/transactions";
@@ -14,7 +13,7 @@ import { Ed25519Keypair } from "@mysten/sui/keypairs/ed25519";
 import { Ledger } from "../src/ledger/accounting.ts";
 import { verifyWalletAddressMatch as verify } from "../src/bots/executor/index.ts";
 import { type WalletConfigFile, normalizeSuiHexAddress } from "../src/execution/sui/walletKey.ts";
-import { SUI_COIN_TYPE as sui, NATIVE_USDC_COIN_TYPE as usdc } from "../src/execution/sui/swapSuiToUsdc.ts";
+const sui = SUI.coinType, usdc = USDC.coinType
 import type { LiveDeps } from "../src/execution/sui/executor.ts";
 
 function fixture() {
@@ -189,7 +188,22 @@ test("swap pricing and caps",async()=>{
     assert.equal((await replenish({...swap,amountSui,amountUsdt,userConfirmed:true},deps)).reason,"trade_size_exceeded");
 });
 
-test("all six registry entries agree with scanner identities and decimals",()=>{
-  for (const token of [SUI,USDC,WAL,USDSUI,DEEP,CETUS])
-    assert.deepEqual(resolveVerifiedSuiToken(token.coinType),token);
+test("verified identities and decimals stay pinned across scanners and execution",()=>{
+  const expected = [
+    ["SUI", 9, "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI"],
+    ["USDC", 6, "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC"],
+    ["USDSUI", 6, "0x44f838219cf67b058f3b37907b655f226153c18e33dfcd0da559a844fea9b1c1::usdsui::USDSUI"],
+    ["WAL", 9, "0x356a26eb9e012a68958082340d4c4116e7f55615cf27affcff209cf0ae544f59::wal::WAL"],
+    ["DEEP", 6, "0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP"],
+    ["CETUS", 9, "0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b::cetus::CETUS"],
+  ] as const
+  const tokens = [SUI,USDC,USDSUI,WAL,DEEP,CETUS]
+  for (const [i, [symbol, decimals, coinType]] of expected.entries()) {
+    assert.deepEqual(tokens[i], {symbol, decimals, coinType})
+    assert.ok(Object.isFrozen(tokens[i]))
+    const resolved = resolveVerifiedSuiToken(coinType)!
+    assert.deepEqual(resolved, tokens[i])
+    assert.notStrictEqual(resolved, tokens[i])
+    assert.notStrictEqual(resolveVerifiedSuiToken(coinType), resolved)
+  }
 });

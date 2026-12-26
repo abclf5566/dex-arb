@@ -3,7 +3,7 @@ import { normalizeSuiHexAddress } from './walletKey.ts'
 import { resolveVerifiedSuiToken } from './tokenRegistry.ts'
 
 type Coin = ReturnType<Transaction['moveCall']>
-export interface SuiPtbBuildInput {
+interface SuiPtbBuildInput {
   sender: string
   baseCoinType: string
   coinTypes: string[]
@@ -13,7 +13,7 @@ export interface SuiPtbBuildInput {
   appendArbitrageLegs?: (ctx: { tx: Transaction; workingCoin: Coin; baseCoinType: string; amountRaw: bigint; sender: string }) => Coin | void
 }
 
-export interface SuiBuiltPtb {
+interface SuiBuiltPtb {
   tx: Transaction
   metadata: Pick<SuiPtbBuildInput, 'sender' | 'baseCoinType' | 'coinTypes' | 'amountBase'> & {
     fundingMode: 'address_balance'
@@ -29,7 +29,7 @@ function verified(type: string) {
   return token
 }
 
-export function buildSuiAddressBalancePtb(input: SuiPtbBuildInput): SuiBuiltPtb {
+function buildSuiAddressBalancePtb(input: SuiPtbBuildInput): SuiBuiltPtb {
   const { fundingMode, amountBase } = input
   if (fundingMode !== undefined && fundingMode !== 'address_balance') throw new Error('address_balance_required')
   const sender = normalizeSuiHexAddress(input.sender)
@@ -56,7 +56,7 @@ export function buildSuiAddressBalancePtb(input: SuiPtbBuildInput): SuiBuiltPtb 
     coinTypes, amountBase, amountRaw, strategyId: input.routeSummary?.strategyId } }
 }
 
-export type StrategyPtbInput = Omit<SuiPtbBuildInput, 'baseCoinType'> & { baseCoinType?: string }
+type StrategyPtbInput = Omit<SuiPtbBuildInput, 'baseCoinType'> & { baseCoinType?: string }
 export function strategyBuilder(strategyId: string, type: string, fundingMode: string) {
   return (input: StrategyPtbInput) => {
     const baseCoinType = verified(type).coinType
