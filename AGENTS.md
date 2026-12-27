@@ -2,6 +2,27 @@
 
 先讀本頁和 [架構](docs/ARCHITECTURE.md)。需要上線或更動交易協定時再讀 [驗收](docs/REVIEW_CHECKLIST.md)。歷史實驗、舊發版紀錄按需從 Git 取回。例行交接只看本次 diff 與測試結果。全面安全審計獨立排程，待使用者指定再做。
 
+## 模組地圖（Module Map）
+
+只讀與本次改動相關的路徑，不必整庫重讀。
+
+- `src/core/`：走廊、引擎、路由、帳本讀取、滑點與併發鎖。
+- `src/cex/`：CCXT 現貨轉接、費率、限流與錯誤。
+- `src/adapters/`：鏈上 `DexPort` 註冊。
+- `src/execution/`：下單、簽名、對帳與路徑執行。
+- `src/strategies/`：策略入口與契約 `contract.ts`、`registry.ts`。
+- `src/scanners/`：報價與淨利掃描。
+- `src/rules/`：鐵律、熔斷與驗證。
+- `src/ledger/`：帳務彙總。
+- `src/bots/`：researcher、coordinator、executor 入口。
+- `src/cli/`：閉環測試入口。
+- `scripts/`：掃描、執行、檢查與部署入口。
+- `config/`：走廊與 roadmap。受保護的 live 設定不提交、不輸出。
+- `deploy/`：systemd 單元範本。
+- `tests/`：隔離測試。
+- `docs/`：架構與驗收。
+- `dashboard/`、`src/dashboard/`：隔離的唯讀狀態頁與匯出器。核心交易改動不必讀這兩處。
+
 ## 所有 Bot 與 Agent 都遵守
 
 1. Researcher 只讀研究，Coordinator 分派與風控，Executor 負責受控執行。共讀 `src/core/corridors.ts`。禁止各自保存額度、狀態機、交易鎖、滑點公式或另開下單入口。
