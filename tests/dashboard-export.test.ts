@@ -1,11 +1,12 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { assertNoSecrets, buildDashboardStatus, type DashboardInput } from '../src/dashboard/exportStatus.ts'
 import type { LedgerRecord } from '../src/core/ledger.ts'
+import { resolveCommit } from '../scripts/export-dashboard.ts'
 
 // 2026-12-27 12:00:00 UTC+8
 const NOW = Date.UTC(2026, 11, 27, 4, 0, 0)
@@ -170,4 +171,37 @@ test('dashboard page is static, dependency free and renders untrusted text safel
     for (const label of ['資金狀況', '營運狀況', '營運明細', '全部', 'Path 1', 'Path 2', 'Settled', '異常']) assert.ok(html.includes(label), label)
     assert.match(html, /\.\/status\.json\?t=/)
     assert.match(html, /60000/)
+})
+
+test('export CLI runs through a symlinked release path such as /opt/dex-arb/current', t => {
+    const dir = tempDir(t)
+    const input = fixture()
+    for (const l of input.ledgers) writeFileSync(join(dir, l.corridorId + '-exec.jsonl'), lines(l.rows))
+    const current = join(dir, 'current')
+    symlinkSync(resolve('.'), current, 'dir')
+    const out = join(dir, 'status.json')
+    const result = spawnSync(process.execPath, [join(current, 'scripts/export-dashboard.ts'), '--out', out, '--ledger-dir', dir],
+        { cwd: dir, env: { PATH: process.env.PATH ?? '', HOME: dir }, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    assert.ok(existsSync(out), 'symlink entrypoint must write status.json')
+    const s = JSON.parse(readFileSync(out, 'utf8'))
+    assert.equal(s.schemaVersion, 1)
+    assert.deepEqual(s.capital.venues.kucoin, { usdt: 120.5, sui: 2 })
+    assert.match(s.commit ?? '', /^[0-9a-f]{7,40}$/)
+})
+
+test('resolveCommit falls back to a hex release directory name when git is unavailable', t => {
+    const dir = tempDir(t)
+    const short = join(dir, 'd3c0eb0')
+    const full = join(dir, '0123456789abcdef0123456789abcdef01234567')
+    const plain = join(dir, 'current-release')
+    for (const d of [short, full, plain]) mkdirSync(d)
+    assert.equal(resolveCommit(short), 'd3c0eb0')
+    assert.equal(resolveCommit(full), '0123456')
+    assert.equal(resolveCommit(plain), null)
+    assert.equal(resolveCommit(join(dir, 'missing')), null)
+    const link = join(dir, 'current')
+    symlinkSync(short, link, 'dir')
+    assert.equal(resolveCommit(link), 'd3c0eb0')
+    assert.match(resolveCommit() ?? '', /^[0-9a-f]{7,40}$/)
 })

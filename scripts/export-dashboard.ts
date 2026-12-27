@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { corridors } from '../src/core/corridors.ts'
 import { loadRecords } from '../src/core/ledger.ts'
 import { assertNoSecrets, buildDashboardStatus, type LiveBalances, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
@@ -23,9 +23,18 @@ export function parseArgs(argv: string[]): Args {
     return args
 }
 
-function commit() {
-    try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() }
-    catch { return null }
+// VPS release dirs have no .git, so fall back to the release directory name (short or full sha).
+export function resolveCommit(repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')): string | null {
+    try {
+        return execFileSync('git', ['-C', repoRoot, 'rev-parse', '--short', 'HEAD'],
+            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    } catch {
+        try {
+            const name = basename(realpathSync(repoRoot))
+            if (/^[0-9a-f]{7,40}$/i.test(name)) return name.slice(0, 7)
+        } catch { /* missing root */ }
+        return null
+    }
 }
 
 // Read-only systemd query. Missing systemctl or unit leaves the service block empty.
@@ -83,7 +92,7 @@ export async function exportDashboard(argv: string[]) {
     const walletAddress = DEFAULT_KUCOIN_SUI_EXEC_CONFIG.whitelistedSuiAddress
     const ledgers = corridors.map(c => ({ corridorId: c.id, rows: loadRecords(join(args.ledgerDir, c.id + '-exec.jsonl')) }))
     const status = buildDashboardStatus({
-        ledgers, commit: commit(), service: readService(args.service), walletAddress,
+        ledgers, commit: resolveCommit(), service: readService(args.service), walletAddress,
         live: args.live ? await liveBalances(walletAddress) : undefined,
     })
     const json = JSON.stringify(status, null, 2) + '\n'
@@ -98,7 +107,12 @@ export async function exportDashboard(argv: string[]) {
     return status
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+function isMain() {
+    try { return !!process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href }
+    catch { return false }
+}
+
+if (isMain()) {
     try { await exportDashboard(process.argv.slice(2)) }
     catch (error) {
         process.stderr.write(JSON.stringify({ event: 'dashboard_export_failed', reason: redactErrorMessage(error) }) + '\n')
