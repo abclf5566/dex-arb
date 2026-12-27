@@ -106,7 +106,7 @@ export function gateMarkets(call: GateCall, authenticated: boolean) {
         if (!Number.isSafeInteger(takerFeeBps) || takerFeeBps > 1000) throw Error('gate_fee_invalid')
         return { ...fees, tradeSource:fees?'account':'public', enableTrading:data.trade_status==='tradable', feeCategory:0,
             takerFeeBps, baseIncrement:step(data.amount_precision),
-            priceIncrement:step(data.precision), quoteIncrement:step(Math.min(8,data.amount_precision+data.precision)),
+            priceIncrement:step(data.precision), quoteIncrement:step(data.precision),
             baseMinSize:data.min_base_amount, minFunds:data.min_quote_amount }
     }
     const orderbook = (symbol:string) => call<L2Orderbook>('/spot/order_book',{currency_pair:pair(symbol),limit:'100'})
