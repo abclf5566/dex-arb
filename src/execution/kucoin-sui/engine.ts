@@ -16,7 +16,8 @@ import type { KucoinPrivateClient } from '../../cex/kucoinPrivateClient.ts'
 import { withRedactedErrors } from '../../cex/errors.ts'
 import { proxyFor } from '../../cex/ccxtFactory.ts'
 import { fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot, serializeSnapshot as serialize,
-    executionFailureInfo, snapshotValueUsd, recordAccounting, moveFunds, matchesDepositDigest } from './engineHelpers.ts'
+    executionFailureInfo, snapshotValueUsd, recordAccounting, moveFunds, matchesDepositDigest,
+    type SpotCreditWait } from './engineHelpers.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST, swapMinOut,
@@ -28,7 +29,7 @@ export interface Dependencies {
     corridor?: Corridor; testCapitalCents?: number; sharedWallet?:boolean;
     closedLoop?: ClosedLoopCapability; testPolicy?: ReturnType<typeof loadPolicy>; config?: Partial<KucoinSuiExecConfig>;
     publicClients?: Parameters<typeof verify>[4]; kucoin?: KucoinPrivateClient; sui?: SuiAdapter; balance?: typeof readBalance;
-    timeoutMs?: number; intervalMs?: number;
+    timeoutMs?: number; intervalMs?: number; spotCredit?: SpotCreditWait;
 }
 
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
@@ -125,7 +126,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         // Path 1 returning to the CEX sends a swap and a separate SUI deposit transfer.
         const required = path === 1 ? (atomicDepositPtb ? 2n : 1n) * SUI_GAS_BUFFER_MIST : amount + path2GasBuffer(atomicDepositPtb)
         const gas = async () => assertGasReserve(await balance(owner, SUI_TOKEN.coinType), transferredInput ? SUI_GAS_BUFFER_MIST : required, floor)
-        const move = moveFunds.bind(null, k, assertLock, interval)
+        const move = (x: Parameters<typeof moveFunds>[3]) => moveFunds(k, assertLock, interval, x, deps.spotCredit)
         async function credit(currency:string,recipient:string,digest:string,output:bigint,decimals:number){
             const deposit=await poll(async()=> (await k.listDeposits(currency,start)).items.find(x=>x.currency===currency&&
                 matchesDepositDigest(x.walletTxId, digest)&&

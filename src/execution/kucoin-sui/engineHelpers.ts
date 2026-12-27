@@ -76,13 +76,25 @@ export function recordAccounting(file: string, corridorId: string, status: 'conf
     })
 }
 
+export interface SpotCreditWait { timeoutMs?: number; intervalMs?: number }
+
+// singleAccount venues (Gate) can mark a deposit DONE before the spot ledger credits it (54.5 s observed on mainnet).
+export const SPOT_CREDIT_WAIT = { timeoutMs: 120_000, intervalMs: 4_000 }
+
 export async function moveFunds(k: ExchangePort, assertLock: () => void, interval: number,
-    x: Parameters<ExchangePort['innerTransfer']>[0]) {
+    x: Parameters<ExchangePort['innerTransfer']>[0], credit: SpotCreditWait = {}) {
     if (k.singleAccount) {
-        assertLock()
-        const spot = (await k.getAccounts(x.currency)).find(a => a.currency === x.currency && a.type === 'trade')
-        if (!spot || raw(spot.available,18) < raw(x.amount,18)) throw Error('spot_credit_missing')
-        return
+        const required = raw(x.amount, 18)
+        try {
+            return await pollUntil(async () => {
+                assertLock()
+                const spot = (await k.getAccounts(x.currency)).find(a => a.currency === x.currency && a.type === 'trade')
+                return spot && raw(spot.available, 18) >= required ? spot : undefined
+            }, credit.timeoutMs ?? SPOT_CREDIT_WAIT.timeoutMs, credit.intervalMs ?? SPOT_CREDIT_WAIT.intervalMs)
+        } catch (error) {
+            if (error instanceof Error && error.message === '') throw Error('spot_credit_missing')
+            throw error
+        }
     }
     const available=async()=>raw((await k.getAccounts(x.currency)).find(a=>a.currency===x.currency&&a.type===x.to)?.available??'0',18)
     const required=await available()+raw(x.amount,18)

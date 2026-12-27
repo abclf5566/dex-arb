@@ -29,7 +29,10 @@ export function kucoin(profile: Corridor, options: Connection, mock?: KucoinPriv
             options.onAddressCreated?.()
         }))
     }
+    // Test doubles may emulate a singleAccount venue (Gate); the real KuCoin client never sets this.
+    const singleAccount = (mock as ExchangePort | undefined)?.singleAccount
     const exchange = {
+        ...(singleAccount ? { singleAccount } : {}),
         orderbook: api.fetchKucoinOrderbook, market, listDeposits: k.listDeposits, listWithdrawals: k.listWithdrawals,
         getAccounts: k.getAccounts, getOrderByClientOid: k.getOrderByClientOid, getOrder: k.getOrder,
         innerTransfer: k.innerTransfer, submitWithdrawal: k.submitWithdrawal,
