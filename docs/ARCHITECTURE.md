@@ -82,3 +82,7 @@ Gate revision 5 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法
 - Gate 使用 [Wallet](https://www.gate.com/docs/developers/apiv4/en/wallet/) 的 /wallet/fee 及 /wallet/withdraw_status。預演將提幣費清單共用五分鐘，逐幣核對 SUI。多鏈不借用其他鏈或幣種預設費率。
 - KuCoin 走 [trade-fees](https://www.kucoin.com/docs-new/rest/account-info/trade-fee/get-actual-fee-spot-margin/)，提幣使用 [公開幣種資料](https://www.kucoin.com/docs-new/rest/spot-trading/market-data/get-currency)。withdrawFeeRate 必須明確為零才使用 withdrawalMinFee。
 - 預演帳戶交易費按交易所及交易對快取三十分鐘。市場資料最多快取三十秒。充提開關每輪查詢，成交簿、DEX 報價與執行前複核不共用長期快取。刷新失敗不沿用過期費率。
+
+## 即時看板
+
+看板與交易路徑分離，只讀不寫帳本。`src/dashboard/exportStatus.ts` 以 `latestStates` 取每筆實盤交易的最新狀態，排除 dryRun，彙總 `kucoin-sui` 與 `gate-sui`。資金優先使用傳入的即時餘額，缺少時取各帳本最新的 `after` 快照：交易所餘額以 18 位原始整數、錢包 SUI 以 MIST 儲存。輸出只含白名單欄位，原因文字經 `redactErrorMessage` 並截為 80 字。`assertNoSecrets` 是失敗即關閉的外洩閘門。發布腳本只提交 `index.html`、`status.json`、`.nojekyll`，歷史固定一個 commit。

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26",
+  "updatedAt": "2026-12-27",
   "rules": {
     "writers": [
       "researcher",
@@ -46,6 +46,11 @@
     }
   ],
   "done": [
+    {
+      "id": "RM-024",
+      "title": "零 AI 成本 GitHub Pages 即時看板：白名單 status.json 匯出、機密外洩閘門、靜態頁與 VPS 定時發布",
+      "status": "implemented_offline"
+    },
     {
       "id": "RM-023",
       "title": "移除未使用的函式和轉接檔，統一 Sui 代幣清單與 PTB 策略建構，消除同一候選量的重複估價",

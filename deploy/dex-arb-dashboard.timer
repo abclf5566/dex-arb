@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish dex-arb GitHub Pages dashboard every 2 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+RandomizedDelaySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

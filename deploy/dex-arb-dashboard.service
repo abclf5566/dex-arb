@@ -1,0 +1,17 @@
+[Unit]
+Description=Publish dex-arb GitHub Pages dashboard (oneshot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/dex-arb/current
+EnvironmentFile=/opt/dex-arb/shared/.env
+EnvironmentFile=-/opt/dex-arb/shared/dashboard.env
+ExecStart=/opt/dex-arb/current/scripts/publish-dashboard.sh
+TimeoutStartSec=120
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dex-arb-dashboard

@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>dex-arb 即時看板</title>
+<style>
+:root{--bg:#0f1419;--card:#171e26;--line:#26313d;--text:#e6edf3;--muted:#8b98a5;--ok:#3fb950;--bad:#f85149;--warn:#d29922;--accent:#58a6ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0 12px 0 0}h2{font-size:16px;margin:0 0 10px;color:var(--accent)}
+main{padding:16px;display:grid;gap:16px;max-width:1280px;margin:auto}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.muted{color:var(--muted)}.badge{padding:2px 8px;border-radius:999px;border:1px solid var(--line);font-size:12px}
+.badge.stale{color:#000;background:var(--warn);border-color:var(--warn)}.badge.ok{color:var(--ok)}.badge.bad{color:var(--bad)}
+button{background:#212b36;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
+button.on{border-color:var(--accent);color:var(--accent)}
+#alert{display:none;background:var(--bad);color:#fff;font-weight:700;padding:12px 18px;text-align:center;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kpi{background:#111820;border:1px solid var(--line);border-radius:8px;padding:8px 10px}.kpi b{display:block;font-size:18px;margin-top:2px}
+.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child,td.l,th.l{text-align:left}th{color:var(--muted);font-weight:500}
+.pos{color:var(--ok)}.neg{color:var(--bad)}a{color:var(--accent)}.filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+svg{width:100%;height:200px;display:block}
+</style>
+</head>
+<body>
+<div id="alert">⚠ 有交易需要人工對帳（manual_reconcile_required），請立即檢查。</div>
+<header>
+  <h1>dex-arb 即時看板</h1>
+  <span id="updated" class="muted">載入中…</span>
+  <span id="stale" class="badge stale" hidden>資料已超過 10 分鐘未更新</span>
+  <span id="source" class="badge"></span>
+  <button id="refresh" type="button">重新整理</button>
+  <span id="error" class="badge bad" hidden></span>
+</header>
+<main>
+  <section><h2>資金狀況</h2><div id="capital" class="grid"></div></section>
+  <section>
+    <h2>營運狀況</h2>
+    <div id="ops" class="grid"></div>
+    <h3 class="muted" style="margin:14px 0 6px">走廊明細</h3>
+    <div class="tablewrap"><table id="corridors"></table></div>
+    <h3 class="muted" style="margin:14px 0 6px">近 14 日已實現損益（UTC+8）</h3>
+    <svg id="chart" viewBox="0 0 700 200" role="img" aria-label="近 14 日損益長條圖"></svg>
+  </section>
+  <section>
+    <h2>營運明細</h2>
+    <div class="filters" id="filters"></div>
+    <div class="tablewrap"><table id="trades"></table></div>
+  </section>
+</main>
+<script>
+(function () {
+  'use strict';
+  var FILTERS = [['all', '全部'], ['p1', 'Path 1'], ['p2', 'Path 2'], ['settled', 'Settled'], ['bad', '異常']];
+  var filter = 'all', latest = null;
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, text, cls) { var e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = String(text); if (cls) e.className = cls; return e; }
+  function svgEl(tag, attrs) { var e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
+  function isNum(n) { return typeof n === 'number' && isFinite(n); }
+  function fmt(n, d) { return isNum(n) ? n.toLocaleString('zh-TW', { minimumFractionDigits: d, maximumFractionDigits: d }) : '—'; }
+  function sign(n, d) { return isNum(n) ? (n > 0 ? '+' : '') + fmt(n, d) : '—'; }
+  function pnlCls(n) { return isNum(n) ? (n > 0 ? 'pos' : n < 0 ? 'neg' : '') : ''; }
+  function taipei(ms) {
+    if (!isNum(ms)) return '—';
+    return new Date(ms + 8 * 3600000).toISOString().slice(0, 19).replace('T', ' ');
+  }
+  function kpi(box, label, value, cls) { var k = el('div', null, 'kpi'); k.appendChild(el('span', label, 'muted')); k.appendChild(el('b', value, cls)); box.appendChild(k); }
+  function table(node, head, rows) {
+    node.replaceChildren();
+    var thead = el('thead'), tr = el('tr');
+    head.forEach(function (h) { tr.appendChild(el('th', h)); });
+    thead.appendChild(tr); node.appendChild(thead);
+    var tb = el('tbody');
+    if (!rows.length) { var e = el('tr'), td = el('td', '無資料', 'muted'); td.colSpan = head.length; e.appendChild(td); tb.appendChild(e); }
+    rows.forEach(function (cells) { var r = el('tr'); cells.forEach(function (c) { r.appendChild(c instanceof Node ? c : el('td', c)); }); tb.appendChild(r); });
+    node.appendChild(tb);
+  }
+  function td(text, cls) { return el('td', text, cls); }
+
+  function renderCapital(c) {
+    var box = $('capital'); box.replaceChildren();
+    c = c || {}; var v = c.venues || {}, k = v.kucoin || {}, g = v.gate || {}, w = c.wallet || {};
+    kpi(box, '總資金 (USD)', fmt(c.totalUsd, 2));
+    kpi(box, 'SUI 價格 (USD)', fmt(c.suiPriceUsd, 4));
+    kpi(box, 'KuCoin USDT', fmt(k.usdt, 4));
+    kpi(box, 'KuCoin SUI', fmt(k.sui, 4));
+    kpi(box, 'Gate USDT', fmt(g.usdt, 4));
+    kpi(box, 'Gate SUI', fmt(g.sui, 4));
+    kpi(box, 'Sui 錢包 SUI', fmt(w.sui, 4));
+    kpi(box, 'Sui 錢包地址', w.address ? w.address.slice(0, 10) + '…' + w.address.slice(-6) : '—');
+  }
+  function uptime(s) {
+    if (!isNum(s)) return '—';
+    var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return (d ? d + ' 天 ' : '') + h + ' 時 ' + m + ' 分';
+  }
+  function renderOps(s) {
+    var o = s.operations || {}, svc = s.service || {}, box = $('ops'); box.replaceChildren();
+    kpi(box, '服務狀態' + (svc.unit ? '（' + svc.unit + '）' : ''), (svc.active || '—') + (svc.subState ? ' / ' + svc.subState : ''),
+      svc.active === 'active' ? 'pos' : svc.active ? 'neg' : '');
+    kpi(box, '運行時間', uptime(svc.uptimeSec));
+    kpi(box, '記憶體 RSS (MB)', fmt(svc.rssMb, 1));
+    kpi(box, 'Commit', s.commit || '—');
+    kpi(box, '今日損益 (USD)', sign(o.dailyPnlUsd, 4), pnlCls(o.dailyPnlUsd));
+    kpi(box, '累計已實現 (USD)', sign(o.totalRealizedUsd, 4), pnlCls(o.totalRealizedUsd));
+    kpi(box, '勝率', isNum(o.winRatePct) ? fmt(o.winRatePct, 1) + '%' : '—');
+    kpi(box, '平均已實現 bps', sign(o.avgRealizedBps, 1), pnlCls(o.avgRealizedBps));
+    kpi(box, '在途交易', fmt(o.inFlightCount, 0));
+    kpi(box, 'Settled / Failed / Aborted', fmt(o.settledCount, 0) + ' / ' + fmt(o.failedCount, 0) + ' / ' + fmt(o.abortedCount, 0));
+    kpi(box, '需人工對帳', o.manualReconcileRequired ? '是' : '否', o.manualReconcileRequired ? 'neg' : 'pos');
+    table($('corridors'), ['走廊', '今日損益', '累計損益', 'Settled', 'Failed', 'Aborted', '勝率', '平均 bps', '在途', '需對帳'],
+      (o.corridors || []).map(function (c) {
+        return [td(c.corridorId, 'l'), td(sign(c.dailyPnlUsd, 4), pnlCls(c.dailyPnlUsd)), td(sign(c.totalRealizedUsd, 4), pnlCls(c.totalRealizedUsd)),
+          fmt(c.settledCount, 0), fmt(c.failedCount, 0), fmt(c.abortedCount, 0), isNum(c.winRatePct) ? fmt(c.winRatePct, 1) + '%' : '—',
+          sign(c.avgRealizedBps, 1), fmt(c.inFlightCount, 0), td(c.manualReconcileRequired ? '是' : '否', c.manualReconcileRequired ? 'neg' : '')];
+      }));
+    renderChart(s.dailySeries || []);
+  }
+  function renderChart(series) {
+    var svg = $('chart'); svg.replaceChildren();
+    var W = 700, H = 200, padL = 50, padB = 28, padT = 10, n = series.length || 1;
+    var vals = series.map(function (d) { return isNum(d.realizedUsd) ? d.realizedUsd : 0; });
+    var max = Math.max.apply(null, vals.concat([0])), min = Math.min.apply(null, vals.concat([0]));
+    if (max === min) max = min + 1;
+    var y = function (v) { return padT + (max - v) / (max - min) * (H - padT - padB); };
+    var bw = (W - padL - 10) / n;
+    svg.appendChild(svgEl('line', { x1: padL, x2: W - 10, y1: y(0), y2: y(0), stroke: '#8b98a5' }));
+    [max, 0, min].forEach(function (v) { var t = svgEl('text', { x: padL - 6, y: y(v) + 4, fill: '#8b98a5', 'font-size': 11, 'text-anchor': 'end' }); t.textContent = fmt(v, 2); svg.appendChild(t); });
+    series.forEach(function (d, i) {
+      var v = vals[i], top = Math.min(y(v), y(0)), h = Math.max(1, Math.abs(y(v) - y(0)));
+      var r = svgEl('rect', { x: padL + i * bw + bw * 0.15, y: top, width: bw * 0.7, height: h, fill: v >= 0 ? '#3fb950' : '#f85149', rx: 2 });
+      var tip = svgEl('title'); tip.textContent = d.date + '：' + sign(v, 4) + ' USD，' + (d.trades || 0) + ' 筆'; r.appendChild(tip); svg.appendChild(r);
+      if (i % 2 === 0 || n <= 7) { var l = svgEl('text', { x: padL + i * bw + bw / 2, y: H - 8, fill: '#8b98a5', 'font-size': 10, 'text-anchor': 'middle' }); l.textContent = String(d.date || '').slice(5); svg.appendChild(l); }
+    });
+  }
+  var B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+  function digestOf(ref) { var d = typeof ref === 'string' ? ref.split(':')[0] : ''; return B58.test(d) ? d : null; }
+  function stateBadge(state) {
+    var cls = state === 'settled' ? 'badge ok' : ['failed', 'aborted', 'manual_reconcile_required'].indexOf(state) >= 0 ? 'badge bad' : 'badge';
+    return el('span', state, cls);
+  }
+  function match(t) {
+    if (filter === 'p1') return t.path === 1;
+    if (filter === 'p2') return t.path === 2;
+    if (filter === 'settled') return t.state === 'settled';
+    if (filter === 'bad') return ['failed', 'aborted', 'manual_reconcile_required'].indexOf(t.state) >= 0;
+    return true;
+  }
+  function renderFilters() {
+    var box = $('filters'); box.replaceChildren();
+    FILTERS.forEach(function (f) {
+      var b = el('button', f[1], filter === f[0] ? 'on' : ''); b.type = 'button';
+      b.addEventListener('click', function () { filter = f[0]; renderFilters(); if (latest) renderTrades(latest.recentTrades || []); });
+      box.appendChild(b);
+    });
+  }
+  function renderTrades(trades) {
+    table($('trades'), ['時間 (UTC+8)', '走廊', '路徑', '幣種', 'USD', '狀態', '已實現 USD', '已實現 bps', '交易', '原因'],
+      trades.filter(match).map(function (t) {
+        var st = el('td'); st.appendChild(stateBadge(String(t.state || '')));
+        var link = el('td'), d = digestOf(t.reference);
+        if (d) { var a = el('a', d.slice(0, 6) + '…' + d.slice(-4)); a.href = 'https://suiscan.xyz/mainnet/tx/' + d; a.target = '_blank'; a.rel = 'noopener noreferrer'; link.appendChild(a); }
+        else link.textContent = '—';
+        return [td(taipei(t.at), 'l'), t.corridorId || '—', 'Path ' + t.path, t.symbol || '—', fmt(t.usd, 2), st,
+          td(sign(t.realizedUsd, 4), pnlCls(t.realizedUsd)), td(sign(t.realizedBps, 1), pnlCls(t.realizedBps)), link, td(t.reason || '', 'l muted')];
+      }));
+  }
+  function render(s) {
+    latest = s;
+    $('alert').style.display = s.operations && s.operations.manualReconcileRequired === true ? 'block' : 'none';
+    $('updated').textContent = '更新時間：' + (s.generatedAtTaipei || taipei(s.generatedAt));
+    $('stale').hidden = !(isNum(s.generatedAt) && Date.now() - s.generatedAt > 600000);
+    var src = { live: '餘額：即時', mixed: '餘額：即時＋帳本', ledger: '餘額：帳本快照' };
+    $('source').textContent = src[s.capital && s.capital.balanceSource] || '';
+    renderCapital(s.capital); renderOps(s); renderTrades(s.recentTrades || []);
+  }
+  function load() {
+    fetch('./status.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (s) { $('error').hidden = true; render(s); })
+      .catch(function (e) { $('error').hidden = false; $('error').textContent = '讀取失敗：' + e.message; if (latest) $('stale').hidden = !(Date.now() - latest.generatedAt > 600000); });
+  }
+  $('refresh').addEventListener('click', load);
+  renderFilters(); load(); setInterval(load, 60000);
+})();
+</script>
+</body>
+</html>

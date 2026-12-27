@@ -80,6 +80,16 @@ Path 1 回充後賣 SUI，Path 2 入帳後賣目標幣。KuCoin 和 Gate 只賣�
 
 沒有有效買盤、部分成交、零成交或結果不明時，進入 `manual_reconcile_required`，不重送。Path 2 全數成交後才合計各批扣費後的 USDT，依步進買回一次 SUI。進場深度、DEX 最低輸出、回購 SUI 漲幅與充提檢查維持原規則。
 
+## 即時看板（GitHub Pages）
+
+`scripts/export-dashboard.ts` 只讀各走廊帳本 `ledger/<id>-exec.jsonl`，輸出白名單欄位的 `status.json`：資金狀況、營運狀況（含近 14 日 UTC+8 損益）與最近 50 筆實盤明細。`--live-balances` 會只讀查詢兩所與 Sui 錢包餘額及 SUI 價格，查詢失敗時退回帳本快照。寫檔前 `assertNoSecrets` 會比對環境變數中的金鑰值與機密格式，命中即拒絕寫入。
+
+```sh
+node scripts/export-dashboard.ts --out /tmp/status.json --ledger-dir ledger
+```
+
+`dashboard/index.html` 是單一靜態頁，每 60 秒讀取同目錄的 `status.json`。`scripts/publish-dashboard.sh` 由 `deploy/dex-arb-dashboard.timer` 每 2 分鐘觸發，推送前再獨立掃描一次機密，並以單一 commit 更新公開看板倉庫。公開倉庫與 Pages 尚未建立，需負責人確認後才啟用。
+
 ## 升級前
 
 **KuCoin 和 Gate 已升至 revision 5。舊版驗收紀錄無法啟動實盤。** KuCoin 改用 HF 訂單；內轉使用 V2 inner-transfer（同一帳戶 main 與 trade 之間，只需一般交易權限，不需 Universal Transfer 權限）。Gate 使用共用的查單、費率限制與本金規則。 實盤升級前須重新完成 [三關驗收](docs/REVIEW_CHECKLIST.md)，舊的實盤服務請先維持原版。通過後可沿用原有 `WATCH_ARGS`。服務檔預設仍為 `--dry-run`。保留原本的 `--live --confirm-live`、帳戶與錢包開關才會進入實盤。若要沿用 `--ledger`，單走廊時只接受 `ledger/kucoin-sui-exec.jsonl`。多走廊請省略，由系統逐一分配。舊版的 `--watch` 可以保留。

@@ -1,0 +1,173 @@
+import test, { type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { assertNoSecrets, buildDashboardStatus, type DashboardInput } from '../src/dashboard/exportStatus.ts'
+import type { LedgerRecord } from '../src/core/ledger.ts'
+
+// 2026-12-27 12:00:00 UTC+8
+const NOW = Date.UTC(2026, 11, 27, 4, 0, 0)
+const HOUR = 3600000
+const row = (x: Partial<LedgerRecord> & { tradeId: string }): LedgerRecord =>
+    ({ path: 1, symbol: 'CETUS', usd: 10, dryRun: false, at: NOW, state: 'settled', ...x })
+const lines = (rows: LedgerRecord[]) => rows.map(r => JSON.stringify(r)).join('\n') + '\n'
+
+function fixture(): DashboardInput {
+    const kucoin: LedgerRecord[] = [
+        row({ tradeId: 'k1', at: NOW - 3 * HOUR, state: 'planned' }),
+        row({ tradeId: 'k1', at: NOW - 2 * HOUR, realizedUsd: 0.5, realizedBps: 50, edgeBps: 80, reference: 'CzPqnUJ9bFE6sevYUX1rKexV3K67Rs1HmocaJPBrwufV',
+            disposition: 'return_to_cex', after: { usdt: '120500000000000000000', sui: '4500000000', kucoinSui: '2000000000000000000', token: '0', target: '0' } }),
+        row({ tradeId: 'k2', path: 2, symbol: 'DEEP', at: NOW - 26 * HOUR, realizedUsd: -0.2, realizedBps: -20,
+            after: { usdt: '100000000000000000000', sui: '4000000000', token: '0', target: '0' } }),
+        row({ tradeId: 'k3', at: NOW - HOUR, state: 'aborted', reason: 'edge_or_slippage' }),
+        row({ tradeId: 'dry', at: NOW - HOUR, dryRun: true, realizedUsd: 99 }),
+        row({ tradeId: 'k4', at: NOW - 20 * 24 * HOUR, realizedUsd: 0.1, realizedBps: 10 }),
+    ]
+    const gate: LedgerRecord[] = [
+        row({ tradeId: 'g1', at: NOW - 30 * 60000, state: 'manual_reconcile_required',
+            reason: 'deposit timeout api_secret=' + 'abc', detail: 'x' }),
+        row({ tradeId: 'g2', at: NOW - 4 * HOUR, state: 'failed', realizedUsd: -0.05, realizedBps: -5,
+            after: { usdt: '50000000000000000000', sui: '4400000000', kucoinSui: '1000000000000000000', token: '0', target: '0' } }),
+    ]
+    return {
+        now: NOW, commit: 'abc1234', walletAddress: '0x' + '2b'.repeat(32),
+        service: { unit: 'dex-arb-watch.service', active: 'active', subState: 'running', uptimeSec: 3600, rssMb: 120.5 },
+        ledgers: [{ corridorId: 'kucoin-sui', rows: kucoin }, { corridorId: 'gate-sui', rows: gate }],
+    }
+}
+
+test('dashboard aggregates ledger snapshot capital, operations, 14-day series and recent trades', () => {
+    const s = buildDashboardStatus(fixture())
+    assert.equal(s.schemaVersion, 1)
+    assert.equal(s.generatedAtTaipei, '2026-12-27 12:00:00 UTC+8')
+    assert.equal(s.commit, 'abc1234')
+    assert.deepEqual(s.service, { unit: 'dex-arb-watch.service', active: 'active', subState: 'running', uptimeSec: 3600, rssMb: 120.5 })
+    assert.equal(s.capital.balanceSource, 'ledger')
+    assert.deepEqual(s.capital.venues, { kucoin: { usdt: 120.5, sui: 2 }, gate: { usdt: 50, sui: 1 } })
+    assert.equal(s.capital.wallet.sui, 4.5)
+    assert.equal(s.capital.wallet.address, '0x' + '2b'.repeat(32))
+    assert.equal(s.capital.suiPriceUsd, null)
+    assert.equal(s.capital.totalUsd, null)
+
+    const o = s.operations
+    assert.equal(o.manualReconcileRequired, true)
+    assert.equal(o.inFlightCount, 1)
+    assert.equal(o.settledCount, 3)
+    assert.equal(o.failedCount, 1)
+    assert.equal(o.abortedCount, 1)
+    assert.equal(o.totalRealizedUsd, 0.35)
+    assert.equal(o.dailyPnlUsd, 0.45)
+    assert.equal(o.winRatePct, 66.67)
+    assert.equal(o.avgRealizedBps, 13.33)
+    assert.deepEqual(o.corridors.map(c => [c.corridorId, c.manualReconcileRequired, c.inFlightCount, c.settledCount]),
+        [['kucoin-sui', false, 0, 3], ['gate-sui', true, 1, 0]])
+
+    assert.equal(s.dailySeries.length, 14)
+    assert.equal(s.dailySeries[13].date, '2026-12-27')
+    assert.equal(s.dailySeries[0].date, '2026-12-14')
+    assert.deepEqual(s.dailySeries[13], { date: '2026-12-27', trades: 4, settled: 1, realizedUsd: 0.45, volumeUsd: 40 })
+    assert.deepEqual(s.dailySeries[12], { date: '2026-12-26', trades: 1, settled: 1, realizedUsd: -0.2, volumeUsd: 10 })
+    assert.equal(s.dailySeries.reduce((n, d) => n + d.trades, 0), 5)
+
+    assert.deepEqual(s.recentTrades.map(t => t.tradeId), ['g1', 'k3', 'k1', 'g2', 'k2', 'k4'])
+    const k1 = s.recentTrades.find(t => t.tradeId === 'k1')!
+    assert.deepEqual(k1, {
+        tradeId: 'k1', corridorId: 'kucoin-sui', path: 1, symbol: 'CETUS', usd: 10, state: 'settled', disposition: 'return_to_cex',
+        at: NOW - 2 * HOUR, realizedUsd: 0.5, realizedBps: 50, edgeBps: 80,
+        reference: 'CzPqnUJ9bFE6sevYUX1rKexV3K67Rs1HmocaJPBrwufV', reason: null,
+    })
+    const g1 = s.recentTrades[0]
+    assert.equal(g1.corridorId, 'gate-sui')
+    assert.ok(g1.reason && !g1.reason.includes('abc') && g1.reason.length <= 80)
+    assert.ok(!JSON.stringify(s).includes('"dry"'))
+    assert.deepEqual(Object.keys(s).sort(), ['capital', 'commit', 'dailySeries', 'generatedAt', 'generatedAtTaipei', 'operations',
+        'recentTrades', 'schemaVersion', 'service'])
+})
+
+test('dashboard prefers live balances and caps recent trades at 50 newest first', () => {
+    const input = fixture()
+    input.live = { suiPriceUsd: 2, walletSui: 10, venues: { kucoin: { usdt: 200, sui: 3 }, gate: { usdt: 60 } } }
+    const s = buildDashboardStatus(input)
+    assert.equal(s.capital.balanceSource, 'mixed')
+    assert.deepEqual(s.capital.venues, { kucoin: { usdt: 200, sui: 3 }, gate: { usdt: 60, sui: 1 } })
+    assert.equal(s.capital.wallet.sui, 10)
+    assert.equal(s.capital.totalUsd, 200 + 60 + (3 + 1 + 10) * 2)
+    input.live = { suiPriceUsd: 2, walletSui: 10, venues: { kucoin: { usdt: 200, sui: 3 }, gate: { usdt: 60, sui: 0 } } }
+    assert.equal(buildDashboardStatus(input).capital.balanceSource, 'live')
+
+    const many = Array.from({ length: 60 }, (_, i) => row({ tradeId: 'm' + i, at: NOW - i * 60000 }))
+    const capped = buildDashboardStatus({ now: NOW, ledgers: [{ corridorId: 'kucoin-sui', rows: many }] })
+    assert.equal(capped.recentTrades.length, 50)
+    assert.equal(capped.recentTrades[0].tradeId, 'm0')
+    assert.equal(capped.recentTrades[49].tradeId, 'm49')
+    assert.equal(capped.operations.manualReconcileRequired, false)
+})
+
+test('assertNoSecrets blocks secret values and patterns but allows public addresses and digests', () => {
+    const safe = JSON.stringify(buildDashboardStatus(fixture()))
+    assert.doesNotThrow(() => assertNoSecrets(safe, [], {}))
+    const env = { KUCOIN_API_SECRET: 'fixture-secret-value-123' }
+    assert.throws(() => assertNoSecrets('{"x":"fixture-secret-value-123"}', [], env), /dashboard_secret_leak_blocked/)
+    assert.throws(() => assertNoSecrets('{"x":"extra-secret-abcdef"}', ['extra-secret-abcdef'], {}), /dashboard_secret_leak_blocked/)
+    assert.doesNotThrow(() => assertNoSecrets('{"x":"short"}', [], { GATE_API_KEY: 'short' }))
+    const leaks = [
+        'sui' + 'privkey1' + 'q'.repeat(30),
+        '-----BEGIN ' + 'PRIVATE KEY-----',
+        'gh' + 'o_' + 'A'.repeat(36),
+        'sk' + '-' + 'B'.repeat(32),
+        'KC-API-' + 'SIGN',
+        'API_KEY' + '=abc',
+    ]
+    for (const leak of leaks) assert.throws(() => assertNoSecrets(JSON.stringify({ leak }), [], {}), /dashboard_secret_leak_blocked/, leak)
+    for (const ok of ['0x' + '2b'.repeat(32), '7zwYZmqdzbfq7jgYUjNcq2voTEFm8MjeMrhnGVhHJhrA', 'sk-short'])
+        assert.doesNotThrow(() => assertNoSecrets(JSON.stringify({ ok }), [], {}), ok)
+})
+
+function tempDir(t: TestContext) {
+    const dir = mkdtempSync(join(tmpdir(), 'dashboard-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    return dir
+}
+
+test('export CLI writes status.json atomically from a fixture ledger without live calls', t => {
+    const dir = tempDir(t)
+    const input = fixture()
+    for (const l of input.ledgers) writeFileSync(join(dir, l.corridorId + '-exec.jsonl'), lines(l.rows))
+    const out = join(dir, 'pages', 'status.json')
+    const env = { PATH: process.env.PATH ?? '', HOME: dir }
+    const run = (...args: string[]) => spawnSync(process.execPath, [resolve('scripts/export-dashboard.ts'), ...args], { cwd: dir, env, encoding: 'utf8' })
+    const ok = run('--out', out, '--ledger-dir', dir)
+    assert.equal(ok.status, 0, ok.stderr)
+    const s = JSON.parse(readFileSync(out, 'utf8'))
+    assert.equal(s.schemaVersion, 1)
+    assert.deepEqual(s.capital.venues.kucoin, { usdt: 120.5, sui: 2 })
+    assert.equal(s.operations.manualReconcileRequired, true)
+    assert.equal(s.recentTrades.length, 6)
+    assert.deepEqual(readdirSync(join(dir, 'pages')), ['status.json'])
+    assert.equal(run('--ledger-dir', dir).status, 1)
+    assert.equal(run('--out', out, '--bogus').status, 1)
+    assert.ok(existsSync(out))
+})
+
+test('export CLI refuses to write when the ledger reason leaks an environment secret', t => {
+    const dir = tempDir(t)
+    writeFileSync(join(dir, 'kucoin-sui-exec.jsonl'), lines([row({ tradeId: 'leak', state: 'failed', reason: 'boom fixture-gh-token-xyz' })]))
+    const out = join(dir, 'status.json')
+    const result = spawnSync(process.execPath, [resolve('scripts/export-dashboard.ts'), '--out', out, '--ledger-dir', dir],
+        { cwd: dir, env: { PATH: process.env.PATH ?? '', HOME: dir, GH_TOKEN: 'fixture-gh-token-xyz' }, encoding: 'utf8' })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /dashboard_secret_leak_blocked/)
+    assert.ok(!result.stderr.includes('fixture-gh-token-xyz'))
+    assert.equal(existsSync(out), false)
+})
+
+test('dashboard page is static, dependency free and renders untrusted text safely', () => {
+    const html = readFileSync(resolve('dashboard/index.html'), 'utf8')
+    assert.doesNotMatch(html, /<script[^>]+src=|<link[^>]+stylesheet|https?:\/\/[^"']*cdn/i)
+    assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|document\.write/)
+    for (const label of ['資金狀況', '營運狀況', '營運明細', '全部', 'Path 1', 'Path 2', 'Settled', '異常']) assert.ok(html.includes(label), label)
+    assert.match(html, /\.\/status\.json\?t=/)
+    assert.match(html, /60000/)
+})
