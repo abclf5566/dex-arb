@@ -17,7 +17,7 @@ import { withRedactedErrors } from '../../cex/errors.ts'
 import { proxyFor } from '../../cex/ccxtFactory.ts'
 import { fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot, serializeSnapshot as serialize,
     executionFailureInfo, snapshotValueUsd, recordAccounting, moveFunds, matchesDepositDigest,
-    type SpotCreditWait } from './engineHelpers.ts'
+    type SpotCreditWait, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST, swapMinOut,
@@ -101,7 +101,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             }
         }
         const currency = t.kucoinCurrency, d = t.decimals;
-        const interval = deps.intervalMs ?? 2000, timeout = deps.timeoutMs ?? 600000;
+        const interval = deps.intervalMs ?? 2000, timeout = deps.timeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
         const poll = <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval)
         const orders = { k, id, usd: r.usd, poll, assertCanCommit, markPending, record, beforeBuy:checkTransfers }
         const unwindBps = unwindSlippageBps(c)

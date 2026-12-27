@@ -108,7 +108,7 @@ test('pollUntil still surfaces non-429 errors and times out cleanly under persis
     await assert.rejects(pollUntil(async () => { throw Error('KuCoin request failed (status=401)') }, 1000, 0), /status=401/)
     const start = Date.now()
     await assert.rejects(pollUntil(async () => { throw Error('status=429, code=429001') }, 30, 0), error => {
-        assert.ok(error instanceof Error && error.message === '')
+        assert.ok(error instanceof Error && error.message === 'poll_timeout')
         return true
     })
     assert.ok(Date.now() - start < 1000)

@@ -20,6 +20,9 @@ export function executionFailureInfo(error: unknown) {
 }
 
 // A CCXT read already consumed its retry budget. Only back off here for an unhandled limiter response.
+// Gate SUI withdrawals sit in EXTPEND ~11 min on mainnet (651 s and 645 s observed), so polling defaults to 20 min.
+export const DEFAULT_POLL_TIMEOUT_MS = 1_200_000
+
 export async function pollUntil<T>(read: () => Promise<T | undefined>, timeout: number, interval: number,
     sleep: (ms: number) => Promise<unknown> = defaultSleep) {
     const deadline = Date.now() + timeout;
@@ -39,7 +42,7 @@ export async function pollUntil<T>(read: () => Promise<T | undefined>, timeout: 
         if (remaining <= 0) break;
         await sleep(Math.min(wait, remaining));
     } while (Date.now() < deadline);
-    throw Error();
+    throw Error('poll_timeout');
 }
 
 export async function takeSnapshot(k: ExchangePort, balance: typeof readBalance, owner: string,
@@ -92,7 +95,7 @@ export async function moveFunds(k: ExchangePort, assertLock: () => void, interva
                 return spot && raw(spot.available, 18) >= required ? spot : undefined
             }, credit.timeoutMs ?? SPOT_CREDIT_WAIT.timeoutMs, credit.intervalMs ?? SPOT_CREDIT_WAIT.intervalMs)
         } catch (error) {
-            if (error instanceof Error && error.message === '') throw Error('spot_credit_missing')
+            if (error instanceof Error && error.message === 'poll_timeout') throw Error('spot_credit_missing')
             throw error
         }
     }

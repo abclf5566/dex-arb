@@ -1,4 +1,5 @@
 import { withRedactedErrors } from '../../cex/errors.ts';
+import { DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import type { Swap, Effects } from './types.ts';
@@ -35,7 +36,7 @@ export const readBalanceBreakdown = withRedactedErrors(async function readBalanc
 });
 
 export const pollReceipt = withRedactedErrors(async function pollReceipt(read: () => Promise<bigint>, baseline: bigint,
-            minExpectedRaw: bigint, timeout: number = 600000, interval: number = 3000) {
+            minExpectedRaw: bigint, timeout: number = DEFAULT_POLL_TIMEOUT_MS, interval: number = 3000) {
     const end = Date.now() + timeout;
     do {
         const delta = await read() - baseline;
