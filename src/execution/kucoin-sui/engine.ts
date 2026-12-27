@@ -8,7 +8,7 @@ import { decimal, raw, floorToLot, validateDepositAmount } from './amounts.ts'
 import { unwindSlippageBps, unwindSwap } from './unwindSlippage.ts'
 import { executeIocBuy } from '../../cex/iocOrder.ts'
 import { sellCredited } from '../../cex/marketOrder.ts'
-import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
+import { confirmSuiReturn, liveWithdrawalTerms, submitSuiReplenishment } from './path2Replenish.ts'
 import { checkSellFunds } from './marketPlan.ts'
 import { acquireAssetLock, reserveSuiCapacity } from './concurrencyGuards.ts'
 import { assertClosedLoopPlan, consumeClosedLoopCapability, type ClosedLoopCapability } from './closedLoopCapability.ts'
@@ -78,10 +78,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             if (path===1 && (!String(token.withdrawalMinFee??'').trim() || !String(token.withdrawalMinSize??'').trim()))
                 throw Error('withdrawal_terms_changed')
             if (path === 1 && (Number(token.withdrawalMinFee)!==fee || Number(token.withdrawalMinSize)!==min)) throw Error('withdrawal_terms_changed')
-            if (path === 2 && plan.replenish && (!String(native?.withdrawalMinFee??'').trim() ||
-                toRawUnits(Number(native?.withdrawalMinSize),9)!==plan.replenish.withdrawMinMist ||
-                toRawUnits(Number(native?.withdrawalMinFee),9)!==plan.replenish.withdrawFeeMist))
-                throw Error('withdrawal_terms_changed')
+            if (path === 2 && plan.replenish) liveWithdrawalTerms(native, plan.replenish, amount)
         }
         let transferredInput = false
         let submittedDigest: string | undefined

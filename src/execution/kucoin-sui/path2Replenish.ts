@@ -28,6 +28,33 @@ export interface ReplenishContext {
     record: (state: ReplenishState, extra?: { reference: string }) => void
 }
 
+type WithdrawalTerms = { withdrawalMinFee?: unknown; withdrawalMinSize?: unknown } | null | undefined
+
+function termMist(value: unknown) {
+    const text = String(value ?? '').trim()
+    const n = Number(text)
+    return !text || !Number.isFinite(n) || n < 0 ? undefined : toRawUnits(n, 9)
+}
+
+// Gate converts USD-pegged SUI withdrawal terms to SUI at the live rate, so small drift is tolerated; disabled,
+// wrong-chain, blank or invalid terms and real spikes still fail closed. Returns the live terms for accounting.
+export function liveWithdrawalTerms(native: WithdrawalTerms, planned: ReplenishMarket, boundMist?: bigint) {
+    const liveFeeMist = termMist(native?.withdrawalMinFee), liveMinMist = termMist(native?.withdrawalMinSize)
+    if (liveFeeMist === undefined || liveMinMist === undefined) throw Error('withdrawal_terms_changed')
+    const tolerance = planned.withdrawFeeMist / 10n > 20_000_000n ? planned.withdrawFeeMist / 10n : 20_000_000n
+    if (liveFeeMist - planned.withdrawFeeMist > tolerance) throw Error('withdrawal_terms_changed')
+    // Only a raised minimum is re-judged; an unchanged minimum keeps the planned checks (downstream min-size guard).
+    if (liveMinMist > planned.withdrawMinMist && (boundMist === undefined
+        ? liveMinMist > planned.withdrawMinMist * 2n : liveMinMist > boundMist)) throw Error('withdrawal_terms_changed')
+    return { liveFeeMist, liveMinMist }
+}
+
+// Upper estimate of the SUI bought with fundsRaw (18 decimals) at the planned entry ask.
+function estimatedBuyMist(fundsRaw: bigint, entryAsk: number) {
+    const ask = Number.isFinite(entryAsk) && entryAsk > 0 ? BigInt(Math.ceil(entryAsk * 1e9)) : 0n
+    return ask > 0n ? fundsRaw / ask : undefined
+}
+
 // The caller holds the KuCoin funds mutex from the token sale until this returns the submitted SUI withdrawal.
 export async function submitSuiReplenishment(ctx: ReplenishContext, netUsdtRaw: bigint) {
     const { k, market, owner, orders, record } = ctx
@@ -35,19 +62,18 @@ export async function submitSuiReplenishment(ctx: ReplenishContext, netUsdtRaw: 
     const fundsRaw = netUsdtRaw / market.quoteIncrement * market.quoteIncrement
     const funds = decimal(fundsRaw, 18)
     if (fundsRaw <= 0n || Number(funds) < market.minFunds) throw Error('sui_buyback_below_min_funds')
-    async function checkNative() {
+    async function checkNative(boundMist?: bigint) {
         const native = await ctx.publicClients?.fetchKucoinCurrencySui?.('SUI')
         if (native?.chainId?.toLowerCase() !== 'sui' || native.isWithdrawEnabled !== true) throw Error('sui_withdraw_disabled')
-        if (!String(native.withdrawalMinFee??'').trim() || toRawUnits(Number(native.withdrawalMinFee),9)!==market.withdrawFeeMist ||
-            toRawUnits(Number(native.withdrawalMinSize),9)!==market.withdrawMinMist) throw Error('withdrawal_terms_changed')
+        return liveWithdrawalTerms(native, market, boundMist)
     }
-    await checkNative()
+    let live = await checkNative(estimatedBuyMist(fundsRaw, market.entryAsk))
     await guardMarketBuy(Number(funds), market.entryAsk, ctx.unwindBps, ctx.publicClients)
     record('kucoin_sui_buy_submitted', { reference: clientOid(id, 'buy-sui') })
     const fill = await buyWithFunds(orders, 'SUI-USDT', 'buy-sui', funds)
     const bought = marketBuyReceived(fill, funds)
     const withdrawRaw = bought / market.withdrawUnit * market.withdrawUnit
-    if (withdrawRaw < market.withdrawMinMist || withdrawRaw <= market.withdrawFeeMist) throw Error('sui_withdraw_below_min_size')
+    if (withdrawRaw < live.liveMinMist || withdrawRaw <= live.liveFeeMist) throw Error('sui_withdraw_below_min_size')
     record('kucoin_sui_bought', { reference: decimal(bought, 9) })
     record('kucoin_sui_transfer_pending')
     await ctx.move({ clientOid: clientOid(id, 'xfer-sui'), currency: 'SUI', from: 'trade', to: 'main', amount: decimal(bought, 9) })
@@ -55,7 +81,8 @@ export async function submitSuiReplenishment(ctx: ReplenishContext, netUsdtRaw: 
     const baseline = await read()
     const prior = (await k.listWithdrawals('SUI', ctx.start)).items.find(x => x.remark === id || x.clientOid === id)
     if (prior && !matchesWithdrawal(prior, 'SUI', owner, withdrawRaw, 9)) throw Error('withdrawal_mismatch')
-    if (!prior) await checkNative()
+    if (!prior) live = await checkNative(withdrawRaw)
+    if (withdrawRaw < live.liveMinMist || withdrawRaw <= live.liveFeeMist) throw Error('sui_withdraw_below_min_size')
     ctx.assertLock()
     const withdrawal = prior ? { withdrawalId: prior.id } : await k.submitWithdrawal({
         currency: 'SUI', address: owner, chain: 'sui', amount: decimal(withdrawRaw, 9), remark: id
@@ -64,7 +91,7 @@ export async function submitSuiReplenishment(ctx: ReplenishContext, netUsdtRaw: 
     // Persist the withdrawal ID before any polling so a crash can never lead to a second withdrawal.
     record('withdrawal_submitted', { reference: withdrawal.withdrawalId })
     // feeDeductType INTERNAL: the wallet receives the withdrawn amount minus the KuCoin SUI withdrawal fee.
-    return { baseline, expected: withdrawRaw - market.withdrawFeeMist, withdrawalId: withdrawal.withdrawalId }
+    return { baseline, expected: withdrawRaw - live.liveFeeMist, withdrawalId: withdrawal.withdrawalId }
 }
 
 // Confirm KuCoin reports SUCCESS and the wallet SUI balance rose by the expected receipt.
