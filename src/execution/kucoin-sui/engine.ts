@@ -223,6 +223,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                     kind: 'transfer', owner, recipient: suiRecipient, coinIn: SUI_TOKEN.coinType, coinOut: SUI_TOKEN.coinType,
                     amountRaw: result.output, minOutRaw: result.output, protocols: [], funding: 'addressBalance'
                 }, adapter, true)
+                releaseCapacity?.()
                 const deposit = await credit('SUI', suiRecipient, transfer.digest!, result.output, SUI_TOKEN.decimals)
                 record('kucoin_deposit_credited', { reference: transfer.digest })
                 const suiSell = plan.suiSell
@@ -245,6 +246,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 kind: 'transfer', owner, recipient, coinIn: coinOut, coinOut, amountRaw: result.output,
                 minOutRaw: result.output, protocols: [], funding: 'addressBalance'
             }, adapter, true);
+            releaseCapacity?.()
             const deposit=await credit(currency,recipient,transfer.digest!,result.output,d)
             record('kucoin_deposit_credited', { reference: transfer.digest });
             if (!plan.replenish) throw Error('sui_replenish_unavailable')

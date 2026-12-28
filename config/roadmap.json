@@ -373,6 +373,12 @@
       "title": "bybit-sui 閉環上限放寬：每腿最多 6 USDT、mode both 合計最多 12 USDT（src/core/closedLoopCaps.ts 單一來源；KuCoin 2.5/5、Gate 每腿 5 不變）",
       "owner": "鏈上套利研究員",
       "status": "done"
+    },
+    {
+      "id": "RM-029",
+      "title": "修復 Path 2 鏈上扣款後 reservedSui 雙重扣減誤觸 retain_native，並確保閉環驗收 Path 1 強制完成 return_to_cex",
+      "owner": "鏈上套利研究員",
+      "status": "done"
     }
   ],
   "history": "4840726cff4722b26f184a32dd2915f948e0c1e4",

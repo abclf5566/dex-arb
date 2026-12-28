@@ -36,6 +36,7 @@ export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2,
     }
     const reserve = policy?.reserve ?? 0n
     const floor = path === 1 ? reserve : inventory(profile, 0n, reserve).floor
-    const retain = async () => inventory(profile, await chain.balance(owner, SUI_TOKEN.coinType), reserve, reservedSui(owner)).retain
+    const retain = async () => !deps.closedLoop &&
+        inventory(profile, await chain.balance(owner, SUI_TOKEN.coinType), reserve, reservedSui(owner)).retain
     return { profile, exchange, chain, marketData, backend: chain.backend, limit, floor, retain }
 }
