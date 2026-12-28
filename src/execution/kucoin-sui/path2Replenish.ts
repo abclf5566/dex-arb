@@ -7,7 +7,7 @@ import { clientOid } from '../../core/ledger.ts'
 import type { ReplenishMarket } from './suiReplenishPlan.ts'
 import { guardMarketBuy } from './unwindSlippage.ts'
 import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
-import type { readBalance } from './suiSwapAdapter.ts'
+import { normalizeSuiTxDigest, receivedFromTxReceipt, type TxReceipt, type readBalance } from './suiSwapAdapter.ts'
 
 type ReplenishState = 'kucoin_sui_buy_submitted' | 'kucoin_sui_bought' | 'kucoin_sui_transfer_pending' | 'withdrawal_submitted' |
     'withdrawal_confirmed_onchain'
@@ -22,6 +22,7 @@ export interface ReplenishContext {
     publicClients?: Parameters<typeof guardMarketBuy>[3]
     move: (x: Parameters<ExchangePort['innerTransfer']>[0]) => ReturnType<typeof moveFunds>
     balance: typeof readBalance
+    readTx?: (digest: string) => Promise<TxReceipt | null>
     start: number
     assertLock: () => void
     poll: <T>(read: () => Promise<T | undefined>) => Promise<T>
@@ -94,16 +95,26 @@ export async function submitSuiReplenishment(ctx: ReplenishContext, netUsdtRaw: 
     return { baseline, expected: withdrawRaw - live.liveFeeMist, withdrawalId: withdrawal.withdrawalId }
 }
 
-// Confirm KuCoin reports SUCCESS and the wallet SUI balance rose by the expected receipt.
+// Confirm CEX reports SUCCESS and verify on-chain receipt by walletTxId (immune to concurrent SUI outflows),
+// falling back to wallet balance delta only when walletTxId or readTx is unavailable.
 export async function confirmSuiReturn(ctx: ReplenishContext, sent: Awaited<ReturnType<typeof submitSuiReplenishment>>) {
     const { market, owner } = ctx
     const tolerance = market.withdrawUnit - 1n
+    const minExpected = sent.expected - tolerance
     const received = await ctx.poll(async () => {
         const item = (await ctx.k.listWithdrawals('SUI', ctx.start)).items.find(x => x.id === sent.withdrawalId)
         if (item && ['FAILURE', 'FAILED', 'CANCELLED'].includes(item.status)) throw Error('withdrawal_failed')
         if (item?.status !== 'SUCCESS') return undefined
+        const digest = normalizeSuiTxDigest(item.walletTxId)
+        if (digest && ctx.readTx) {
+            const receipt = await ctx.readTx(digest)
+            if (!receipt) return undefined
+            const credited = receivedFromTxReceipt(receipt, owner, SUI_TOKEN.coinType)
+            if (credited < minExpected) throw Error('withdrawal_tx_shortfall')
+            return credited
+        }
         const delta = await ctx.balance(owner, SUI_TOKEN.coinType) - sent.baseline
-        if (delta < sent.expected - tolerance) return undefined
+        if (delta < minExpected) return undefined
         // Never attribute an overlapping Path 1 refill to the Path 2 withdrawal.
         return delta > sent.expected && ctx.overlap() ? sent.expected : delta
     })

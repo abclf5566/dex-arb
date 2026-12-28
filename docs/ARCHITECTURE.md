@@ -49,7 +49,7 @@ Gate revision 5 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法
 ## 兩條路徑
 
 - Path 1 用所選交易所的 USDT 限價 IOC 買入，實際成交量扣費後內轉提幣，到帳後刷新報價換回 SUI。若啟用 atomic 且水位足夠，先把 SUI 換回機器人錢包，再另送一筆只含拆分與轉帳的乾淨 SUI 轉帳到交易所 SUI 充幣地址，以第二筆 digest 匹配到帳，再內轉賣出。拆成兩筆是為了避免 KuCoin、Gate 等交易所的入帳索引漏掃 STEAMM/Suilend 等複雜 DEX PTB。換回成功後先記錄 `sui_swap_confirmed`，送出轉帳前記錄 `sui_deposit_submitted`；轉帳失敗或中斷一律進入人工對帳，不會沿用換回的 digest，也不會重送。回充路徑預留兩筆交易的 gas，並在 SUI 回充轉帳確認後立即釋放 `reservedSui`。低水位時以錢包為收款人，不再賣出，損益含持有 SUI 的估值，不能當成已收回的 USDT；小額閉環驗收（`deps.closedLoop`）跳過 `retain_native`，強制走完 `return_to_cex` 以供 `verifyLoop` 核對。
-- Path 2 在鏈上把 SUI 換成代幣並於最後一筆鏈上轉帳確認後立即釋放 `reservedSui`（避免在 CEX 輪詢期間與並行 Path 1 雙重扣減 SUI 水位，未上鏈前仍持有預留並由 `finally` 冪等清理），充到主帳戶，內轉後賣出。賣單、買回 SUI、劃轉與提交提幣連續持有帳戶資金鎖。交易所回報成功後仍需錢包增量達標。重疊期間以預期回補量為可認列上限。實際收益以淨回補 SUI 扣除投入和 gas 計算。
+- Path 2 在鏈上把 SUI 換成代幣並於最後一筆鏈上轉帳確認後立即釋放 `reservedSui`（避免在 CEX 輪詢期間與並行 Path 1 雙重扣減 SUI 水位，未上鏈前仍持有預留並由 `finally` 冪等清理），充到主帳戶，內轉後賣出。賣單、買回 SUI、劃轉與提交提幣連續持有帳戶資金鎖。交易所回報成功後，優先以提幣紀錄 `walletTxId`（Bybit `txID`、Gate `txid`、KuCoin `walletTxId`，自動剝離 `:index`）透過 Sui GraphQL `readTxReceipt` 驗證 `status === 'SUCCESS'` 與 `owner` 的 canonical SUI `balanceChanges >= minExpected`（免疫並行 Path 1 回充或另一筆 Path 2 扣款造成的餘額負差）；僅在查無 `walletTxId` 或未注入 `readTx` 時退回錢包增量（重疊期間以預期回補量為可認列上限）。實際收益以淨回補 SUI 扣除投入和 gas 計算。
 - 兩路各有一個 slot。同一輪合併共用的 SUI 市場請求。單一代幣盤口失敗只跳過該幣。派單前重取市場資料和實際數量，並驗證深度、成本和最低輸出。
 
 ### 入帳後的市價賣出

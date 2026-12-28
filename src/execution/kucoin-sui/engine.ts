@@ -24,13 +24,13 @@ import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts
 import { SUI_GAS_BUFFER_MIST, swapMinOut,
     loadPolicy, path2GasBuffer, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
 import { loadRecords, tradeId, clientOid, inFlight } from '../../core/ledger.ts';
-import { executeSui, pollReceipt, readBalance } from './suiSwapAdapter.ts';
+import { executeSui, pollReceipt, readBalance, readTxReceipt } from './suiSwapAdapter.ts';
 import type { Path1Request, Path1Result, Path2Result, LedgerRecord, KucoinSuiExecConfig, SuiAdapter } from './types.ts';
 export interface Dependencies {
     corridor?: Corridor; testCapitalCents?: number; sharedWallet?:boolean;
     closedLoop?: ClosedLoopCapability; testPolicy?: ReturnType<typeof loadPolicy>; config?: Partial<KucoinSuiExecConfig>;
     publicClients?: Parameters<typeof verify>[4]; kucoin?: KucoinPrivateClient; sui?: SuiAdapter; balance?: typeof readBalance;
-    timeoutMs?: number; intervalMs?: number; spotCredit?: SpotCreditWait;
+    readTx?: typeof readTxReceipt; timeoutMs?: number; intervalMs?: number; spotCredit?: SpotCreditWait;
 }
 
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
@@ -254,7 +254,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             // Hold the funds mutex from the token sale through the SUI withdrawal so Path 1 cannot spend the intermediate USDT.
             const replenish = {
                 orders, k, market: plan.replenish, owner, overlap: overlapping, unwindBps: PATH2_SUI_BUYBACK_SPIKE_CAP_BPS,
-                publicClients: ctx.marketData, balance, start, assertLock, move,
+                publicClients: ctx.marketData, balance, readTx: deps.readTx ?? (deps.balance ? undefined : readTxReceipt), start, assertLock, move,
                 poll: <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval),
                 record: (state: LedgerRecord['state'], extra?: { reference: string }) => { record(state, extra) }
             }

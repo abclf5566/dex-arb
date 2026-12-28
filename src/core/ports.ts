@@ -32,7 +32,8 @@ export interface ExchangePort {
     singleAccount?: boolean
     listDeposits(currency?: string, startAt?: number): Promise<{ items: Deposit[] }>
     listWithdrawals(currency?: string, startAt?: number): Promise<{ items: {
-        id: string; status: string; amount: string; currency?: string; address?: string; chain?: string; clientOid?: string; remark?: string
+        id: string; status: string; amount: string; currency?: string; address?: string; chain?: string;
+        clientOid?: string; remark?: string; walletTxId?: string
     }[] }>
     orderbook(symbol: string): Promise<{ asks: Levels; bids: Levels }>
     market(symbol: string): Promise<{ baseIncrement?: string; priceIncrement?: string }>

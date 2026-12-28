@@ -125,7 +125,7 @@ export function gate(profile: Corridor, options: GateOptions, call:GateCall = ga
             return {items:(await history('deposits',currency,start)).map(x=>({...x,walletTxId:x.txid,status:x.status==='DONE'?'SUCCESS':'PENDING'}))}
         },
         async listWithdrawals(currency,start) {
-            return {items:(await history('withdrawals',currency,start)).map(x=>({...x,chain:'sui',remark:x.withdraw_order_id,
+            return {items:(await history('withdrawals',currency,start)).map(x=>({...x,walletTxId:x.txid,chain:'sui',remark:x.withdraw_order_id,
                 status:x.status==='DONE'?'SUCCESS':['FAIL','CANCEL'].includes(x.status)?'FAILED':'PENDING'}))}
         }
     }

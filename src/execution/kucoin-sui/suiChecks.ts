@@ -118,3 +118,52 @@ export function verifyEffects(intent: Swap, e: Effects) {
     }
     return { output, gas, digest: e.digest, gasEffects: e.gasEffects, balanceChanges: e.balanceChanges };
 }
+
+export type TxReceipt = {
+    status: string;
+    balanceChanges: { owner: string; coinType: string; amount: bigint }[];
+};
+
+export function normalizeSuiTxDigest(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const trimmed = value.trim().replace(/:\d+$/, '');
+    return /^[1-9A-HJ-NP-Za-km-z]{43,44}$/.test(trimmed) ? trimmed : undefined;
+}
+
+export function receivedFromTxReceipt(receipt: TxReceipt, owner: string, coinType: string): bigint {
+    if (receipt.status !== 'SUCCESS') throw Error('withdrawal_tx_failed');
+    const target = normalizeSuiId(owner);
+    let received = 0n;
+    for (const change of receipt.balanceChanges) {
+        if (normalizeSuiId(change.owner) === target && canonicalCoinTypeMatches(change.coinType, coinType)) {
+            received += change.amount;
+        }
+    }
+    return received;
+}
+
+export const readTxReceipt = withRedactedErrors(async function readTxReceipt(digest: string): Promise<TxReceipt | null> {
+    const query = 'query($digest:String!){transaction(digest:$digest){digest effects{status ' +
+        'balanceChanges{nodes{owner{address} coinType{repr} amount}}}}}';
+    const res = await fetch('https://graphql.mainnet.sui.io/graphql', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, variables: { digest } }), signal: AbortSignal.timeout(10000)
+    });
+    if (res.status === 429 || res.status >= 500) return null;
+    const json = await res.json();
+    if (!res.ok || json?.errors) {
+        const code = json?.errors?.[0]?.extensions?.code ?? json?.errors?.[0]?.message?.slice(0, 60);
+        throw Error('tx receipt unavailable (status=' + res.status + (code ? ', code=' + String(code).slice(0, 60) : '') + ')');
+    }
+    const effects = json?.data?.transaction?.effects;
+    if (!effects || typeof effects.status !== 'string') return null;
+    const nodes = Array.isArray(effects.balanceChanges?.nodes) ? effects.balanceChanges.nodes : [];
+    const balanceChanges: TxReceipt['balanceChanges'] = [];
+    for (const node of nodes) {
+        const addr = node?.owner?.address, repr = node?.coinType?.repr, amount = node?.amount;
+        if (typeof addr === 'string' && typeof repr === 'string' && typeof amount === 'string' && /^-?\d+$/.test(amount)) {
+            balanceChanges.push({ owner: normalizeSuiId(addr), coinType: normalizeCoinType(repr), amount: BigInt(amount) });
+        }
+    }
+    return { status: effects.status, balanceChanges };
+});
