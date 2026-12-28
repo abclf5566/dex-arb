@@ -379,6 +379,12 @@
       "title": "修復 Path 2 鏈上扣款後 reservedSui 雙重扣減誤觸 retain_native，並確保閉環驗收 Path 1 強制完成 return_to_cex",
       "owner": "鏈上套利研究員",
       "status": "done"
+    },
+    {
+      "id": "RM-030",
+      "title": "Path 2 SUI 補倉到帳改以提幣紀錄 walletTxId 鏈上 GraphQL 驗收（免疫共用錢包並行轉出干擾，補齊 Gate txid→walletTxId 映射與回歸測試）",
+      "owner": "鏈上套利研究員",
+      "status": "done"
     }
   ],
   "history": "4840726cff4722b26f184a32dd2915f948e0c1e4",
