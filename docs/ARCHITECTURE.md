@@ -34,7 +34,7 @@ KuCoin revision 5 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-t
 
 `errors.ts` 按單次回應判斷 HTTP 狀態和原始業務碼。KuCoin HF 查單在 HTTP 200 回 `{"code":"200000","data":null}` 時視為無單：按 clientOid 查單回傳空值並記錄該狀態與業務碼，按訂單 ID 查單拋出查無訂單錯誤；`data` 省略或為其他空值不算無單，帳戶、下單、地址等非查單呼叫仍拒絕。舊版 KuCoin 需 400100 且訊息明確指向無單，Gate 需 ORDER_NOT_FOUND（按數字訂單 ID 查單）或 CLIENT_ID_NOT_FOUND（按 `t-` 客製訂單 ID 查單），且 HTTP 狀態必須是 200、400 或 404。Gate 契約驗收同樣接受這兩個查無回碼。Gate 首次讀取新幣種充幣地址時會非同步產生地址，回傳 SUI 項目 `obtain_failed` 為 1 且地址為空；此時最多讀取五次，每次間隔 1500 毫秒，仍未取得或地址為空即拒絕。幣種不符、缺少無 payment_id 的 SUI 項目時立即拒絕，不重讀。KuCoin 契約驗收接受 HTTP 200 的 `200000` 或舊版 `400100` 查無回碼。一般 404 不視為無單。已提交委託查無結果時最多再查五次，仍未確認則進入對帳。限流由 `rateLimiter.ts` 統一處理，僅冪等讀取重試，使用 1、2、4、8 秒退避加隨機延遲，並採計秒數型 Retry-After，最多 30 秒。CCXT 內部自動重試關閉，避免重複重試。新增交易所時須補上專屬業務碼和授權驗收測試。
 
-兩所未宣告總本金時都使用 `source=watch_usd`，金額最多小數兩位。每條走廊獨立計額，單次拆單另有總額限制。watch 保留最初的 `--usd`，每次派單按可用金額縮小，執行時以原上限重讀帳本。單筆 CLI 以該次 `--usd` 為上限。小額閉環使用獨立帳本。KuCoin 兩腿共用上限，Gate 逐腿驗收。`source=allocation` 使用已配置的總本金及走廊比例。
+兩所未宣告總本金時都使用 `source=watch_usd`，金額最多小數兩位。每條走廊獨立計額，單次拆單另有總額限制。watch 保留最初的 `--usd`，每次派單按可用金額縮小，執行時以原上限重讀帳本。單筆 CLI 以該次 `--usd` 為上限。小額閉環使用獨立帳本。各走廊上限由 `src/core/closedLoopCaps.ts` 單一來源提供，CLI 檢查、實盤閉環檢查與閉環證據核對共用。KuCoin 兩腿共用上限，每腿最多 2.5 USDT、合計最多 5 USDT；Gate 逐腿驗收，每腿最多 5 USDT；Bybit 兩腿並行，每腿最多 6 USDT、`mode both` 合計最多 12 USDT（Bybit 現貨 Sui 交易對最小下單額為 5 USDT）。`source=allocation` 使用已配置的總本金及走廊比例。
 
 ## 跨所路由
 

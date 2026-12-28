@@ -2,6 +2,7 @@ import { bind, primary, validateAdapters } from '../../adapters/index.ts'
 import { exposure, ledgerFor, inventory } from '../../core/corridors.ts'
 import { loadRecords } from '../../core/ledger.ts'
 import { liveLimits } from './liveLimits.ts'
+import { closedLoopCaps } from '../../core/closedLoopCaps.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { kucoin } from '../../cex/kucoin.ts'
@@ -20,7 +21,7 @@ export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2,
     const requested = deps.closedLoop?.totalUsd ?? c.watchUsd ?? r.usd
     const limit = live ? liveLimits(profile, policy!, requested, !!deps.closedLoop).limit : deps.testCapitalCents ?? Infinity
     if (live && deps.closedLoop) {
-        if (r.usd < 1 || deps.closedLoop.totalUsd > 5) throw Error('invalid_live_loop')
+        if (r.usd < 1 || deps.closedLoop.totalUsd > closedLoopCaps(profile.id).totalUsd) throw Error('invalid_live_loop')
         if (exposure(loadRecords(ledgerFor(profile)), profile.id).used) throw Error('unresolved_production_trade')
     }
     const api = { ...clients, ...deps.publicClients }

@@ -3,6 +3,7 @@ import { readFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Corridor } from './corridors.ts'
 import { exposure } from './corridors.ts'
+import { closedLoopCaps } from './closedLoopCaps.ts'
 import type { LedgerRecord } from './ledger.ts'
 
 type Stage = 'checks' | 'contract' | 'loop'
@@ -70,7 +71,7 @@ export function verifyLoop(c: Corridor, rows: LedgerRecord[], ids: string[]) {
         const events = rows.filter(r => r.tradeId === id)
         const final = events.at(-1)
         if (!final || final.state !== 'settled' || !final.before || !final.after || !final.reference || !Number.isFinite(final.realizedUsd) ||
-            !final.assetId || !(final.usd >= 1 && final.usd <= (c.id==='kucoin-sui'?2.5:5)) ||
+            !final.assetId || !(final.usd >= 1 && final.usd <= closedLoopCaps(c.id).legUsd) ||
             events.some(r => r.dryRun !== false || r.corridorId !== c.id || r.path !== path || r.assetId !== final.assetId || r.usd !== final.usd))
             throw Error('incomplete_loop')
         let cursor = 0

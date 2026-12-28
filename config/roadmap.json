@@ -367,6 +367,12 @@
       "title": "Bybit ↔ Sui 第 1 關：v5 公開盤點、M+N Adapter（FUND↔UNIFIED）、缺金鑰優雅降級與看板相容",
       "owner": "鏈上套利研究員",
       "status": "done"
+    },
+    {
+      "id": "RM-028",
+      "title": "bybit-sui 閉環上限放寬：每腿最多 6 USDT、mode both 合計最多 12 USDT（src/core/closedLoopCaps.ts 單一來源；KuCoin 2.5/5、Gate 每腿 5 不變）",
+      "owner": "鏈上套利研究員",
+      "status": "done"
     }
   ],
   "history": "4840726cff4722b26f184a32dd2915f948e0c1e4",

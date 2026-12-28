@@ -4,9 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts'
 import type { Path1Request } from './types.ts'
+import { closedLoopCaps } from '../../core/closedLoopCaps.ts'
 
-export const CLOSED_LOOP_MAX_LEG_USD = 2.5
-export const CLOSED_LOOP_MAX_TOTAL_USD = 5
 export const DEFAULT_CLOSED_LOOP_LEDGER = '/tmp/dex-arb-closed-loop-test.jsonl'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -61,9 +60,9 @@ interface Options {
 export type ClosedLoopCapability = Readonly<Options & { [brand]: true }>
 
 export function checkClosedLoopLimits(legUsd: number, totalUsd: number, corridorId='kucoin-sui') {
-    const perLeg = corridorId==='gate-sui' ? 5 : CLOSED_LOOP_MAX_LEG_USD
-    if (!Number.isFinite(totalUsd) || totalUsd <= 0 || totalUsd > CLOSED_LOOP_MAX_TOTAL_USD) throw Error('invalid_total_usd')
-    if (!Number.isFinite(legUsd) || legUsd <= 0 || legUsd > perLeg || legUsd > totalUsd) throw Error('invalid_leg_usd')
+    const caps = closedLoopCaps(corridorId)
+    if (!Number.isFinite(totalUsd) || totalUsd <= 0 || totalUsd > caps.totalUsd) throw Error('invalid_total_usd')
+    if (!Number.isFinite(legUsd) || legUsd <= 0 || legUsd > caps.legUsd || legUsd > totalUsd) throw Error('invalid_leg_usd')
 }
 
 export function createClosedLoopCapability(options: Options): ClosedLoopCapability {
