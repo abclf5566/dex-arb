@@ -59,7 +59,8 @@ const aftermathFeeReceiver = normalizeSuiId('0x1fb0c0a6790860fc83c8f26f6fa089868
 
 export function verifyEffects(intent: Swap, e: Effects) {
     const gas = e.gasEffects?.netRaw;
-    if (!e.success || typeof gas !== 'bigint' || gas > MAX_GAS_MIST || gas < -MAX_GAS_MIST) throw Error('invalid effects');
+    if (!e.success || typeof gas !== 'bigint' || gas > MAX_GAS_MIST || gas < -MAX_GAS_MIST)
+        throw Error('invalid effects: tx_failed_or_gas');
     const owner = normalizeSuiId(intent.owner), recipient = normalizeSuiId(intent.recipient);
     const balances = new Map<string, Map<string, bigint>>();
     for (const change of e.balanceChanges) {
@@ -73,42 +74,45 @@ export function verifyEffects(intent: Swap, e: Effects) {
     const isInSui = canonicalCoinTypeMatches(intent.coinIn, SUI_TOKEN.coinType);
     if (!isInSui && !canonicalCoinTypeMatches(intent.coinOut, SUI_TOKEN.coinType)) {
         const ownerSui = delta(owner, SUI_TOKEN.coinType);
-        if (ownerSui < -MAX_GAS_MIST || ownerSui !== -gas) throw Error('invalid effects');
+        if (ownerSui < -MAX_GAS_MIST || ownerSui !== -gas) throw Error('invalid effects: owner_sui_gas_mismatch');
     }
     // DeepBook CLOB routes can refund unspent input dust to the owner. Transfers must still move the exact amount.
     const spentIn = -(delta(owner, intent.coinIn) + (isInSui ? gas : 0n));
     if (intent.kind === 'transfer' ? spentIn !== intent.amountRaw : spentIn <= 0n || spentIn > intent.amountRaw)
-        throw Error('invalid effects');
+        throw Error('invalid effects: spent_input_mismatch');
     let output = delta(recipient, intent.coinOut);
     if (intent.kind === 'transfer') {
         if (owner === recipient || !canonicalCoinTypeMatches(intent.coinIn, intent.coinOut)
             || output !== intent.amountRaw || (!isInSui && delta(owner, SUI_TOKEN.coinType) !== -gas))
-            throw Error('invalid effects');
+            throw Error('invalid effects: transfer_mismatch');
     } else if (owner === recipient && canonicalCoinTypeMatches(intent.coinOut, SUI_TOKEN.coinType)) {
         output += gas;
     }
-    if(intent.kind==='swap'&&owner!==recipient){
-        const sui=canonicalCoinTypeMatches(intent.coinOut,SUI_TOKEN.coinType)
-        if((!sui||!isInSui)&&delta(owner,intent.coinOut)!==(sui?-gas:0n))throw Error('invalid effects')
+    if (intent.kind === 'swap' && owner !== recipient) {
+        const sui = canonicalCoinTypeMatches(intent.coinOut, SUI_TOKEN.coinType);
+        if ((!sui || !isInSui) && delta(owner, intent.coinOut) !== (sui ? -gas : 0n))
+            throw Error('invalid effects: owner_output_mismatch');
     }
-    if (output < intent.minOutRaw) throw Error(intent.kind === 'swap' ? 'swap_output_below_minimum' : 'invalid effects');
+    if (output < intent.minOutRaw)
+        throw Error(intent.kind === 'swap' ? 'swap_output_below_minimum' : 'invalid effects: output_below_min');
 
     // The minimum check above makes output the larger fee basis.
     for (const [address, coins] of balances) {
         for (const [coin, amount] of coins) {
+            const isInput = canonicalCoinTypeMatches(coin, intent.coinIn);
             const isOutput = canonicalCoinTypeMatches(coin, intent.coinOut);
             const isSui = canonicalCoinTypeMatches(coin, SUI_TOKEN.coinType);
             if (address === owner) {
-                if (amount < 0n && !isOutput && !isSui && !canonicalCoinTypeMatches(coin, intent.coinIn))
-                    throw Error('invalid effects');
+                if (amount < 0n && !isOutput && !isSui && !isInput)
+                    throw Error('invalid effects: unexpected_owner_debit');
             } else if (amount > 0n) {
                 if (address === recipient) {
-                    if (!isOutput) throw Error('invalid effects');
+                    if (!isOutput) throw Error('invalid effects: unexpected_recipient_coin');
                     continue;
                 }
-                const basis = isSui && isInSui ? intent.amountRaw : output;
-                if (address !== aftermathFeeReceiver || !(isOutput || (isSui && isInSui)) || amount * 500n > basis)
-                    throw Error('invalid effects');
+                const basis = isInput ? intent.amountRaw : output;
+                if (intent.kind !== 'swap' || address !== aftermathFeeReceiver || !(isOutput || isInput) || amount * 500n > basis)
+                    throw Error('invalid effects: unexpected_credit');
             }
         }
     }
