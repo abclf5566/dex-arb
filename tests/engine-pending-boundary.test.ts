@@ -229,7 +229,8 @@ test('Path 1 build failure after buy and withdrawal requires reconciliation with
     const { deps, sui, events, states, assertManual } = fixture(t, 1);
     sui.build = async () => { events.push('build'); throw Error(moveAbort); };
     assertManual(await exec.executePath1(request, deps));
-    assert.deepEqual(events, ['buy', 'transferFunds', 'withdraw', 'build']);
+    // The exit retries once with a fresh quote, then tries 2, 4 and 8 slices before stopping for reconciliation.
+    assert.deepEqual(events, ['buy', 'transferFunds', 'withdraw', 'build', 'build', 'build', 'build', 'build']);
     assert.deepEqual(states().slice(-2), ['withdrawal_confirmed_onchain', 'manual_reconcile_required']);
 });
 

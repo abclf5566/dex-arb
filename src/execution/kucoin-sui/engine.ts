@@ -5,7 +5,8 @@ import { lifecycle } from '../../core/engine.ts'
 import { ledgerFor, type Corridor } from '../../core/corridors.ts'
 import { primary } from '../../adapters/index.ts'
 import { decimal, raw, floorToLot, validateDepositAmount } from './amounts.ts'
-import { PATH2_SUI_BUYBACK_SPIKE_CAP_BPS, unwindSlippageBps, unwindSwap } from './unwindSlippage.ts'
+import { PATH2_SUI_BUYBACK_SPIKE_CAP_BPS, unwindSlippageBps } from './unwindSlippage.ts'
+import { exitPath1Unwind } from './unwindExit.ts'
 import { executeIocBuy } from '../../cex/iocOrder.ts'
 import { sellCredited } from '../../cex/marketOrder.ts'
 import { confirmSuiReturn, liveWithdrawalTerms, submitSuiReplenishment } from './path2Replenish.ts'
@@ -111,12 +112,9 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         }
         async function swap(input: bigint, recipient:string=owner) {
             await gas()
-            // Path 1 sells tokens that already arrived on Sui: quote a fresh route with the relaxed unwind floor.
-            const unwind = path === 1 ? await unwindSwap(plan, input, unwindBps, ctx.marketData) : undefined
             return executeSui({
-                kind: 'swap', owner, recipient, completeRoute: unwind ? unwind.completeRoute
-                    : input === amount ? quote.completeRoute : undefined, coinIn,
-                coinOut, amountRaw: input, minOutRaw: unwind ? unwind.minOutRaw : swapMinOut(plan, input),
+                kind: 'swap', owner, recipient, completeRoute: input === amount ? quote.completeRoute : undefined, coinIn,
+                coinOut, amountRaw: input, minOutRaw: swapMinOut(plan, input),
                 funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
             }, adapter, true);
         }
@@ -211,7 +209,9 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                     suiRecipient = owner
                 }
                 // Path 1 always swaps back to the bot wallet; a CEX return is a separate clean SUI transfer.
-                const result=await swap(delta>bought?bought:delta)
+                // Path 1 sells tokens that already arrived on Sui: fresh route, one widened retry, then bounded slices.
+                const result=await exitPath1Unwind({ plan, input: delta>bought?bought:delta, unwindBps, owner, marketData: ctx.marketData,
+                    execute: intent => executeSui(intent, adapter, true), ensureGas: gas, assertLock, readToken: read, baseline })
                 const spent = Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0)
                 if (!atomicDepositPtb) return await settle(result.digest!, result.gas, -spent, result.output)
                 record('sui_swap_confirmed', { reference: result.digest })

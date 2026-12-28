@@ -60,6 +60,8 @@ Gate revision 5 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法
 
 無有效買盤時不送單。部分成交、零成交、回應不明或讀取失敗一律停下對帳，不續賣剩餘數量。Path 2 未確認賣出全額前不得啟動回購。Path 1 鏈上換回 SUI 的 `unwindSlippageBps` 預設與上限為 5000 bps，只防空池或相對進場報價跌逾 50%，`minOutRaw` 仍相對最新報價保留 DEX 滑點緩衝；每次呼叫在 stderr 記錄 `unwind_swap_quote`。Path 2 買回 SUI 使用獨立的 `PATH2_SUI_BUYBACK_SPIKE_CAP_BPS`（5000 bps），只防空盤或賣價漲逾 50%，不受 `unwindSlippageBps` 設定影響。
 
+Path 2 的 `evaluatePath2` 從賣出所得扣除回程買回 SUI 的 SUI-USDT taker 費與該所即時 SUI 提幣費，`netProfitBpsRaw`、`triggered` 與紙上結算都使用扣費後數值；紙上監控每輪讀取 SUI 提幣費與 SUI-USDT taker 費，`marketPlan.ts` 把回補市場的即時費率傳入。執行 edge 仍由 `estimateReplenishEdge` 以回補後 SUI 計算，不重複扣費。Path 1 到帳後的鏈上出場在 `src/execution/kucoin-sui/unwindExit.ts`：整筆換回、一次放寬滑點的新報價重試、再按 2/4/8 份拆批，最多 12 次嘗試，累計 SUI 輸出與 gas 後只做一次 SUI 回充轉帳。
+
 ## 失敗與本金
 
 | 事件 | 行為 |

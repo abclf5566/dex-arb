@@ -39,21 +39,41 @@ function profit(quoteGross: number, takerFeeBps: number, tradeSizeUsd: number, s
     netProfitBpsWithRebalance: netProfitUsdWithRebalance / tradeSizeUsd * 10000
   }
 }
-export function evaluatePath2({ token, gate, bids, tradeSizeUsd, suiPriceUsd, tokenOutDex, dexProtocols = [], minEdgeBps = 50 }: Path2Input) {
+const feeOk = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
+// Path 2 returns SUI by buying it back with the sale proceeds and withdrawing it, so both return-leg costs are deducted.
+function returnLeg(proceeds: number, size: number, buybackBps: number, withdrawalUsd: number) {
+  const suiBuybackFeeUsd = proceeds * buybackBps / 10000
+  const returnLegCostUsd = suiBuybackFeeUsd + withdrawalUsd
+  return { suiBuybackFeeUsd, suiWithdrawalFeeUsd: withdrawalUsd, returnLegCostUsd,
+    returnLegCostBps: returnLegCostUsd / size * 10000 }
+}
+function deductReturn<T extends { netProfitUsdRaw: number; netProfitUsdWithRebalance: number }>(p: T, cost: number, size: number) {
+  const netProfitUsdRaw = p.netProfitUsdRaw - cost
+  const netProfitUsdWithRebalance = p.netProfitUsdWithRebalance - cost
+  return { ...p, netProfitUsdRaw, netProfitUsdWithRebalance,
+    netProfitBpsRaw: netProfitUsdRaw / size * 10000, netProfitBpsWithRebalance: netProfitUsdWithRebalance / size * 10000 }
+}
+export function evaluatePath2({ token, gate, bids, tradeSizeUsd, suiPriceUsd, tokenOutDex, dexProtocols = [], minEdgeBps = 50,
+  suiBuybackTakerFeeBps, suiWithdrawalFeeSui }: Path2Input) {
   const common = { token, tradeSizeUsd, tokenOutDex, dexProtocols }
   const blocked = (blockReason: string) => ({ ...common, status: 'blocked', triggered: false, blockReason } as const)
   if (!gate.ok) return blocked(gate.blockReason)
   if (!positive(suiPriceUsd) || !positive(tradeSizeUsd) || !positive(tokenOutDex)) return blocked('invalid_quote')
+  if (!feeOk(suiBuybackTakerFeeBps) || !feeOk(suiWithdrawalFeeSui)) return blocked('return_cost_unavailable')
   const sale = walkOrderbookSellBase(bids, tokenOutDex)
   if (!sale.ok) return blocked(sale.blockReason)
   const suiGasUsd = SUI_GAS_SUI * suiPriceUsd
-  const result = profit(sale.quoteGross, gate.takerFeeBps, tradeSizeUsd, suiGasUsd)
+  const gross = profit(sale.quoteGross, gate.takerFeeBps, tradeSizeUsd, suiGasUsd)
+  const leg = returnLeg(gross.netProceedsUsd, tradeSizeUsd, suiBuybackTakerFeeBps, suiWithdrawalFeeSui * suiPriceUsd)
+  const result = deductReturn(gross, leg.returnLegCostUsd, tradeSizeUsd)
   return {
     ...common,
     ...result,
+    ...leg,
     status: 'ok' as const,
     suiGasUsd,
     takerFeeBps: gate.takerFeeBps,
+    suiBuybackTakerFeeBps,
     kucoinBidVwap: sale.vwapPrice,
     triggered: result.netProfitBpsRaw >= minEdgeBps
   }
@@ -64,7 +84,9 @@ export function evaluatePath2Settlement(t: Path2Evaluation, bids: Levels, delayS
   if (t.status === 'blocked') return blocked(t.blockReason)
   const sale = walkOrderbookSellBase(bids, t.tokenOutDex)
   if (!sale.ok) return blocked(sale.blockReason)
-  const p = profit(sale.quoteGross, t.takerFeeBps, t.tradeSizeUsd, t.suiGasUsd)
+  const gross = profit(sale.quoteGross, t.takerFeeBps, t.tradeSizeUsd, t.suiGasUsd)
+  const leg = returnLeg(gross.netProceedsUsd, t.tradeSizeUsd, t.suiBuybackTakerFeeBps, t.suiWithdrawalFeeUsd)
+  const p = deductReturn(gross, leg.returnLegCostUsd, t.tradeSizeUsd)
   return {
     ...common,
     status: 'ok' as const,

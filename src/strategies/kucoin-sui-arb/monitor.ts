@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import * as api from './clients.ts'
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN, toRawUnits } from './tokens.ts'
-import { aggregatePaperLatencySummary, evaluatePath2Settlement, evaluatePath1, evaluatePath2, prepareBuy, validateTokenGate } from './calculator.ts'
+import { aggregatePaperLatencySummary, evaluatePath2Settlement, evaluatePath1, evaluatePath2, prepareBuy, takerBps, validateTokenGate } from './calculator.ts'
 import type { MonitorOptions, ScanRoundResult, PaperSignalRecord, PaperLatencyCheck } from './types.ts'
 
 const unavailable = () => null
@@ -21,6 +21,11 @@ async function quote(from: typeof SUI_TOKEN, to: typeof SUI_TOKEN, amount: numbe
 }
 async function scan(options: MonitorOptions, record: (signal: PaperSignalRecord, symbol: string) => void) {
   const [suiPriceUsd, usdcPriceUsd] = await Promise.all(['SUI-USDT', 'USDC-USDT'].map(s => api.fetchKucoinMidPrice(s).catch(unavailable)))
+  // Path 2 closes by buying SUI back and withdrawing it, so read the live SUI withdrawal fee and SUI-USDT taker fee once per round.
+  const [suiChain, suiInfo] = await Promise.all([api.fetchKucoinCurrencySui('SUI').catch(unavailable),
+    api.fetchKucoinSymbol('SUI-USDT').catch(unavailable)])
+  const suiWithdrawalFeeSui = suiChain?.isWithdrawEnabled === true ? decimal(suiChain.withdrawalMinFee) : NaN
+  const suiBuybackTakerFeeBps = suiInfo?.enableTrading === true ? takerBps(suiInfo) ?? undefined : undefined
   const round: ScanRoundResult = { suiPriceUsd, usdcPriceUsd, path1: [], path2: [] }
   await Promise.all(KUCOIN_SUI_TARGETS.map(async target => {
     const { symbol: token, kucoinSymbol: symbol } = target
@@ -33,7 +38,7 @@ async function scan(options: MonitorOptions, record: (signal: PaperSignalRecord,
       const forward = gate.ok && suiPriceUsd ? await quote(SUI_TOKEN, target, tradeSizeUsd / suiPriceUsd) : null
       const signal = {
         ...evaluatePath2({ ...common, dexProtocols: forward?.protocols, bids: book?.bids ?? [],
-          minEdgeBps: options.minEdgeBps, tokenOutDex: forward?.amountOut ?? 0 }),
+          minEdgeBps: options.minEdgeBps, tokenOutDex: forward?.amountOut ?? 0, suiWithdrawalFeeSui, suiBuybackTakerFeeBps }),
         checkedAt: new Date().toISOString(),
         signalId: randomUUID()
       }

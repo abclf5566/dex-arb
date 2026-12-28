@@ -57,6 +57,7 @@ npm run watch -- --venue=all --dry-run --usd 100 --symbols CETUS,DEEP --max-tick
 
 - Path 1（A）以可用 USDT 和剩餘額度限制首次報價。帳戶可用 80 USDT、設定 100 時，最多用 80。交易精度與手續費可能留下零頭。鏈上低水位會保留 SUI。
 - Path 2（B）以 SUI 換代幣後充到交易所賣出，可用賣款全部買回 SUI、提回錢包。聯合模式比較單所與兩所拆單。
+- Path 2 淨利與觸發門檻扣除完整回程成本：賣款買回 SUI 的該所 SUI-USDT taker 手續費，以及該所即時 SUI 提幣費（按 SUI/USDT 價格換算，KuCoin 與 Gate 各自讀取）。缺少即時回程費率時 Path 2 以 `return_cost_unavailable` 不觸發。掃描與執行的進場 edge 仍以 SUI 本位回補估算為準，只計一次回程成本。Path 1 計算不變。
 - 以 `--usd 100` 掃描。每個方案的 100 USDT 淨利為正才試 300。300 淨利為正且不低於 100 淨利才試 500。比較單位是 USDT，實盤不因試算而自動放大上限。單筆原有核准限制仍有效。
 - 查 `transfer_paused`、`transfer_resumed`、`native_route_unavailable`、`withdrawal_fee_unavailable`、`size_comparison` 與 `route_comparison`。聯合報告分開呈現 `researchBest` 及符合額度的 `selected`。第一腿結算後會重查第二腿，原始合計收益不保證實現。
 - Gate 驗收與設定見 [驗收與發布](docs/REVIEW_CHECKLIST.md#gate-走廊)。本次僅完成離線測試及公開資料連通驗證。
@@ -78,7 +79,7 @@ npm run watch -- --venue=all --dry-run --usd 100 --symbols CETUS,DEEP --max-tick
 
 Path 1 回充後賣 SUI，Path 2 入帳後賣目標幣。KuCoin 和 Gate 只賣本次入帳可交易量。每次按當下最佳買價和剩餘量的預估成交均價比較。價差在 2% 以內且深度足夠時一次賣完。超過 2% 或深度不足就分批市價賣出，最多三筆，每筆確認全成後才重讀盤口。若拆單會低於交易所最低要求而無法分批，或已到最後一筆，有有效買盤就送出剩餘量。**2% 是分批門檻，沒有最低賣價，仍可能大幅虧損。**
 
-沒有有效買盤、部分成交、零成交或結果不明時，進入 `manual_reconcile_required`，不重送。Path 2 全數成交後才合計各批扣費後的 USDT，依步進買回一次 SUI。進場深度、DEX 最低輸出與充提檢查維持原規則。Path 1 提幣到帳後換回 SUI 一律以最新報價市價出場，只在最新報價相對進場報價跌逾 50%（空池或崩盤）時以 `slippage_exceeded` 停下；實際 `minOutRaw` 仍以最新報價扣 DEX 滑點緩衝，防止被夾單。每次換回都會在 stderr 寫一行 `unwind_swap_quote`，記錄最新報價、地板、輸入量、相對進場報價的滑點 bps 與結果。Path 2 賣出目標幣後買回 SUI，只在 SUI-USDT 賣盤為空或最佳賣價相對進場賣價漲逾 50% 時停下。
+沒有有效買盤、部分成交、零成交或結果不明時，進入 `manual_reconcile_required`，不重送。Path 2 全數成交後才合計各批扣費後的 USDT，依步進買回一次 SUI。進場深度、DEX 最低輸出與充提檢查維持原規則。Path 1 提幣到帳後換回 SUI 一律以最新報價市價出場，只在最新報價相對進場報價跌逾 50%（空池或崩盤）時以 `slippage_exceeded` 停下；實際 `minOutRaw` 仍以最新報價扣 DEX 滑點緩衝，防止被夾單。每次換回都會在 stderr 寫一行 `unwind_swap_quote`，記錄最新報價、地板、輸入量、相對進場報價的滑點 bps 與結果。換回流程由 `unwindExit.ts` 負責：整筆失敗（滑點、報價或路由錯誤、鏈上失敗）時重抓最新報價並以放寬但有上限的 DEX 滑點（300–500 bps）重試一次；仍失敗則把剩餘量拆成 2、4、最多 8 份逐批市價賣出，每批前檢查執行鎖與 gas 保留，總嘗試不超過 12 次。每次嘗試在 stderr 寫一行 `unwind_slice`（`sliceIndex`、`inputRaw`、`outRaw`、`gasMist`、`dexSlippageBps`、`txDigest`、`remainingRaw`、`outcome`、`reason`）。全部可賣量換成 SUI 後，以一次乾淨 SUI 轉帳回充交易所。鎖遺失立即中止；只有無路由、拆批耗盡或 gas 保留不足時才進入 `manual_reconcile_required`，並在 detail 記錄 `soldRaw`、`remainingRaw`、`suiReceivedRaw`。Path 2 賣出目標幣後買回 SUI，只在 SUI-USDT 賣盤為空或最佳賣價相對進場賣價漲逾 50% 時停下。
 
 ## 即時看板（GitHub Pages）
 

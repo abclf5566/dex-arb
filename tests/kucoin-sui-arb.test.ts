@@ -16,7 +16,8 @@ const chain = {
 }
 const info = { enableTrading: true, feeCategory: 1 }
 const gate = arb.validateTokenGate(target, chain, info)
-const input = { token: 'NAVX', gate, tradeSizeUsd: 100, suiPriceUsd: 2, tokenOutDex: 100, bids: [[1.01, 100]] }
+const input = { token: 'NAVX', gate, tradeSizeUsd: 100, suiPriceUsd: 2, tokenOutDex: 100, bids: [[1.01, 100]],
+  suiBuybackTakerFeeBps: 0, suiWithdrawalFeeSui: 0 }
 function near(actual: number, expected: number) { assert.ok(Math.abs(actual - expected) < 1e-8, actual + ' vs ' + expected) }
 
 test('alert only and canonical gates', () => {
@@ -86,7 +87,8 @@ test('public scan skips mismatches and drains pending checks', async t => {
       amounts.push(body.coinInAmount)
       return Response.json({ routes: [{ paths: [{ protocolName: 'Cetus' }] }], coinOut: { amount: '21000000000n' } })
     }
-    const data = url.includes('currencies') ? { chains: [chain] } : url.includes('symbols') ? info : { asks: [['1', '100']], bids: [['1', '100']] }
+    const data = url.includes('currencies/SUI') ? { chains: [{ ...chain, withdrawalMinFee: '0.01' }] }
+      : url.includes('currencies') ? { chains: [chain] } : url.includes('symbols') ? info : { asks: [['1', '100']], bids: [['1', '100']] }
     return Response.json({ code: '200000', data })
   })
   const result = await arb.runPaperMonitor({ sizes: [20], delaySec: [0], ledgerPath })

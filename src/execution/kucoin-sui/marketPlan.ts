@@ -61,11 +61,14 @@ export function planMarketQuote(quote: MarketQuote) {
     const sui = path === 1 ? quote.sui : undefined
     const receiving = sui?.rules ?? rules
     const output = planOutput(path, outputRaw, target.decimals, receiving.lot, path === 2 ? chain : sui?.chain, receiving.minSize)
-    const context = sui ? { ...input, suiBids: sui.bids, suiTakerFeeBps: sui.rules.takerFeeBps } : input
-    const quoted = evaluateQuote(context, target, path, output.sellableRaw)
-    if (!quoted) throw Error('quote')
     const replenish = path === 2 ? quote.replenish : undefined
     if (path === 2 && !replenish) throw Error('sui_replenish_unavailable')
+    // Path 2 evaluation deducts this venue's live SUI buy-back taker fee and SUI withdrawal fee.
+    const returns = replenish ? { suiBuybackTakerFeeBps: replenish.takerFeeBps,
+        suiWithdrawalFeeSui: Number(replenish.withdrawFeeMist) / 1e9 } : {}
+    const context = sui ? { ...input, suiBids: sui.bids, suiTakerFeeBps: sui.rules.takerFeeBps } : { ...input, ...returns }
+    const quoted = evaluateQuote(context, target, path, output.sellableRaw)
+    if (!quoted) throw Error('quote')
     const loopEdge = (evaluated: EvaluatedQuote) => {
         if (!replenish) return evaluated.edge
         const proceeds = 'netProceedsUsd' in evaluated ? evaluated.netProceedsUsd : undefined

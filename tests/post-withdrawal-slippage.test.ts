@@ -103,7 +103,7 @@ for (const bps of [5100, 5500, 9000]) {
         const f = setup(t, bps)
         const result = await executePath1(atomic, f.deps)
         assert.equal(result.state, 'manual_reconcile_required')
-        assert.equal(result.detail, 'slippage_exceeded')
+        assert.match(result.detail ?? '', /^unwind_exit_exhausted soldRaw=0 remainingRaw=\d+ suiReceivedRaw=0$/)
         assert.ok(!f.events.includes('p1'))
     })
 }
@@ -113,7 +113,7 @@ test('configured unwind tolerance is bounded by the 5000 bps empty-pool cap', as
     const deps: Dependencies = { ...f.deps, config: { ...f.deps.config, unwindSlippageBps: 100 } }
     const result = await executePath1(atomic, deps)
     assert.equal(result.state, 'manual_reconcile_required')
-    assert.equal(result.detail, 'slippage_exceeded')
+    assert.match(result.detail ?? '', /^unwind_exit_exhausted soldRaw=0 remainingRaw=\d+ suiReceivedRaw=0$/)
     const g = setup(t, 0)
     await assert.rejects(executePath1({ ...atomic, tradeId: 'bad' }, { ...g.deps, config: { ...g.deps.config, unwindSlippageBps: 5001 } }),
         /invalid_limits/)

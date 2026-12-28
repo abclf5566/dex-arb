@@ -47,6 +47,12 @@
   ],
   "done": [
     {
+      "id": "RM-026",
+      "title": "Path 2 淨利扣除回程買回 SUI 手續費與即時 SUI 提幣費；Path 1 到帳後以新報價重試與自動拆批保證換回 SUI",
+      "owner": "鏈上套利研究員",
+      "status": "implemented_offline"
+    },
+    {
       "id": "RM-025",
       "title": "Path 1 提幣到帳後換回 SUI 改為 50% 空池保護並記錄 unwind_swap_quote；Path 2 買回 SUI 漲幅保護改為 50%",
       "owner": "鏈上套利研究員",
