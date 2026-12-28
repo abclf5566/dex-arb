@@ -2,7 +2,7 @@
 
 用 Node.js 24 和 TypeScript 監控跨場套利。支援 KuCoin、Gate、Bybit（第 1 關就緒，未設憑證時自動跳過）現貨與 Sui，DEX 報價經 Aftermath。三所 CEX 請求均經 CCXT，實盤各自驗收。預設只預演。新走廊與新轉接器的開發規則見 [AGENTS.md](AGENTS.md)。
 
-開發時直接引用 `src/core` 的帳本、盤口和滑點計算。Sui 固定代幣清單見 [tokenRegistry.ts](src/execution/sui/tokenRegistry.ts)，兩個 PTB 策略共用 [suiPtb.ts](src/strategies/suiPtb.ts)。
+開發時直接引用 `src/core` 的帳本、盤口、滑點與動態多檔深度選額（`dynamicSizing.ts`，預設 25%/50%/75%/100% 檔位、150 bps 內深度安全倍數 1.5×，可用 `--depth-safety-multiplier` 與 `--depth-band-bps` 調整）。Sui 固定代幣清單見 [tokenRegistry.ts](src/execution/sui/tokenRegistry.ts)，兩個 PTB 策略共用 [suiPtb.ts](src/strategies/suiPtb.ts)。
 
 ## 本機啟動
 

@@ -9,7 +9,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
         const { values: v } = parseArgs({
             args, options: {
-                preflight:flag, proxy:str, concurrency:str,'tick-timeout-sec':str,
+                preflight:flag, proxy:str, concurrency:str,'tick-timeout-sec':str,'depth-safety-multiplier':str,'depth-band-bps':str,
                 'atomic-deposit-ptb': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str, 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
                 'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'trade-id': str, 'confirm-over-limit': flag, path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag, live: flag, 'confirm-live': flag
             }
@@ -36,6 +36,8 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
                 usd: Number(v.usd), paths: paths.split(',').map(Number) as (1|2)[],
                 symbols: ! (v.symbols === undefined || v.symbols === 'ALL') ? v.symbols.split(',') : 'ALL',
                 concurrency:Number(v.concurrency??6),tickTimeoutMs:Number(v['tick-timeout-sec']??30)*1000,
+                depthSafetyMultiplier:v['depth-safety-multiplier']===undefined?undefined:Number(v['depth-safety-multiplier']),
+                depthBandBps:v['depth-band-bps']===undefined?undefined:Number(v['depth-band-bps']),
                 refreshTokensMin: Number(v['refresh-tokens-min'] ?? 20), intervalSec: Number(v['interval-sec'] ?? 10), cooldownSec: Number(v['cooldown-sec'] ?? 30),
                 maxTicks: v['max-ticks'] === undefined ? undefined : Number(v['max-ticks']) }, deps)
         }

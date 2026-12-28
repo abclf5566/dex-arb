@@ -6,7 +6,7 @@
 
 只讀與本次改動相關的路徑，不必整庫重讀。
 
-- `src/core/`：走廊、引擎、路由、帳本讀取、滑點與併發鎖。
+- `src/core/`：走廊、引擎、路由、動態多檔下單與盤口深度安全倍數（`dynamicSizing.ts`）、帳本讀取、滑點與併發鎖。
 - `src/cex/`：CCXT 現貨轉接（KuCoin、Gate、Bybit v5）、費率、限流與錯誤。
 - `src/adapters/`：鏈上 `DexPort` 註冊。
 - `src/execution/`：下單、簽名、對帳與路徑執行。

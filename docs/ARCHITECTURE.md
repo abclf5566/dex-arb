@@ -85,6 +85,14 @@ Path 2 的 `evaluatePath2` 從賣出所得扣除回程買回 SUI 的 SUI-USDT ta
 - KuCoin 走 [trade-fees](https://www.kucoin.com/docs-new/rest/account-info/trade-fee/get-actual-fee-spot-margin/)，提幣使用 [公開幣種資料](https://www.kucoin.com/docs-new/rest/spot-trading/market-data/get-currency)。withdrawFeeRate 必須明確為零才使用 withdrawalMinFee。
 - 預演帳戶交易費按交易所及交易對快取三十分鐘。市場資料最多快取三十秒。充提開關每輪查詢，成交簿、DEX 報價與執行前複核不共用長期快取。刷新失敗不沿用過期費率。
 
+## 動態多檔下單與盤口深度安全倍數（全走廊共用）
+
+`src/core/dynamicSizing.ts` 為 `kucoin-sui`、`gate-sui`、`bybit-sui` 共用的純模組，由 `src/execution/kucoin-sui/watchScanner.ts` 統一呼叫：
+
+1. **候選檔位**：依各走廊可用上限切出 `25% / 50% / 75% / 100%`（過濾低於交易所 `minFunds`、最低提幣量與最小下單門檻的檔位）。
+2. **深度安全倍數前置篩選（0 額外 API）**：計算盤口最優價起算 `depthBandBps`（預設 `150 bps`）內的可成交美元深度（Path 1 看賣盤 `asks`、Path 2 看買盤 `bids`），僅保留 `availableDepthUsd >= tierUsd * depthSafetyMultiplier`（預設 `1.5×`）的檔位；大檔不足自動降檔，全檔不足記 `depthBlocked` 並跳過 DEX 報價。`route.available` 同步受限於 `maxSafeUsd`，確保跨所拆單（`splitTrials`）亦遵守深度防線。
+3. **兩段式數學上界短路（保護東京機 RPC / Aftermath 限流）**：先對最小合格檔位做 1 次 DEX 探針報價，結合固定成本（提幣費 + Sui gas）攤薄至最大合格檔位的理論最高 `edgeBps` 上界；若上界仍低於 `minEdgeBps`，立即短路（常態無利差幣種每路徑僅 1 次 DEX 請求）；達標才展開其餘合格檔位並挑選符合 `minEdgeBps` 且 `netUsd` 最高的檔位。`watch_tick` 同步輸出 `bestUsd` 與 `depthBlocked`。
+
 ## 即時看板
 
 看板與交易路徑分離，只讀不寫帳本。`src/dashboard/exportStatus.ts` 以 `latestStates` 取每筆實盤交易的最新狀態，排除 dryRun，彙總 `kucoin-sui`、`gate-sui` 與 `bybit-sui`（Bybit 未設憑證或無帳本快照時自動省略，不影響既有關鍵欄位）。資金優先使用傳入的即時餘額，缺少時取各帳本最新的 `after` 快照：交易所餘額以 18 位原始整數、錢包 SUI 以 MIST 儲存。輸出只含白名單欄位，原因文字經 `redactErrorMessage` 並截為 80 字。`assertNoSecrets` 是失敗即關閉的外洩閘門。發布腳本只提交 `index.html`、`status.json`、`.nojekyll`，歷史固定一個 commit。

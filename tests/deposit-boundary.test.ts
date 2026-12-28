@@ -191,7 +191,7 @@ test('watch ranks usable credits and lots, sharing one SUI metadata request per 
     api.fetchKucoinOrderbook = async (s?: string) => s === 'SUI-USDT' ? { asks: [[2.0, 100000]], bids: [[2, 100000]] }
         : { asks: [[.01, 100000]], bids: [[2, 100000]] }
     api.fetchAftermathQuote = quote(10_129_000_000n)
-    const tick = (atomic: boolean) => scan([target], [1, 2], 20, 50, { ...clients, ...api }, new AbortController().signal, new Map(), 1, atomic)
+    const tick = (atomic: boolean) => scan([target], [1, 2], 20, 50, { ...clients, ...api }, new AbortController().signal, new Map(), 1, atomic, { tierFractions: [1] })
     const nonAtomic = await tick(false)
     assert.deepEqual(reads, ['SUI', target.kucoinCurrency])
     assert.ok(nonAtomic.winnerByPath[1])

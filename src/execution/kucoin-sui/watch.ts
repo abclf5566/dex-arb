@@ -5,6 +5,7 @@ import type { coordinator } from './coordinator.ts'
 import { liveLimits } from './liveLimits.ts'
 import { reservedSui } from './concurrencyGuards.ts'
 import {parseExecutionDiagnostics} from "../../core/dynamicSlippage.ts"
+import {validateSizingConfig} from '../../core/dynamicSizing.ts'
 import {valid,validate,discoverKucoinSuiTargets} from './discovery.ts'
 export {discoverKucoinSuiTargets}
 import { acquire, signals } from '../../core/watchLock.ts'
@@ -37,6 +38,8 @@ export interface WatchOptions {
     usd: number
     minEdgeBps: number
     maxSlippageBps: number
+    depthSafetyMultiplier?: number
+    depthBandBps?: number
     live: boolean
     confirmOverLimit: boolean
     disableCircuitBreaker: boolean
@@ -74,8 +77,9 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const limits = funding && liveLimits(profile, funding, usd)
     const limit = limits?.limit ?? Infinity
     const proxyUrl = proxyFor(profile.exchange,o.proxyUrl)
+    const sizing=validateSizingConfig({depthSafetyMultiplier:o.depthSafetyMultiplier,depthBandBps:o.depthBandBps})
     const config={...defaults,watchUsd:usd,proxyUrl,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,
-        minEdgeBps,maxSlippageBps,ledgerPath,disableCircuitBreaker}
+        minEdgeBps,maxSlippageBps,...sizing,ledgerPath,disableCircuitBreaker}
     const now=d.now??Date.now
     const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),corridor:profile.id,event,...data}))
     const controller=new AbortController()
@@ -182,7 +186,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     const size = Math.min(usd, remaining / 100)
                     if (size >= Math.min(5, usd) && scanned) report=await bounded(scan(candidates,paths,size,minEdgeBps,
                         publicApi,abort,cache,workers,config.atomicDepositPtb && !funds?.native.retain,
-                        {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100}))
+                        {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,...sizing}))
                 }
                 if (report) reportStatus(report,suspended,log,usd)
                 errors=0
@@ -269,7 +273,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                 const best=report?.best
                 log('watch_tick',{mode:startup.mode,ready:!errors&&!haltReason&&!signal.aborted,tick:ticks,
                     durationMs:now()-tickStart,scanned,bestSymbol:best?.target.symbol??null,
-                    bestPath:best?.path??null,bestEdgeBps:best?.edge??null,skippedNoRoute:report?.skippedNoRoute??0,
+                    bestPath:best?.path??null,bestEdgeBps:best?.edge??null,bestUsd:best?.usd??null,
+                    skippedNoRoute:report?.skippedNoRoute??0,depthBlocked:report?.depthBlocked??0,
                     activeSlots:slots.filter(s=>s.active).length,reservedUsd:slots.reduce((n,s)=>n+s.reservedUsd,0),
                     failedAssets:report?.failedAssets??0,cacheHits:report?.cacheHits??0,cacheMisses:report?.cacheMisses??0})
             }

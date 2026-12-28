@@ -23,8 +23,8 @@ function fixture(){
             fetchKucoinSymbol:async()=>({enableTrading:true,feeCategory:1,baseIncrement:'0.000001'}),
             fetchKucoinOrderbook:async()=>({asks:[[1,10000]],bids:[[1,10000]]}),
             fetchKucoinMidPrice:async()=>1,
-            fetchAftermathQuote:async input=>({protocols:['Momentum','Turbos'],coinOutRaw:
-                (input===SUI_TOKEN.coinType?130n:input===targets[1].coinType?110n:105n)*1000000000n})
+            fetchAftermathQuote:async (input,_out,amount=100n*1000000000n)=>({protocols:['Momentum','Turbos'],coinOutRaw:
+                amount*(input===SUI_TOKEN.coinType?130n:input===targets[1].coinType?112n:107n)/100n})
         },
         executePath1:async r=>{calls.push('1'+r.symbol);return {...record,path:1}},
         executePath2:async r=>{calls.push('2'+r.symbol);return {...record,path:2}},

@@ -8,6 +8,8 @@ export interface KucoinSuiExecConfig {
     minEdgeBps: number;
     maxSlippageBps: number;
     unwindSlippageBps?: number;
+    depthSafetyMultiplier?: number;
+    depthBandBps?: number;
     maxDailyLossUsd: number;
     maxConsecutiveFailures: number;
     whitelistedSuiAddress: string;
