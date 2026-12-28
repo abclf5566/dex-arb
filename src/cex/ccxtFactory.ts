@@ -1,9 +1,9 @@
-import type { gate, kucoin } from 'ccxt'
+import type { bybit, gate, kucoin } from 'ccxt'
 import { ExchangeError } from './errors.ts'
 import { retryAfterMs, type RetryOptions } from './rateLimiter.ts'
 
-type Clients={gate:gate;kucoin:kucoin}
-type Venue=keyof Clients
+type Clients={bybit:bybit;gate:gate;kucoin:kucoin}
+export type Venue=keyof Clients
 type Env=Record<string,string|undefined>
 export type Credentials={apiKey:string;apiSecret:string;passphrase?:string}
 export type Transport=(method:string,path:string,headers:Record<string,string>,body:string)=>
@@ -15,20 +15,33 @@ export interface ClientOptions extends RetryOptions {
 }
 export const DIRECT='direct'
 export const LOCAL_SOCKS='socks5h://127.0.0.1:10808'
-type RawResponse = {code?:unknown;msg?:unknown;label?:unknown}
+type RawResponse = {code?:unknown;msg?:unknown;label?:unknown;retCode?:unknown;retMsg?:unknown}
 const venues={
     kucoin:{
         proxy:LOCAL_SOCKS, passphrase:true,
         success:(status:number,data?:RawResponse)=>status===200 && data?.code==='200000',
         code:(data?:RawResponse)=>data?.code,
+        msg:(data?:RawResponse)=>data?.msg,
     },
     gate:{
         proxy:DIRECT, passphrase:false,
         success:(status:number,data?:RawResponse)=>status>=200 && status<300 && data!=null && data.label===undefined,
         code:(data?:RawResponse)=>data?.label,
+        msg:(data?:RawResponse)=>data?.msg,
+    },
+    bybit:{
+        proxy:DIRECT, passphrase:false,
+        success:(status:number,data?:RawResponse)=>status===200 && data?.retCode===0,
+        code:(data?:RawResponse)=>data?.retCode,
+        msg:(data?:RawResponse)=>data?.retMsg,
     }
 }
 export const supportedVenue=(venue:string):venue is Venue=>Object.hasOwn(venues,venue)
+export function hasCredentials(venue:string,env:Env=process.env) {
+    if(!supportedVenue(venue))return false
+    const prefix=venue.toUpperCase()+'_API_'
+    return Boolean(env[prefix+'KEY']?.trim() && env[prefix+'SECRET']?.trim() && (!venues[venue].passphrase || env[prefix+'PASSPHRASE']?.trim()))
+}
 export function proxyFor(venue:string,override?:string,env:Env=process.env) {
     if(!supportedVenue(venue))throw Error('unsupported_adapter')
     const proxy=override??env[venue.toUpperCase()+'_PROXY']??venues[venue].proxy
@@ -46,10 +59,11 @@ type Auth=ReturnType<typeof credentials>
 const pool=new Map<string,Promise<Clients[Venue]>>()
 async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:typeof fetch) {
     const ccxt=await import('ccxt')
+    const opts=venue==='bybit' ? {maxRetriesOnFailure:0,defaultType:'spot' as const} : {maxRetriesOnFailure:0,uta:false,unifiedAccount:false}
     const api=new ccxt[venue]({
         ...auth, enableRateLimit:true, timeout:10000, verbose:false, fetchHistoryCacheSize:0,
         setLastRequest:()=>{},enableLastHttpResponse:false,enableLastJsonResponse:false,enableLastResponseHeaders:false,
-        options:{maxRetriesOnFailure:0,uta:false,unifiedAccount:false},socksProxy:!request && proxy!==DIRECT ? proxy.replace(/^socks5h:/,'socks5:') : undefined
+        options:opts,socksProxy:!request && proxy!==DIRECT ? proxy.replace(/^socks5h:/,'socks5:') : undefined
     })
     api.options.partner={}
     if(request || !auth)api.fetchImplementation=(url:string,init:RequestInit)=>(request??fetch)(url,{...init,redirect:'error'})
@@ -58,7 +72,7 @@ async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:
         const data=response as RawResponse|undefined
         const policy=venues[venue]
         if(!policy.success(status??0,data))
-            throw new ExchangeError(venue,status??0,policy.code(data),data?.msg,retryAfterMs(headers),secrets)
+            throw new ExchangeError(venue,status??0,policy.code(data),policy.msg(data),retryAfterMs(headers),secrets)
         return undefined
     }
     return api as Clients[V]

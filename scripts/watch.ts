@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { corridors, ledgerFor, supervise, type Corridor } from '../src/core/corridors.ts'
 import { primary } from '../src/adapters/index.ts'
+import { hasCredentials } from '../src/cex/ccxtFactory.ts'
 import { coordinator } from '../src/execution/kucoin-sui/coordinator.ts'
 import { runCli } from './exec-kucoin-sui.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
@@ -25,10 +26,29 @@ export function watchArgs(argv: string[], profiles: readonly Corridor[] = [prima
     return args
 }
 
+// Graceful degradation: when --venue=all is used without BYBIT_API_KEY/SECRET, skip bybit-sui so KuCoin+Gate keep running.
+export function selectWatchCorridors(selector: string | undefined, env: Record<string, string | undefined> = process.env,
+    all: readonly Corridor[] = corridors) {
+    if (selector === '--venue=all') {
+        const active: Corridor[] = [], skipped: { corridor: string; reason: string }[] = []
+        for (const c of all) {
+            if (c.exchange === 'bybit' && !hasCredentials('bybit', env)) {
+                skipped.push({ corridor: c.id, reason: 'bybit_credentials_missing' })
+                continue
+            }
+            active.push(c)
+        }
+        return { profiles: active, skipped }
+    }
+    const profiles = selector ? all.filter(c => c.exchange === selector.slice(8)) : [primary]
+    return { profiles, skipped: [] as { corridor: string; reason: string }[] }
+}
+
 async function main() {
     const argv = process.argv.slice(2)
     const selector = argv.find(arg => arg.startsWith('--venue='))
-    const profiles = selector === '--venue=all' ? corridors : selector ? corridors.filter(c => c.exchange === selector.slice(8)) : [primary]
+    const { profiles, skipped } = selectWatchCorridors(selector)
+    for (const s of skipped) console.log(JSON.stringify({ event: 'corridor_skipped', ...s }))
     if (!profiles.length) throw Error('unknown_venue')
     const args = watchArgs(argv.filter(arg => arg !== selector), profiles)
     if(args.includes('--dry-run') && !args.includes('--live')) {
@@ -42,7 +62,8 @@ async function main() {
         }
     }
     const router=profiles.length>1 ? coordinator(profiles.length) : undefined
-    if ((router || selector==='--venue=gate') && !args.includes('--atomic-deposit-ptb')) args.push('--atomic-deposit-ptb')
+    if ((router || selector==='--venue=gate' || selector==='--venue=bybit') && !args.includes('--atomic-deposit-ptb'))
+        args.push('--atomic-deposit-ptb')
     const results = await supervise(profiles, async corridor => {
         try {
             const result = await runCli(args, { corridor, router })

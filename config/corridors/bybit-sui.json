@@ -1,0 +1,11 @@
+{
+  "adapterRevision": 1,
+  "id": "bybit-sui",
+  "exchange": "bybit",
+  "chain": "sui",
+  "account": "unified",
+  "wallet": "sui-test-01",
+  "allocationBps": 2500,
+  "nativeFloorRaw": "1000000000",
+  "refillBelowRaw": "2000000000"
+}

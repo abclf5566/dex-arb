@@ -10,7 +10,7 @@ config/corridors/*.json
 
 `src/core` 是所有 Bot 的共用邊界。`ports.ts` 定義合約，`engine.ts` 負責交易生命週期，`ledger.ts` 負責追加事件與風控統計，`dynamicSlippage.ts` 分配滑點，`concurrency.ts` 管理互斥和預留。`corridors.ts` 管配置、金額與隔離。`rollout.ts` 管三關。執行層直接匯入共用帳本、盤口和滑點模組。內部估價使用 `cexLimitPrice`、`cexExtraBps` 和 `effectiveSlippageBps`。Path 2 每個候選量只模擬一次賣出與回購，掃描與執行各自讀取新盤口。
 
-目前有 KuCoin、Gate 兩個交易所及 Sui 鏈。`src/execution/kucoin-sui` 仍含現有雙向交易的特有步驟、Sui PTB、提幣與入帳驗證。`src/strategies/kucoin-sui-arb` 使用 KuCoin 公開深度和 Aftermath 路由。此版沒有改成 WebSocket 或全鏈池掃描。新鏈需實作自己的最終性、gas 和原子交易，並將目前仍綁 Sui 的探索、估價與結算能力抽成共用介面，才能與既有交易所組合。
+目前有 KuCoin、Gate、Bybit（第 1 關 Adapter 就緒，採 `FUND`↔`UNIFIED` 雙帳戶模型，`--venue=all` 缺金鑰時優雅降級僅跑 KuCoin+Gate）三個交易所及 Sui 鏈。`src/execution/kucoin-sui` 仍含現有雙向交易的特有步驟、Sui PTB、提幣與入帳驗證。`src/strategies/kucoin-sui-arb` 使用 KuCoin 公開深度和 Aftermath 路由。此版沒有改成 WebSocket 或全鏈池掃描。新鏈需實作自己的最終性、gas 和原子交易，並將目前仍綁 Sui 的探索、估價與結算能力抽成共用介面，才能與既有交易所組合。
 
 Sui 掃描與執行共用 `src/execution/sui/tokenRegistry.ts` 的六種固定代幣。只有明列的合約能通過這份清單，動態發現的走廊代幣仍另行驗證。SUI 和 USDC 本位的 PTB 外掛各自指定狀態、基礎資產和目標，透過 `src/strategies/suiPtb.ts` 共用建構邏輯。雙向 CEX 路徑的報價與計算集中在 `kucoin-sui-arb/calculator.ts`。
 
@@ -87,4 +87,4 @@ Path 2 的 `evaluatePath2` 從賣出所得扣除回程買回 SUI 的 SUI-USDT ta
 
 ## 即時看板
 
-看板與交易路徑分離，只讀不寫帳本。`src/dashboard/exportStatus.ts` 以 `latestStates` 取每筆實盤交易的最新狀態，排除 dryRun，彙總 `kucoin-sui` 與 `gate-sui`。資金優先使用傳入的即時餘額，缺少時取各帳本最新的 `after` 快照：交易所餘額以 18 位原始整數、錢包 SUI 以 MIST 儲存。輸出只含白名單欄位，原因文字經 `redactErrorMessage` 並截為 80 字。`assertNoSecrets` 是失敗即關閉的外洩閘門。發布腳本只提交 `index.html`、`status.json`、`.nojekyll`，歷史固定一個 commit。
+看板與交易路徑分離，只讀不寫帳本。`src/dashboard/exportStatus.ts` 以 `latestStates` 取每筆實盤交易的最新狀態，排除 dryRun，彙總 `kucoin-sui`、`gate-sui` 與 `bybit-sui`（Bybit 未設憑證或無帳本快照時自動省略，不影響既有關鍵欄位）。資金優先使用傳入的即時餘額，缺少時取各帳本最新的 `after` 快照：交易所餘額以 18 位原始整數、錢包 SUI 以 MIST 儲存。輸出只含白名單欄位，原因文字經 `redactErrorMessage` 並截為 80 字。`assertNoSecrets` 是失敗即關閉的外洩閘門。發布腳本只提交 `index.html`、`status.json`、`.nojekyll`，歷史固定一個 commit。

@@ -36,7 +36,7 @@ async function probe(c:Corridor,symbol:string) {
     baseLot(info.priceIncrement,10)
     baseLot(info.quoteIncrement,18)
     const address=await exchange.depositAddress(symbol,owner)
-    if(!exchange.singleAccount && !created)throw Error('need_unprovisioned_asset')
+    if(c.exchange==='kucoin' && !created)throw Error('need_unprovisioned_asset')
     if(await exchange.depositAddress(symbol,owner)!==address)throw Error('deposit_readback_mismatch')
     const evidence={symbol,miss,lot:info.baseIncrement,tick:info.priceIncrement,balances:true,created,addressVerified:true}
     advance(c,'contract',evidence,owner)

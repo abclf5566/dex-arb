@@ -6,7 +6,7 @@ export interface VenueBalance { usdt: number | null; sui: number | null }
 export interface LiveBalances {
     suiPriceUsd?: number | null
     walletSui?: number | null
-    venues?: Partial<Record<'kucoin' | 'gate', Partial<VenueBalance>>>
+    venues?: Partial<Record<'kucoin' | 'gate' | 'bybit', Partial<VenueBalance>>>
 }
 export interface ServiceStatus {
     active: string | null; subState: string | null; uptimeSec: number | null; rssMb: number | null; unit: string | null
@@ -39,7 +39,7 @@ export interface DashboardStatus {
     capital: {
         totalUsd: number | null; suiPriceUsd: number | null; balanceSource: 'live' | 'mixed' | 'ledger'
         wallet: { sui: number | null; address: string | null }
-        venues: { kucoin: VenueBalance; gate: VenueBalance }
+        venues: { kucoin: VenueBalance; gate: VenueBalance; bybit?: VenueBalance }
     }
     operations: Omit<CorridorSummary, 'corridorId'> & { corridors: CorridorSummary[] }
     dailySeries: DailyPoint[]
@@ -83,15 +83,17 @@ function capital(ledgers: CorridorLedger[], live: LiveBalances | undefined, addr
         if (fallback !== null) ledgerUsed = true
         return fallback === null ? null : round(fallback, 9)
     }
-    const venue = (name: 'kucoin' | 'gate'): VenueBalance => {
+    const venue = (name: 'kucoin' | 'gate' | 'bybit'): VenueBalance => {
         const s = snaps.find(x => x.id === name + '-sui')
         return { usdt: pick(live?.venues?.[name]?.usdt, s?.usdt ?? null), sui: pick(live?.venues?.[name]?.sui, s?.cexSui ?? null) }
     }
-    const venues = { kucoin: venue('kucoin'), gate: venue('gate') }
+    const bybitBal = venue('bybit')
+    const hasBybit = live?.venues?.bybit !== undefined || bybitBal.usdt !== null || bybitBal.sui !== null
+    const venues = { kucoin: venue('kucoin'), gate: venue('gate'), ...(hasBybit ? { bybit: bybitBal } : {}) }
     const walletSui = pick(live?.walletSui, walletSnap?.walletSui ?? null)
     const suiPriceUsd = finite(live?.suiPriceUsd) && live.suiPriceUsd > 0 ? round(live.suiPriceUsd, 6) : null
-    const parts = [venues.kucoin.usdt, venues.gate.usdt]
-    const suiParts = [venues.kucoin.sui, venues.gate.sui, walletSui].filter((x): x is number => x !== null)
+    const parts = [venues.kucoin.usdt, venues.gate.usdt, venues.bybit?.usdt ?? null]
+    const suiParts = [venues.kucoin.sui, venues.gate.sui, venues.bybit?.sui ?? null, walletSui].filter((x): x is number => x !== null)
     const usdtParts = parts.filter((x): x is number => x !== null)
     const totalUsd = !usdtParts.length && !suiParts.length ? null
         : suiParts.length && suiPriceUsd === null ? null

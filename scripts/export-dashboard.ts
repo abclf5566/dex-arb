@@ -71,7 +71,7 @@ async function liveBalances(address: string): Promise<LiveBalances> {
     const wallet = await attempt(async () => Number(await readBalance(address, SUI_TOKEN.coinType)) / 1e9)
     live.walletSui = wallet ?? null
     for (const c of corridors) {
-        if (c.exchange !== 'kucoin' && c.exchange !== 'gate') continue
+        if (c.exchange !== 'kucoin' && c.exchange !== 'gate' && c.exchange !== 'bybit') continue
         const prefix = c.exchange.toUpperCase()
         if (!process.env[prefix + '_API_KEY'] || !process.env[prefix + '_API_SECRET']) continue
         const venue = await attempt(async () => {

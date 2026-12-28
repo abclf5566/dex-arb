@@ -7,7 +7,7 @@
 只讀與本次改動相關的路徑，不必整庫重讀。
 
 - `src/core/`：走廊、引擎、路由、帳本讀取、滑點與併發鎖。
-- `src/cex/`：CCXT 現貨轉接、費率、限流與錯誤。
+- `src/cex/`：CCXT 現貨轉接（KuCoin、Gate、Bybit v5）、費率、限流與錯誤。
 - `src/adapters/`：鏈上 `DexPort` 註冊。
 - `src/execution/`：下單、簽名、對帳與路徑執行。
 - `src/strategies/`：策略入口與契約 `contract.ts`、`registry.ts`。

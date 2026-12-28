@@ -1,16 +1,17 @@
 import { serialize } from '../core/concurrency.ts'
-import type { gate, kucoin } from 'ccxt'
+import type { bybit, gate, kucoin } from 'ccxt'
 import type { OrderRequest } from '../core/ports.ts'
 import type { L2Orderbook, MarketRules } from './baseExchange.ts'
 import { raw } from '../execution/kucoin-sui/amounts.ts'
 
-type Spot = gate | kucoin
+type Spot = bybit | gate | kucoin
 export type Steps = Pick<MarketRules, 'baseIncrement' | 'quoteIncrement' | 'priceIncrement'>
 
 // Reuse the native pair and the execution plan's precision. Avoid a second, account-wide loadMarkets snapshot.
 function register(api: Spot, id: string, steps?: Steps) {
-    const base = id?.split(/[-_]/)[0]
-    if (!/^[A-Z0-9]+$/.test(base) || id !== base + (api.id === 'gate' ? '_' : '-') + 'USDT') throw Error('invalid_spot_pair')
+    const sep = api.id === 'gate' ? '_' : api.id === 'bybit' ? '' : '-'
+    const base = sep ? id?.split(sep)[0] : id?.endsWith('USDT') ? id.slice(0, -4) : ''
+    if (!/^[A-Z0-9]+$/.test(base) || id !== base + sep + 'USDT') throw Error('invalid_spot_pair')
     const symbol = base + '/USDT'
     const existing = api.markets?.[symbol]
     const { baseIncrement: amount, quoteIncrement: cost, priceIncrement: price } = steps ?? {}

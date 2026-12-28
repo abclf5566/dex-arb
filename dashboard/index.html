@@ -82,13 +82,14 @@ svg{width:100%;height:200px;display:block}
 
   function renderCapital(c) {
     var box = $('capital'); box.replaceChildren();
-    c = c || {}; var v = c.venues || {}, k = v.kucoin || {}, g = v.gate || {}, w = c.wallet || {};
+    c = c || {}; var v = c.venues || {}, k = v.kucoin || {}, g = v.gate || {}, b = v.bybit, w = c.wallet || {};
     kpi(box, '總資金 (USD)', fmt(c.totalUsd, 2));
     kpi(box, 'SUI 價格 (USD)', fmt(c.suiPriceUsd, 4));
     kpi(box, 'KuCoin USDT', fmt(k.usdt, 4));
     kpi(box, 'KuCoin SUI', fmt(k.sui, 4));
     kpi(box, 'Gate USDT', fmt(g.usdt, 4));
     kpi(box, 'Gate SUI', fmt(g.sui, 4));
+    if (b) { kpi(box, 'Bybit USDT', fmt(b.usdt, 4)); kpi(box, 'Bybit SUI', fmt(b.sui, 4)); }
     kpi(box, 'Sui 錢包 SUI', fmt(w.sui, 4));
     kpi(box, 'Sui 錢包地址', w.address ? w.address.slice(0, 10) + '…' + w.address.slice(-6) : '—');
   }

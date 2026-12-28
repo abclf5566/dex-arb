@@ -20,6 +20,9 @@ function validateEvidence(stage: Stage, evidence: object, c: Corridor) {
         ? (c.exchange==='gate'
             ? data.addressVerified===true && ['ORDER_NOT_FOUND','CLIENT_ID_NOT_FOUND'].includes(data.miss?.code ?? '') &&
                 [200,400,404].includes(data.miss?.status ?? 0)
+            : c.exchange==='bybit'
+                ? data.addressVerified===true && ((data.miss?.code==='0' && data.miss.status===200) ||
+                    (data.miss?.code==='110001' && [200,400,404].includes(data.miss.status)))
             : data.created===true && (data.miss?.code==='200000' && data.miss.status===200 ||
                 data.miss?.code==='400100' && [200,400,404].includes(data.miss.status)))
             && data.balances === true && !!data.lot && !!data.tick
@@ -67,7 +70,7 @@ export function verifyLoop(c: Corridor, rows: LedgerRecord[], ids: string[]) {
         const events = rows.filter(r => r.tradeId === id)
         const final = events.at(-1)
         if (!final || final.state !== 'settled' || !final.before || !final.after || !final.reference || !Number.isFinite(final.realizedUsd) ||
-            !final.assetId || !(final.usd >= 1 && final.usd <= (c.id==='gate-sui'?5:2.5)) ||
+            !final.assetId || !(final.usd >= 1 && final.usd <= (c.id==='kucoin-sui'?2.5:5)) ||
             events.some(r => r.dryRun !== false || r.corridorId !== c.id || r.path !== path || r.assetId !== final.assetId || r.usd !== final.usd))
             throw Error('incomplete_loop')
         let cursor = 0

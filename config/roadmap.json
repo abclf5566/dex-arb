@@ -355,6 +355,12 @@
       "id": "RM-013",
       "title": "第一階段：提交前檢查、交易引擎拆分、東京直連與不可變版本部署",
       "status": "done"
+    },
+    {
+      "id": "RM-014",
+      "title": "Bybit ↔ Sui 第 1 關：v5 公開盤點、M+N Adapter（FUND↔UNIFIED）、缺金鑰優雅降級與看板相容",
+      "owner": "鏈上套利研究員",
+      "status": "done"
     }
   ],
   "history": "4840726cff4722b26f184a32dd2915f948e0c1e4",
