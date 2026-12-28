@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify,
     type Dependencies, type Swap } from '../src/execution/kucoin-sui/index.ts'
-import { unwindFloor, unwindSwap } from '../src/execution/kucoin-sui/unwindSlippage.ts'
+import { POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS, unwindFloor, unwindSwap } from '../src/execution/kucoin-sui/unwindSlippage.ts'
 import { fixture, first, second, sui, address, owner } from './closedLoopFixture.ts'
 
 const entryOut = 3_056_950_444n
@@ -77,7 +77,7 @@ for (const bps of [60, 100, 150, 195]) {
         const swap = f.intents.find(i => i.kind === 'swap')!
         assert.equal((swap.completeRoute as { tag?: string }).tag, 'fresh-' + drift(bps) * swap.amountRaw / planAmount)
         assert.ok(swap.minOutRaw <= drift(bps))
-        const floor = unwindFloor({ amount: planAmount, minimumOutputRaw: 0n, quote: { coinOutRaw: entryOut } }, swap.amountRaw, 200)
+        const floor = unwindFloor({ amount: planAmount, minimumOutputRaw: 0n, quote: { coinOutRaw: entryOut } }, swap.amountRaw, 5000)
         assert.ok(swap.minOutRaw >= floor && swap.minOutRaw < entryOut * swap.amountRaw / planAmount)
         assert.equal(swap.recipient, owner)
         const sent = f.intents.find(i => i.kind === 'transfer')!
@@ -85,8 +85,21 @@ for (const bps of [60, 100, 150, 195]) {
     })
 }
 
-for (const bps of [250, 350]) {
-    test('Path 1 post-withdrawal crash of ' + bps + ' bps still fails closed', async t => {
+for (const bps of [250, 350, 500, 1500, 3500, 4900]) {
+    test('Path 1 post-withdrawal drop of ' + bps + ' bps exits at market with a fresh-quote MEV buffer', async t => {
+        const f = setup(t, bps)
+        const result = await executePath1(atomic, f.deps)
+        assert.equal(result.state, 'settled', result.detail ?? result.reason)
+        const swap = f.intents.find(i => i.kind === 'swap')!
+        const freshOut = drift(bps) * swap.amountRaw / planAmount
+        assert.equal((swap.completeRoute as { tag?: string }).tag, 'fresh-' + freshOut)
+        // minOut stays within the entry DEX buffer (<= 200 bps) below the fresh quote, never widened toward the 50% floor.
+        assert.ok(swap.minOutRaw < freshOut && swap.minOutRaw >= freshOut * 9800n / 10000n, String(swap.minOutRaw))
+    })
+}
+
+for (const bps of [5100, 5500, 9000]) {
+    test('Path 1 post-withdrawal collapse of ' + bps + ' bps still fails closed', async t => {
         const f = setup(t, bps)
         const result = await executePath1(atomic, f.deps)
         assert.equal(result.state, 'manual_reconcile_required')
@@ -95,14 +108,14 @@ for (const bps of [250, 350]) {
     })
 }
 
-test('configured unwind tolerance is bounded by the 200 bps hard cap', async t => {
+test('configured unwind tolerance is bounded by the 5000 bps empty-pool cap', async t => {
     const f = setup(t, 150)
     const deps: Dependencies = { ...f.deps, config: { ...f.deps.config, unwindSlippageBps: 100 } }
     const result = await executePath1(atomic, deps)
     assert.equal(result.state, 'manual_reconcile_required')
     assert.equal(result.detail, 'slippage_exceeded')
     const g = setup(t, 0)
-    await assert.rejects(executePath1({ ...atomic, tradeId: 'bad' }, { ...g.deps, config: { ...g.deps.config, unwindSlippageBps: 201 } }),
+    await assert.rejects(executePath1({ ...atomic, tradeId: 'bad' }, { ...g.deps, config: { ...g.deps.config, unwindSlippageBps: 5001 } }),
         /invalid_limits/)
 })
 
@@ -197,4 +210,30 @@ test('unwind floor and fresh-route minimum follow the specified bounds', async (
     assert.equal((await unwindSwap(plan, 1000n, 200, fresh(1_000_000n))).minOutRaw, 998_000n)
     assert.equal((await unwindSwap(plan, 1000n, 200, fresh(985_000n))).minOutRaw, 983_030n)
     await assert.rejects(unwindSwap(plan, 1000n, 200, fresh(979_999n)), /slippage_exceeded/)
+})
+
+test('Path 1 unwind logs the fresh quote, floor and entry slippage on proceed and on slippage_exceeded', async t => {
+    const plan = { amount: 1000n, minimumOutputRaw: 10n, quote: { coinOutRaw: 1_000_000n }, coinIn: 'a', coinOut: sui, dexSlippageBps: 20 }
+    const fresh = (out: bigint) => ({ fetchAftermathQuote: async () => ({ coinOutRaw: out, protocols: [], completeRoute: route(out) }) })
+    const lines: string[] = []
+    t.mock.method(console, 'error', (line: string) => { lines.push(line) })
+    assert.equal(POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS, 5000)
+    for (const [drop, out] of [[500, 950_000n], [1500, 850_000n], [3500, 650_000n]] as const) {
+        const swap = await unwindSwap(plan, 1000n, 5000, fresh(out))
+        assert.equal(swap.minOutRaw, out * 9980n / 10000n)
+        const log = JSON.parse(lines.at(-1)!)
+        assert.equal(log.event, 'unwind_swap_quote')
+        assert.deepEqual([log.outcome, log.inputRaw, log.freshCoinOutRaw, log.expectedOutRaw, log.floorRaw, log.minOutRaw],
+            ['proceed', '1000', String(out), '1000000', '500000', String(swap.minOutRaw)])
+        assert.deepEqual([log.entrySlippageBps, log.capBps], [drop, 5000])
+    }
+    const better = await unwindSwap(plan, 1000n, 5000, fresh(1_010_000n))
+    assert.equal(better.minOutRaw, 1_007_980n)
+    assert.equal(JSON.parse(lines.at(-1)!).entrySlippageBps, -100)
+    await assert.rejects(unwindSwap(plan, 1000n, 5000, fresh(450_000n)), /slippage_exceeded/)
+    const failed = JSON.parse(lines.at(-1)!)
+    assert.deepEqual([failed.outcome, failed.freshCoinOutRaw, failed.floorRaw, failed.inputRaw, failed.entrySlippageBps],
+        ['slippage_exceeded', '450000', '500000', '1000', 5500])
+    assert.equal(lines.length, 5)
+    assert.ok(lines.every(line => !/secret|private|key|mnemonic/i.test(line)))
 })

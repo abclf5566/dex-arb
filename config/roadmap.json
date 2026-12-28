@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-27",
+  "updatedAt": "2026-12-28",
   "rules": {
     "writers": [
       "researcher",
@@ -46,6 +46,12 @@
     }
   ],
   "done": [
+    {
+      "id": "RM-025",
+      "title": "Path 1 提幣到帳後換回 SUI 改為 50% 空池保護並記錄 unwind_swap_quote；Path 2 買回 SUI 漲幅保護改為 50%",
+      "owner": "鏈上套利研究員",
+      "status": "implemented_offline"
+    },
     {
       "id": "RM-024",
       "title": "零 AI 成本 GitHub Pages 即時看板：白名單 status.json 匯出、機密外洩閘門、靜態頁與 VPS 定時發布",

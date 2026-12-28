@@ -58,7 +58,7 @@ Gate revision 5 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法
 
 批次沿用整筆資金鎖。以 sell、sell2、sell3 產生獨立 clientOid，每筆送單前記錄數量。每批全成才寫入 sell_slice_filled，保存已售量、扣費後 USDT、剩餘量，再重新讀盤。單筆完成沿用原帳本流程。Path 2 使用整數累加扣費後收入，只回購一次。進場保留限價 IOC，Gate 市價單帶交易所需要的 ioc 有效期，沒有掛限價賣單。
 
-無有效買盤時不送單。部分成交、零成交、回應不明或讀取失敗一律停下對帳，不續賣剩餘數量。Path 2 未確認賣出全額前不得啟動回購。`unwindSlippageBps` 的 200 bps 上限仍用於 Path 1 鏈上換回 SUI 和 Path 2 買回 SUI。
+無有效買盤時不送單。部分成交、零成交、回應不明或讀取失敗一律停下對帳，不續賣剩餘數量。Path 2 未確認賣出全額前不得啟動回購。Path 1 鏈上換回 SUI 的 `unwindSlippageBps` 預設與上限為 5000 bps，只防空池或相對進場報價跌逾 50%，`minOutRaw` 仍相對最新報價保留 DEX 滑點緩衝；每次呼叫在 stderr 記錄 `unwind_swap_quote`。Path 2 買回 SUI 使用獨立的 `PATH2_SUI_BUYBACK_SPIKE_CAP_BPS`（5000 bps），只防空盤或賣價漲逾 50%，不受 `unwindSlippageBps` 設定影響。
 
 ## 失敗與本金
 

@@ -78,7 +78,7 @@ npm run watch -- --venue=all --dry-run --usd 100 --symbols CETUS,DEEP --max-tick
 
 Path 1 回充後賣 SUI，Path 2 入帳後賣目標幣。KuCoin 和 Gate 只賣本次入帳可交易量。每次按當下最佳買價和剩餘量的預估成交均價比較。價差在 2% 以內且深度足夠時一次賣完。超過 2% 或深度不足就分批市價賣出，最多三筆，每筆確認全成後才重讀盤口。若拆單會低於交易所最低要求而無法分批，或已到最後一筆，有有效買盤就送出剩餘量。**2% 是分批門檻，沒有最低賣價，仍可能大幅虧損。**
 
-沒有有效買盤、部分成交、零成交或結果不明時，進入 `manual_reconcile_required`，不重送。Path 2 全數成交後才合計各批扣費後的 USDT，依步進買回一次 SUI。進場深度、DEX 最低輸出、回購 SUI 漲幅與充提檢查維持原規則。
+沒有有效買盤、部分成交、零成交或結果不明時，進入 `manual_reconcile_required`，不重送。Path 2 全數成交後才合計各批扣費後的 USDT，依步進買回一次 SUI。進場深度、DEX 最低輸出與充提檢查維持原規則。Path 1 提幣到帳後換回 SUI 一律以最新報價市價出場，只在最新報價相對進場報價跌逾 50%（空池或崩盤）時以 `slippage_exceeded` 停下；實際 `minOutRaw` 仍以最新報價扣 DEX 滑點緩衝，防止被夾單。每次換回都會在 stderr 寫一行 `unwind_swap_quote`，記錄最新報價、地板、輸入量、相對進場報價的滑點 bps 與結果。Path 2 賣出目標幣後買回 SUI，只在 SUI-USDT 賣盤為空或最佳賣價相對進場賣價漲逾 50% 時停下。
 
 ## 即時看板（GitHub Pages）
 

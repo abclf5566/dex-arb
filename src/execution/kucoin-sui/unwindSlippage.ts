@@ -2,8 +2,10 @@ import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { walkOrderbookBuyQuote } from '../../core/orderbook.ts'
 import type { KucoinSuiExecConfig } from './types.ts'
 
-// Only the Path 1 DEX swap and Path 2 SUI buy-back use this cap.
-export const POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS = 200
+// Path 1 unwind after the withdrawal lands: only an empty pool or a >50% collapse vs the entry quote stops the exit.
+export const POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS = 5000
+// Path 2 SUI buy-back after the token is sold: only an empty book or a >50% ask spike vs the entry ask stops the buy.
+export const PATH2_SUI_BUYBACK_SPIKE_CAP_BPS = 5000
 
 export function unwindSlippageBps(c: KucoinSuiExecConfig) {
     const bps = c.unwindSlippageBps ?? POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS
@@ -20,14 +22,28 @@ export function unwindFloor(plan: { amount: bigint; minimumOutputRaw: bigint; qu
     return relaxed > sellable ? relaxed : sellable
 }
 
+// Public quote amounts only; written to stderr so CLI stdout stays a single JSON result.
+function logUnwindQuote(fields: Record<string, string | number | null>) {
+    console.error(JSON.stringify({ timestamp: Date.now(), event: 'unwind_swap_quote', ...fields }))
+}
+
 // Fresh live route for the actual receipt; minOut keeps the entry DEX buffer below the fresh quote but never below the unwind floor.
 export async function unwindSwap(plan: Parameters<typeof unwindFloor>[0] & { coinIn: string; coinOut: string; dexSlippageBps: number },
     input: bigint, bps: number, overrides: Partial<typeof clients> = {}) {
     const fresh = await ({ ...clients, ...overrides }).fetchAftermathQuote(plan.coinIn, plan.coinOut, input)
     const floor = unwindFloor(plan, input, bps)
-    if (fresh.coinOutRaw < floor) throw Error('slippage_exceeded')
+    const expected = plan.amount > 0n ? plan.quote.coinOutRaw * input / plan.amount : 0n
     const buffered = fresh.coinOutRaw * BigInt(10000 - plan.dexSlippageBps) / 10000n
-    return { completeRoute: fresh.completeRoute, minOutRaw: buffered > floor ? buffered : floor }
+    const minOutRaw = buffered > floor ? buffered : floor
+    const proceeds = fresh.coinOutRaw >= floor
+    logUnwindQuote({
+        coinIn: plan.coinIn, coinOut: plan.coinOut, inputRaw: String(input), freshCoinOutRaw: String(fresh.coinOutRaw),
+        expectedOutRaw: String(expected), floorRaw: String(floor), minOutRaw: String(minOutRaw),
+        entrySlippageBps: expected > 0n ? Math.round(Number(expected - fresh.coinOutRaw) * 1e6 / Number(expected)) / 100 : null,
+        capBps: bps, dexSlippageBps: plan.dexSlippageBps, outcome: proceeds ? 'proceed' : 'slippage_exceeded'
+    })
+    if (!proceeds) throw Error('slippage_exceeded')
+    return { completeRoute: fresh.completeRoute, minOutRaw }
 }
 
 // Before the Path 2 SUI buy-back, the fresh ask book must fill the funds within the spike ceiling above the entry best ask.

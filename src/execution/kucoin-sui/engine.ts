@@ -5,7 +5,7 @@ import { lifecycle } from '../../core/engine.ts'
 import { ledgerFor, type Corridor } from '../../core/corridors.ts'
 import { primary } from '../../adapters/index.ts'
 import { decimal, raw, floorToLot, validateDepositAmount } from './amounts.ts'
-import { unwindSlippageBps, unwindSwap } from './unwindSlippage.ts'
+import { PATH2_SUI_BUYBACK_SPIKE_CAP_BPS, unwindSlippageBps, unwindSwap } from './unwindSlippage.ts'
 import { executeIocBuy } from '../../cex/iocOrder.ts'
 import { sellCredited } from '../../cex/marketOrder.ts'
 import { confirmSuiReturn, liveWithdrawalTerms, submitSuiReplenishment } from './path2Replenish.ts'
@@ -251,7 +251,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const gasPaid = result.gas + transfer.gas
             // Hold the funds mutex from the token sale through the SUI withdrawal so Path 1 cannot spend the intermediate USDT.
             const replenish = {
-                orders, k, market: plan.replenish, owner, overlap: overlapping, unwindBps,
+                orders, k, market: plan.replenish, owner, overlap: overlapping, unwindBps: PATH2_SUI_BUYBACK_SPIKE_CAP_BPS,
                 publicClients: ctx.marketData, balance, start, assertLock, move,
                 poll: <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval),
                 record: (state: LedgerRecord['state'], extra?: { reference: string }) => { record(state, extra) }

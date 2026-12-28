@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify,
     type KucoinPrivateClient } from '../src/execution/kucoin-sui/index.ts'
-import { guardMarketBuy } from '../src/execution/kucoin-sui/unwindSlippage.ts'
+import { guardMarketBuy, PATH2_SUI_BUYBACK_SPIKE_CAP_BPS } from '../src/execution/kucoin-sui/unwindSlippage.ts'
 import { fixture as engineFixture, request } from './engineFixture.ts'
 import { withSuiReplenishMarket } from './suiLoopFixture.ts'
 import { fixture as loopFixture, first, second } from './closedLoopFixture.ts'
@@ -15,6 +15,30 @@ test('SUI buy-back still requires full depth under the spike ceiling', async () 
     await assert.rejects(guardMarketBuy(10, 2, 200, book([])), /unwind_book_empty/)
     await assert.rejects(guardMarketBuy(10, 2, 200, book([[2.05, 100]])), /unwind_price_crash/)
     await assert.rejects(guardMarketBuy(10, 2, 200, book([[2, 1], [2.1, 100]])), /unwind_price_crash/)
+})
+
+test('Path 2 SUI buy-back tolerates normal ask spikes and blocks only empty books or extreme spikes', async t => {
+    const book = (asks: number[][]) => ({ fetchKucoinOrderbook: async () => ({ bids: [], asks }) })
+    const cap = PATH2_SUI_BUYBACK_SPIKE_CAP_BPS
+    assert.equal(cap, 5000)
+    for (const ask of [2.06, 2.3, 2.7, 3]) assert.equal(await guardMarketBuy(10, 2, cap, book([[ask, 100]])), ask)
+    await assert.rejects(guardMarketBuy(10, 2, cap, book([])), /unwind_book_empty/)
+    await assert.rejects(guardMarketBuy(10, 2, cap, book([[3.01, 100]])), /unwind_price_crash/)
+    await assert.rejects(guardMarketBuy(10, 2, cap, book([[2.5, 1], [3.5, 100]])), /unwind_price_crash/)
+    for (const [askAfter, settles] of [[2.3, true], [3.2, false]] as const) {
+        let spiked = false
+        const f = loopFixture(t, 1_100_000_000n, '1.1', 2)
+        const api = f.deps.publicClients
+        const source = api.fetchKucoinOrderbook
+        api.fetchKucoinOrderbook = async (s?: string) => s === 'SUI-USDT' &&
+            loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited')
+            ? (spiked = true, { bids: [[askAfter, 1e6]], asks: [[askAfter + 0.1, 1e6]] }) : source(s)
+        const result = await executePath2({ ...second, atomicDepositPtb: true }, f.deps)
+        assert.ok(spiked)
+        if (settles) assert.equal(result.state, 'settled', result.detail ?? result.reason)
+        else assert.deepEqual([result.state, result.detail], ['manual_reconcile_required', 'unwind_price_crash'])
+        assert.equal(f.events.includes('buy-sui'), settles)
+    }
 })
 
 test('HF13 Path 1 SUI-USDT sell-back places one market sell after credit', async t => {
