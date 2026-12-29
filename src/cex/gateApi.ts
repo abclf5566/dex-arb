@@ -16,25 +16,35 @@ export function gateApi(live:boolean,request?:typeof fetch,options:ClientOptions
         return invoke<T>(mode, async api => {
             if (body) {
                 if (path === '/spot/orders' && steps) return submitSpot(api,body as OrderRequest,steps)
+                // raw-endpoint: withdrawal keeps the raw id and currency chain fields
                 if (path === '/withdrawals') return await api.privateWithdrawalsPostWithdrawals(body)
             } else if(privateRead) {
+                // raw-endpoint: spot accounts keep available and locked strings
                 if (path === '/spot/accounts') return await api.privateSpotGetAccounts(params)
                 if (path === '/wallet/fee') return await tradingFee(api,params.currency_pair)
+                // raw-endpoint: deposit address read may create an address and returns the raw multichain list
                 if (path === '/wallet/deposit_address') return await api.privateWalletGetDepositAddress(params)
+                // raw-endpoint: withdraw status keeps fixed fee, percent fee and minimum
                 if (path === '/wallet/withdraw_status') return await api.privateWalletGetWithdrawStatus(params)
+                // raw-endpoint: withdrawal records need txid and the raw status
                 if (path === '/wallet/withdrawals') return await api.privateWalletGetWithdrawals(params)
+                // raw-endpoint: deposit records need txid and the raw status
                 if (path === '/wallet/deposits') return await api.privateWalletGetDeposits(params)
                 if (path.startsWith('/spot/orders/')) {
                     const order_id=path.slice('/spot/orders/'.length)
                     return (await api.fetchOrder(order_id,spotSymbol(api,params.currency_pair))).info
                 }
             } else {
+                // raw-endpoint: currency list keeps chain contract addresses
                 if (path==='/spot/currencies') return api.publicSpotGetCurrencies()
+                // raw-endpoint: currency pairs keep precision and minimums as published
                 if (path==='/spot/currency_pairs') return api.publicSpotGetCurrencyPairs()
+                // raw-endpoint: currency chains keep contract address and withdraw limits
                 if (path==='/wallet/currency_chains') return api.publicWalletGetCurrencyChains(params)
                 if (path==='/spot/order_book') return await depth(api,params.currency_pair,Number(params.limit))
                 if (path.startsWith('/spot/currency_pairs/')) {
                     const currency_pair=path.slice('/spot/currency_pairs/'.length)
+                    // raw-endpoint: one pair keeps amount precision and min quote amount
                     return api.publicSpotGetCurrencyPairsCurrencyPair({currency_pair})
                 }
             }

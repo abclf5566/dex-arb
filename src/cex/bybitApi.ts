@@ -17,20 +17,32 @@ export function bybitApi(live: boolean, request?: typeof fetch, options: ClientO
         const mode = body ? 'write' : !privateRead ? 'public' : lookup ? 'lookup' : 'read'
         return invoke<T>(mode, async api => {
             if (body) {
+                // raw-endpoint: createOrder would not keep marketUnit quoteCoin or the hashed orderLinkId
                 if (path === '/v5/order/create') return unwrap(await api.privatePostV5OrderCreate(body))
+                // raw-endpoint: transfer needs the deterministic transferId and the raw status field
                 if (path === '/v5/asset/transfer/inter-transfer') return unwrap(await api.privatePostV5AssetTransferInterTransfer(body))
+                // raw-endpoint: withdraw must pin accountType FUND and feeType 1, which the unified call does not guarantee
                 if (path === '/v5/asset/withdraw/create') return unwrap(await api.privatePostV5AssetWithdrawCreate(body))
             } else if (privateRead) {
+                // raw-endpoint: coin info needs contractAddress, withdrawMin and withdrawPercentageFee from the raw chain row
                 if (path === '/v5/asset/coin/query-info') return unwrap(await api.privateGetV5AssetCoinQueryInfo(params))
                 if (path === '/v5/asset/transfer/query-account-coins-balance')
+                    // raw-endpoint: balances need transferBalance and walletBalance for FUND and UNIFIED separately
                     return unwrap(await api.privateGetV5AssetTransferQueryAccountCoinsBalance(params))
+                // raw-endpoint: fee-rate returns a per-symbol list that the unified fee parser does not expose as strings
                 if (path === '/v5/account/fee-rate') return unwrap(await api.privateGetV5AccountFeeRate(params))
+                // raw-endpoint: lookup checks realtime then history and treats an empty list as a verified miss
                 if (path === '/v5/order/realtime') return unwrap(await api.privateGetV5OrderRealtime(params))
+                // raw-endpoint: history lookup keeps the raw orderStatus and cumFeeDetail used for fee currency
                 if (path === '/v5/order/history') return unwrap(await api.privateGetV5OrderHistory(params))
+                // raw-endpoint: deposit address is selected by the raw SUI chain row and tagDeposit
                 if (path === '/v5/asset/deposit/query-address') return unwrap(await api.privateGetV5AssetDepositQueryAddress(params))
+                // raw-endpoint: deposit records need txID and the numeric status codes
                 if (path === '/v5/asset/deposit/query-record') return unwrap(await api.privateGetV5AssetDepositQueryRecord(params))
+                // raw-endpoint: withdrawal records need txID, withdrawId and the raw status strings
                 if (path === '/v5/asset/withdraw/query-record') return unwrap(await api.privateGetV5AssetWithdrawQueryRecord(params))
             } else {
+                // raw-endpoint: instruments need lotSizeFilter and priceFilter increments as published
                 if (path === '/v5/market/instruments-info') return unwrap(await api.publicGetV5MarketInstrumentsInfo(params))
                 if (path === '/v5/market/orderbook') return await depth(api, params.symbol, Number(params.limit))
             }

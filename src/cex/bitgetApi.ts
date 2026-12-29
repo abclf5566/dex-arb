@@ -1,46 +1,20 @@
-import { depth, midpoint, pairFor } from './unified.ts'
-import { tradeRate, type FeeSource } from './feeManager.ts'
+import { depth, midpoint, pairFor, spotSymbol, tradingFee } from './unified.ts'
+import { tradeRate, type CurrencyNetwork } from './feeManager.ts'
 import { endpoint, type ClientOptions } from './ccxtFactory.ts'
-import type { NetworkStatus, MarketRules, L2Orderbook } from './baseExchange.ts'
+import type { NetworkStatus, MarketRules } from './baseExchange.ts'
 import { SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
 import { isDecimal } from '../core/amounts.ts'
+import { serialize } from '../core/concurrency.ts'
+import type { OrderRequest } from '../core/ports.ts'
 
-export type BitgetCall = <T>(path: string, params?: Record<string, string>, privateRead?: boolean, body?: object) => Promise<T>
-type Envelope<T> = { code?: string; msg?: string; data?: T }
+type BitgetMode = 'public' | 'read' | 'lookup' | 'write'
+type BitgetClient = InstanceType<typeof import('ccxt').bitget>
+export type BitgetInvoke = <T>(mode: BitgetMode, send: (api: BitgetClient) => Promise<T>) => Promise<T>
 
-// Native v2 implicit methods keep the classic spot endpoints, raw code/msg and clientOid exact, and never trigger
-// CCXT's UTA detection (which would reroute private calls to the v3 unified-account API).
-export function bitgetApi(live: boolean, request?: typeof fetch, options: ClientOptions = {}): BitgetCall {
-    const invoke = endpoint('bitget', live, request, options)
-    return async <T>(path: string, params: Record<string, string> = {}, privateRead = false, body?: object) => {
-        const mode = body ? 'write' : !privateRead ? 'public' : path === '/api/v2/spot/trade/orderInfo' ? 'lookup' : 'read'
-        return invoke<T>(mode, async api => {
-            if (body) {
-                if (path === '/api/v2/spot/trade/place-order') return unwrap(await api.privateSpotPostV2SpotTradePlaceOrder(body))
-                if (path === '/api/v2/spot/wallet/transfer') return unwrap(await api.privateSpotPostV2SpotWalletTransfer(body))
-                if (path === '/api/v2/spot/wallet/withdrawal') return unwrap(await api.privateSpotPostV2SpotWalletWithdrawal(body))
-            } else if (privateRead) {
-                if (path === '/api/v2/spot/trade/orderInfo') return unwrap(await api.privateSpotGetV2SpotTradeOrderInfo(params))
-                if (path === '/api/v2/spot/account/assets') return unwrap(await api.privateSpotGetV2SpotAccountAssets(params))
-                if (path === '/api/v2/account/funding-assets') return unwrap(await api.privateSpotGetV2AccountFundingAssets(params))
-                if (path === '/api/v2/common/trade-rate') return unwrap(await api.privateCommonGetV2CommonTradeRate(params))
-                if (path === '/api/v2/spot/wallet/deposit-address') return unwrap(await api.privateSpotGetV2SpotWalletDepositAddress(params))
-                if (path === '/api/v2/spot/wallet/deposit-records') return unwrap(await api.privateSpotGetV2SpotWalletDepositRecords(params))
-                if (path === '/api/v2/spot/wallet/withdrawal-records')
-                    return unwrap(await api.privateSpotGetV2SpotWalletWithdrawalRecords(params))
-            } else {
-                if (path === '/api/v2/spot/public/coins') return unwrap(await api.publicSpotGetV2SpotPublicCoins(params))
-                if (path === '/api/v2/spot/public/symbols') return unwrap(await api.publicSpotGetV2SpotPublicSymbols(params))
-                if (path === '/api/v2/spot/market/orderbook') return await depth(api, params.symbol, Number(params.limit))
-            }
-            throw Error('unsupported_bitget_method')
-        })
-    }
-}
-
-function unwrap<T>(res: Envelope<T> | undefined): T {
-    if (!res || res.data === undefined || res.data === null) throw Error('bitget_empty_result')
-    return res.data
+// Unified CCXT methods only. CCXT probes /api/v3/account/settings and routes a unified account to the v3 API.
+// The account mode is deliberately not pinned here, so the routing stays CCXT's decision.
+export function bitgetApi(live: boolean, request?: typeof fetch, options: ClientOptions = {}): BitgetInvoke {
+    return endpoint('bitget', live, request, options) as BitgetInvoke
 }
 
 export const bitgetPair = pairFor('bitget')
@@ -51,22 +25,26 @@ export function stepOf(places: string | undefined) {
     return Number(places) === 0 ? '1' : '0.' + '0'.repeat(Number(places) - 1) + '1'
 }
 
-export type BitgetSymbol = {
+type BitgetSymbol = {
     symbol: string; baseCoin: string; quoteCoin: string; status: string
     pricePrecision: string; quantityPrecision: string; quotePrecision: string
-    minTradeUSDT: string; takerFeeRate: string; makerFeeRate: string
+    minTradeUSDT?: string; minOrderAmount?: string; takerFeeRate?: string
 }
 type BitgetChain = {
-    chain: string; needTag: string; withdrawable: string; rechargeable: string
+    chain: string; withdrawable: string; rechargeable: string
     withdrawFee: string; extraWithdrawFee?: string; minDepositAmount?: string; minWithdrawAmount: string
     contractAddress: string; withdrawMinScale: string
 }
 type BitgetCoin = { coin: string; chains?: BitgetChain[] }
 
-export async function bitgetCurrencies(call: BitgetCall) {
-    const coins = await call<BitgetCoin[]>('/api/v2/spot/public/coins')
-    if (!Array.isArray(coins)) throw Error('bitget_invalid_coins')
-    return coins.map(c => ({
+// fetchCurrencies is CCXT's unified coin list; its raw info keeps extraWithdrawFee, withdrawMinScale and contractAddress.
+async function coins(invoke: BitgetInvoke): Promise<BitgetCoin[]> {
+    const all = await invoke('public', api => api.fetchCurrencies())
+    return Object.values(all ?? {}).map(c => c.info as BitgetCoin).filter(c => typeof c?.coin === 'string')
+}
+
+export async function bitgetCurrencies(invoke: BitgetInvoke): Promise<CurrencyNetwork[]> {
+    return (await coins(invoke)).map(c => ({
         currency: c.coin,
         chains: c.chains?.filter(x => x.chain === 'SUI').map(x => ({
             chainId: 'sui', contractAddress: x.contractAddress,
@@ -75,9 +53,8 @@ export async function bitgetCurrencies(call: BitgetCall) {
     }))
 }
 
-async function bitgetNetwork(call: BitgetCall, currency: string): Promise<NetworkStatus | null> {
-    const coins = await call<BitgetCoin[]>('/api/v2/spot/public/coins', { coin: currency })
-    const chain = coins.find(x => x.coin === currency)?.chains?.find(x => x.chain === 'SUI')
+async function bitgetNetwork(invoke: BitgetInvoke, currency: string): Promise<NetworkStatus | null> {
+    const chain = (await coins(invoke)).find(x => x.coin === currency)?.chains?.find(x => x.chain === 'SUI')
     if (!chain) return null
     // A burn fee on withdrawal would change the credited amount; refuse to quote it as a fixed fee.
     if (chain.extraWithdrawFee !== undefined && !/^0(?:\.0+)?$/.test(chain.extraWithdrawFee)) throw Error('bitget_extra_withdraw_fee')
@@ -94,40 +71,65 @@ async function bitgetNetwork(call: BitgetCall, currency: string): Promise<Networ
     }
 }
 
-async function symbolInfo(call: BitgetCall, symbol: string) {
+async function markets(invoke: BitgetInvoke) {
+    return invoke('public', api => api.fetchMarkets())
+}
+
+export async function bitgetSpotPairs(invoke: BitgetInvoke) {
+    const rows = await markets(invoke)
+    return rows.filter(m => m && m.spot && m.info?.quoteCoin === 'USDT' && m.info?.status === 'online')
+        .map(m => String(m!.info.baseCoin) + '-USDT')
+}
+
+async function symbolInfo(invoke: BitgetInvoke, symbol: string) {
     const id = bitgetPair(symbol)
-    const rows = await call<BitgetSymbol[]>('/api/v2/spot/public/symbols', { symbol: id })
-    const item = Array.isArray(rows) ? rows.find(x => x.symbol === id) : undefined
-    if (!item || item.quoteCoin !== 'USDT' || !isDecimal(item.minTradeUSDT)) throw Error('bitget_invalid_pair')
-    return item
+    const item = (await markets(invoke)).find(m => m && m.id === id && m.spot)?.info as BitgetSymbol | undefined
+    const min = item?.minOrderAmount ?? item?.minTradeUSDT
+    if (!item || item.quoteCoin !== 'USDT' || !isDecimal(min)) throw Error('bitget_invalid_pair')
+    return { item, min: min! }
 }
 
-function bitgetFeeSource(options: ClientOptions, call = bitgetApi(true, undefined, options)) {
-    async function trade(symbol: string) {
-        const res = await call<{ makerFeeRate: string; takerFeeRate: string }>(
-            '/api/v2/common/trade-rate', { symbol: bitgetPair(symbol), businessType: 'spot' }, true)
-        return tradeRate(res.makerFeeRate, res.takerFeeRate)
-    }
-    return { currencies: () => bitgetCurrencies(call), network: (currency: string) => bitgetNetwork(call, currency), trade } satisfies FeeSource
-}
-
-export function bitgetMarkets(call: BitgetCall, authenticated: boolean) {
-    async function network(currency: string) {
-        return bitgetNetwork(call, currency)
-    }
+export function bitgetMarkets(invoke: BitgetInvoke, authenticated: boolean) {
+    const network = (currency: string) => bitgetNetwork(invoke, currency)
     async function market(symbol: string): Promise<MarketRules> {
-        const item = await symbolInfo(call, symbol)
-        const fees = authenticated ? await bitgetFeeSource({}, call).trade(symbol) : undefined
+        const { item, min } = await symbolInfo(invoke, symbol)
+        const fees = authenticated ? await invoke<ReturnType<typeof tradeRate>>('read', async api => {
+            const info = await tradingFee(api, bitgetPair(symbol)) as { makerFeeRate: string; takerFeeRate: string }
+            return tradeRate(info.makerFeeRate, info.takerFeeRate)
+        }) : undefined
+        const pub = item.takerFeeRate
         return {
-            ...(fees ?? { tradeSource: 'public' as const, takerFeeRate: item.takerFeeRate,
-                takerFeeBps: Math.ceil(Number(item.takerFeeRate) * 10000) }),
+            ...(fees ?? { tradeSource: 'public' as const, takerFeeRate: pub, takerFeeBps: Math.ceil(Number(pub) * 10000) }),
             enableTrading: item.status === 'online', feeCategory: 0,
             baseIncrement: stepOf(item.quantityPrecision), quoteIncrement: stepOf(item.quotePrecision),
-            priceIncrement: stepOf(item.pricePrecision), minFunds: item.minTradeUSDT,
+            priceIncrement: stepOf(item.pricePrecision), minFunds: min,
         }
     }
-    const orderbook = (symbol: string) =>
-        call<L2Orderbook>('/api/v2/spot/market/orderbook', { symbol: bitgetPair(symbol), limit: '100' })
+    const orderbook = (symbol: string) => invoke('public', api => depth(api, bitgetPair(symbol), 100))
     const mid = async (symbol: string) => midpoint(await orderbook(symbol))
     return { market, network, orderbook, mid }
+}
+
+// createOrder formats qty with the base step. A UTA market buy sends the quote amount in qty, so pin the quote step.
+export function bitgetPlace(invoke: BitgetInvoke, order: OrderRequest, quoteIncrement: string | undefined) {
+    return invoke('write', api => serialize('spot:bitget:' + order.symbol, async () => {
+        const symbol = spotSymbol(api, bitgetPair(order.symbol))
+        const byFunds = order.type === 'market' && order.side === 'buy'
+        const market = api.markets![symbol]
+        const saved = market.precision.amount
+        if (byFunds) market.precision.amount = quoteIncrement
+        try {
+            const params = {
+                clientOid: order.clientOid,
+                ...(order.type === 'limit' ? { timeInForce: 'IOC' } : {}),
+                ...(byFunds ? { createMarketBuyOrderRequiresPrice: false } : {}),
+            }
+            const amount = Number(byFunds ? order.funds : order.size)
+            const placed = await api.createOrder(symbol, order.type, order.side, amount,
+                order.type === 'limit' ? Number(order.price) : undefined, params)
+            return placed.id
+        } finally {
+            market.precision.amount = saved
+        }
+    }))
 }

@@ -1,6 +1,6 @@
 # 新增交易所
 
-參考實作：`src/cex/bybit.ts`、`src/cex/bybitApi.ts`（雙帳戶），`src/cex/gate.ts`（單帳戶），`src/cex/bitget.ts`、`src/cex/bitgetApi.ts`（雙帳戶，需 passphrase，幣種資訊為公開端點）。
+參考實作：`src/cex/bybit.ts`、`src/cex/bybitApi.ts`（雙帳戶），`src/cex/gate.ts`（單帳戶），`src/cex/bitget.ts`、`src/cex/bitgetApi.ts`（UTA 雙帳戶：`main` 是資金帳戶，`trade` 是統一帳戶；需 passphrase，幣種資訊為公開端點）。
 
 ## 1. 註冊交易所能力
 
@@ -32,7 +32,7 @@
 
 共用元件：
 
-- 連線用 `ccxtFactory.ts`，優先走 `unified.ts`。CCXT 統一方法會遺失精度、原始業務碼或帳戶語意時，才在轉接器內用原生方法並寫明理由。CCXT 可能自動偵測帳戶模式並改走另一版 API（Bitget 會探測 UTA 後改用 v3），要固定版本時直接呼叫原生方法。
+- 新交易所預設使用 ccxt 統一方法，用原始端點必須註明理由。連線用 `ccxtFactory.ts`，優先走 `unified.ts`。統一方法拿不到實盤必要欄位（例如手續費內扣或外扣、提幣最小額、充提紀錄的 txId）時，才呼叫原始端點，並在 `src/cex/*Api.ts` 的呼叫處或上一行寫 `// raw-endpoint: <reason>`。第 16 道防線會擋下沒有這則註記的原始端點。帳戶模式交給 CCXT 偵測；Bitget 會探測 `/api/v3/account/settings`，統一帳戶走 v3。
 - 交易所若只給小數位數（Bitget `pricePrecision` 等），要先換算成步進值再填 `MarketRules`。
 - 精度與查單用 `orderRules` 或 `contextualOrders`、`precision.ts`。
 - 充幣地址與提幣目的地檢查用 `src/adapters/sui.ts` 的 `suiTransfers`。
@@ -66,7 +66,7 @@
 
 ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複。設定檔只放非機密資料。
 
-帳戶對應：引擎把充值入帳的帳戶視為 `main`，交易帳戶視為 `trade`。雙帳戶交易所要確認充值預設入帳到哪個帳戶（Bitget 可設定充值入帳帳戶，資金帳戶在劃轉 API 中叫 `p2p`），並在後台設定清單寫明。
+帳戶對應：引擎把充值入帳的帳戶視為 `main`，交易帳戶視為 `trade`。雙帳戶交易所要確認充值預設入帳到哪個帳戶。Bitget UTA 仍保留資金帳戶，預設充值入帳資金帳戶，可改成統一帳戶；v3 劃轉裡資金帳戶是 `spot`，統一帳戶是 `uta`。後台須把充值入帳帳戶維持在資金帳戶，否則引擎在 `main` 等不到入帳。提幣預設依 funding → otc → uta 扣款，轉接器指定 `accountType: funding`，與引擎先把賣出所得轉回 `main` 的流程一致。
 
 ## 4. 契約測試
 

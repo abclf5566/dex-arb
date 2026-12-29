@@ -18,9 +18,9 @@ test('dry-run refuses order, transfer, withdrawal and address-creation writes on
         ['bybit_private_disabled', () => bybit('/v5/order/create', {}, true, { symbol: 'CETUSUSDT' })],
         ['bybit_private_disabled', () => bybit('/v5/asset/transfer/inter-transfer', {}, true, {})],
         ['bybit_private_disabled', () => bybit('/v5/asset/withdraw/create', {}, true, {})],
-        ['bitget_private_disabled', () => bitget('/api/v2/spot/trade/place-order', {}, true, { symbol: 'CETUSUSDT' })],
-        ['bitget_private_disabled', () => bitget('/api/v2/spot/wallet/transfer', {}, true, {})],
-        ['bitget_private_disabled', () => bitget('/api/v2/spot/wallet/withdrawal', {}, true, {})],
+        ['bitget_private_disabled', () => bitget('write', api => api.createOrder('CETUS/USDT', 'market', 'buy', 1))],
+        ['bitget_private_disabled', () => bitget('write', api => api.transfer('USDT', 1, 'funding', 'uta'))],
+        ['bitget_private_disabled', () => bitget('write', api => api.withdraw('SUI', 5, '0x'+'2b'.repeat(32), { network: 'SUI' }))],
         ['gate_private_disabled', () => gate('/spot/orders', {}, true, {})],
         ['gate_private_disabled', () => gate('/withdrawals', {}, true, {})],
         ['gate_private_disabled', () => gate('/wallet/deposit_address', { currency: 'SUI' }, true)],
@@ -41,7 +41,7 @@ test('dry-run refuses order, transfer, withdrawal and address-creation writes on
     }
     for (const read of [
         () => bybitApi(false, undefined, { transport })('/v5/account/fee-rate', { category: 'spot' }, true),
-        () => bitgetApi(false, undefined, { transport })('/api/v2/spot/account/assets', { coin: 'SUI' }, true),
+        () => bitgetApi(false, undefined, { transport })('read', api => api.fetchBalance()),
         () => gateApi(false, undefined, { transport })('/spot/accounts', { currency: 'USDT' }, true),
         () => createKucoinPrivateClient({ live: false, transport }).getAccounts('USDT'),
     ]) {

@@ -47,4 +47,4 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
 9. `src/**/*.ts` 最多 300 行（目標 250），單行最多 160 字元。停用碼直接刪除，禁止 import `archive/`。
 10. 架構、策略或狀態變更在同一 commit 更新對應文件與 `config/roadmap.json`。文件只寫現況，不寫修訂歷史。
 11. 提交前在本機跑 `npm run check`，不在 VPS 跑完整測試。
-12. `npm run check` 共 15 道硬防線。`scripts/maintenance-gates.ts` 會擋下死碼與未使用匯出、共用引擎直接 import 特定交易所、`src/core/closedLoopCaps.ts` 以外的閉環上限、過時文件字樣、把整筆本金記為虧損，以及格式錯誤的 `ledger/*-sui-exec.jsonl`，並禁止 `src/` 與 `scripts/` 寫死 `[A-Z]+_API_(KEY|SECRET|PASSPHRASE)`（`src/cex/registry.ts` 例外）。
+12. `npm run check` 共 16 道硬防線。`scripts/maintenance-gates.ts` 會擋下死碼與未使用匯出、共用引擎直接 import 特定交易所、`src/core/closedLoopCaps.ts` 以外的閉環上限、過時文件字樣、把整筆本金記為虧損，以及格式錯誤的 `ledger/*-sui-exec.jsonl`，並禁止 `src/` 與 `scripts/` 寫死 `[A-Z]+_API_(KEY|SECRET|PASSPHRASE)`（`src/cex/registry.ts` 例外），以及 `src/cex/*Api.ts` 裡沒有 `// raw-endpoint: <reason>` 註記的原始端點呼叫。

@@ -65,7 +65,7 @@ export const venues = Object.freeze({
         success: (s, d) => s === 200 && d?.code === '00000',
         code: d => d?.code, msg: d => d?.msg,
         failure: (code, reason) => 'bitget_' + code + ' (' + reason + ')',
-        missCodes: ['43001'], emptyLookup: '00000',
+        missCodes: ['25204'], emptyLookup: '00000',
         addressProof: 'addressVerified', requiresCredentials: true, atomicDeposit: true,
         preview: publicFees,
     },

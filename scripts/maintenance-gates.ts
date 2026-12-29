@@ -209,6 +209,19 @@ function hardcodedCredentialNames(sources: Sources, root = '.') {
   })
 }
 
+
+// Every implicit CCXT endpoint in src/cex/*Api.ts needs a reason on the same or previous line.
+function rawEndpointNotes(sources: Sources) {
+  const call = /\bapi\.(?:private|public)[A-Z]/
+  const note = /\/\/ raw-endpoint: \S/
+  return Object.entries(sources).flatMap(([f, s]) => {
+    if (!/^src\/cex\/[^/]+Api\.ts$/.test(f)) return []
+    const lines = s.split('\n')
+    return lines.flatMap((line, i) => call.test(line) && !note.test(line) && !note.test(lines[i - 1] ?? '')
+      ? ['raw endpoint without reason: ' + f + ':' + (i + 1)] : [])
+  })
+}
+
 export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const sources = loadSources(root)
   return [
@@ -219,5 +232,6 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
     ['No full-principal loss writes', () => fullLossWrites(sources)],
     ['Ledger schema', () => lintLedgerDir(join(root, 'ledger'))],
     ['Credential names from registry', () => hardcodedCredentialNames(sources, root)],
+    ['Raw endpoint reasons', () => rawEndpointNotes(sources)],
   ]
 }
