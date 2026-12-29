@@ -27,28 +27,33 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 在本機 checkout 執行，目標必須是 HEAD 且等於 `origin/master`。
 
 ```sh
-scripts/deploy-vps.sh --dry-run      # 跑完整檢查並印出計畫，不連 VPS
+scripts/deploy-vps.sh --dry-run        # 本機完整檢查、印出計畫，再唯讀檢查 VPS 現況
+scripts/deploy-vps.sh --dry-run-local  # 只在本機，不連 VPS
 scripts/deploy-vps.sh [<sha>]
 scripts/deploy-vps.sh --status
 scripts/deploy-vps.sh --rollback [<sha>]   # 省略時回到 previous
 ```
 
+`--dry-run` 把檢查程式從 stdin 交給 VPS 上的 node 執行，不寫檔、不取鎖、不動服務。它讀 symlink、帳本、journal、`systemctl show` 與公開看板，輸出 `node_modules` 是否共用、目前是否空檔，以及把驗證標準套在線上版本的結果。發現問題時仍以 0 結束，請看輸出內容。
+
 | 環境變數 | 預設 | 用途 |
 | --- | --- | --- |
 | `IDLE_TIMEOUT_SEC` | 300 | 等空檔上限 |
-| `IDLE_QUIET_SEC` | 30 | 這段時間內不得有 `scan_deferred_active_trade` |
+| `IDLE_QUIET_SEC` | 120 | 這段時間內不得有 `scan_deferred_active_trade` |
+| `IDLE_TICK_MAX_AGE_SEC` | 120 | 各走廊最新 `watch_tick` 的最大年齡 |
 | `VERIFY_TIMEOUT_SEC` | 180 | 驗證上限 |
 | `VERIFY_ROUNDS` | 3 | 每條走廊連續健康輪數，最少 3 |
-| `EXPECTED_SCANNED` | 無 | 各走廊 `scanned` 下限，例如 `kucoin-sui:10,gate-sui:10,bybit-sui:3`；未列者須大於 0 |
+| `EXPECTED_SCANNED` | `kucoin-sui=18,gate-sui=21,bybit-sui=5` | 各走廊 `scanned` 下限。預設值在 `deploy/expected-scanned.json`；設定後整組取代，未列的走廊須大於 0 |
+| `DASHBOARD_TIMEOUT_SEC` | 900 | 等公開看板更新的上限 |
 | `VERIFY_MODE` | `live` | 預期的 `watch_tick.mode` |
 | `DEPLOY_ALLOW_PARKED` | 0 | 設 1 時略過待對帳交易 |
 
 ## 上線步驟
 
-判斷邏輯在 `src/ops/deployPlan.ts`，VPS 端步驟在 `src/ops/deployRemote.ts`，隨每次部署或回滾上傳。
+判斷邏輯在 `src/ops/deployPlan.ts`，讀取在 `src/ops/deployHost.ts`，切換在 `src/ops/deployRemote.ts`，隨每次部署或回滾上傳。
 
 1. **驗版本**：確認工作區乾淨、目標是 `origin/master`，在本機跑 `npm run rollout -- local-checks`（內含完整 `npm run check`），產出綁定 SHA 的證明。
-2. **建 release**：把 `git archive <sha>` 解到暫存目錄，逐檔比對 sha256，再移入 `/opt/dex-arb/releases/<短sha>/`，並寫入 `RELEASE_SHA` 與 `CHECK_PROOF.json`。
+2. **建 release**：把 `git archive <sha>` 解到暫存目錄，逐檔比對 sha256，再移入 `/opt/dex-arb/releases/<短sha>/`，並自動寫入 `RELEASE_SHA`（完整 SHA）與 `CHECK_PROOF.json`。證明缺少或 SHA 不符就中止。
 3. **node_modules**：只比對 `dependencies`、`devDependencies` 與 `package-lock.json`。三者與線上版相同就共用線上版的 `node_modules`，否則在新 release 內執行 `npm ci --omit=dev`。`description`、`scripts` 的變動不影響。
 4. **smoke check**：在 VPS 只載入 `watch`、看板與閉環入口，不執行。
 5. **symlink**（先移除同名的版控檔）：
@@ -63,15 +68,35 @@ scripts/deploy-vps.sh --rollback [<sha>]   # 省略時回到 previous
    | `node_modules` | 共用的 `node_modules`，目前在 `/opt/dex-arb/releases/9cdead7/node_modules` |
 
    `config/chains.json` 與 `config/roadmap.json` 用 release 自帶的版本。
-6. **等空檔**：`ledger/*-sui-exec.jsonl` 沒有未終結的 `tradeId`、近期沒有 `scan_deferred_active_trade`、各走廊最新 `activeSlots` 為 0。多所模式下 `activeSlots` 恆為 0，不能只看它。逾時就中止，不切換。
+6. **等空檔**：`ledger/*-sui-exec.jsonl` 沒有未終結的 `tradeId`、近 2 分鐘沒有 `scan_deferred_active_trade`、線上版每條走廊在 2 分鐘內都有 `watch_tick` 且 `activeSlots` 為 0。缺 `watch_tick` 或缺 `activeSlots` 一律視為不空閒。多所模式下 `activeSlots` 恆為 0，不能只看它。逾時就中止，不切換。
 7. **原子切換**：`previous` 指向目前的 `current`；用 `ln -sfn` 建暫存連結再以 `mv -T` 取代 `current`；`sudo systemctl restart dex-arb-watch.service`。腳本不改 systemd 單元。
-8. **驗證**：`current` 與程序 cwd 是新 release，MainPID 已更換、`ActiveState=active`、`NRestarts=0`；每條未略過的走廊連續 3 輪 `ready: true`、`mode: live`、`scanned` 達標；沒有 `corridor_paused` 或 `watch_rejected`；`sudo systemctl start dex-arb-dashboard.service` 後 `Result=success`。公開 `status.json` 的 `commit` 仍需人工確認。
+8. **驗證**：`current` 與程序 cwd 是新 release，MainPID 已更換、`ActiveState=active`、`NRestarts=0`；每條預期走廊（release 內的走廊加上 `EXPECTED_SCANNED` 所列）連續 3 輪 `ready: true`、`mode: live`、`scanned` 達標；預期走廊出現 `corridor_skipped`，或有 `corridor_paused`、`watch_rejected` 即失敗。
+9. **看板**：`sudo systemctl start dex-arb-dashboard.service` 後 `Result=success`，再每 15 秒讀一次 https://abclf5566.github.io/dex-arb-dashboard/status.json，直到 `commit` 等於新短 SHA。GitHub Pages 快取最長 10 分鐘，所以預設最多等 15 分鐘。
 
 ## 回滾
 
-驗證失敗時腳本自動切回舊版、重啟並重新驗證，然後以非零結束。回滾前會等進行中的交易，逾時仍會回滾並警告。
+規則只有一條：`previous` 永遠指向剛離開的版本。
+
+- **自動回滾**：第 8、9 步失敗時，先等進行中的交易（略過待對帳交易，逾時仍回滾並警告），把 `previous` 指向失敗的版本以供追查，再把 `current` 切回舊版、重啟並重做第 8、9 步，最後以非零結束。
+- **手動回滾**：`scripts/deploy-vps.sh --rollback [<sha>]` 先等空檔，把 `previous` 指向目前版本，再切到目標並做第 8、9 步。失敗時同樣自動切回。
+- 回滾後再執行一次不帶 SHA 的 `--rollback` 會切回剛才離開的版本。要退到更早的版本請指定 SHA。
+- 服務已停止或走廊沒有 `watch_tick` 時，空檔檢查不會通過，腳本不會切換。這種情況須人工確認帳本後處理。
 
 不要刪舊 release；`9cdead7` 存放共用 `node_modules`，必須保留。若改過走廊設定或帳本格式，回滾前確認舊版能讀。
+
+## 補寫手動部署的證明
+
+手動部署的 release 沒有 `CHECK_PROOF.json` 時，只有要重跑第 1 關才需要補。
+
+```sh
+# 本機：checkout 到該 release 的 commit
+git switch --detach <sha>
+npm run rollout -- local-checks --proof /tmp/CHECK_PROOF.json
+git rev-parse HEAD >/tmp/RELEASE_SHA
+scp /tmp/CHECK_PROOF.json /tmp/RELEASE_SHA lightsail-kucoin-tokyo:/opt/dex-arb/releases/<短sha>/
+```
+
+`RELEASE_SHA` 必須是完整 40 碼，且開頭與目錄名相同。
 
 ## 預檢
 

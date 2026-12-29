@@ -1,4 +1,5 @@
-import { remoteDeploy, systemIo } from '../src/ops/deployRemote.ts'
+import { systemIo } from '../src/ops/deployHost.ts'
+import { remoteDeploy } from '../src/ops/deployRemote.ts'
 
 const [mode, ref, bundle] = process.argv.slice(2)
 try { remoteDeploy(mode, ref === '-' ? '' : ref, bundle, process.env, systemIo) }

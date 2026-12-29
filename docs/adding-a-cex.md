@@ -88,7 +88,7 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 - 第 3 關先不加 `--execute` 預演。每腿至少 1 USDT。允許虧損的驗收可加 `--allow-loss-test`。
 - 閉環帳本預設在 `/tmp`，可用 `--ledger` 指定正式 `ledger/` 以外的絕對路徑。有未決交易先對帳。
 - 閉環中的 Path 1 一律走 `return_to_cex`。`verifyLoop` 核對兩腿完整狀態序列後才升級到 `loop`。
-- 第 1 關分兩段。完整測試只在本機或 CI 跑；`scripts/deploy-vps.sh` 會自動產出證明並放進 release 的 `CHECK_PROOF.json`。VPS 上的 `checks` 不跑測試，只核對 release 的 `RELEASE_SHA` 與證明相符、`adapterRevision` 與走廊設定未變、共用設定可讀、該所憑證齊全，通過才寫收據。
+- 第 1 關分兩段。完整測試只在本機或 CI 跑；`scripts/deploy-vps.sh` 會自動產出證明並放進 release 的 `CHECK_PROOF.json`，手動部署的補寫方式見 [deploy.md](deploy.md)。VPS 上的 `checks` 不跑測試，只核對 release 的 `RELEASE_SHA` 與證明相符、`adapterRevision` 與走廊設定未變、共用設定可讀、該所憑證齊全，通過才寫收據。
 
 ### 收據升級
 

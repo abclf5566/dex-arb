@@ -7,7 +7,9 @@ import {
 } from 'node:fs'
 import {dirname, join, resolve} from 'node:path'
 import {tmpdir} from 'node:os'
-import {remoteDeploy, systemIo, type Io} from '../src/ops/deployRemote.ts'
+import {systemIo, type Io} from '../src/ops/deployHost.ts'
+import {inspect} from '../src/ops/deployInspect.ts'
+import {remoteDeploy} from '../src/ops/deployRemote.ts'
 
 test('executor rejects invalid flags through current and direct paths',t=>{
     const cwd=mkdtempSync(join(tmpdir(),'executor-'))
@@ -36,7 +38,7 @@ function repo(t:TestContext) {
     const cwd=realpathSync(mkdtempSync(join(tmpdir(),'deploy-')))
     t.after(()=>rmSync(cwd,{recursive:true,force:true}))
     const options={cwd,stdio:['ignore','pipe','pipe'] as ['ignore','pipe','pipe'],encoding:'utf8' as const,
-        env:{PATH:cwd+':'+dirname(process.execPath)+':/usr/bin:/bin',HOME:cwd,GIT_CONFIG_NOSYSTEM:'1',IDLE_TIMEOUT_SEC:'0',VERIFY_TIMEOUT_SEC:'0'}}
+        env:{PATH:cwd+':'+dirname(process.execPath)+':/usr/bin:/bin',HOME:cwd,GIT_CONFIG_NOSYSTEM:'1',IDLE_TIMEOUT_SEC:'0',VERIFY_TIMEOUT_SEC:'0',EXPECTED_SCANNED:'x-sui=5'}}
     const git=(...args:string[])=>execFileSync('/usr/bin/git',args,options).trim()
     const put=(file:string,body:string)=>{mkdirSync(dirname(join(cwd,file)),{recursive:true});writeFileSync(join(cwd,file),body,{mode:0o755})}
     const log=(file:string)=>existsSync(join(cwd,file))?readFileSync(join(cwd,file),'utf8'):''
@@ -69,10 +71,10 @@ test('tracked changes and failed checks stop before archive or SSH',t=>{
     assert.equal(log('calls'),'')
 })
 
-test('dry run checks origin/master, prints the plan and never contacts the VPS',t=>{
+test('local dry run checks origin/master, prints the plan and never contacts the VPS',t=>{
     const {git,put,run,log}=repo(t)
     const sha=git('rev-parse','HEAD')
-    const r=run(sha,'--dry-run')
+    const r=run(sha,'--dry-run-local')
     assert.equal(r.status,0,r.stderr)
     for(const step of ['git archive --format=tar.gz '+sha,'lightsail-kucoin-tokyo','/opt/dex-arb/releases/',
         '/opt/dex-arb/shared/config/{wallets.json,rules.json,bot.config.json}','/opt/dex-arb/current','npm ci --omit=dev','watch_tick','rollback',
@@ -81,9 +83,9 @@ test('dry run checks origin/master, prints the plan and never contacts the VPS',
     assert.equal(log('calls'),'')
     put('tracked','changed')
     git('commit','-qam','second')
-    assert.match(run(sha,'--dry-run').stderr,/Check out the target/)
+    assert.match(run(sha,'--dry-run-local').stderr,/Check out the target/)
     git('checkout','-q',sha)
-    assert.match(run('--dry-run').stderr,/not origin\/master/)
+    assert.match(run('--dry-run-local').stderr,/not origin\/master/)
 })
 
 for(const mode of ['status','rollback']) test(mode+' uses the Tokyo host through the mock',t=>{
@@ -156,12 +158,14 @@ test('the shipped helper rolls back through the shell when no heartbeat arrives'
     put('app/releases/bbbbbbb/config/corridors/x-sui.json','{}')
     put('sudo','#!/bin/sh\n[ "$1" = systemctl ] || exit 1\nexec "$@"')
     put('systemctl','#!/bin/sh\ncase "$1" in\n restart) readlink "$HOME/app/current" >> "$HOME/restarts" ;;\n show) echo InvocationID=inv; echo MainPID=0 ;;\nesac')
-    put('journalctl','#!/bin/sh\necho "$*" >> "$HOME/queries"')
+    put('journalctl','#!/bin/sh\necho "$*" >> "$HOME/queries"\ncase "$*" in *--since*) cat "$HOME/recent";; esac')
+    put('recent',JSON.stringify({event:'watch_tick',corridor:'x-sui',timestamp:Date.now(),activeSlots:0}))
     const r=run('--rollback','bbbbbbb')
     assert.equal(r.status,1,r.stderr)
     assert.match(r.stderr,/automatic rollback/)
     assert.equal(readlinkSync(current),old)
     assert.equal(log('restarts'),root+'/releases/bbbbbbb\n'+old+'\n')
+    assert.equal(readlinkSync(join(root,'previous')),join(root,'releases/bbbbbbb'))
     assert.match(log('queries'),/_SYSTEMD_INVOCATION_ID=inv/)
 })
 
@@ -180,9 +184,10 @@ function host(t:TestContext){
     execFileSync('tar',['-czf',join(bundle,'release.tgz'),'-C',tree,'.'])
     writeFileSync(join(bundle,'manifest.sha256'),execFileSync('sha256sum',['config/chains.json'],{cwd:tree}))
     writeFileSync(join(bundle,'sha'),sha+'\n')
-    writeFileSync(join(bundle,'CHECK_PROOF.json'),'{}')
+    writeFileSync(join(bundle,'CHECK_PROOF.json'),JSON.stringify({sha,passed:true}))
+    writeFileSync(join(bundle,'expected-scanned.json'),JSON.stringify({'x-sui':5}))
     const state={pid:100,running:old,now:1_000_000,calls:[] as string[],logs:[] as string[],recent:'',dashboard:'success',
-        healthy:(_dir:string)=>true}
+        healthy:(_dir:string)=>true, published:(_dir:string):string|undefined=>undefined}
     const io:Io={
         run:(cmd,args,dir)=>{
             if(['tar','sha256sum','ln','mv'].includes(cmd)) return systemIo.run(cmd,args,dir)
@@ -190,10 +195,11 @@ function host(t:TestContext){
             if(args[1]==='restart'){state.pid++;state.running=readlinkSync(current)}
             if(cmd==='systemctl') return {status:0,out:'MainPID='+state.pid+'\nActiveState=active\nNRestarts=0\nInvocationID=i'+state.pid+'\nResult='+state.dashboard+'\n'}
             if(cmd==='journalctl'){
-                if(args.includes('-u')) return {status:0,out:state.recent}
+                if(args.includes('-u')) return {status:0,out:state.recent||JSON.stringify({event:'watch_tick',corridor:'x-sui',timestamp:state.now,activeSlots:0})}
                 const tick=JSON.stringify({event:'watch_tick',corridor:'x-sui',mode:'live',ready:state.healthy(state.running),scanned:5})
                 return {status:0,out:[tick,tick,tick].join('\n')}
             }
+            if(cmd==='curl') return {status:0,out:JSON.stringify({commit:state.published(state.running)??state.running.slice(-7)})}
             return {status:0,out:''}
         },
         cwdOf:()=>state.running, sleep:ms=>{state.now+=ms}, now:()=>state.now, log:l=>{state.logs.push(l)},
@@ -244,6 +250,15 @@ test('changed lockfile reinstalls modules and a corrupt file aborts',t=>{
     assert.ok(state.calls.some(c=>c.startsWith('npm ci --omit=dev')))
 })
 
+test('a missing or foreign check proof aborts before staging',t=>{
+    const {bundle,deploy,target}=host(t)
+    writeFileSync(join(bundle,'CHECK_PROOF.json'),JSON.stringify({sha:'d'.repeat(40),passed:true}))
+    assert.throws(()=>deploy(),/invalid_check_proof/)
+    rmSync(join(bundle,'CHECK_PROOF.json'))
+    assert.throws(()=>deploy(),/invalid_check_proof/)
+    assert.ok(!existsSync(target))
+})
+
 test('an open trade holds the switch for five minutes, then aborts',t=>{
     const {shared,old,current,target,state,deploy}=host(t)
     writeFileSync(join(shared,'ledger/x-sui-exec.jsonl'),JSON.stringify({tradeId:'t1',state:'sui_swap_submitted',dryRun:false})+'\n')
@@ -254,7 +269,7 @@ test('an open trade holds the switch for five minutes, then aborts',t=>{
     assert.ok(!state.calls.some(c=>c.includes('restart')))
 })
 
-test('failed verification rolls back, re-verifies and restores previous',t=>{
+test('failed verification rolls back, re-verifies and leaves previous on the failed release',t=>{
     const {root,old,current,target,state,deploy}=host(t)
     const older=join(root,'releases/9999999')
     mkdirSync(older)
@@ -263,7 +278,7 @@ test('failed verification rolls back, re-verifies and restores previous',t=>{
     assert.throws(()=>deploy(),/automatic rollback/)
     assert.equal(readlinkSync(current),old)
     assert.equal(state.running,old)
-    assert.equal(readlinkSync(join(root,'previous')),older)
+    assert.equal(readlinkSync(join(root,'previous')),target)
     assert.ok(state.logs.includes('Rollback verified'))
 })
 
@@ -273,4 +288,59 @@ test('a failed dashboard run also rolls back',t=>{
     assert.throws(()=>deploy(),/automatic rollback/)
     assert.equal(readlinkSync(current),old)
     assert.ok(state.logs.some(l=>l.includes('Rollback verification FAILED: dashboard_failed')))
+})
+
+test('deployment waits for the public dashboard commit and rolls back if it never appears',t=>{
+    const a=host(t)
+    let polls=0
+    a.state.published=dir=>++polls<3?'aaaaaaa':dir.slice(-7)
+    a.deploy()
+    assert.equal(polls,3)
+    const b=host(t)
+    b.state.published=()=>'aaaaaaa'
+    assert.throws(()=>b.deploy({DASHBOARD_TIMEOUT_SEC:'60'}),/automatic rollback/)
+    assert.ok(b.state.logs.some(l=>l.includes('dashboard_commit:aaaaaaa')))
+    assert.equal(readlinkSync(b.current),b.old)
+})
+
+test('manual rollback swaps current and previous',t=>{
+    const {root,old,current,target,bundle,io,deploy}=host(t)
+    deploy()
+    remoteDeploy('rollback','',bundle,{VPS_APP_ROOT:root},io)
+    assert.equal(readlinkSync(current),old)
+    assert.equal(readlinkSync(join(root,'previous')),target)
+})
+
+test('missing ticks block deployment',t=>{
+    const {state,deploy}=host(t)
+    state.recent='Started'
+    assert.throws(()=>deploy({IDLE_TIMEOUT_SEC:'0'}),/no_recent_tick:x-sui/)
+    state.recent=[{event:'scan_deferred_active_trade',corridor:'x-sui',timestamp:state.now-100_000},
+        {event:'watch_tick',corridor:'x-sui',timestamp:state.now,activeSlots:0}].map(e=>JSON.stringify(e)).join('\n')
+    assert.throws(()=>deploy({IDLE_TIMEOUT_SEC:'0'}),/deferred_scan:x-sui/)
+})
+
+test('inspection reports live state without changing anything',t=>{
+    const {root,old,state,io}=host(t)
+    const r=inspect({ref:'ccccccc',sha,corridors:['x-sui'],scanned:{'x-sui':6},manifest:{pkg:{dependencies:{a:'1'}},lock:'{}'}},{VPS_APP_ROOT:root},io)
+    assert.equal(r.current,old)
+    assert.equal(r.nodeModules,'reuse '+join(old,'node_modules'))
+    assert.deepEqual(r.idle,{ok:true,blockers:[]})
+    assert.deepEqual(r.liveHealth,{pid:100,problems:['ticks:x-sui:0'],fatal:false})
+    assert.deepEqual(r.dashboard,{result:'success',published:'ok'})
+    assert.ok(state.calls.every(c=>/^(systemctl show|journalctl|curl) /.test(c)),state.calls.join('\n'))
+})
+
+test('remote dry run streams the inspector over SSH and takes no lock',t=>{
+    const {root,old,put,run}=remote(t)
+    put('systemctl','#!/bin/sh\n[ "$1" = show ] || exit 9\necho MainPID=0; echo Result=success')
+    put('journalctl','#!/bin/sh\nexit 0')
+    put('curl','#!/bin/sh\necho \'{"commit":"aaaaaaa"}\'')
+    const r=run('--dry-run')
+    assert.equal(r.status,0,r.stderr)
+    assert.match(r.stdout,/CHECK_PROOF.json/)
+    const report=JSON.parse(r.stdout.slice(r.stdout.indexOf('{\n')))
+    assert.equal(report.current,old)
+    assert.deepEqual(report.idle,{ok:false,blockers:['no_recent_tick:x-sui']})
+    assert.ok(!existsSync(join(root,'.deploy.lock')))
 })

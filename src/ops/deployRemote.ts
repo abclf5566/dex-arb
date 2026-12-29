@@ -1,58 +1,19 @@
-import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync,
-    rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { loadRecords } from '../core/ledger.ts'
-import { evaluateService, evaluateTicks, idleBlockers, parseEvents, parseScanned, reuseNodeModules } from './deployPlan.ts'
+import { corridorsOf, host, links, manifest, real, type Env, type Io } from './deployHost.ts'
+import { checkRelease, reuseNodeModules } from './deployPlan.ts'
 
-type Env = Record<string, string | undefined>
-export type Io = {
-    run: (cmd: string, args: string[], cwd?: string) => { status: number; out: string }
-    cwdOf: (pid: number) => string
-    sleep: (ms: number) => void
-    now: () => number
-    log: (line: string) => void
-}
-
-const links: [string, string][] = [['.env', '.env'], ['config/wallets.json', 'config/wallets.json'], ['config/rules.json', 'config/rules.json'],
-    ['src/bots/executor/bot.config.json', 'config/bot.config.json'], ['ledger', 'ledger']]
 const smokeEntries = ['scripts/watch.ts', 'scripts/export-dashboard.ts', 'src/cli/closedLoopTest.ts']
 
-const real = (p: string) => { try { return realpathSync(p) } catch { return '' } }
-const num = (v: string | undefined, d: number) => {
-    if (v === undefined || v === '') return d
-    if (!/^\d+$/.test(v)) throw Error('invalid_number:' + v)
-    return Number(v)
-}
-function manifest(dir: string) {
-    try { return { pkg: JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')), lock: readFileSync(join(dir, 'package-lock.json'), 'utf8') } }
-    catch { return undefined }
-}
-
 export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env, io: Io) {
-    const root = real(env.VPS_APP_ROOT!) || env.VPS_APP_ROOT!
-    const service = env.VPS_SERVICE ?? 'dex-arb-watch.service', dash = env.VPS_DASHBOARD_SERVICE ?? 'dex-arb-dashboard.service'
-    const idleMs = num(env.IDLE_TIMEOUT_SEC, 300) * 1000, quietMs = num(env.IDLE_QUIET_SEC, 30) * 1000
-    const verifyMs = num(env.VERIFY_TIMEOUT_SEC, 180) * 1000, rounds = Math.max(3, num(env.VERIFY_ROUNDS, 3))
-    const scanned = parseScanned(env.EXPECTED_SCANNED ?? '')
-    const releases = join(root, 'releases'), shared = join(root, 'shared'), current = join(root, 'current'), previous = join(root, 'previous')
-    const must = (cmd: string, args: string[], cwd?: string) => {
-        const r = io.run(cmd, args, cwd)
-        if (r.status !== 0) throw Error(cmd + ' ' + args[0] + ' failed: ' + r.out.slice(-500))
-        return r.out
-    }
-    const props = (unit: string) => Object.fromEntries(must('systemctl', ['show', unit, '-p', 'MainPID,ActiveState,NRestarts,InvocationID,Result'])
-        .trim().split('\n').map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
-    const journal = (args: string[]) => parseEvents(io.run('journalctl', ['--no-pager', '-o', 'cat', ...args]).out)
-
-    for (const [, to] of links) {
-        const p = join(shared, to), st = lstatSync(p, { throwIfNoEntry: false })
-        if (!st) throw Error('Missing shared file: ' + p)
-        if ((to === '.env' || to === 'config/wallets.json') && (!st.isFile() || (st.mode & 0o777) !== 0o600))
-            throw Error(p + ' must be a regular non-symlink file with mode 600')
-    }
+    const file = (name: string) => existsSync(join(bundle, name)) ? readFileSync(join(bundle, name), 'utf8') : ''
+    const h = host(env, io, JSON.parse(file('expected-scanned.json') || '{}'))
+    const { root, service, dash, releases, shared, current, previous, must } = h
+    const missing = h.sharedProblems()
+    if (missing.length) throw Error(missing[0])
     mkdirSync(releases, { recursive: true })
-    const prev = real(current), oldPrevious = real(previous)
+    const prev = real(current)
+    const liveCorridors = prev ? corridorsOf(prev) : []
     const stage = mkdtempSync(join(root, '.stage.'))
     const swap = (target: string, link: string) => {
         const tmp = join(stage, 'link')
@@ -63,6 +24,8 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
         let target = join(releases, ref)
         if (mode === 'deploy') {
             if (existsSync(target)) throw Error('Release exists. Use --rollback ' + ref)
+            const sha = file('sha').trim(), proof = file('CHECK_PROOF.json')
+            checkRelease(sha, proof, ref)
             const app = join(stage, 'app')
             mkdirSync(app)
             must('tar', ['-xzf', join(bundle, 'release.tgz'), '-C', app])
@@ -82,10 +45,10 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
                 rmSync(join(app, from), { recursive: true, force: true })
                 symlinkSync(join(shared, to), join(app, from))
             }
-            writeFileSync(join(app, 'RELEASE_SHA'), readFileSync(join(bundle, 'sha')))
-            if (existsSync(join(bundle, 'CHECK_PROOF.json'))) writeFileSync(join(app, 'CHECK_PROOF.json'), readFileSync(join(bundle, 'CHECK_PROOF.json')))
+            writeFileSync(join(app, 'RELEASE_SHA'), sha + '\n')
+            writeFileSync(join(app, 'CHECK_PROOF.json'), proof)
             renameSync(app, target)
-        } else if (!ref) target = oldPrevious
+        } else if (!ref) target = real(previous)
         else {
             const hits = readdirSync(releases).filter(d => d.startsWith(ref) || ref.startsWith(d))
             if (hits.length !== 1) throw Error('Release not found: ' + ref)
@@ -94,45 +57,46 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
         if (!target || !existsSync(target) || lstatSync(target).isSymbolicLink() || !target.startsWith(releases + '/') || target === prev)
             throw Error('Invalid target release')
 
-        const waitIdle = (allowParked: boolean) => {
-            const deadline = io.now() + idleMs, dir = join(shared, 'ledger')
+        const waitIdle = (corridors: string[], parked?: boolean) => {
+            const deadline = io.now() + h.idleMs
             for (;;) {
-                const ledgers = readdirSync(dir).filter(n => n.endsWith('-sui-exec.jsonl')).map(n => loadRecords(join(dir, n)))
-                const recent = io.run('journalctl', ['--no-pager', '-o', 'cat', '-u', service, '-n', '500'])
-                if (recent.status !== 0) throw Error('Cannot read journal for idle check')
-                const blockers = idleBlockers(ledgers, parseEvents(recent.out), io.now(), quietMs, allowParked)
+                const blockers = h.blockers(corridors, parked)
                 if (!blockers.length || io.now() >= deadline) return blockers
                 io.sleep(5000)
             }
         }
-        const blockers = waitIdle(env.DEPLOY_ALLOW_PARKED === '1')
+        const blockers = waitIdle(prev ? liveCorridors : corridorsOf(target))
         if (blockers.length) {
             if (mode === 'deploy') rmSync(target, { recursive: true, force: true })
             throw Error('Not idle, aborted without switching: ' + blockers.join(' '))
         }
 
         const activate = (dir: string) => {
-            const oldPid = Number(props(service).MainPID)
-            const corridors = readdirSync(join(dir, 'config/corridors')).filter(n => n.endsWith('.json')).map(n => n.slice(0, -5))
-            const want = { corridors, rounds, mode: env.VERIFY_MODE || 'live', scanned }
+            const oldPid = Number(h.props(service).MainPID)
             swap(dir, current)
             if (io.run('sudo', ['systemctl', 'restart', service]).status !== 0) return ['restart_failed']
-            const end = io.now() + verifyMs
+            const end = io.now() + h.verifyMs
             for (;;) {
-                const p = props(service), pid = Number(p.MainPID)
-                const bad = evaluateService({ current: real(current), pid, active: p.ActiveState, restarts: Number(p.NRestarts),
-                    cwd: pid > 0 ? io.cwdOf(pid) : '' }, dir, oldPid)
-                const ticks = evaluateTicks(p.InvocationID ? journal(['_SYSTEMD_INVOCATION_ID=' + p.InvocationID]) : [], want)
-                const problems = [...bad, ...ticks.fatal, ...ticks.pending]
+                const { problems, fatal } = h.health(dir, oldPid)
                 if (!problems.length) break
-                if (ticks.fatal.length || Number(p.NRestarts) > 0 || io.now() >= end) return problems
+                if (fatal || io.now() >= end) return problems
                 io.sleep(2000)
             }
-            if (io.run('sudo', ['systemctl', 'start', dash]).status !== 0 || props(dash).Result !== 'success') return ['dashboard_failed']
-            return []
+            if (io.run('sudo', ['systemctl', 'start', dash]).status !== 0 || h.props(dash).Result !== 'success') return ['dashboard_failed']
+            const dashEnd = io.now() + h.dashMs
+            for (;;) {
+                const problem = h.published(dir)
+                if (!problem) break
+                if (io.now() >= dashEnd) return [problem]
+                io.sleep(15000)
+            }
+            // The wait for Pages can be long, so confirm the service survived it.
+            const p = h.props(service)
+            return p.ActiveState === 'active' && Number(p.NRestarts) === 0 ? [] : ['service_degraded_after_dashboard']
         }
         const attempt = (dir: string) => { try { return activate(dir) } catch (e) { return [String(e)] } }
 
+        // previous always names the release just left, including after an automatic rollback.
         if (prev) swap(prev, previous)
         const problems = attempt(target)
         if (!problems.length) { io.log('Active ' + target); return }
@@ -144,24 +108,12 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
         }
         // Give a trade opened by the failed release time to finish; parked trades must not block the way back.
         let busy: string[]
-        try { busy = waitIdle(true) } catch (e) { busy = [String(e)] }
+        try { busy = waitIdle(corridorsOf(target), true) } catch (e) { busy = [String(e)] }
         if (busy.length) io.log('WARNING rolling back while busy: ' + busy.join(' '))
         io.log('automatic rollback to ' + prev)
+        swap(target, previous)
         const again = attempt(prev)
-        if (oldPrevious && oldPrevious !== prev) swap(oldPrevious, previous)
-        else rmSync(previous, { force: true })
         io.log(again.length ? 'Rollback verification FAILED: ' + again.join(' ') : 'Rollback verified')
         throw Error('automatic rollback completed')
     } finally { rmSync(stage, { recursive: true, force: true }) }
-}
-
-export const systemIo: Io = {
-    run: (cmd, args, cwd) => {
-        const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
-        return { status: r.status ?? 1, out: (r.stdout ?? '') + (r.status ? r.stderr ?? String(r.error ?? '') : '') }
-    },
-    cwdOf: pid => { try { return readlinkSync('/proc/' + pid + '/cwd') } catch { return '' } },
-    sleep: ms => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) },
-    now: Date.now,
-    log: line => console.error(line),
 }
