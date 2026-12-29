@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { safeStringify } from "../../rules/ironRules.ts";
+import { safeStringify } from "../../rules/validation.ts";
 import { loadWalletsConfig, verifyWalletAddressMatch } from "./walletKey.ts";
 
 try {

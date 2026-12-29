@@ -71,14 +71,14 @@ function chains() {
     if (ledgers.has(ledger) || !(legUsd >= 1 && totalUsd >= legUsd) || (sequential && totalUsd !== legUsd)) return false
     ledgers.add(ledger)
   }
-  for (const bot of readdirSync('src/bots', { withFileTypes: true }).filter(entry => entry.isDirectory())) {
-    const entry = readFileSync(join('src/bots', bot.name, 'index.ts'), 'utf8')
-    if (!entry.includes("from '../../core/corridors.ts'")) return false
-  }
+  if (!existsSync('src/bots/executor/bot.config.json')) return false
   return config('chains').chains.every((chain: { dexes: { status: string }[], verifiedTokens: unknown[] }) =>
     [...chain.dexes.filter(d => d.status === 'usable'), ...chain.verifiedTokens]
       .every(item => !/PLACEHOLDER|to_verify/.test(JSON.stringify(item))))
 }
+
+// Protected live wallet files may still list these retired IDs; nothing at runtime reads them.
+const retiredStrategies = new Set(['sui-ptb-sui-base', 'sui-ptb-usdc-base'])
 
 export async function strategies(root = '.') {
   for (const dir of ['src', 'scripts', 'tests']) {
@@ -120,8 +120,9 @@ export async function strategies(root = '.') {
     const path = join(root, 'config', name + '.json')
     if (name === 'wallets' && !existsSync(path)) continue
     const data = JSON.parse(readFileSync(path, 'utf8'))
-    const references = new Set<string>()
+    const references = new Set<string>(name === 'wallets' ? retiredStrategies : [])
     for (const strategy of data.strategies) {
+      if (name === 'wallets' && retiredStrategies.has(strategy.strategyId)) continue
       if (name === 'wallets.example' && strategy.status === 'reference_only') {
         references.add(strategy.strategyId)
       } else if (!valid.has(strategy.strategyId)) return false

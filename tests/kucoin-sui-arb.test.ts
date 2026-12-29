@@ -71,38 +71,6 @@ test('withdrawal limits, breakeven and losses', () => {
       assert.equal(arb.evaluatePath1({ ...buy, ...change }).executable, false)
   }
 })
-
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
-test('public scan skips mismatches and drains pending checks', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'rm012b-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const ledgerPath = join(dir, 'paper.jsonl')
-  const amounts: string[] = []
-  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
-    if (url.includes('trade-route')) {
-      const body = JSON.parse(String(options.body))
-      amounts.push(body.coinInAmount)
-      return Response.json({ routes: [{ paths: [{ protocolName: 'Cetus' }] }], coinOut: { amount: '21000000000n' } })
-    }
-    const data = url.includes('currencies/SUI') ? { chains: [{ ...chain, withdrawalMinFee: '0.01' }] }
-      : url.includes('currencies') ? { chains: [chain] } : url.includes('symbols') ? info : { asks: [['1', '100']], bids: [['1', '100']] }
-    return Response.json({ code: '200000', data })
-  })
-  const result = await arb.runPaperMonitor({ sizes: [20], delaySec: [0], ledgerPath })
-  assert.deepEqual(amounts, ['20000000000n', '18980000000n'])
-  assert.equal(result.summary.signalCount, 1)
-  assert.equal(result.settlements.length, 1)
-  const lines = readFileSync(ledgerPath, 'utf8').trim().split('\n')
-  assert.equal(lines.length, 12)
-  assert.equal(JSON.parse(lines.at(-1)!).kind, 'run_summary')
-  for (const path of [result.rounds[0].path1, result.rounds[0].path2]) {
-    assert.deepEqual(path.find(row => row.token === target.symbol)?.dexProtocols, ['Cetus'])
-  }
-})
-
 test('raw units truncate fractions and support large TURBOS quantities', () => {
   assert.equal(arb.toRawUnits(12345678.1234567, 9), 12345678123456700n)
   assert.equal(arb.toRawUnits(1.239, 2), 123n)

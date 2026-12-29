@@ -25,11 +25,10 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/kucoin-sui/wat
 - `src/execution/kucoin-sui/`：名稱是歷史遺留，實際是所有交易所共用的監控與執行引擎。
 - `src/execution/sui/`：Sui 代幣清單與錢包金鑰載入。
 - `src/strategies/kucoin-sui-arb/`：共用的淨利計算、代幣正規化、Aftermath 客戶端。
-- `src/rules/`：代幣身分驗證。
+- `src/rules/validation.ts`：Sui 代幣身分驗證與機密遮罩。
 - `src/ledger/accounting.ts`：旁路會計檔，不決定封鎖。
 - `src/cli/closedLoopTest.ts`、`scripts/rollout.ts`：三關驗收。
 - `src/bots/executor/bot.config.json`：`riskGuard.loadPolicy` 讀取的實盤開關，部署時換成共用檔。
-- `src/strategies/sui-ptb-*`、`src/scanners/`、`src/bots/*/index.ts`、`src/execution/sui/executor.ts`：不在 watch 路徑上的舊程式。
 - `config/corridors/`：走廊設定。`deploy/`：systemd 單元。
 - `scripts/export-dashboard.ts`、`src/dashboard/`、`dashboard/`：唯讀看板，核心交易改動不必讀。
 

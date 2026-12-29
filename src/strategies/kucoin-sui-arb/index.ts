@@ -4,7 +4,6 @@ export * from './tokens.ts'
 export * from './calculator.ts'
 export * from './types.ts'
 export * from './clients.ts'
-export * from './monitor.ts'
 export const id = 'kucoin-sui-arb'
 export const chain = 'sui'
 export const baseAsset = SUI_TOKEN

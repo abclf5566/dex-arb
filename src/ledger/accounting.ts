@@ -126,10 +126,6 @@ export class Ledger {
     );
   }
 
-  circuitBreakerHistory(filter?: Parameters<Ledger["list"]>[0], opts?: ConversionOptions) {
-    return toCircuitBreakerHistory(this.list(filter), opts);
-  }
-
   /** Aggregate net profit per wallet x strategy (confirmed entries only). */
   summary() {
     const out: Record<string, Summary> = {};
@@ -174,31 +170,3 @@ type Summary = Pick<Entry, "walletId" | "strategyId" | "baseAsset" | "netProfit"
   trades: number;
   profitableTrades: number;
 };
-
-interface ConversionOptions {
-  usdtPerBase?: Record<string, number>;
-}
-type HistoryEntry = Partial<Omit<Entry, "recordedAt" | "balanceBefore" | "balanceAfter">> &
-  Partial<Balances> & { recordedAt?: string | number; netPnlUsdt?: number };
-
-export function toCircuitBreakerHistory(entries: readonly HistoryEntry[], { usdtPerBase }: ConversionOptions = {}) {
-  return entries.map(entry => {
-    const { walletId, strategyId, recordedAt: timestamp, status, baseAsset } = entry;
-    let netPnlUsdt = entry.netPnlUsdt;
-    if (!Number.isFinite(netPnlUsdt)) {
-      netPnlUsdt = NaN;
-      const symbol = typeof baseAsset === "string" ? baseAsset.toUpperCase() : "";
-      const rate = symbol === "USDT" || symbol === "USDC" ? 1 :
-        baseAsset && (usdtPerBase?.[baseAsset] ?? usdtPerBase?.[symbol]);
-      if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) {
-        try {
-          const profit = entry.netProfit === undefined ? netChange(entry as Balances) : toNum(entry.netProfit, "netProfit");
-          netPnlUsdt = profit * rate;
-        } catch {
-          // Preserve NaN so malformed balances block execution.
-        }
-      }
-    }
-    return { walletId, strategyId, timestamp, status, netPnlUsdt, baseAsset };
-  });
-}

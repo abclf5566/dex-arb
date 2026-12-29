@@ -1,4 +1,4 @@
-export type StrategyChain = 'sui' | 'kaspa' | 'solana'
+export type StrategyChain = 'sui'
 export type PtbFundingMode = 'address_balance' | 'coin_object'
 export type StrategyBaseAsset = { symbol: string; coinType?: string; canonicalId?: string; decimals: number }
 
@@ -31,7 +31,7 @@ export function validateStrategyModule(mod: unknown, folderName: string): { ok: 
   const m = mod as Record<string, unknown>
   const errors: string[] = []
   if (m.id !== folderName || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(folderName)) errors.push('Invalid id')
-  if (!['sui', 'kaspa', 'solana'].some(chain => chain === m.chain)) errors.push('Invalid chain')
+  if (m.chain !== 'sui') errors.push('Invalid chain')
   const asset = m.baseAsset as Partial<StrategyBaseAsset> | undefined
   if (!nonempty(asset?.symbol) || typeof asset?.decimals !== 'number' ||
       !Number.isInteger(asset.decimals) || asset.decimals < 0 || asset.decimals > 255) errors.push('Invalid baseAsset')

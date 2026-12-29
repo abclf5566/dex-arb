@@ -51,8 +51,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strategies } from '../scripts/verify-hard-gates.ts'
-import { isStrategyStatusActive } from '../src/strategies/contract.ts'
-import { getStrategyPluginById, getSuiStrategyPlugins } from '../src/strategies/registry.ts'
 
 test('strict Sui requirements and numeric bounds', () => {
   for (const patch of [
@@ -60,28 +58,6 @@ test('strict Sui requirements and numeric bounds', () => {
     { tradeSizes: [Infinity] }, { tradeSizes: [0] }, { ptbFundingSource: 'other' },
     { evaluate: undefined }, { buildPtbSpec: undefined }, { buildArbitragePtb: undefined }
   ]) assert.equal(validateStrategyModule({ ...valid, ...patch }, valid.id).ok, false)
-  assert.ok(validateStrategyModule({ ...valid, chain: 'kaspa', evaluate: undefined,
-    buildPtbSpec: undefined, ptbFundingSource: undefined }, valid.id).ok)
-})
-
-test('registered Sui strategies preserve funding and base-specific targets', () => {
-  const plugins = getSuiStrategyPlugins()
-  assert.deepEqual(plugins.map(p => p.pairs.map(pair => pair.target.symbol)), [
-    ['SUI', 'DEEP', 'WAL', 'USDSUI', 'CETUS'], ['DEEP', 'WAL', 'CETUS', 'USDC']
-  ])
-  for (const plugin of plugins) {
-    assert.equal(getStrategyPluginById(plugin.id), plugin)
-    assert.equal(isStrategyStatusActive(plugin.status), plugin.baseAsset.symbol === 'SUI')
-    assert.deepEqual(plugin.tradeSizes, [10, 20, 100, 500])
-    const built = plugin.buildArbitragePtb({ sender: "0x1", amountBase: 1, coinTypes: [plugin.baseAsset.coinType] })
-    assert.equal(built.metadata.strategyId, plugin.id)
-    assert.equal(built.metadata.baseCoinType, plugin.baseAsset.coinType)
-    assert.equal(built.metadata.usesGasSplit, false)
-    assert.equal(built.metadata.fundingMode, "address_balance")
-    assert.equal(plugin.buildPtbSpec().fundingMode, 'address_balance')
-    assert.equal(plugin.buildPtbSpec().addressBalanceWithdrawal, true)
-  }
-  assert.equal(getStrategyPluginById('unknown'), undefined)
 })
 
 test('gate requires plugins, wallet coverage and TypeScript-only trees', async t => {
@@ -93,7 +69,7 @@ test('gate requires plugins, wallet coverage and TypeScript-only trees', async t
     JSON.stringify({ strategies: [{ strategyId: 'missing', status }] }))
   wallet('wallets.example', 'reference_only')
   assert.equal(await strategies(root), false)
-  const plugin = getSuiStrategyPlugins()[0]
+  const plugin = { id: 'kucoin-sui-arb' }
   const folder = join(root, 'src/strategies', plugin.id)
   mkdirSync(folder)
   const url = new URL('../src/strategies/' + plugin.id + '/index.ts', import.meta.url)
@@ -110,6 +86,9 @@ test('gate requires plugins, wallet coverage and TypeScript-only trees', async t
   wallet('wallets.example', 'reference_only')
   wallet('wallets', 'reference_only')
   assert.equal(await strategies(root), false)
+  writeFileSync(join(root, 'config', 'wallets.json'), JSON.stringify({
+    strategies: [{ strategyId: 'sui-ptb-sui-base', status: 'active_small_test' }], wallets: [{ strategies: ['sui-ptb-usdc-base'] }] }))
+  assert.equal(await strategies(root), true)
 })
 
 import { docsAndRoadmapSync, moduleSizeAndReadability, archiveBoundary, liveConfigIndependentTests } from '../scripts/verify-hard-gates.ts'
@@ -177,3 +156,4 @@ test('tests use isolated configuration', t => {
     assert.equal(liveConfigIndependentTests(root), false)
   }
 })
+

@@ -36,7 +36,7 @@ test('all venue credentials are excluded from dashboard output', () => {
 test('shared entry points must not branch on exchange IDs or bypass the order lifecycle', () => {
     const shared = ['scripts/watch.ts', 'scripts/rollout.ts', 'scripts/export-dashboard.ts', 'dashboard/index.html',
         ...['baseExchange','orders','ccxtFactory','errors','unified','feeReader','feeManager'].map(name => 'src/cex/' + name + '.ts')]
-    for (const dir of ['src/bots', 'src/core', 'src/cli', 'src/scanners', 'src/execution', 'src/dashboard']) {
+    for (const dir of ['src/core', 'src/cli', 'src/execution', 'src/dashboard']) {
         for (const path of readdirSync(dir, { recursive: true, encoding: 'utf8' })) if (path.endsWith('.ts')) shared.push(dir + '/' + path)
     }
     for (const file of shared) {
