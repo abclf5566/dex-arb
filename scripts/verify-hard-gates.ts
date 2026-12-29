@@ -138,7 +138,8 @@ export function docsAndRoadmapSync(root = '.') {
   try {
     const roadmap: unknown = JSON.parse(read('config/roadmap.json'))
     return roadmap !== null && typeof roadmap === 'object' && !Array.isArray(roadmap) &&
-      ['docs/ARCHITECTURE.md', 'docs/REVIEW_CHECKLIST.md'].every(path => read(path).trim().length > 0) &&
+      ['AGENTS.md', 'docs/adding-a-cex.md', 'docs/execution-lifecycle.md', 'docs/incident-playbook.md',
+        'docs/deploy.md', 'docs/REVIEW_CHECKLIST.md'].every(path => read(path).trim().length > 0) &&
       !/\.mjs\b|dry-run\s+only/i.test(read('README.md'))
   } catch { return false }
 }

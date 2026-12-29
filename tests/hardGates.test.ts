@@ -124,7 +124,7 @@ function fixture(t: import('node:test').TestContext) {
 test('documentation and roadmap must be present and current', t => {
   const { root, put } = fixture(t)
   assert.equal(docsAndRoadmapSync(root), false)
-  put('docs/ARCHITECTURE.md', 'guide')
+  for (const doc of ['AGENTS.md', 'docs/adding-a-cex.md', 'docs/execution-lifecycle.md', 'docs/incident-playbook.md', 'docs/deploy.md']) put(doc, 'guide')
   put('docs/REVIEW_CHECKLIST.md', 'review')
   put('config/roadmap.json', '{}')
   put('README.md', 'current')
@@ -134,9 +134,9 @@ test('documentation and roadmap must be present and current', t => {
     assert.equal(docsAndRoadmapSync(root), false)
   }
   put('README.md', 'current')
-  put('docs/ARCHITECTURE.md', '  ')
+  put('docs/execution-lifecycle.md', '  ')
   assert.equal(docsAndRoadmapSync(root), false)
-  put('docs/ARCHITECTURE.md', 'guide')
+  put('docs/execution-lifecycle.md', 'guide')
   for (const bad of ['{', 'null', '[]']) {
     put('config/roadmap.json', bad)
     assert.equal(docsAndRoadmapSync(root), false)

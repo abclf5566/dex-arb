@@ -1,0 +1,84 @@
+# 交易生命週期
+
+以下未標目錄的檔案在 `src/execution/kucoin-sui/`。狀態名裡的 `kucoin_` 是歷史名稱，所有交易所共用；交易所看 `corridorId`。
+
+## 帳本
+
+`ledger/<id>-exec.jsonl` 是唯一真相。只能追加，每個 `tradeId` 以最後一筆為準（`src/core/ledger.ts` 的 `latestStates`）。封鎖、額度、熔斷與看板都讀它。旁邊的 `*.accounting.json` 只是旁路紀錄，人工對帳後不會更新。
+
+## 掃描與派單
+
+- `watchScanner.ts` 搭配 `src/core/dynamicSizing.ts`：依可用上限切 25/50/75/100% 檔位，要求最優價 150 bps 內深度至少為下單額 1.5 倍，挑符合 `minEdgeBps` 且 `netUsd` 最高者。
+- Path 2 淨利已扣 SUI 買回手續費與 SUI 提幣費。
+- 多所模式由 `coordinator.ts` 與 `src/core/routing.ts` 比較單所與 Path 2 跨所拆單。每所同時只跑一筆，拆單逐腿執行，任一腿未結算即停止。
+- 額度（`liveLimits.ts`）：未設 `ARB_TOTAL_USD_CENTS` 時每條走廊以 `--usd` 為在途上限，否則依 `allocationBps` 分配。
+- 簽名、資產、資金與 SUI 預留鎖都在程序內，同一帳戶或錢包只能有一個程序。
+
+## Path 1：CEX 買入 → 鏈上換回 SUI
+
+```text
+planned → [kucoin_transfer_pending] → kucoin_order_placed → kucoin_order_filled
+→ kucoin_withdraw_transfer_pending → withdrawal_submitted → withdrawal_confirmed_onchain
+→ sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
+→ kucoin_deposit_credited → kucoin_sell_transfer_pending → kucoin_sell_submitted
+→ [sell_slice_filled] → settled (return_to_cex)
+```
+
+1. 限價 IOC 買入，扣費後提幣到錢包。
+2. `unwindExit.ts` 換回 SUI：整筆 → 放寬 DEX 滑點（300–500 bps）重試一次 → 拆 2/4/8 份，最多 12 次。只在報價比進場跌逾 50% 時擋下。
+3. 另送一筆單純的 SUI 轉帳到交易所，避免交易所漏認複雜 PTB。轉帳確認後釋放 SUI 預留。
+4. 未啟用 `--atomic-deposit-ptb` 或 SUI 低於 `refillBelowRaw` 時，換回後直接 `settled (retain_native)`，損益含持有 SUI 的估值。
+
+## Path 2：鏈上換幣 → CEX 賣出 → 買回 SUI
+
+```text
+planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
+→ kucoin_deposit_credited → kucoin_sell_transfer_pending → kucoin_sell_submitted → [sell_slice_filled]
+→ kucoin_sui_buy_submitted → kucoin_sui_bought → kucoin_sui_transfer_pending
+→ withdrawal_submitted → withdrawal_confirmed_onchain → settled (replenish_native)
+```
+
+1. 啟用 `--atomic-deposit-ptb` 時換幣直接送到充幣地址，否則再送一筆轉帳。確認後立即釋放 SUI 預留。
+2. 從賣出到提交 SUI 提幣全程持有該帳戶資金鎖。
+3. `path2Replenish.ts` 用扣費後所得買回 SUI 並提回錢包。SUI 賣價比進場漲逾 50% 時停止。
+
+## 入帳後市價賣出（兩路共用）
+
+`src/cex/orders.ts` 的 `sellCredited` 與 `src/core/exitPlanner.ts`：剩餘量均價比最佳買價低逾 2% 或深度不足時分批，最多三批。部分或零成交時以新 clientOid 續賣，總計最多 6 筆。**沒有最低賣價。** 低於最小下單量的餘量視為粉塵。
+
+## 成交與到帳認定
+
+| 環節 | 優先 | 退回 |
+| --- | --- | --- |
+| CEX 委託 | 以 clientOid／訂單 ID 查到的終態成交 | 無 |
+| Path 1 換回 SUI | 該筆 digest 的 receipt `balanceChanges`；`verifyEffects` 拒絕但鏈上成功時仍認列 | 無 digest 或 receipt 時用執行結果與錢包餘額差 |
+| Path 2 SUI 提回 | 提幣 `SUCCESS` 後，以 `walletTxId` 查 receipt，要求 `SUCCESS` 且錢包 SUI 入帳達標 | 無 `walletTxId` 時用錢包餘額差，有重疊交易時以預期量為上限 |
+| Path 1 代幣提幣 | 仍只用錢包餘額差（`pollReceipt`，至少預期量的 99.9%） | — |
+| CEX 充幣 | 充幣紀錄的 `walletTxId`、地址、幣種相符且 `SUCCESS` | 無 |
+
+`verifyEffects`（`suiChecks.ts`）在模擬與執行後各核對一次。換幣允許官方 Aftermath 收費地址收取最多 100 bps，轉帳不允許。簽名前會再模擬一次。
+
+## 結果對照
+
+| 情況 | `state` | `realizedUsd` |
+| --- | --- | --- |
+| 完成 | `settled` | Path 2：回補 SUI − 投入 − gas。Path 1：有重疊或多所時用本筆資金流，否則用前後快照差 |
+| 送出任何資金動作前失敗 | `aborted` | 不記 |
+| USDT 不足、IOC 未成交 | `aborted`（`insufficient_kucoin_usdt`、`ioc_unfilled`） | 不記 |
+| 最後送出的換幣交易 `FAILURE` 且只有錢包 SUI gas 變動 | `aborted`（`onchain_tx_failed_gas_only`） | gas 變動 |
+| 續賣 6 筆後仍有餘量 | `manual_reconcile_required` | 實際所得 − 本金，另記 `netUsdt`、`remainingSize` |
+| 其他已送出後的失敗 | `manual_reconcile_required` | 暫列 `-usd` 或更低，不是實際損益 |
+
+注意：`knownFailureOutcome` 不分路徑。Path 1 若出現 `onchain_tx_failed_gas_only`，已提幣的代幣可能仍在錢包，須人工核對。
+
+## 終態與封鎖
+
+| 最新狀態 | 終態 | 影響 |
+| --- | --- | --- |
+| `settled`、`aborted` | 是 | 釋放本金 |
+| `failed` 且有 `realizedUsd` | 是 | 釋放本金，計入連續失敗。引擎不會寫入，只供人工對帳 |
+| `manual_reconcile_required`、無損益的 `failed`、重啟後殘留的中間狀態 | 否 | 占用本金。有 `assetId` 與 `corridorId` 時只封鎖該資產（`asset_paused`），否則停整條走廊 |
+
+- 熔斷：當日（UTC+8）虧損達 5 USD 或連續 2 次失敗即停走廊；`--disable-circuit-breaker` 可關閉。
+- 人工對帳：核對委託、充提與鏈上 receipt，經授權後以同一 `tradeId` 追加一筆終態與實際 `realizedUsd`，沿用原 `corridorId`、`assetId`、`path`、`symbol`、`usd`。不刪帳、不重送。
+- 預演只寫 `dryRun: true` 的 `planned`，不影響實盤狀態。

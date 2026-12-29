@@ -1,0 +1,101 @@
+# 事故排查
+
+1. 從 journal 找 `watch_trade`、`watch_warning`、`execution_error`、`watch_error`、`corridor_paused`。
+2. 到 `ledger/<id>-exec.jsonl` 取出該 `tradeId` 全部紀錄。`reason` 多半是 `execution_failed`，真正的錯誤在 `detail`。
+3. 用各步的 `reference` 查交易所委託、充提與鏈上 receipt。狀態語意與對帳方式見 [execution-lifecycle.md](execution-lifecycle.md)。
+4. 先寫重現問題的隔離測試，再修根因。
+
+未標目錄的檔案在 `src/execution/kucoin-sui/`。
+
+## 啟動與監控
+
+| 代碼 | 位置 | 查什麼 |
+| --- | --- | --- |
+| `corridor_skipped` | `scripts/watch.ts` `selectWatchCorridors` | 缺該所憑證或未指定模式 |
+| `corridor_paused`、`watch_rejected` | `scripts/watch.ts` | 看 `reason` |
+| `live_switches_disabled` | `liveLimits.ts`、`riskGuard.ts` `loadPolicy` | 三份共用設定的實盤開關與錢包 |
+| `confirmation_required` | `scripts/exec-kucoin-sui.ts`、`engine.ts` | 缺 `--confirm-live`，或超過自動額度缺 `--confirm-over-limit` |
+| `rollout_required_*`、`missing_account_binding` | `src/core/rollout.ts` | 驗收收據、走廊設定或 API Key 是否變動 |
+| `invalid_watch_budget`、`capital_not_configured` | `liveLimits.ts`、`src/core/corridors.ts` | `--usd` 或 `ARB_TOTAL_USD_CENTS` |
+| `watch_daemon_already_running` | `src/core/watchLock.ts` | 是否有另一個 watch |
+| `tick_timeout` | `watch.ts`（`watch_error`） | 單輪超過 `--tick-timeout-sec`（預設 30 秒）；查 VPS 記憶體、限流、Aftermath |
+| `breaker` | `watch.ts`、`riskGuard.ts` | 當日虧損或連續失敗 |
+| `corridor_cap_exceeded`、`duplicate_or_inflight`、`asset_inflight` | `src/core/engine.ts`、`src/core/concurrency.ts` | 在途或待對帳交易 |
+| `asset_paused`、`manual_reconcile_required` | `src/core/corridors.ts` `exposure`、`src/core/ledger.ts` | 帳本中未終結的交易 |
+| `ledger_corridor_mismatch`、`incomplete ledger` | `src/core/corridors.ts`、`src/core/ledger.ts` | 帳本混入其他走廊或最後一行不完整 |
+| `low_inventory`、`watch_skip_balance` | `watch.ts` | USDT 與 SUI 水位 |
+| `transfer_paused`、`native_route_unavailable`、`withdrawal_fee_unavailable` | `watchScanner.ts` | 交易所充提開關與提幣費 |
+| `return_cost_unavailable` | `src/strategies/kucoin-sui-arb/calculator.ts` | SUI 回程費率 |
+| `route_aborted` | `coordinator.ts` | 同時間的 `watch_trade` 或 `execution_error` |
+| `fee_read_failed` | `src/cex/feeReader.ts` | 唯讀金鑰權限與代理 |
+
+## 進場檢查
+
+| 代碼 | 位置 |
+| --- | --- |
+| `identity`、`token_gate`、`buy_below_minimum`、`withdrawal_min`、`invalid_metadata` | `riskGuard.ts` |
+| `edge_or_slippage`、`sell_size_below_min_funds`、`sui_replenish_unavailable` | `marketPlan.ts` |
+| `sui_buyback_below_min_funds`、`sui_withdraw_below_min_size` | `suiReplenishPlan.ts`、`path2Replenish.ts` |
+| `below_deposit_min_size`、`sell_size_below_lot` | `amounts.ts`、`engine.ts` |
+| `insufficient_sui_gas_reserve` | `riskGuard.ts`、`concurrencyGuards.ts` |
+
+## 充提與劃轉
+
+| 代碼 | 位置 | 查什麼 |
+| --- | --- | --- |
+| `poll_timeout` | `engineHelpers.ts` `pollUntil` | 預設 20 分鐘；依前一個狀態查委託、充幣或提幣 |
+| `receipt timeout` | `suiChecks.ts` `pollReceipt` | Path 1 提幣是否到帳，餘額差是否被其他交易干擾 |
+| `spot_credit_missing` | `engineHelpers.ts` `moveFunds` | 單帳戶交易所 120 秒內未入可用餘額 |
+| `inner_transfer_not_credited` | `engineHelpers.ts` `moveFunds` | 內轉是否到帳 |
+| `token_transfer_disabled`、`sui_deposit_disabled`、`sui_withdraw_disabled` | `transferGate.ts` | 交易所暫停充提 |
+| `withdrawal_terms_changed` | `engine.ts`、`path2Replenish.ts` | 提幣費或最小量變動 |
+| `withdrawal_mismatch`、`withdrawal_failed` | `engine.ts`、`path2Replenish.ts` | 提幣紀錄 |
+| `withdrawal_tx_shortfall`、`withdrawal_tx_failed` | `path2Replenish.ts`、`suiChecks.ts` | `walletTxId` 對應的鏈上入帳 |
+| `deposit_amount_mismatch` | `amounts.ts` | 充幣入帳量 |
+| `deposit_address_missing`、`invalid_deposit_address` | `src/adapters/sui.ts`、`src/cex/kucoin.ts`、`riskGuard.ts` | 充幣地址 |
+
+## CEX 委託
+
+| 代碼 | 位置 | 查什麼 |
+| --- | --- | --- |
+| `ioc_fill_mismatch`、`order_size_*`、`buy_budget_exceeded`、`invalid_order_*` | `src/cex/orders.ts` | 委託回報與送單內容 |
+| `sell_fill_mismatch` | `src/cex/orders.ts` | 賣單數量、手續費幣別（須為 USDT）、重複訂單 ID |
+| `sell_incomplete`（`SellIncompleteError`） | `src/cex/orders.ts` `sellCredited` | 續賣用盡，看 `remainingSize` |
+| `buy_fill_mismatch` | `path2Replenish.ts` `marketBuyReceived` | SUI 買回成交 |
+| `unwind_book_empty`、`unwind_price_crash` | `src/core/exitPlanner.ts`、`unwindSlippage.ts` | 盤口為空或價格劇變 |
+| `<venue>_below_minimum`、`<venue>_rules_changed`、`<venue>_order_not_found` | `src/cex/baseExchange.ts` | 交易所規格與查單 |
+
+## 鏈上
+
+| 代碼 | 位置 | 查什麼 |
+| --- | --- | --- |
+| `simulation_failed_before_sign` | `engine.ts` | 簽名前再模擬失敗，通常是價格移動 |
+| `onchain_tx_failed_gas_only` | `engineHelpers.ts` `knownFailureOutcome` | 看 `reference` 的鏈上錯誤 |
+| `swap_output_below_minimum` | `suiChecks.ts`、`engine.ts` | 輸出低於 `minOutRaw` |
+| `slippage_exceeded` | `unwindSlippage.ts`、`suiPtbBuilder.ts` | 看 `unwind_swap_quote` 事件 |
+| `insufficient_balance`、`insufficient_coins`、`sui_execution_failed`、`incomplete_effects` | `suiChecks.ts`、`suiSwapAdapter.ts` | 餘額與 Sui 節點回應 |
+| `balance unavailable`、`tx receipt unavailable` | `suiChecks.ts` | Sui GraphQL |
+| `unwind_exit_exhausted`、`unwind_zero_output` | `unwindExit.ts` | 逐筆看 `unwind_slice` 的 `reason` |
+| `unwind_balance_mismatch` | `unwindExit.ts` `remaining` | 退回餘額差時持幣少於預期；查實際鏈上成交 |
+
+### `invalid effects: <reason>`（`suiChecks.ts` `verifyEffects`）
+
+| reason | 意義 |
+| --- | --- |
+| `tx_failed_or_gas` | 交易失敗或 gas 超出 ±0.1 SUI |
+| `owner_sui_gas_mismatch` | 錢包 SUI 變動不等於 gas |
+| `spent_input_mismatch` | 實際支出與預期不符 |
+| `transfer_mismatch`、`output_below_min` | 轉帳內容或收款量不符 |
+| `owner_output_mismatch` | 收款人是他人時輸出留在錢包 |
+| `unexpected_owner_debit` | 錢包被扣其他幣 |
+| `unexpected_recipient_coin` | 收款人收到其他幣 |
+| `unexpected_credit` | 非官方地址收款、轉帳被收費，或 Aftermath 費用超過 100 bps |
+
+## 驗收
+
+| 代碼 | 位置 |
+| --- | --- |
+| `unverified_order_miss`、`transfer_contract_unverified`、`need_unprovisioned_asset`、`deposit_readback_mismatch` | `scripts/rollout.ts` |
+| `invalid_total_usd`、`invalid_leg_usd`、`production_ledger_forbidden` | `closedLoopCapability.ts` |
+| `incomplete_loop`、`unresolved_loop`、`invalid_rollout_evidence` | `src/core/rollout.ts` |
+| `unresolved_production_trade`、`invalid_live_loop` | `session.ts`、`src/cli/closedLoopTest.ts` |
