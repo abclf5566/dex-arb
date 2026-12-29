@@ -57,7 +57,11 @@ export function selectSuiFunding(b: BalanceBreakdown, amountRaw: bigint): 'addre
 
 const aftermathFeeReceiver = normalizeSuiId('0x1fb0c0a6790860fc83c8f26f6fa089868ad94de9468348f98dfb4cdf89a53777');
 
-export function verifyEffects(intent: Swap, e: Effects) {
+/** Max Aftermath protocol fee per swap, in bps of the coinIn amount or coinOut output; owner proceeds stay guarded by minOut. */
+export const AFTERMATH_FEE_CAP_BPS = 100;
+
+export function verifyEffects(intent: Swap, e: Effects, feeCapBps = AFTERMATH_FEE_CAP_BPS) {
+    if (!Number.isInteger(feeCapBps) || feeCapBps < 0 || feeCapBps > 10_000) throw Error('invalid fee cap bps');
     const gas = e.gasEffects?.netRaw;
     if (!e.success || typeof gas !== 'bigint' || gas > MAX_GAS_MIST || gas < -MAX_GAS_MIST)
         throw Error('invalid effects: tx_failed_or_gas');
@@ -111,7 +115,7 @@ export function verifyEffects(intent: Swap, e: Effects) {
                     continue;
                 }
                 const basis = isInput ? intent.amountRaw : output;
-                if (intent.kind !== 'swap' || address !== aftermathFeeReceiver || !(isOutput || isInput) || amount * 500n > basis)
+                if (intent.kind !== 'swap' || address !== aftermathFeeReceiver || !(isOutput || isInput) || amount * 10_000n > basis * BigInt(feeCapBps))
                     throw Error('invalid effects: unexpected_credit');
             }
         }

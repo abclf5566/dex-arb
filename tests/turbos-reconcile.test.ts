@@ -69,7 +69,7 @@ test('Gate Path 1 unwind measures the swap from its own receipt despite fee reje
         const e = await sign(b)
         if (e.digest !== 'p1') return e
         sold = 1n
-        // Aftermath fee receiver credit above the 20 bps verifyEffects cap: verification rejects a successful swap.
+        // Aftermath fee receiver credit above the 100 bps verifyEffects cap: verification rejects a successful swap.
         return { ...e, digest: GATE_UNWIND, balanceChanges: [...e.balanceChanges,
             { owner: FEE_RECEIVER, coinType: sui, amount: e.balanceChanges.find(c => c.coinType === sui && c.amount > 0n)!.amount }] }
     }

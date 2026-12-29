@@ -476,7 +476,8 @@ test('swap effects reject unrelated debits and diverted credits on both paths',(
     const fee='0x1fb0c0a6790860fc83c8f26f6fa089868ad94de9468348f98dfb4cdf89a53777'
     check(forward,change(fee,token,2n))
     check(forward,change(fee,sui,2n))
-    assert.throws(()=>check(forward,change(fee,token,2n),change(fee,token,1n)),/invalid effects/)
+    check(forward,change(fee,token,10n))
+    assert.throws(()=>check(forward,change(fee,token,10n),change(fee,token,1n)),/invalid effects/)
     assert.throws(()=>check(forward,change(fee,usdc,1n)),/invalid effects/)
 })
 
