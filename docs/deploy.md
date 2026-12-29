@@ -43,7 +43,7 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]   # 省略 SHA 時回到 prev
 | `IDLE_TICK_MAX_AGE_SEC` | 120 | 各走廊最新 `watch_tick` 的最大年齡 |
 | `VERIFY_TIMEOUT_SEC` | 180 | 驗證上限 |
 | `VERIFY_ROUNDS` | 3 | 每條走廊連續健康輪數，最少 3 |
-| `EXPECTED_SCANNED` | `kucoin-sui=14,gate-sui=16,bybit-sui=3` | 各走廊 `scanned` 下限。預設值直接寫在 `deploy/expected-scanned.json`，比常見的 18／21／5 低，少數標的下架不會觸發回滾。設定後整組取代，未列的走廊須大於 0 |
+| `EXPECTED_SCANNED` | `kucoin-sui=14,gate-sui=16,bybit-sui=3,bitget-sui=6` | 各走廊 `scanned` 下限。預設值直接寫在 `deploy/expected-scanned.json`，比常見的 18／21／5 低，少數標的下架不會觸發回滾。設定後整組取代，未列的走廊須大於 0 |
 | `DASHBOARD_TIMEOUT_SEC` | 120 | 事後確認公開看板的等待上限 |
 | `VERIFY_MODE` | `live` | 預期的 `watch_tick.mode` |
 | `DEPLOY_ALLOW_PARKED` | 0 | 設 1 時略過待對帳交易 |

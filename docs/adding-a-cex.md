@@ -1,6 +1,6 @@
 # 新增交易所
 
-參考實作：`src/cex/bybit.ts`、`src/cex/bybitApi.ts`（雙帳戶），`src/cex/gate.ts`（單帳戶）。
+參考實作：`src/cex/bybit.ts`、`src/cex/bybitApi.ts`（雙帳戶），`src/cex/gate.ts`（單帳戶），`src/cex/bitget.ts`、`src/cex/bitgetApi.ts`（雙帳戶，需 passphrase，幣種資訊為公開端點）。
 
 ## 1. 註冊交易所能力
 
@@ -8,7 +8,7 @@
 
 | 欄位 | 用途 |
 | --- | --- |
-| `proxy`、`passphrase`、`options` | 預設代理、是否需要 passphrase、CCXT 初始化選項 |
+| `proxy`、`passphrase`、`options` | 預設代理、是否需要 passphrase、CCXT 初始化選項。交易所要求 passphrase（KuCoin、Bitget）時必須設 `true`，否則缺 `_PASSPHRASE` 不會被視為缺憑證 |
 | `separator`、`orderParams` | 交易對分隔符；走 `unified.ts` 下單時的參數，自訂下單填 `null` |
 | `success`、`code`、`msg`、`failure` | 成功判定與原始業務碼、訊息的擷取 |
 | `missCodes`、`numericCode`、`emptyLookup`、`missMessage` | 查無訂單的證據 |
@@ -17,7 +17,9 @@
 | `atomicDeposit` | 單所啟動時是否預設加 `--atomic-deposit-ptb` |
 | `preview`、`feeReader` | 預演費率來源；`feeReader` 以延遲 import 回傳 `FeeSource`（`feeManager.ts`） |
 
-環境變數自動推導為 `<VENUE>_API_KEY`、`<VENUE>_API_SECRET`、`<VENUE>_FEE_KEY`、`<VENUE>_FEE_SECRET`（需要時加 `_PASSPHRASE`）與 `<VENUE>_PROXY`。代理只接受 `direct` 或 `socks5h://127.0.0.1:<port>`。
+環境變數自動推導為 `<VENUE>_API_KEY`、`<VENUE>_API_SECRET`、`<VENUE>_FEE_KEY`、`<VENUE>_FEE_SECRET`（需要時加 `_PASSPHRASE`）與 `<VENUE>_PROXY`。CCXT 交易所 ID 必須與鍵名相同（例如 `bitget`）。
+
+先用官方文件核對端點與簽名。文件網址可能改版並轉址到別的產品頁（Bitget 舊 `api-doc` 網址會轉到 UTA 介紹頁），此時改讀目前的文件目錄，並用公開端點的實際回應核對欄位。代理只接受 `direct` 或 `socks5h://127.0.0.1:<port>`。
 
 ## 2. 實作轉接器
 
@@ -30,7 +32,8 @@
 
 共用元件：
 
-- 連線用 `ccxtFactory.ts`，優先走 `unified.ts`。CCXT 統一方法會遺失精度、原始業務碼或帳戶語意時，才在轉接器內用原生方法並寫明理由。
+- 連線用 `ccxtFactory.ts`，優先走 `unified.ts`。CCXT 統一方法會遺失精度、原始業務碼或帳戶語意時，才在轉接器內用原生方法並寫明理由。CCXT 可能自動偵測帳戶模式並改走另一版 API（Bitget 會探測 UTA 後改用 v3），要固定版本時直接呼叫原生方法。
+- 交易所若只給小數位數（Bitget `pricePrecision` 等），要先換算成步進值再填 `MarketRules`。
 - 精度與查單用 `orderRules` 或 `contextualOrders`、`precision.ts`。
 - 充幣地址與提幣目的地檢查用 `src/adapters/sui.ts` 的 `suiTransfers`。
 - 探索代幣把資料整理成 `CurrencyNetwork` 後交給 `resolveSuiTargets`。
@@ -44,6 +47,10 @@
 2. 新增 `config/corridors/<id>.json`。
 3. 在 `src/core/closedLoopCaps.ts` 新增該走廊的 `legUsd`、`totalUsd`、`sequential`。額度要高於該所最小下單額。未登記會報 `missing_loop_policy`。
 4. 新增共用 CEX 模組時登記到 `scripts/maintenance-gates.ts` 的 `sharedCex`。把新金鑰名稱加入 `scripts/publish-dashboard.sh` 的機密比對清單。
+5. 在 `deploy/expected-scanned.json` 加入該走廊的 `scanned` 下限，並同步 `tests/deploy-plan.test.ts` 與 [deploy.md](deploy.md) 的預設值。
+6. 看板依 `registry.ts` 與走廊設定自動列出新交易所，只需確認缺憑證時不會讓匯出失敗。
+
+走廊設定沒有交易對白名單。掃描標的由 `discover` 依交易所幣種資料、Sui 鏈合約地址與上線中的 USDT 交易對動態產生，再以鏈上 metadata 取得 decimals。交易所列出但沒有現貨交易對的幣不會被掃描。每個合約地址都要用 `https://graphql.mainnet.sui.io/graphql` 的 `coinMetadata` 核對，並與其他走廊已使用的 canonical coin type 比對，不可只比對 ticker。
 
 ### 走廊欄位（`src/core/corridors.ts`）
 
@@ -52,12 +59,14 @@
 | `id` | 與檔名相同，穩定且唯一；帳本為 `ledger/<id>-exec.jsonl` |
 | `adapterRevision` | 正整數，協定或資金語意改變時加 1 |
 | `exchange`、`chain` | `registry.ts` 的鍵；`chain` 目前只有 `sui` |
-| `account` | 由各轉接器檢查（KuCoin `main`、Gate `spot`、Bybit `unified`） |
+| `account` | 由各轉接器檢查（KuCoin `main`、Gate `spot`、Bybit `unified`、Bitget `spot`） |
 | `wallet` | 目前只接受 `sui-test-01` |
-| `allocationBps` | 1–10000，全部走廊合計不超過 10000 |
+| `allocationBps` | 1–10000，全部走廊合計不超過 10000。新走廊預設 2500；合計會超過 10000 時先請老闆決定分配 |
 | `nativeFloorRaw`、`refillBelowRaw` | MIST 整數字串；後者不得小於前者 |
 
 ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複。設定檔只放非機密資料。
+
+帳戶對應：引擎把充值入帳的帳戶視為 `main`，交易帳戶視為 `trade`。雙帳戶交易所要確認充值預設入帳到哪個帳戶（Bitget 可設定充值入帳帳戶，資金帳戶在劃轉 API 中叫 `p2p`），並在後台設定清單寫明。
 
 ## 4. 契約測試
 
@@ -88,6 +97,7 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 - 第 3 關先不加 `--execute` 預演。每腿至少 1 USDT。允許虧損的驗收可加 `--allow-loss-test`。
 - 閉環帳本預設在 `/tmp`，可用 `--ledger` 指定正式 `ledger/` 以外的絕對路徑。有未決交易先對帳。
 - 閉環中的 Path 1 一律走 `return_to_cex`。`verifyLoop` 核對兩腿完整狀態序列後才升級到 `loop`。
+- 走廊設定一旦加入 `config/corridors/`，下一次部署就會把它列為預期走廊。缺憑證時的 `corridor_skipped`，或實盤缺少 `loop` 收據時的 `corridor_paused`（`rollout_required_loop`），都會讓部署驗證失敗並回滾。因此第 1 關的程式可以先合併，但要等該所憑證放上 VPS 且三關完成後才能部署；否則部署時只能暫時覆寫驗證條件，這需要另行決定。
 - 第 1 關分兩段。完整測試只在本機或 CI 跑；`scripts/deploy-vps.sh` 會自動產出證明並放進 release 的 `CHECK_PROOF.json`，手動部署的補寫方式見 [deploy.md](deploy.md)。VPS 上的 `checks` 不跑測試，只核對 release 的 `RELEASE_SHA` 與證明相符、`adapterRevision` 與走廊設定未變、共用設定可讀、該所憑證齊全，通過才寫收據。
 
 ### 收據升級

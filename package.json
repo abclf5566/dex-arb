@@ -2,7 +2,7 @@
   "name": "dex-arb",
   "version": "0.2.0",
   "private": true,
-  "description": "Multi-CEX (KuCoin, Gate, Bybit) to Sui arbitrage bot with guarded execution",
+  "description": "Multi-CEX (KuCoin, Gate, Bybit, Bitget) to Sui arbitrage bot with guarded execution",
   "type": "module",
   "engines": {
     "node": ">=24"

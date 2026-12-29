@@ -8,7 +8,8 @@ type Loop = { legUsd: number; totalUsd: number; sequential: boolean; ledger?: st
 const policies: Record<string, Loop> = {
     'kucoin-sui': { legUsd: 2.5, totalUsd: 5, sequential: false, ledger: DEFAULT_CLOSED_LOOP_LEDGER },
     'gate-sui': { legUsd: 5, totalUsd: 5, sequential: true, ledger: '/tmp/dex-arb-gate-loop.jsonl' },
-    'bybit-sui': { legUsd: 6, totalUsd: 12, sequential: false, checkLegacy: true }
+    'bybit-sui': { legUsd: 6, totalUsd: 12, sequential: false, checkLegacy: true },
+    'bitget-sui': { legUsd: 2.5, totalUsd: 5, sequential: false }
 }
 export function loopPolicy(id: string) {
     if (!Object.hasOwn(policies, id)) throw Error('missing_loop_policy')

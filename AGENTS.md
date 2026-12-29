@@ -20,7 +20,7 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
 ```
 
 - `src/core/`：走廊設定、生命週期、帳本、路由、動態選額、滑點、併發鎖、驗收三關、介面（`ports.ts`）。
-- `src/cex/`：交易所註冊表（`registry.ts`）、各所轉接器、共用下單（`orders.ts`）、費率、限流、錯誤。
+- `src/cex/`：交易所註冊表（`registry.ts`）、各所轉接器（KuCoin、Gate、Bybit、Bitget）、共用下單（`orders.ts`）、費率、限流、錯誤。
 - `src/adapters/`：把走廊綁到 CEX 與鏈轉接器。
 - `src/execution/corridor/`：所有交易所共用的監控與執行引擎。
   - 監控：`watch.ts`（主迴圈與派單）、`watchSetup.ts`、`watchTiming.ts`、`watchFunding.ts`、`watchReport.ts`、`watchTypes.ts`。

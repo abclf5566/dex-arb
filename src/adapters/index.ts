@@ -3,6 +3,7 @@ import type { SpotExchange } from '../cex/baseExchange.ts'
 import type { DexPort, Factory } from '../core/ports.ts'
 import { corridors, type Corridor } from '../core/corridors.ts'
 import { bybit, discoverBybit } from '../cex/bybit.ts'
+import { bitget, discoverBitget } from '../cex/bitget.ts'
 import { gate, discoverGate } from '../cex/gate.ts'
 import { discoverKucoinSuiTargets } from '../execution/corridor/discovery.ts'
 import { kucoin } from '../cex/kucoin.ts'
@@ -22,6 +23,7 @@ const exchanges: Record<Venue, Adapter> = {
     kucoin: { create: kucoin, discover: discoverKucoinSuiTargets },
     gate: { create: gate, discover: discoverGate },
     bybit: { create: bybit, discover: discoverBybit },
+    bitget: { create: bitget, discover: discoverBitget },
 }
 const chains = new Map<string, Factory<Chain, Connection>>([['sui', sui]])
 

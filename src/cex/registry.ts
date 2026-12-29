@@ -66,6 +66,16 @@ export const venues = Object.freeze({
         preview: publicFees,
         feeReader: async (credentials): Promise<FeeSource> => (await import('./bybitApi.ts')).bybitFeeSource({ credentials }),
     },
+    bitget: {
+        proxy: DIRECT, passphrase: true, options: { defaultType: 'spot' as const }, separator: '', orderParams: null,
+        success: (s, d) => s === 200 && d?.code === '00000',
+        code: d => d?.code, msg: d => d?.msg,
+        failure: (code, reason) => 'bitget_' + code + ' (' + reason + ')',
+        missCodes: ['43001'], emptyLookup: '00000',
+        addressProof: 'addressVerified', requiresCredentials: true, atomicDeposit: true,
+        preview: publicFees,
+        feeReader: async (credentials): Promise<FeeSource> => (await import('./bitgetApi.ts')).bitgetFeeSource({ credentials }),
+    },
 } satisfies Record<string, Policy>)
 export type Venue = keyof typeof venues
 export const venueIds = Object.freeze(Object.keys(venues) as Venue[])
