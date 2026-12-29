@@ -1,8 +1,9 @@
+import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify,
-    type KucoinPrivateClient } from '../src/execution/kucoin-sui/index.ts'
-import { guardMarketBuy, PATH2_SUI_BUYBACK_SPIKE_CAP_BPS } from '../src/execution/kucoin-sui/unwindSlippage.ts'
+} from '../src/execution/corridor/index.ts'
+import { guardMarketBuy, PATH2_SUI_BUYBACK_SPIKE_CAP_BPS } from '../src/execution/corridor/unwindSlippage.ts'
 import { fixture as engineFixture, request } from './engineFixture.ts'
 import { withSuiReplenishMarket } from './suiLoopFixture.ts'
 import { fixture as loopFixture, first, second } from './closedLoopFixture.ts'

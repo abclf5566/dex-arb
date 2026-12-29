@@ -12,8 +12,8 @@ import {
   upperBoundEdgeBps,
   validateSizingConfig,
 } from '../src/core/dynamicSizing.ts'
-import { scan } from '../src/execution/kucoin-sui/watchScanner.ts'
-import { runWatchLoop, type WatchDeps, type WatchOptions } from '../src/execution/kucoin-sui/index.ts'
+import { scan } from '../src/execution/corridor/watchScanner.ts'
+import { runWatchLoop, type WatchDeps, type WatchOptions } from '../src/execution/corridor/index.ts'
 import * as clients from '../src/strategies/kucoin-sui-arb/clients.ts'
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 

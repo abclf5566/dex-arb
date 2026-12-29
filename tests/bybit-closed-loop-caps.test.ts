@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { assertLoopClear, parseClosedLoopArgs } from '../src/cli/closedLoopTest.ts'
-import { checkClosedLoopLimits, createClosedLoopCapability } from '../src/execution/kucoin-sui/closedLoopCapability.ts'
+import { checkClosedLoopLimits, createClosedLoopCapability } from '../src/execution/corridor/closedLoopCapability.ts'
 import { loopPolicy } from '../src/core/closedLoopCaps.ts'
 import { verifyLoop } from '../src/core/rollout.ts'
 import { corridorFor } from '../src/adapters/index.ts'

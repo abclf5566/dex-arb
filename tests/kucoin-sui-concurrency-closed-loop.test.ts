@@ -4,12 +4,12 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { parseClosedLoopArgs, runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
-import { acquireAssetLock, reserveSuiCapacity } from '../src/execution/kucoin-sui/concurrencyGuards.ts'
-import { assertClosedLoopPlan, createClosedLoopCapability, DEFAULT_CLOSED_LOOP_LEDGER } from '../src/execution/kucoin-sui/closedLoopCapability.ts'
+import { acquireAssetLock, reserveSuiCapacity } from '../src/execution/corridor/concurrencyGuards.ts'
+import { assertClosedLoopPlan, createClosedLoopCapability, DEFAULT_CLOSED_LOOP_LEDGER } from '../src/execution/corridor/closedLoopCapability.ts'
 import {
     appendTransition, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, executeSui,
     guard, hasManualReconcile, loadRecords, type Swap
-} from '../src/execution/kucoin-sui/index.ts'
+} from '../src/execution/corridor/index.ts'
 
 import { fixture, first, second, cetus, deep, owner, sui } from './closedLoopFixture.ts'
 

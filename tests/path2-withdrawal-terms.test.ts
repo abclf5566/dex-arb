@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { submitSuiReplenishment, liveWithdrawalTerms, type ReplenishContext } from '../src/execution/kucoin-sui/path2Replenish.ts'
-import { raw } from '../src/execution/kucoin-sui/amounts.ts'
+import { submitSuiReplenishment, liveWithdrawalTerms, type ReplenishContext } from '../src/execution/corridor/path2Replenish.ts'
+import { raw } from '../src/execution/corridor/amounts.ts'
 import type { ExchangePort } from '../src/core/ports.ts'
-import type { ReplenishMarket } from '../src/execution/kucoin-sui/suiReplenishPlan.ts'
+import type { ReplenishMarket } from '../src/execution/corridor/suiReplenishPlan.ts'
 
 // gate-sui Path 2 DEEP Stage 3 (cl2-16cb124e0296956ce104): planned SUI terms before the ~2.5 minute deposit wait.
 const planned = { withdrawFeeMist: 89_600_000n, withdrawMinMist: 17_337_030n }

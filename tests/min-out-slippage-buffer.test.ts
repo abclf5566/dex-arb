@@ -2,7 +2,7 @@ import { withSuiReplenishMarket } from './suiLoopFixture.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { fixture, request, target } from './engineFixture.ts'
-import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, swapMinOut, verify } from '../src/execution/kucoin-sui/index.ts'
+import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, swapMinOut, verify } from '../src/execution/corridor/index.ts'
 
 const lot = 1_000_000_000n
 const quoted = 10_050_000_000n

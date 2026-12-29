@@ -1,57 +1,33 @@
-import { assertTransfers } from './transferGate.ts'
+import { transferRecheck } from './transferRecheck.ts'
+import { depositSale } from './depositSale.ts'
+import { settledRecord, settlementPnl } from './settlement.ts'
+import { engineSetup, type Dependencies } from './engineSetup.ts'
 import { serialize as serializeResource } from '../../core/concurrency.ts'
-import { session, type MockExchange } from './session.ts'
+import { session } from './session.ts'
 import { lifecycle } from '../../core/engine.ts'
 import { outcomeRecord } from '../../core/outcome.ts'
 import { failureOutcome } from './failureOutcome.ts'
-import { ledgerFor, type Corridor } from '../../core/corridors.ts'
-import { primary } from '../../adapters/index.ts'
-import { decimal, raw, floorToLot, validateDepositAmount } from './amounts.ts'
+import { decimal, raw, floorToLot } from './amounts.ts'
 import { PATH2_SUI_BUYBACK_SPIKE_CAP_BPS, unwindSlippageBps } from './unwindSlippage.ts'
 import { exitPath1Unwind } from './unwindExit.ts'
-import { executeIocBuy, sellCredited } from '../../cex/orders.ts'
-import { confirmSuiReturn, liveWithdrawalTerms, submitSuiReplenishment } from './path2Replenish.ts'
-import { checkSellFunds } from './marketPlan.ts'
+import { executeIocBuy } from '../../cex/orders.ts'
+import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
 import { acquireAssetLock, reserveSuiCapacity } from './concurrencyGuards.ts'
-import { assertClosedLoopPlan, consumeClosedLoopCapability, type ClosedLoopCapability } from './closedLoopCapability.ts'
+import { assertClosedLoopPlan } from './closedLoopCapability.ts'
 import { withRedactedErrors } from '../../cex/errors.ts'
-import { proxyFor } from '../../cex/ccxtFactory.ts'
-import { fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot, serializeSnapshot as serialize,
-    executionFailureInfo, moveFunds, matchesDepositDigest,
-    type SpotCreditWait, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
-import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
+import { fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot,
+    executionFailureInfo, moveFunds, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
-import { SUI_GAS_BUFFER_MIST, swapMinOut,
-    loadPolicy, path2GasBuffer, assertGasReserve, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, guard, verify } from './riskGuard.ts';
-import { loadRecords, tradeId, clientOid, inFlight } from '../../core/ledger.ts';
-import { executeSui, pollReceipt, readBalance, readTxReceipt } from './suiSwapAdapter.ts';
-import type { Path1Request, Path1Result, Path2Result, LedgerRecord, KucoinSuiExecConfig, SuiAdapter } from './types.ts';
-export interface Dependencies {
-    corridor?: Corridor; testCapitalCents?: number; sharedWallet?:boolean;
-    closedLoop?: ClosedLoopCapability; testPolicy?: ReturnType<typeof loadPolicy>; config?: Partial<KucoinSuiExecConfig>;
-    publicClients?: Parameters<typeof verify>[4]; kucoin?: MockExchange; sui?: SuiAdapter; balance?: typeof readBalance;
-    readTx?: typeof readTxReceipt; timeoutMs?: number; intervalMs?: number; spotCredit?: SpotCreditWait;
-}
+import { SUI_GAS_BUFFER_MIST, swapMinOut, path2GasBuffer, assertGasReserve, guard, verify } from './riskGuard.ts';
+import { loadRecords, clientOid, inFlight } from '../../core/ledger.ts';
+import { executeSui, pollReceipt, readTxReceipt } from './suiSwapAdapter.ts';
+import type { Path1Request, Path1Result, Path2Result, LedgerRecord, SuiAdapter } from './types.ts';
+export type { Dependencies }
 
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
-    const c = { ...defaults, ...deps.config };
-    let atomicDepositPtb=r.atomicDepositPtb??c.atomicDepositPtb===true
-    const dryRun = c.liveTradingEnabled !== true || r.dryRun === true;
-    const start = Date.now();
-    const file = c.ledgerPath;
-    if(deps.testPolicy&&(!deps.kucoin||!deps.sui||!deps.balance||deps.corridor && deps.corridor!==primary))throw Error('test_requires_mocks')
-    const cap = deps.closedLoop
-    if (cap !== undefined) consumeClosedLoopCapability(cap, path, r, file, (deps.corridor??primary).id)
-    else if (!dryRun && !deps.testPolicy && file !== ledgerFor(deps.corridor ?? primary)) throw Error('live_ledger_override_forbidden')
-    c.proxyUrl = proxyFor((deps.corridor??primary).exchange,deps.config?.proxyUrl)
-    const policy = dryRun ? undefined : deps.testPolicy ?? loadPolicy()
-    if(!dryRun){
-        if(!policy?.enabled||policy.owner!==c.whitelistedSuiAddress) throw Error('live_switches_disabled')
-        if(!Number.isFinite(policy.cap)||r.usd>policy.cap&&r.confirmed!==true) throw Error('confirmation_required')
-    }
-    const profileId = (deps.corridor ?? primary).id
-    const bucketKey = profileId === primary.id ? r.symbol : profileId + ':' + r.symbol
-    const id = cap?.tradeId ?? r.tradeId ?? tradeId(path, bucketKey, r.usd, Math.floor(start/60000))
+    const setup = engineSetup(path, r, deps)
+    const { c, dryRun, start, file, cap, policy, id } = setup
+    let { atomicDepositPtb } = setup
     const ctx = session(c, deps, path, r, dryRun, policy)
     const { profile, exchange: k, backend, chain, floor } = ctx
     const balance = chain.balance
@@ -75,13 +51,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const { quote: plan, history, planned } = await action.plan()
         if (dryRun || !policy) return planned
         const { t, owner, mid, min, fee, coinIn, coinOut, amount, quote } = plan
-        const checkTransfers = async () => {
-            const {token,native} = await assertTransfers(ctx.marketData,t,path,atomicDepositPtb)
-            if (path===1 && (!String(token.withdrawalMinFee??'').trim() || !String(token.withdrawalMinSize??'').trim()))
-                throw Error('withdrawal_terms_changed')
-            if (path === 1 && (Number(token.withdrawalMinFee)!==fee || Number(token.withdrawalMinSize)!==min)) throw Error('withdrawal_terms_changed')
-            if (path === 2 && plan.replenish) liveWithdrawalTerms(native, plan.replenish, amount)
-        }
+        const checkTransfers = transferRecheck(path, plan, ctx.marketData, () => atomicDepositPtb)
         let transferredInput = false
         let submittedDigest: string | undefined
         const adapter:SuiAdapter={
@@ -127,26 +97,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const required = path === 1 ? (atomicDepositPtb ? 2n : 1n) * SUI_GAS_BUFFER_MIST : amount + path2GasBuffer(atomicDepositPtb)
         const gas = async () => assertGasReserve(await balance(owner, SUI_TOKEN.coinType), transferredInput ? SUI_GAS_BUFFER_MIST : required, floor)
         const move = (x: Parameters<typeof moveFunds>[3]) => moveFunds(k, assertLock, interval, x, deps.spotCredit)
-        async function credit(currency:string,recipient:string,digest:string,output:bigint,decimals:number){
-            const deposit=await poll(async()=> (await k.listDeposits(currency,start)).items.find(x=>x.currency===currency&&
-                matchesDepositDigest(x.walletTxId, digest)&&
-                normalizeSuiHexAddress(x.address)===recipient&&x.status==='SUCCESS'))
-            return validateDepositAmount(deposit.amount, output, decimals, plan.depositPrecision)
-        }
-        async function prepareSale(creditedRaw: bigint, market: typeof tokenMarket) {
-            const { currency, decimals, lot, minSize, minFunds } = market
-            const sellableRaw = floorToLot(creditedRaw, lot)
-            if (sellableRaw < lot || sellableRaw < minSize) throw Error('sell_size_below_lot')
-            checkSellFunds(sellableRaw, decimals, market.limitPrice, minFunds)
-            // Path 2 transfers the whole credit. Atomic Path 1 leaves unsellable SUI in main.
-            const tokens = decimal(path === 1 ? sellableRaw : creditedRaw, decimals)
-            record('kucoin_sell_transfer_pending')
-            await move({ clientOid: clientOid(id, path === 1 ? 'p1-in-sui' : 'p2-in-tok'), currency, from: 'main', to: 'trade', amount: tokens })
-            return async () => {
-                const netUsdtRaw = await sellCredited(orders, market, sellableRaw)
-                return { recovered: Number(netUsdtRaw) / 1e18, netUsdtRaw, dust: creditedRaw - sellableRaw }
-            }
-        }
+        const { credit, prepareSale } = depositSale({ path, k, id, start, orders, plan, poll, record, move })
         const trackCexSui = path === 1 && !!atomicDepositPtb
         const snapshot = () => takeSnapshot(k, balance, owner, currency, t.coinType, trackCexSui)
         let before:Awaited<ReturnType<typeof snapshot>>
@@ -157,16 +108,9 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const after=await snapshot()
             // Shared balances include the other path during overlapping trades.
             const overlap = overlapping()
-            let pnl=overlap?usdtDelta+Number(suiDelta-gasPaid)*mid/1e9:
-                Number(after.usdt-before.usdt)/1e18+Number(after.sui-before.sui)*mid/1e9+Number((after.kucoinSui??0n)-(before.kucoinSui??0n))/1e18*mid
-            // Path 2 closes SUI -> SUI: profit is the confirmed on-chain SUI receipt minus the SUI spent and gas.
-            if(loopSuiDelta!==undefined)pnl=Number(loopSuiDelta)*mid/1e9
+            const pnl=settlementPnl(overlap,before,after,mid,gasPaid,usdtDelta,suiDelta,loopSuiDelta)
             if(Number.isFinite(pnl))known.unsettledPnlUsd=String(pnl)
-            if(!Number.isFinite(pnl)||after.target<before.target||after.token<before.token) throw Error()
-            return record(...outcomeRecord({kind:'settled',realizedUsd:pnl,
-                fields:{disposition: path === 2 ? 'replenish_native' : atomicDepositPtb ? 'return_to_cex' : 'retain_native',
-                before:serialize(before),after:serialize(after),reference,
-                ...(loopSuiDelta!==undefined?{suiDeltaRaw:String(loopSuiDelta)}:{})}},r.usd))
+            return record(...settledRecord(path,r.usd,atomicDepositPtb,before,after,pnl,reference,loopSuiDelta))
         }
         try {
             before=await snapshot()

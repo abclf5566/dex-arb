@@ -1,4 +1,5 @@
-import type { Dependencies, KucoinPrivateClient, Order } from '../src/execution/kucoin-sui/index.ts'
+import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
+import type { Dependencies, Order } from '../src/execution/corridor/index.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 import { suiMarket } from './suiSellFixture.ts'
 

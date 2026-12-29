@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as arb from '../src/strategies/kucoin-sui-arb/index.ts'
-import { estimateReplenishEdge, fetchSuiReplenishMarket } from '../src/execution/kucoin-sui/suiReplenishPlan.ts'
-import { planMarketQuote, marketRules } from '../src/execution/kucoin-sui/marketPlan.ts'
+import { estimateReplenishEdge, fetchSuiReplenishMarket } from '../src/execution/corridor/suiReplenishPlan.ts'
+import { planMarketQuote, marketRules } from '../src/execution/corridor/marketPlan.ts'
 
 const target = arb.KUCOIN_SUI_TARGETS[0]
 const gate = arb.validateTokenGate(target, {

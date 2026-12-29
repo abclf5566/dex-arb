@@ -5,7 +5,7 @@
 3. 用 `scripts/reconcile.ts` 預覽證據，或用各步的 `reference` 查交易所委託、充提與鏈上 receipt。狀態語意與對帳方式見 [execution-lifecycle.md](execution-lifecycle.md)。
 4. 先寫重現問題的隔離測試，再修根因。
 
-未標目錄的檔案在 `src/execution/kucoin-sui/`。
+未標目錄的檔案在 `src/execution/corridor/`。
 
 ## 對帳工具
 
@@ -30,16 +30,16 @@ node scripts/reconcile.ts --trade-id <id> --confirm  # 取得授權後追加終�
 | `corridor_skipped` | `scripts/watch.ts` `selectWatchCorridors` | 缺該所憑證或未指定模式 |
 | `corridor_paused`、`watch_rejected` | `scripts/watch.ts` | 看 `reason` |
 | `live_switches_disabled` | `liveLimits.ts`、`riskGuard.ts` `loadPolicy` | 三份共用設定的實盤開關與錢包 |
-| `confirmation_required` | `scripts/exec-kucoin-sui.ts`、`engine.ts` | 缺 `--confirm-live`，或超過自動額度缺 `--confirm-over-limit` |
+| `confirmation_required` | `scripts/exec-kucoin-sui.ts`、`engineSetup.ts` | 缺 `--confirm-live`，或超過自動額度缺 `--confirm-over-limit` |
 | `rollout_required_*`、`missing_account_binding` | `src/core/rollout.ts` | 驗收收據、走廊設定或 API Key 是否變動 |
 | `invalid_watch_budget`、`capital_not_configured` | `liveLimits.ts`、`src/core/corridors.ts` | `--usd` 或 `ARB_TOTAL_USD_CENTS` |
 | `watch_daemon_already_running` | `src/core/watchLock.ts` | 是否有另一個 watch |
-| `tick_timeout` | `watch.ts`（`watch_error`） | 單輪超過 `--tick-timeout-sec`（預設 30 秒）；查 VPS 記憶體、限流、Aftermath |
+| `tick_timeout` | `watchTiming.ts`（由 `watch.ts` 記為 `watch_error`） | 單輪超過 `--tick-timeout-sec`（預設 30 秒）；查 VPS 記憶體、限流、Aftermath |
 | `breaker` | `watch.ts`、`riskGuard.ts` | 當日虧損或連續失敗 |
 | `corridor_cap_exceeded`、`duplicate_or_inflight`、`asset_inflight` | `src/core/engine.ts`、`src/core/concurrency.ts` | 在途或待對帳交易 |
 | `asset_paused`、`manual_reconcile_required` | `src/core/corridors.ts` `exposure`、`src/core/ledger.ts` | 帳本中未終結的交易 |
 | `ledger_corridor_mismatch`、`incomplete ledger` | `src/core/corridors.ts`、`src/core/ledger.ts` | 帳本混入其他走廊或最後一行不完整 |
-| `low_inventory`、`watch_skip_balance` | `watch.ts` | USDT 與 SUI 水位 |
+| `low_inventory`、`watch_skip_balance` | `watchFunding.ts`、`watch.ts` | USDT 與 SUI 水位 |
 | `transfer_paused`、`native_route_unavailable`、`withdrawal_fee_unavailable` | `watchScanner.ts` | 交易所充提開關與提幣費 |
 | `return_cost_unavailable` | `src/strategies/kucoin-sui-arb/calculator.ts` | SUI 回程費率 |
 | `route_aborted` | `coordinator.ts` | 同時間的 `watch_trade` 或 `execution_error` |
@@ -52,7 +52,7 @@ node scripts/reconcile.ts --trade-id <id> --confirm  # 取得授權後追加終�
 | `identity`、`token_gate`、`buy_below_minimum`、`withdrawal_min`、`invalid_metadata` | `riskGuard.ts` |
 | `edge_or_slippage`、`sell_size_below_min_funds`、`sui_replenish_unavailable` | `marketPlan.ts` |
 | `sui_buyback_below_min_funds`、`sui_withdraw_below_min_size` | `suiReplenishPlan.ts`、`path2Replenish.ts` |
-| `below_deposit_min_size`、`sell_size_below_lot` | `amounts.ts`、`engine.ts` |
+| `below_deposit_min_size`、`sell_size_below_lot` | `amounts.ts`、`depositSale.ts` |
 | `insufficient_sui_gas_reserve` | `riskGuard.ts`、`concurrencyGuards.ts` |
 
 ## 充提與劃轉
@@ -64,7 +64,7 @@ node scripts/reconcile.ts --trade-id <id> --confirm  # 取得授權後追加終�
 | `spot_credit_missing` | `engineHelpers.ts` `moveFunds` | 單帳戶交易所 120 秒內未入可用餘額 |
 | `inner_transfer_not_credited` | `engineHelpers.ts` `moveFunds` | 內轉是否到帳 |
 | `token_transfer_disabled`、`sui_deposit_disabled`、`sui_withdraw_disabled` | `transferGate.ts` | 交易所暫停充提 |
-| `withdrawal_terms_changed` | `engine.ts`、`path2Replenish.ts` | 提幣費或最小量變動 |
+| `withdrawal_terms_changed` | `transferRecheck.ts`、`path2Replenish.ts` | 提幣費或最小量變動 |
 | `withdrawal_mismatch`、`withdrawal_failed` | `engine.ts`、`path2Replenish.ts` | 提幣紀錄 |
 | `withdrawal_tx_shortfall`、`withdrawal_tx_failed` | `path2Replenish.ts`、`suiChecks.ts` | `walletTxId` 對應的鏈上入帳 |
 | `deposit_amount_mismatch` | `amounts.ts` | 充幣入帳量 |

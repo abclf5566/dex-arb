@@ -4,7 +4,7 @@ import * as clients from './kucoinMarkets.ts'
 import type { Corridor } from '../core/corridors.ts'
 import type { Connection } from '../adapters/index.ts'
 import { createKucoinPrivateClient, type KucoinPrivateClient } from './kucoinPrivateClient.ts'
-import { assertValidLiveDepositAddress } from '../execution/kucoin-sui/riskGuard.ts'
+import { assertValidLiveDepositAddress } from '../execution/corridor/riskGuard.ts'
 import { redactErrorMessage } from './errors.ts'
 import { orderRules, type SpotExchange } from './baseExchange.ts'
 // Bind the order rules to the same fresh metadata used for the execution plan.

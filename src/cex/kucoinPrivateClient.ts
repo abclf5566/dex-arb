@@ -3,7 +3,7 @@ import type { kucoin } from 'ccxt'
 import { privateApi, proxyFor, type ClientOptions } from './ccxtFactory.ts'
 import { ExchangeError, OrderNotFoundError, isOrderNotFound, redactErrorMessage } from './errors.ts'
 import { runRequest } from './rateLimiter.ts'
-import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../execution/kucoin-sui/riskGuard.ts'
+import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../execution/corridor/riskGuard.ts'
 import { normalizeSuiHexAddress } from '../execution/sui/walletKey.ts'
 import type { Order, ExchangePort, OrderRequest } from '../core/ports.ts'
 

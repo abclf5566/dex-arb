@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
-import { pollUntil } from '../src/execution/kucoin-sui/engineHelpers.ts'
+import { pollUntil } from '../src/execution/corridor/engineHelpers.ts'
 import { isRateLimitError, rateLimitBackoffMs } from '../src/cex/rateLimiter.ts'
 import type { Transport } from '../src/cex/ccxtFactory.ts'
 

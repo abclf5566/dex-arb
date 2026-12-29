@@ -5,7 +5,7 @@ import { suiTransfers, type AddressOptions } from '../adapters/sui.ts'
 import type { Corridor } from '../core/corridors.ts'
 import { contextualOrders, type SpotExchange } from './baseExchange.ts'
 import { decimal, raw } from '../core/amounts.ts'
-import { resolveSuiTargets, validate, type Discovery } from '../execution/kucoin-sui/discovery.ts'
+import { resolveSuiTargets, validate, type Discovery } from '../execution/corridor/discovery.ts'
 
 type GateOrder = { id:string; status:string; text:string; type:string; currency_pair:string; side:string; amount:string
     time_in_force:string; filled_amount:string; filled_total:string; fee:string; fee_currency:string; gt_fee?:string; point_fee?:string }

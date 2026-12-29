@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { executePath1, loadRecords, type Swap } from '../src/execution/kucoin-sui/index.ts'
-import { widenedDexSlippageBps } from '../src/execution/kucoin-sui/unwindExit.ts'
+import { executePath1, loadRecords, type Swap } from '../src/execution/corridor/index.ts'
+import { widenedDexSlippageBps } from '../src/execution/corridor/unwindExit.ts'
 import { fixture, first, sui, address } from './closedLoopFixture.ts'
 
 const entryOut = 3_056_950_444n

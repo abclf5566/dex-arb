@@ -85,22 +85,12 @@ export function deadCode(sources: Sources, entries: string[] = [], allowed: stri
   return findings
 }
 
-// TODO(round 5): drop these exports when the high-risk files may be edited.
-const deferredExports = [
-  'src/core/dynamicSizing.ts#AMORTIZATION_MARGIN_BPS',
-  'src/core/dynamicSizing.ts#maxSafeTradeUsd',
-  'src/execution/kucoin-sui/unwindExit.ts#UnwindExit',
-  'src/execution/kucoin-sui/unwindExit.ts#UNWIND_MAX_ATTEMPTS',
-  'src/execution/kucoin-sui/unwindExit.ts#UNWIND_MAX_SLICES',
-]
 // verifyWalletCli is an npm script; strategy plugins are loaded dynamically by the strategy gate.
 const extraEntries = ['src/execution/sui/verifyWalletCli.ts', 'src/strategies/kucoin-sui-arb/index.ts']
 
-// TODO(round 5): move these behind the adapter registry; doing so changes watch's import graph.
+// suiSimulation.ts calls the KuCoin discoverer directly; routing it through the registry is not a pure move.
 const deferredVenueImports = [
-  'src/execution/kucoin-sui/index.ts -> src/cex/kucoinPrivateClient.ts',
-  'src/execution/kucoin-sui/session.ts -> src/cex/kucoin.ts',
-  'src/execution/kucoin-sui/discovery.ts -> src/cex/kucoinMarkets.ts',
+  'src/execution/corridor/discovery.ts -> src/cex/kucoinMarkets.ts',
 ]
 const sharedCex = /^src\/cex\/(baseExchange|ccxtFactory|errors|feeManager|feeReader|orders|precision|rateLimiter|registry|unified)\.ts$/
 
@@ -108,7 +98,7 @@ const sharedCex = /^src\/cex\/(baseExchange|ccxtFactory|errors|feeManager|feeRea
 export function venueImports(sources: Sources, allowed = deferredVenueImports) {
   const out: string[] = []
   for (const [f, s] of Object.entries(sources)) {
-    if (!/^src\/(core|execution\/kucoin-sui)\//.test(f)) continue
+    if (!/^src\/(core|execution\/corridor)\//.test(f)) continue
     for (const { to } of edges(f, s)) {
       const key = f + ' -> ' + to
       if (to.startsWith('src/cex/') && !sharedCex.test(to) && !allowed.includes(key)) out.push('venue import ' + key)
@@ -210,7 +200,7 @@ export function fullLossWrites(sources: Sources) {
 export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const sources = loadSources(root)
   return [
-    ['No dead code', () => deadCode(sources, extraEntries, deferredExports)],
+    ['No dead code', () => deadCode(sources, extraEntries)],
     ['Shared engine venue isolation', () => venueImports(sources)],
     ['Single caps module', () => scatteredCaps(sources)],
     ['No stale docs', () => staleDocs(loadDocs(root))],

@@ -1,101 +1,34 @@
 import {feeTTL,observeFees} from '../../cex/feeManager.ts'
-import { bind, primary, validateAdapters } from '../../adapters/index.ts'
-import { cents, exposure, inventory, ledgerFor, type Corridor } from '../../core/corridors.ts'
-import type { coordinator } from './coordinator.ts'
-import { liveLimits } from './liveLimits.ts'
-import { reservedSui } from './concurrencyGuards.ts'
+import { bind } from '../../adapters/index.ts'
+import { cents, exposure } from '../../core/corridors.ts'
 import {parseExecutionDiagnostics} from "../../core/dynamicSlippage.ts"
-import {validateSizingConfig} from '../../core/dynamicSizing.ts'
-import {valid,validate,discoverKucoinSuiTargets} from './discovery.ts'
+import {valid,discoverKucoinSuiTargets} from './discovery.ts'
 export {discoverKucoinSuiTargets}
 import { acquire, signals } from '../../core/watchLock.ts'
-import { setTimeout as delay } from 'node:timers/promises'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
+import { toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { executePath1, executePath2 } from './engine.ts'
-import type { createSuiAdapter } from './suiSwapAdapter.ts'
-import { proxyFor } from '../../cex/ccxtFactory.ts'
-import { availableSuiSwapMist, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from './riskGuard.ts'
+import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts'
 import {scan, reportStatus} from './watchScanner.ts'
 import { tradeId, loadRecords, riskStats } from '../../core/ledger.ts'
 import { redactErrorMessage, withRedactedErrors } from '../../cex/errors.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
+import type { Slot, WatchDeps, WatchOptions } from './watchTypes.ts'
+import { watchSetup } from './watchSetup.ts'
+import { tickDeadline, watchSleep } from './watchTiming.ts'
+import { watchLevels } from './watchFunding.ts'
+import { tickReport } from './watchReport.ts'
+export type { WatchDeps, WatchOptions }
 
-type Symbols = 'ALL' | string[]
-type Path = 1 | 2
-export interface WatchOptions {
-    preflight?: boolean
-    proxyUrl?: string
-    concurrency?:number
-    tickTimeoutMs?:number
-    atomicDepositPtb?: boolean
-    intervalSec?: number
-    cooldownSec?: number
-    refreshTokensMin?: number
-    maxTicks?: number
-    paths?: Path[]
-    symbols?: Symbols
-    usd: number
-    minEdgeBps: number
-    maxSlippageBps: number
-    depthSafetyMultiplier?: number
-    depthBandBps?: number
-    live: boolean
-    confirmOverLimit: boolean
-    disableCircuitBreaker: boolean
-    ledgerPath: string
-}
-export interface WatchDeps {
-    router?: ReturnType<typeof coordinator>
-    corridor?: Corridor
-    lockPath?:string
-    getPoolAvailableUsd?:(path:Path,price:number)=>Promise<number>
-    discoverTargets?: (symbols: Symbols) => Promise<Target[]>
-    publicClients?: Partial<typeof clients>
-    loadPolicy?: typeof loadPolicy
-    executePath1?: typeof executePath1
-    executePath2?: typeof executePath2
-    createSuiAdapter?: typeof createSuiAdapter
-    sleep?: (ms:number, signal:AbortSignal) => Promise<void>
-    log?: (line:string) => void
-    now?: () => number
-    registerSignals?: (stop:()=>void) => void | (()=>void)
-}
 export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions,d:WatchDeps={}){
-    const {intervalSec=10,cooldownSec=30,refreshTokensMin=20,paths=[1,2],symbols='ALL',
-        usd,minEdgeBps,maxSlippageBps,live,ledgerPath,maxTicks,disableCircuitBreaker}=o
-    if(!Number.isFinite(intervalSec)||intervalSec<5) throw Error('invalid_interval')
-    if(!Number.isFinite(cooldownSec)||cooldownSec<0) throw Error('invalid_cooldown')
-    if(!Number.isFinite(refreshTokensMin)||refreshTokensMin<=0) throw Error('invalid_refresh_interval')
-    if(!Array.isArray(paths)||!paths.length||!paths.every(x=>x===1||x===2)) throw Error('invalid_paths')
-    validate(symbols)
-    if(!Number.isFinite(usd)||usd<=0||usd>100||maxTicks!==undefined&&(!Number.isSafeInteger(maxTicks)||maxTicks<1)) throw Error('invalid_arguments')
-    const profile = d.corridor ?? primary
-    const adapter = validateAdapters(profile)
-    if(live&&ledgerPath!==ledgerFor(profile)) throw Error('live_ledger_override_forbidden')
-    const funding = live ? (d.loadPolicy ?? loadPolicy)() : undefined
-    const limits = funding && liveLimits(profile, funding, usd)
-    const limit = limits?.limit ?? Infinity
-    const proxyUrl = proxyFor(profile.exchange,o.proxyUrl)
-    const sizing=validateSizingConfig({depthSafetyMultiplier:o.depthSafetyMultiplier,depthBandBps:o.depthBandBps})
-    const config={...defaults,watchUsd:usd,proxyUrl,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,
-        minEdgeBps,maxSlippageBps,...sizing,ledgerPath,disableCircuitBreaker}
+    const {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
+        profile,adapter,funding,limits,limit,proxyUrl,sizing,config}=watchSetup(o,d)
     const now=d.now??Date.now
     const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),corridor:profile.id,event,...data}))
     const controller=new AbortController()
     const {signal}=controller
     const stop=()=>controller.abort()
-    async function sleep(seconds:number){
-        if(signal.aborted) return
-        try {
-            if(!d.sleep) return await delay(seconds*1000,undefined,{signal})
-            let wake!:()=>void
-            const interrupted=new Promise<void>(resolve=>{wake=resolve})
-            signal.addEventListener('abort',wake,{once:true})
-            try { await Promise.race([interrupted,d.sleep(seconds*1000,signal)]) }
-            finally { signal.removeEventListener('abort',wake) }
-        } catch(e){ if(!signal.aborted) throw e }
-    }
+    const sleep=watchSleep(d,signal)
     const decimalsCache=new Map<string,number>()
     const discover=d.discoverTargets??(()=>adapter.discover({symbols,decimalsCache,includeSuspended:true,live,proxyUrl}))
     let targets:Target[]|undefined,lastRefresh=0,ticks=0,trades=0,errors=0
@@ -104,19 +37,11 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     if(!Number.isFinite(tickTimeoutMs)||tickTimeoutMs<=0)throw Error('invalid_tick_timeout')
     let marketRefresh=0
     const cache=new Map() as Parameters<typeof scan>[6]
-    const { exchange, chain } = bind(profile, { proxyUrl, owner: funding?.owner ?? config.whitelistedSuiAddress, live })
+    const bound = bind(profile, { proxyUrl, owner: funding?.owner ?? config.whitelistedSuiAddress, live })
+    const { exchange, chain } = bound
     const publicApi = { ...clients, fetchKucoinOrderbook: exchange.orderbook, ...observeFees(exchange,log),
         fetchAftermathQuote: chain.quote, fetchKucoinMidPrice: exchange.mid, ...d.publicClients }
-    async function levels() {
-        if (!funding || d.getPoolAvailableUsd) return
-        const [balance, accounts] = await Promise.all([chain.balance(funding.owner, SUI_TOKEN.coinType), exchange.getAccounts('USDT')])
-        const native = inventory(profile, balance, funding.reserve, reservedSui(funding.owner))
-        const cash = accounts.filter(a=>a.currency==='USDT'&&['main','trade'].includes(a.type))
-            .reduce((n,a)=>n+Number(a.available),0)
-        if (cash <= 0 || native.retain) log('low_inventory', {cashLow:cash <= 0, nativeLow:native.low, retainNative:native.retain})
-        return {cash, native, swap: availableSuiSwapMist(native.free,native.floor,config.atomicDepositPtb)}
-    }
-    type Slot={active?:Promise<void>;tradeId?:string;symbol?:string;reservedUsd:number;cooldownUntil:number}
+    const levels=watchLevels(d,profile,funding,bound,config,log)
     const slots:Slot[]=[1,2].map(()=>({reservedUsd:0,cooldownUntil:0}))
     let haltReason:string|undefined,lastResult:Awaited<ReturnType<typeof executePath1>>|Awaited<ReturnType<typeof executePath2>>|undefined
     function halt(reason:string){haltReason??=reason;stop()}
@@ -155,12 +80,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             try{lock.pulse();check()}catch(e){halt(redactErrorMessage(e))}
             if(signal.aborted)break
             ticks++
-            const timeout=new AbortController()
-            const abort=AbortSignal.any([signal,timeout.signal])
-            const deadline=setTimeout(()=>timeout.abort(Error('tick_timeout')),tickTimeoutMs)
-            const expired=new Promise<never>((_,reject)=>abort.addEventListener('abort',()=>reject(abort.reason),{once:true}))
-            expired.catch(() => {})
-            const bounded=<T>(p:Promise<T>)=>Promise.race([p,expired])
+            const {timeout,abort,deadline,bounded}=tickDeadline(signal,tickTimeoutMs)
             let report:Awaited<ReturnType<typeof scan>>|undefined
             let period=intervalSec, funds: Awaited<ReturnType<typeof levels>>, scanned = 0
             try {
@@ -270,13 +190,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             } finally {
                 clearTimeout(deadline)
                 timeout.abort()
-                const best=report?.best
-                log('watch_tick',{mode:startup.mode,ready:!errors&&!haltReason&&!signal.aborted,tick:ticks,
-                    durationMs:now()-tickStart,scanned,bestSymbol:best?.target.symbol??null,
-                    bestPath:best?.path??null,bestEdgeBps:best?.edge??null,bestUsd:best?.usd??null,
-                    skippedNoRoute:report?.skippedNoRoute??0,depthBlocked:report?.depthBlocked??0,
-                    activeSlots:slots.filter(s=>s.active).length,reservedUsd:slots.reduce((n,s)=>n+s.reservedUsd,0),
-                    failedAssets:report?.failedAssets??0,cacheHits:report?.cacheHits??0,cacheMisses:report?.cacheMisses??0})
+                log('watch_tick',tickReport({mode:startup.mode,ready:!errors&&!haltReason&&!signal.aborted,
+                    ticks,now,tickStart,scanned,report,slots}))
             }
             if(ticks<(maxTicks??Infinity))await sleep(Math.max(0,period*1000-(now()-tickStart))/1000)
         }

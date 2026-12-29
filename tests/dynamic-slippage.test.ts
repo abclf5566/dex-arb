@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import * as exec from '../src/execution/kucoin-sui/index.ts';
+import * as exec from '../src/execution/corridor/index.ts';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts';
 const defaults = exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG;
 const request = { symbol: 'NAVX', usd: 20, dryRun: false, tradeId: 'test' };

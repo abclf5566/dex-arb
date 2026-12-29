@@ -1,6 +1,6 @@
 import {mkdtempSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults} from '../src/execution/kucoin-sui/riskGuard.ts'
+import {DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults} from '../src/execution/corridor/riskGuard.ts'
 
 export function dryPaths(){
     const dir=mkdtempSync(tmpdir()+'/dry-')

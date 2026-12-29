@@ -5,7 +5,7 @@ import type { Order } from '../core/ports.ts'
 import { suiTransfers, type AddressOptions } from '../adapters/sui.ts'
 import type { Corridor } from '../core/corridors.ts'
 import { contextualOrders, type SpotExchange } from './baseExchange.ts'
-import { resolveSuiTargets, validate, type Discovery } from '../execution/kucoin-sui/discovery.ts'
+import { resolveSuiTargets, validate, type Discovery } from '../execution/corridor/discovery.ts'
 
 type BybitOrder = {
     orderId: string; orderLinkId: string; symbol: string; side: string; orderType: string; orderStatus: string

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { executePath1, loadRecords, verifyEffects, buildPtb, type Swap } from '../src/execution/kucoin-sui/index.ts'
+import { executePath1, loadRecords, verifyEffects, buildPtb, type Swap } from '../src/execution/corridor/index.ts'
 import { fixture, first, cetus, sui, address, owner } from './closedLoopFixture.ts'
 
 const atomic = { ...first, atomicDepositPtb: true }

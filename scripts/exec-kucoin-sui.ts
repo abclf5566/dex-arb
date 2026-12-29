@@ -2,7 +2,7 @@ import { ledgerFor } from '../src/core/corridors.ts'
 import { realpathSync } from 'node:fs'
 import { proxyFor } from '../src/cex/ccxtFactory.ts'
 import { parseArgs } from 'node:util';
-import { runWatchLoop, type WatchDeps, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, executePath1, executePath2, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/kucoin-sui/index.ts';
+import { runWatchLoop, type WatchDeps, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, executePath1, executePath2, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/corridor/index.ts';
 import {pathToFileURL} from 'node:url'
 export async function runCli(args:string[], deps: WatchDeps = {}) {
     try {

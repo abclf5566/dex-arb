@@ -1,0 +1,31 @@
+import { primary, validateAdapters } from '../../adapters/index.ts'
+import { ledgerFor } from '../../core/corridors.ts'
+import { liveLimits } from './liveLimits.ts'
+import {validateSizingConfig} from '../../core/dynamicSizing.ts'
+import {validate} from './discovery.ts'
+import { proxyFor } from '../../cex/ccxtFactory.ts'
+import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from './riskGuard.ts'
+import type { WatchDeps, WatchOptions } from './watchTypes.ts'
+
+export function watchSetup(o:WatchOptions,d:WatchDeps){
+    const {intervalSec=10,cooldownSec=30,refreshTokensMin=20,paths=[1,2],symbols='ALL',
+        usd,minEdgeBps,maxSlippageBps,live,ledgerPath,maxTicks,disableCircuitBreaker}=o
+    if(!Number.isFinite(intervalSec)||intervalSec<5) throw Error('invalid_interval')
+    if(!Number.isFinite(cooldownSec)||cooldownSec<0) throw Error('invalid_cooldown')
+    if(!Number.isFinite(refreshTokensMin)||refreshTokensMin<=0) throw Error('invalid_refresh_interval')
+    if(!Array.isArray(paths)||!paths.length||!paths.every(x=>x===1||x===2)) throw Error('invalid_paths')
+    validate(symbols)
+    if(!Number.isFinite(usd)||usd<=0||usd>100||maxTicks!==undefined&&(!Number.isSafeInteger(maxTicks)||maxTicks<1)) throw Error('invalid_arguments')
+    const profile = d.corridor ?? primary
+    const adapter = validateAdapters(profile)
+    if(live&&ledgerPath!==ledgerFor(profile)) throw Error('live_ledger_override_forbidden')
+    const funding = live ? (d.loadPolicy ?? loadPolicy)() : undefined
+    const limits = funding && liveLimits(profile, funding, usd)
+    const limit = limits?.limit ?? Infinity
+    const proxyUrl = proxyFor(profile.exchange,o.proxyUrl)
+    const sizing=validateSizingConfig({depthSafetyMultiplier:o.depthSafetyMultiplier,depthBandBps:o.depthBandBps})
+    const config={...defaults,watchUsd:usd,proxyUrl,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,
+        minEdgeBps,maxSlippageBps,...sizing,ledgerPath,disableCircuitBreaker}
+    return {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
+        profile,adapter,funding,limits,limit,proxyUrl,sizing,config}
+}

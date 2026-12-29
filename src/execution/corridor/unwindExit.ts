@@ -7,7 +7,7 @@ import { swapFillFromTxReceipt, type TxReceipt } from './suiChecks.ts'
 type UnwindPlan = Parameters<typeof unwindSwap>[0] & { quote: { protocols: string[]; poolId?: string } }
 type Fill = { output: bigint; gas: bigint; digest?: string }
 type Measured = { soldRaw: bigint; suiReceivedRaw: bigint; gasMist: bigint }
-export interface UnwindExit {
+interface UnwindExit {
     plan: UnwindPlan
     input: bigint
     unwindBps: number
@@ -23,8 +23,8 @@ export interface UnwindExit {
     lastDigest?: () => string | undefined
 }
 
-export const UNWIND_MAX_ATTEMPTS = 12
-export const UNWIND_MAX_SLICES = 8
+const UNWIND_MAX_ATTEMPTS = 12
+const UNWIND_MAX_SLICES = 8
 // Unsold remainder at or below 1 bp of the received lot counts as dust and does not block the SUI return.
 const DUST_DIVISOR = 10000n
 

@@ -7,7 +7,7 @@ import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
 import { acquirePathLock } from '../src/core/concurrency.ts'
 import { loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import type { Order } from '../src/core/ports.ts'
-import type { TxReceipt } from '../src/execution/kucoin-sui/suiChecks.ts'
+import type { TxReceipt } from '../src/execution/corridor/suiChecks.ts'
 import { lintLedger } from '../scripts/maintenance-gates.ts'
 
 const TURBOS = '0x5d1f47ea69bb0de31c313d7acf89b890dbb8991ea8e03c6c355171f84bb1ba4a::turbos::TURBOS'

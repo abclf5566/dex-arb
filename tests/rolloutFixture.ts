@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { relative, isAbsolute, sep } from 'node:path'
 import { primary } from '../src/adapters/index.ts'
 import { advance } from '../src/core/rollout.ts'
-import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/kucoin-sui/riskGuard.ts'
+import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/corridor/riskGuard.ts'
 
 // Valid only inside an isolated test directory. Never create an acceptance file in a checkout.
 export function isolatedRollout(t:TestContext, profile=primary) {

@@ -1,3 +1,4 @@
+import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { withSuiLoop } from './suiLoopFixture.ts'
 import { withSuiSell } from './suiSellFixture.ts'
 import {dryPaths} from './dryPaths.ts'
@@ -8,7 +9,7 @@ import { once } from 'node:events';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createHmac } from 'node:crypto';
-import * as exec from '../src/execution/kucoin-sui/index.ts';
+import * as exec from '../src/execution/corridor/index.ts';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts';
 const defaults = exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG;
 const request = { symbol: 'NAVX', usd: 20, dryRun: false, tradeId: 'test' };
@@ -96,7 +97,7 @@ test('CCXT SOCKS proxy requests remote DNS for the KuCoin host', async t => {
     t.after(()=>server.close())
     const addr=server.address()
     assert.ok(addr && typeof addr==='object')
-    const client=exec.createKucoinPrivateClient({
+    const client=createKucoinPrivateClient({
         credentials:{apiKey:'mock-key',apiSecret:'mock-secret',passphrase:'mock-phrase'},
         proxyUrl:'socks5h://127.0.0.1:'+addr.port
     })
@@ -109,7 +110,7 @@ test('v2 signature, redaction and private destination enforcement', async () => 
     const mac = (s: string) => createHmac('sha256', apiSecret).update(s).digest('base64');
     assert.equal(exec.redactCredentials(apiKey + apiSecret + passphrase, Object.values(credentials)), '[redacted]'.repeat(3));
     let calls = 0, sent: unknown, signatureValid=false;
-    const client = exec.createKucoinPrivateClient({ credentials, transport: async (method, path, h, body) => {
+    const client = createKucoinPrivateClient({ credentials, transport: async (method, path, h, body) => {
         signatureValid = h['KC-API-SIGN']===mac(h['KC-API-TIMESTAMP']+method+path+body) &&
             h['KC-API-PASSPHRASE']===mac(passphrase) && !h['KC-API-PARTNER']
         sent = { method, path, body: body && JSON.parse(body) };
@@ -494,7 +495,7 @@ test('identified other path may be active but an unattributable loss pauses the 
     await assert.rejects(exec.executePath1({...request,tradeId:'fresh'},deps),/manual_reconcile_required/)
 })
 
-import {availableSuiSwapMist,SUI_GAS_BUFFER_MIST,assertGasReserve} from '../src/execution/kucoin-sui/riskGuard.ts'
+import {availableSuiSwapMist,SUI_GAS_BUFFER_MIST,assertGasReserve} from '../src/execution/corridor/riskGuard.ts'
 test('non-atomic Path 2 creates a missing deposit address and settles',async()=>{
     const {deps}=fixture(false)
     deps.kucoin!.getDepositAddress=async()=>[]

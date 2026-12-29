@@ -1,0 +1,49 @@
+import type { Corridor } from '../../core/corridors.ts'
+import type { coordinator } from './coordinator.ts'
+import type * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
+import type { executePath1, executePath2 } from './engine.ts'
+import type { createSuiAdapter } from './suiSwapAdapter.ts'
+import type { loadPolicy } from './riskGuard.ts'
+import type { ResolvedSuiTarget as Target } from './types.ts'
+
+type Symbols = 'ALL' | string[]
+type Path = 1 | 2
+export interface WatchOptions {
+    preflight?: boolean
+    proxyUrl?: string
+    concurrency?:number
+    tickTimeoutMs?:number
+    atomicDepositPtb?: boolean
+    intervalSec?: number
+    cooldownSec?: number
+    refreshTokensMin?: number
+    maxTicks?: number
+    paths?: Path[]
+    symbols?: Symbols
+    usd: number
+    minEdgeBps: number
+    maxSlippageBps: number
+    depthSafetyMultiplier?: number
+    depthBandBps?: number
+    live: boolean
+    confirmOverLimit: boolean
+    disableCircuitBreaker: boolean
+    ledgerPath: string
+}
+export interface WatchDeps {
+    router?: ReturnType<typeof coordinator>
+    corridor?: Corridor
+    lockPath?:string
+    getPoolAvailableUsd?:(path:Path,price:number)=>Promise<number>
+    discoverTargets?: (symbols: Symbols) => Promise<Target[]>
+    publicClients?: Partial<typeof clients>
+    loadPolicy?: typeof loadPolicy
+    executePath1?: typeof executePath1
+    executePath2?: typeof executePath2
+    createSuiAdapter?: typeof createSuiAdapter
+    sleep?: (ms:number, signal:AbortSignal) => Promise<void>
+    log?: (line:string) => void
+    now?: () => number
+    registerSignals?: (stop:()=>void) => void | (()=>void)
+}
+export type Slot={active?:Promise<void>;tradeId?:string;symbol?:string;reservedUsd:number;cooldownUntil:number}

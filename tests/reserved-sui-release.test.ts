@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
-import { reservedSui } from '../src/execution/kucoin-sui/concurrencyGuards.ts'
-import { executePath1, executePath2 } from '../src/execution/kucoin-sui/index.ts'
+import { reservedSui } from '../src/execution/corridor/concurrencyGuards.ts'
+import { executePath1, executePath2 } from '../src/execution/corridor/index.ts'
 import { fixture, first, second, owner, sui } from './closedLoopFixture.ts'
 
 for (const atomicDepositPtb of [true, false]) {

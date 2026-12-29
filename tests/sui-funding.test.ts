@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { Transaction } from '@mysten/sui/transactions'
 import { SUI_TOKEN, USDC_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
-import { MAX_GAS_MIST, readBalance, readBalanceBreakdown, selectSuiFunding } from '../src/execution/kucoin-sui/suiChecks.ts'
-import { buildPrefixCoinInTx, buildPtb } from '../src/execution/kucoin-sui/suiPtbBuilder.ts'
-import { createSuiAdapter } from '../src/execution/kucoin-sui/suiSwapAdapter.ts'
-import type { Swap } from '../src/execution/kucoin-sui/types.ts'
+import { MAX_GAS_MIST, readBalance, readBalanceBreakdown, selectSuiFunding } from '../src/execution/corridor/suiChecks.ts'
+import { buildPrefixCoinInTx, buildPtb } from '../src/execution/corridor/suiPtbBuilder.ts'
+import { createSuiAdapter } from '../src/execution/corridor/suiSwapAdapter.ts'
+import type { Swap } from '../src/execution/corridor/types.ts'
 
 const sui = 10n ** BigInt(SUI_TOKEN.decimals)
 const balance = { addressBalance: 4_030_000_000n, coinBalance: 85_900_000_000n, totalBalance: 89_930_000_000n }

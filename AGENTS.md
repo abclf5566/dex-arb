@@ -15,14 +15,16 @@
 ## 模組地圖
 
 ```text
-scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/kucoin-sui/watch.ts
+scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch.ts
   → watchScanner.ts → coordinator.ts → engine.ts → src/core/engine.ts（lifecycle）
 ```
 
 - `src/core/`：走廊設定、生命週期、帳本、路由、動態選額、滑點、併發鎖、驗收三關、介面（`ports.ts`）。
 - `src/cex/`：交易所註冊表（`registry.ts`）、各所轉接器、共用下單（`orders.ts`）、費率、限流、錯誤。
 - `src/adapters/`：把走廊綁到 CEX 與鏈轉接器。
-- `src/execution/kucoin-sui/`：名稱是歷史遺留，實際是所有交易所共用的監控與執行引擎。
+- `src/execution/corridor/`：所有交易所共用的監控與執行引擎。
+  - 監控：`watch.ts`（主迴圈與派單）、`watchSetup.ts`、`watchTiming.ts`、`watchFunding.ts`、`watchReport.ts`、`watchTypes.ts`。
+  - 執行：`engine.ts`（兩條路徑）、`engineSetup.ts`、`transferRecheck.ts`、`depositSale.ts`、`settlement.ts`。
 - `src/execution/sui/`：Sui 代幣清單與錢包金鑰載入。
 - `src/strategies/kucoin-sui-arb/`：共用的淨利計算、代幣正規化、Aftermath 客戶端。
 - `src/rules/validation.ts`：Sui 代幣身分驗證與機密遮罩。

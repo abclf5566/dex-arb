@@ -4,7 +4,7 @@ import { corridors, ledgerFor, supervise, type Corridor } from '../src/core/corr
 import { primary } from '../src/adapters/index.ts'
 import { policyFor } from '../src/cex/registry.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
-import { coordinator } from '../src/execution/kucoin-sui/coordinator.ts'
+import { coordinator } from '../src/execution/corridor/coordinator.ts'
 import { runCli } from './exec-kucoin-sui.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 

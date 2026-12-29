@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
-import { discoverKucoinSuiTargets, runWatchLoop, loadPolicy, type WatchDeps, type WatchOptions } from '../src/execution/kucoin-sui/index.ts'
+import { discoverKucoinSuiTargets, runWatchLoop, loadPolicy, type WatchDeps, type WatchOptions } from '../src/execution/corridor/index.ts'
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 
 const targets=[KUCOIN_SUI_TARGETS[0],KUCOIN_SUI_TARGETS[3]]
@@ -243,7 +243,7 @@ test('busy second path leaves first free to dispatch a resized trade next tick',
     assert.match(logs.join(''),/watch_skip_balance/)
 })
 
-import {scan} from '../src/execution/kucoin-sui/watchScanner.ts'
+import {scan} from '../src/execution/corridor/watchScanner.ts'
 import * as clients from '../src/strategies/kucoin-sui-arb/clients.ts'
 for(const missing of ['chain','info']){
     test('scan retries missing '+missing+' metadata on the next tick',async()=>{

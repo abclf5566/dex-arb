@@ -1,10 +1,11 @@
+import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { withSuiLoop } from './suiLoopFixture.ts'
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext } from 'node:test';
-import * as exec from '../src/execution/kucoin-sui/index.ts';
+import * as exec from '../src/execution/corridor/index.ts';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN, toRawUnits } from '../src/strategies/kucoin-sui-arb/tokens.ts';
 
 export const target = KUCOIN_SUI_TARGETS[0];
@@ -40,7 +41,7 @@ export function fixture(t: TestContext, path: 1 | 2, swapOutput = path === 1 ? 1
         simulateTransaction: async () => { events.push('simulate'); return effects(); },
         signAndExecute: async () => { events.push(intent.kind); return effects(); }
     };
-    const kucoin: exec.KucoinPrivateClient = {
+    const kucoin: KucoinPrivateClient = {
         getAccounts: async asset => {
             if (asset === 'USDT') return [{ currency: asset, type: 'trade', available: '25' }];
             return [{ currency, type: path === 1 ? 'main' : 'trade', available: events.includes('transferFunds') ? order.dealSize : '0' }];

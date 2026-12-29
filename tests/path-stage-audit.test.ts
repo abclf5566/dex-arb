@@ -1,16 +1,17 @@
+import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { withSuiReplenishMarket } from './suiLoopFixture.ts'
 import { suiMarket, withSuiSell } from './suiSellFixture.ts'
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import * as exec from '../src/execution/kucoin-sui/index.ts';
+import * as exec from '../src/execution/corridor/index.ts';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN, toRawUnits } from '../src/strategies/kucoin-sui-arb/tokens.ts';
-import { decimal, raw, validateDepositAmount } from '../src/execution/kucoin-sui/amounts.ts';
+import { decimal, raw, validateDepositAmount } from '../src/execution/corridor/amounts.ts';
 import { fetchKucoinCurrencySui } from '../src/strategies/kucoin-sui-arb/clients.ts';
 import { fixture, request, target } from './engineFixture.ts';
 
 const currency = target.kucoinCurrency;
 const owner = exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG.whitelistedSuiAddress;
-type Transfer = Parameters<exec.KucoinPrivateClient['innerTransfer']>[0];
+type Transfer = Parameters<KucoinPrivateClient['innerTransfer']>[0];
 
 test('P1 funds only the deficit and blocks duplicate transfers', async t => {
     for (const funded of [true, false]) {

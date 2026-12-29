@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { nextSell, validBids } from '../src/core/exitPlanner.ts'
-import { executePath2, loadRecords } from '../src/execution/kucoin-sui/index.ts'
+import { executePath2, loadRecords } from '../src/execution/corridor/index.ts'
 import { fixture, second } from './closedLoopFixture.ts'
 
 const market = {symbol:'DEEP-USDT', decimals:2, lot:5n, minSize:10n, minFunds:3}

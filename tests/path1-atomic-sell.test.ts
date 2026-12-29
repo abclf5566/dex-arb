@@ -1,11 +1,12 @@
+import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
 import {
-    createKucoinPrivateClient, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2,
+    DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2,
     loadRecords, scan, verify, type Dependencies
-} from '../src/execution/kucoin-sui/index.ts'
+} from '../src/execution/corridor/index.ts'
 import * as clients from '../src/strategies/kucoin-sui-arb/clients.ts'
 import { fixture, first, second, cetus, sui, address, owner } from './closedLoopFixture.ts'
 import { suiMarket } from './suiSellFixture.ts'

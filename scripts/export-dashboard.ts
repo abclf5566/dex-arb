@@ -65,7 +65,7 @@ function uptime() {
 async function liveBalances(address: string): Promise<LiveBalances> {
     const live: LiveBalances = { venues: {} }
     const [{ bind, primary }, { proxyFor, hasCredentials }, { readBalance }, { SUI_TOKEN }] = await Promise.all([
-        import('../src/adapters/index.ts'), import('../src/cex/ccxtFactory.ts'), import('../src/execution/kucoin-sui/suiChecks.ts'),
+        import('../src/adapters/index.ts'), import('../src/cex/ccxtFactory.ts'), import('../src/execution/corridor/suiChecks.ts'),
         import('../src/strategies/kucoin-sui-arb/tokens.ts'),
     ])
     const attempt = async <T>(read: () => Promise<T>) => { try { return await read() } catch { return undefined } }
@@ -88,7 +88,7 @@ async function liveBalances(address: string): Promise<LiveBalances> {
 
 export async function exportDashboard(argv: string[]) {
     const args = parseArgs(argv)
-    const { DEFAULT_KUCOIN_SUI_EXEC_CONFIG } = await import('../src/execution/kucoin-sui/riskGuard.ts')
+    const { DEFAULT_KUCOIN_SUI_EXEC_CONFIG } = await import('../src/execution/corridor/riskGuard.ts')
     const walletAddress = DEFAULT_KUCOIN_SUI_EXEC_CONFIG.whitelistedSuiAddress
     const ledgers = corridors.map(c => ({ corridorId: c.id, rows: loadRecords(join(args.ledgerDir, c.id + '-exec.jsonl')) }))
     const status = buildDashboardStatus({

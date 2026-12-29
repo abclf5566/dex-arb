@@ -51,7 +51,7 @@ function repo(t:TestContext) {
     git('commit','-qm','first')
     git('update-ref','refs/remotes/origin/master','HEAD')
     put('git','#!/bin/sh\n[ "$1" != archive ] || echo archive >> calls\nexec /usr/bin/git "$@"')
-    put('ssh','#!/bin/sh\nprintf "%s\\n" "$@" >> calls\n/bin/sh -n -c "$2"')
+    put('ssh','#!/bin/sh\nprintf "%s\\n" "$@" >> calls\ncat >/dev/null\n/bin/sh -n -c "$2"')
     put('npm','#!/bin/sh\necho "$*" >> "$HOME/checks"\n[ ! -e "$HOME/fail" ] || exit 1\n[ "$2" != rollout ] || echo {} > "$6"')
     const run=(...args:string[])=>spawnSync(resolve('scripts/deploy-vps.sh'),args,options)
     return {git,put,log,run,cwd,options}

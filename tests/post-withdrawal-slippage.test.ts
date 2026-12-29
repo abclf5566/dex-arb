@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify,
-    type Dependencies, type Swap } from '../src/execution/kucoin-sui/index.ts'
-import { POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS, unwindFloor, unwindSwap } from '../src/execution/kucoin-sui/unwindSlippage.ts'
+    type Dependencies, type Swap } from '../src/execution/corridor/index.ts'
+import { POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS, unwindFloor, unwindSwap } from '../src/execution/corridor/unwindSlippage.ts'
 import { fixture, first, second, sui, address, owner } from './closedLoopFixture.ts'
 
 const entryOut = 3_056_950_444n

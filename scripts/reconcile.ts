@@ -6,8 +6,8 @@ import { historicalPrice, proxyFor } from '../src/cex/ccxtFactory.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 import { corridors, ledgerFor } from '../src/core/corridors.ts'
 import { loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
-import { loadPolicy } from '../src/execution/kucoin-sui/riskGuard.ts'
-import { readTxReceipt } from '../src/execution/kucoin-sui/suiChecks.ts'
+import { loadPolicy } from '../src/execution/corridor/riskGuard.ts'
+import { readTxReceipt } from '../src/execution/corridor/suiChecks.ts'
 import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
 
 const corridorOf = (r: LedgerRecord) => {

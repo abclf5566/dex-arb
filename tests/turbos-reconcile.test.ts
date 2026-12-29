@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { executePath1, executePath2, loadRecords } from '../src/execution/kucoin-sui/index.ts'
-import { failedTxGasOnlyDelta, swapFillFromTxReceipt } from '../src/execution/kucoin-sui/suiChecks.ts'
+import { executePath1, executePath2, loadRecords } from '../src/execution/corridor/index.ts'
+import { failedTxGasOnlyDelta, swapFillFromTxReceipt } from '../src/execution/corridor/suiChecks.ts'
 import { MAX_SELL_ORDERS } from '../src/cex/orders.ts'
 import { fixture, first, second, sui, owner, address } from './closedLoopFixture.ts'
 

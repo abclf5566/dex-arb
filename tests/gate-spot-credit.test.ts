@@ -1,7 +1,8 @@
+import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { executePath1, executePath2, loadRecords, type KucoinPrivateClient } from '../src/execution/kucoin-sui/index.ts'
-import { moveFunds, SPOT_CREDIT_WAIT } from '../src/execution/kucoin-sui/engineHelpers.ts'
+import { executePath1, executePath2, loadRecords } from '../src/execution/corridor/index.ts'
+import { moveFunds, SPOT_CREDIT_WAIT } from '../src/execution/corridor/engineHelpers.ts'
 import type { ExchangePort } from '../src/core/ports.ts'
 import { fixture, first, second } from './closedLoopFixture.ts'
 

@@ -4,7 +4,7 @@ import type { DexPort, Factory } from '../core/ports.ts'
 import { corridors, type Corridor } from '../core/corridors.ts'
 import { bybit, discoverBybit } from '../cex/bybit.ts'
 import { gate, discoverGate } from '../cex/gate.ts'
-import { discoverKucoinSuiTargets } from '../execution/kucoin-sui/discovery.ts'
+import { discoverKucoinSuiTargets } from '../execution/corridor/discovery.ts'
 import { kucoin } from '../cex/kucoin.ts'
 import { sui } from './sui.ts'
 
@@ -40,4 +40,14 @@ export function validateAdapters(c: Corridor) {
 export function bind(c: Corridor, options: Connection) {
     const { create, chain } = validateAdapters(c)
     return { exchange: create(c, options), chain: chain(c, options) }
+}
+export type MockExchange = NonNullable<Parameters<typeof kucoin>[2]>
+type Mocks = { kucoin?: MockExchange; sui?: Parameters<typeof sui>[2]; publicClients?: object; balance?: Parameters<typeof sui>[3] }
+// Injected doubles are honored only on the primary corridor.
+export function bindWithMocks(profile: Corridor, options: Connection, deps: Mocks,
+    api: NonNullable<Parameters<typeof kucoin>[3]> & { fetchAftermathQuote: NonNullable<Parameters<typeof sui>[4]> }) {
+    return profile === primary && (deps.kucoin || deps.sui || deps.publicClients || deps.balance) ? {
+        exchange: kucoin(profile, options, deps.kucoin, api),
+        chain: sui(profile, options, deps.sui, deps.balance, api.fetchAftermathQuote)
+    } : bind(profile, options)
 }

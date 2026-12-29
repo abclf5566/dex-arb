@@ -1,18 +1,15 @@
-import { bind, primary, validateAdapters } from '../../adapters/index.ts'
+import { bindWithMocks, primary, validateAdapters } from '../../adapters/index.ts'
 import { exposure, ledgerFor, inventory } from '../../core/corridors.ts'
 import { loadRecords } from '../../core/ledger.ts'
 import { liveLimits } from './liveLimits.ts'
 import { loopPolicy, MIN_LIVE_LOOP_USD } from '../../core/closedLoopCaps.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
-import { kucoin } from '../../cex/kucoin.ts'
-import { sui } from '../../adapters/sui.ts'
 import { reservedSui } from './concurrencyGuards.ts'
 import type { loadPolicy } from './riskGuard.ts'
 import type { KucoinSuiExecConfig, Path1Request } from './types.ts'
 import type { Dependencies } from './engine.ts'
 
-export type MockExchange = NonNullable<Parameters<typeof kucoin>[2]>
 export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2, r: Path1Request,
     dry: boolean, policy?: ReturnType<typeof loadPolicy>) {
     const { whitelistedSuiAddress: owner } = c
@@ -27,10 +24,7 @@ export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2,
     }
     const api = { ...clients, ...deps.publicClients }
     const options = { owner, proxyUrl: c.proxyUrl, live }
-    const { exchange, chain } = profile === primary && (deps.kucoin || deps.sui || deps.publicClients || deps.balance) ? {
-        exchange: kucoin(profile, options, deps.kucoin, api),
-        chain: sui(profile, options, deps.sui, deps.balance, api.fetchAftermathQuote)
-    } : bind(profile, options)
+    const { exchange, chain } = bindWithMocks(profile, options, deps, api)
     const marketData = {
         ...api, fetchKucoinOrderbook: exchange.orderbook, fetchAftermathQuote: chain.quote, fetchKucoinSymbol: exchange.market,
         fetchKucoinCurrencySui: exchange.network, fetchKucoinMidPrice: exchange.mid

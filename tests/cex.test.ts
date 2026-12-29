@@ -6,7 +6,7 @@ import { gate } from '../src/cex/gate.ts'
 import { corridorFor } from '../src/adapters/index.ts'
 import { isOrderNotFound, redactErrorMessage } from '../src/cex/errors.ts'
 import { pollOrder } from '../src/cex/baseExchange.ts'
-import { pollUntil } from '../src/execution/kucoin-sui/engineHelpers.ts'
+import { pollUntil } from '../src/execution/corridor/engineHelpers.ts'
 
 const fake={apiKey:'fixture-key',apiSecret:'fixture-secret'}
 const direct={owner:'0x1',proxyUrl:'direct',live:true}

@@ -13,7 +13,7 @@ export const DEFAULT_SIZING_CONFIG: Required<SizingConfig> = {
   tierFractions: [0.25, 0.5, 0.75, 1],
 }
 
-export const AMORTIZATION_MARGIN_BPS = 25
+const AMORTIZATION_MARGIN_BPS = 25
 
 const positive = (n: number) => Number.isFinite(n) && n > 0
 export const floorCents = (n: number) => Math.floor(n * 100 + 1e-9) / 100
@@ -66,7 +66,7 @@ export function passesDepthSafety(availableDepthUsd: number, candidateUsd: numbe
   return Number.isFinite(availableDepthUsd) && availableDepthUsd >= candidateUsd * multiplier - 1e-9
 }
 
-export function maxSafeTradeUsd(availableDepthUsd: number, multiplier: number): number {
+function maxSafeTradeUsd(availableDepthUsd: number, multiplier: number): number {
   if (!positive(availableDepthUsd) || !positive(multiplier)) return 0
   return floorCents(availableDepthUsd / multiplier)
 }

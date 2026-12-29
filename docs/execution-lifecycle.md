@@ -1,6 +1,6 @@
 # 交易生命週期
 
-以下未標目錄的檔案在 `src/execution/kucoin-sui/`。狀態名裡的 `kucoin_` 是歷史名稱，所有交易所共用；交易所看 `corridorId`。
+以下未標目錄的檔案在 `src/execution/corridor/`。狀態名裡的 `kucoin_` 是歷史名稱，所有交易所共用；交易所看 `corridorId`。
 
 ## 帳本
 
@@ -60,6 +60,7 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
 
 ## 結果對照
 
+結算損益在 `settlement.ts` 計算。
 結果由 `src/core/outcome.ts` 的 `outcomeRecord` 轉成帳本欄位，失敗分類在 `failureOutcome.ts`。
 
 | 情況 | `state` / `outcome` | `realizedUsd` 與其他欄位 |

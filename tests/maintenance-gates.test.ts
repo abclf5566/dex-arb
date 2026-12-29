@@ -22,7 +22,7 @@ test('dead code gate flags unreachable files and unused exports', () => {
 })
 
 test('venue isolation gate blocks venue-specific imports in the shared engine', () => {
-  const file = 'src/execution/kucoin-sui/flow.ts'
+  const file = 'src/execution/corridor/flow.ts'
   assert.deepEqual(venueImports({ [file]: "import { x } from '../../cex/orders.ts'\nimport { bind } from '../../adapters/index.ts'" }), [])
   for (const venue of ['kucoin', 'gateApi', 'bybit', 'newvenue']) {
     const key = file + ' -> src/cex/' + venue + '.ts'

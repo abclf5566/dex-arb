@@ -1,4 +1,4 @@
-import type { Dependencies } from '../src/execution/kucoin-sui/index.ts'
+import type { Dependencies } from '../src/execution/corridor/index.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 
 export const suiMarket = {

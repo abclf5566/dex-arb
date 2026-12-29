@@ -1,7 +1,8 @@
+import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
-import * as exec from '../src/execution/kucoin-sui/index.ts';
+import * as exec from '../src/execution/corridor/index.ts';
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts';
 import { fixture, request } from './engineFixture.ts';
 
@@ -10,7 +11,7 @@ const moveAbort = "Transaction resolution failed: MoveAbort in 12th command, abo
 
 function missingOrder(code = '400100') {
     const body = JSON.stringify({ code, msg: 'The order does not exist.' });
-    return exec.createKucoinPrivateClient({
+    return createKucoinPrivateClient({
         credentials: { apiKey: 'mock-key', apiSecret: 'mock-secret', passphrase: 'mock-pass' },
         transport: async () => ({ status: 200, headers: {}, body })
     }).getOrder('order', 'NAVX-USDT');
