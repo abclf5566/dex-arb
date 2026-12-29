@@ -79,7 +79,8 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 
 | 關 | 指令 | 寫入的證據 |
 | --- | --- | --- |
-| 1 `checks` | `npm run rollout -- checks --venue <venue>` | `passed`。會跑完整 `npm run check` 並重設該走廊進度，例行發版不要執行 |
+| 1a 本機 | `npm run rollout -- local-checks --proof /tmp/proof.json` | 不寫收據。在乾淨的 checkout 跑完整 `npm run check`，產出綁定 commit SHA 的證明 |
+| 1b `checks`（VPS） | `npm run rollout -- checks --venue <venue> [--proof <file>]` | `passed`、`sha`、`adapterRevision`。會重設該走廊進度，例行發版不要執行 |
 | 2 `contract` | `npm run rollout -- contract --venue <venue> --symbol TOKEN --create-address` | `miss`、`lot`、`tick`、`balances`、`created`／`addressVerified` |
 | 3 `loop` | `npm run test:closed-loop -- --venue <venue> --mode both --path1-symbol A --path2-symbol B --usd N --atomic-deposit-ptb --execute` | 兩筆已結算的 tradeId |
 
@@ -87,7 +88,7 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 - 第 3 關先不加 `--execute` 預演。每腿至少 1 USDT。允許虧損的驗收可加 `--allow-loss-test`。
 - 閉環帳本預設在 `/tmp`，可用 `--ledger` 指定正式 `ledger/` 以外的絕對路徑。有未決交易先對帳。
 - 閉環中的 Path 1 一律走 `return_to_cex`。`verifyLoop` 核對兩腿完整狀態序列後才升級到 `loop`。
-- 第 1 關需要開發依賴並執行完整測試，與 VPS 不跑完整測試的限制衝突，執行位置（待執行官確認）。
+- 第 1 關分兩段。完整測試只在本機或 CI 跑；`scripts/deploy-vps.sh` 會自動產出證明並放進 release 的 `CHECK_PROOF.json`。VPS 上的 `checks` 不跑測試，只核對 release 的 `RELEASE_SHA` 與證明相符、`adapterRevision` 與走廊設定未變、共用設定可讀、該所憑證齊全，通過才寫收據。
 
 ### 收據升級
 

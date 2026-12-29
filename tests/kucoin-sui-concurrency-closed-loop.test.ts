@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
@@ -20,9 +20,8 @@ test('distinct assets overlap, settle both JSONL trades and persist both entries
     const rows = loadRecords(f.ledgerPath)
     assert.deepEqual(rows.slice(0, 2).map(x => x.state), ['planned', 'planned'])
     assert.deepEqual(rows.filter(x => x.state === 'settled').map(x => x.tradeId).sort(), ['first', 'second'])
-    const entries: { txHash: string }[] = JSON.parse(readFileSync(f.accounting, 'utf8')).entries
-    assert.deepEqual(entries.map(x => x.txHash).sort(), ['p1', 'transfer'])
-    assert.equal(statSync(f.accounting).mode & 0o777, 0o600)
+    assert.deepEqual(rows.filter(x => x.state === 'settled').map(x => x.reference).sort(), ['p1', 'transfer'])
+    assert.equal(statSync(f.ledgerPath).mode & 0o777, 0o600)
     assert.ok(!readdirSync(f.dir).some(file => file.endsWith('.tmp')))
     assert.ok(f.events.includes('wait-p1') && f.events.includes('wait-p2') && f.events.includes('wait-transfer'))
 })

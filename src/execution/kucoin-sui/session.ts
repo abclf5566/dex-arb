@@ -12,6 +12,7 @@ import type { loadPolicy } from './riskGuard.ts'
 import type { KucoinSuiExecConfig, Path1Request } from './types.ts'
 import type { Dependencies } from './engine.ts'
 
+export type MockExchange = NonNullable<Parameters<typeof kucoin>[2]>
 export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2, r: Path1Request,
     dry: boolean, policy?: ReturnType<typeof loadPolicy>) {
     const { whitelistedSuiAddress: owner } = c

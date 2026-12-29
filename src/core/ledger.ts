@@ -12,7 +12,9 @@ export type Path2State = Common | DepositSale | 'kucoin_sui_buy_submitted' | 'ku
 export interface LedgerRecord {
     corridorId?: string;
     assetId?: string;
-    disposition?: 'retain_native' | 'return_to_cex' | 'replenish_native';
+    disposition?: 'retain_native' | 'return_to_cex' | 'replenish_native' | 'manual_reconcile_liquidated';
+    outcome?: 'settled' | 'aborted' | 'gas_only' | 'partial' | 'manual' | 'reconciled';
+    knownMovements?: Record<string,string>;
     tradeId: string;
     path: 1 | 2;
     symbol: string;
@@ -73,6 +75,10 @@ export function latestStates(rows: LedgerRecord[]) {
     }
     return states
 }
+// Single definition of a closed trade, shared by exposure, the ledger lint, deploy idle checks and reconciliation.
+export const isTerminal = (r: Pick<LedgerRecord, 'state' | 'realizedUsd'>) =>
+    r.state === 'settled' || r.state === 'aborted' || (r.state === 'failed' && Number.isFinite(r.realizedUsd));
+export const openTrades = (rows: LedgerRecord[]) => [...latestStates(rows).values()].filter(r => !r.dryRun && !isTerminal(r));
 export const hasTrade = (rows: LedgerRecord[], id: string) => latestStates(rows).has(id);
 export const inFlight = (rows: LedgerRecord[],path?:1|2) =>
     [...latestStates(rows).values()].filter(r => (!path||r.path===path) && !r.dryRun && !['settled', 'failed', 'aborted'].includes(r.state));

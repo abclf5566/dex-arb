@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync, realpathSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import type { Corridor } from './corridors.ts'
 import { exposure } from './corridors.ts'
 import { policyFor, verifiedMiss } from '../cex/registry.ts'
@@ -46,6 +46,32 @@ export function advance(c: Corridor, stage: Stage, evidence: object, owner?: str
     const tmp = join(dir, randomUUID())
     writeFileSync(tmp, JSON.stringify(receipt), { flag: 'wx', mode: 0o600, flush: true })
     renameSync(tmp, receiptPath(c))
+}
+// Stage 1 is split: the full check runs off the VPS and binds its result to a commit; the VPS only verifies that proof.
+type CheckProof = { sha: string; passed: boolean; at: number; corridors: Record<string, { adapterRevision: number; revision: string }> }
+const fullSha = (sha: unknown): sha is string => typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha)
+export function checkProof(sha: string, all: readonly Corridor[]): CheckProof {
+    if (!fullSha(sha)) throw Error('invalid_check_sha')
+    return { sha, passed: true, at: Date.now(),
+        corridors: Object.fromEntries(all.map(c => [c.id, { adapterRevision: c.adapterRevision, revision: revision(c) }])) }
+}
+export function releaseSha(root: string) {
+    const file = join(root, 'RELEASE_SHA'), name = basename(realpathSync(root))
+    const sha = existsSync(file) ? readFileSync(file, 'utf8').trim() : ''
+    if (!fullSha(sha) || !/^[0-9a-f]{7,40}$/.test(name) || !sha.startsWith(name)) throw Error('release_sha_unknown')
+    return sha
+}
+export function acceptChecks(c: Corridor, proof: CheckProof, sha: string, ready: { config: () => boolean; credentials: () => boolean }) {
+    if (proof?.passed !== true || !fullSha(proof.sha) || !proof.at) throw Error('invalid_check_proof')
+    if (proof.sha !== sha) throw Error('check_sha_mismatch')
+    const checked = proof.corridors?.[c.id]
+    if (checked?.adapterRevision !== c.adapterRevision) throw Error('check_adapter_revision_mismatch')
+    if (checked.revision !== revision(c)) throw Error('check_corridor_mismatch')
+    let configured = false
+    try { configured = ready.config() } catch { /* reported below */ }
+    if (!configured) throw Error('check_config_invalid')
+    if (!ready.credentials()) throw Error(c.exchange + '_credentials_missing')
+    advance(c, 'checks', { passed: true, sha, adapterRevision: c.adapterRevision, checkedAt: proof.at })
 }
 const flow = {
     1: ['planned','kucoin_order_placed','kucoin_order_filled','kucoin_withdraw_transfer_pending','withdrawal_submitted',

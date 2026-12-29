@@ -17,6 +17,7 @@ npm run check
 npm run watch -- --venue=all --dry-run --usd 10 --symbols CETUS,DEEP --max-ticks 1
 npm run test:closed-loop -- --atomic-deposit-ptb
 node scripts/export-dashboard.ts --out /tmp/status.json --ledger-dir ledger
+node scripts/reconcile.ts --trade-id <id>
 ```
 
 省略 `--venue` 只跑 KuCoin。未加 `--live --confirm-live` 時只預演。Windows 上 `npm run check` 需要 Docker。

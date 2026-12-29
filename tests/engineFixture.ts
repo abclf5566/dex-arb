@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext } from 'node:test';
 import * as exec from '../src/execution/kucoin-sui/index.ts';
-import { Ledger } from '../src/ledger/accounting.ts';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN, toRawUnits } from '../src/strategies/kucoin-sui-arb/tokens.ts';
 
 export const target = KUCOIN_SUI_TARGETS[0];
@@ -84,7 +83,8 @@ export function fixture(t: TestContext, path: 1 | 2, swapOutput = path === 1 ? 1
     }
     function assertManual(result: exec.LedgerRecord) {
         assert.equal(result.state, 'manual_reconcile_required');
-        assert.equal(new Ledger({ filePath: accounting }).list()[0]?.status, 'failed');
+        assert.ok(result.outcome === 'manual' || result.outcome === 'partial');
+        assert.equal(existsSync(accounting), false);
     }
     const loseLock = () => rmdirSync(ledgerPath + '.path' + path + '.lock');
     return { deps, sui, kucoin, order, events, states, assertAborted, assertManual, loseLock, ledgerPath, accounting, address };

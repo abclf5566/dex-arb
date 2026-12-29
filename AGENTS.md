@@ -26,7 +26,7 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/kucoin-sui/wat
 - `src/execution/sui/`：Sui 代幣清單與錢包金鑰載入。
 - `src/strategies/kucoin-sui-arb/`：共用的淨利計算、代幣正規化、Aftermath 客戶端。
 - `src/rules/validation.ts`：Sui 代幣身分驗證與機密遮罩。
-- `src/ledger/accounting.ts`：旁路會計檔，不決定封鎖。
+- `src/ops/`、`scripts/deploy-vps.sh`、`scripts/reconcile.ts`：部署判斷與對帳工具。
 - `src/cli/closedLoopTest.ts`、`scripts/rollout.ts`：三關驗收。
 - `src/bots/executor/bot.config.json`：`riskGuard.loadPolicy` 讀取的實盤開關，部署時換成共用檔。
 - `config/corridors/`：走廊設定。`deploy/`：systemd 單元。
@@ -37,7 +37,7 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/kucoin-sui/wat
 1. 所有交易所共用同一套引擎、下單、對帳與驗收。禁止複製引擎、在共用碼依交易所分支、另開下單入口。
 2. 資產只認鏈上 canonical ID 與 decimals，符號只供顯示與市場索引。
 3. 成交與到帳優先用該筆交易的 receipt 或交易所紀錄認定，不用共用錢包的餘額差。
-4. 結果不確定的寫入（下單、提幣、內轉、建址、簽送）禁止重送，保留本金待對帳。
+4. 結果不確定的寫入（下單、提幣、內轉、建址、簽送）禁止重送，保留本金待對帳。失敗結果只經 `src/core/outcome.ts` 寫入帳本。
 5. 協定或資金語意改變時提升 `adapterRevision` 並重跑三關。禁止手填、複製驗收紀錄或用 mock 解鎖。
 6. 不輸出或提交金鑰、`.env`、`config/wallets.json`、`ledger/`。不改 `config/rules.json` 與 `src/bots/executor/bot.config.json`。
 7. 沒有明確授權不得動用資金、建立真實地址或部署。部署只由套利錢包執行官執行。
@@ -45,4 +45,4 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/kucoin-sui/wat
 9. `src/**/*.ts` 最多 300 行（目標 250），單行最多 160 字元。停用碼直接刪除，禁止 import `archive/`。
 10. 架構、策略或狀態變更在同一 commit 更新對應文件與 `config/roadmap.json`。文件只寫現況，不寫修訂歷史。
 11. 提交前在本機跑 `npm run check`，不在 VPS 跑完整測試。
-12. `scripts/maintenance-gates.ts` 會擋下死碼與未使用匯出、共用引擎直接 import 特定交易所、`src/core/closedLoopCaps.ts` 以外的閉環上限、過時文件字樣，以及格式錯誤的 `ledger/*-sui-exec.jsonl`。
+12. `scripts/maintenance-gates.ts` 會擋下死碼與未使用匯出、共用引擎直接 import 特定交易所、`src/core/closedLoopCaps.ts` 以外的閉環上限、過時文件字樣、把整筆本金記為虧損，以及格式錯誤的 `ledger/*-sui-exec.jsonl`。

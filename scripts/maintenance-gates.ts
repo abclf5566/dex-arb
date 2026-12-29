@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, posix } from 'node:path'
-import type { LedgerRecord } from '../src/core/ledger.ts'
+import { isTerminal, type LedgerRecord } from '../src/core/ledger.ts'
 
 type Sources = Record<string, string>
 
@@ -85,7 +85,7 @@ export function deadCode(sources: Sources, entries: string[] = [], allowed: stri
   return findings
 }
 
-// TODO(round 4/5): drop these exports when the high-risk files may be edited.
+// TODO(round 5): drop these exports when the high-risk files may be edited.
 const deferredExports = [
   'src/core/dynamicSizing.ts#AMORTIZATION_MARGIN_BPS',
   'src/core/dynamicSizing.ts#maxSafeTradeUsd',
@@ -96,9 +96,8 @@ const deferredExports = [
 // verifyWalletCli is an npm script; strategy plugins are loaded dynamically by the strategy gate.
 const extraEntries = ['src/execution/sui/verifyWalletCli.ts', 'src/strategies/kucoin-sui-arb/index.ts']
 
-// TODO(round 4/5): move these behind the adapter registry. engine.ts is frozen and the rest would change watch's import graph.
+// TODO(round 5): move these behind the adapter registry; doing so changes watch's import graph.
 const deferredVenueImports = [
-  'src/execution/kucoin-sui/engine.ts -> src/cex/kucoinPrivateClient.ts',
   'src/execution/kucoin-sui/index.ts -> src/cex/kucoinPrivateClient.ts',
   'src/execution/kucoin-sui/session.ts -> src/cex/kucoin.ts',
   'src/execution/kucoin-sui/discovery.ts -> src/cex/kucoinMarkets.ts',
@@ -119,7 +118,7 @@ export function venueImports(sources: Sources, allowed = deferredVenueImports) {
 }
 
 const capsModule = 'src/core/closedLoopCaps.ts'
-// TODO(round 4/5): add exact "file:line text" entries here if a frozen high-risk file trips this gate.
+// TODO(round 5): add exact "file:line text" entries here if a frozen high-risk file trips this gate.
 const deferredCaps: string[] = []
 const capPatterns = [
   /(?<![\w.])2\.5(?![\w.])/,
@@ -159,7 +158,7 @@ const states: Record<LedgerRecord['state'], true> = {
   kucoin_order_filled: true, kucoin_withdraw_transfer_pending: true, withdrawal_submitted: true, withdrawal_confirmed_onchain: true,
   kucoin_sui_buy_submitted: true, kucoin_sui_bought: true, kucoin_sui_transfer_pending: true,
 }
-// manual_reconcile_liquidated is written by operators when closing a reconciled trade.
+// manual_reconcile_liquidated closes a reconciled trade whose funds were recovered outside the engine.
 const dispositions = ['retain_native', 'return_to_cex', 'replenish_native', 'manual_reconcile_liquidated']
 const isStr = (v: unknown) => typeof v === 'string'
 const isNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
@@ -170,7 +169,8 @@ const required: Record<string, (v: unknown) => boolean> = {
 }
 const optional: Record<string, (v: unknown) => boolean> = {
   ...Object.fromEntries(['corridorId', 'assetId', 'reason', 'detail', 'suiDeltaRaw', 'reference', 'sellSize', 'netUsdt', 'remainingSize'].map(k => [k, isStr])),
-  realizedUsd: isNum, realizedBps: isNum, edgeBps: isNum, before: isMap, after: isMap,
+  realizedUsd: isNum, realizedBps: isNum, edgeBps: isNum, before: isMap, after: isMap, knownMovements: isMap,
+  outcome: v => ['settled', 'aborted', 'gas_only', 'partial', 'manual', 'reconciled'].includes(v as string),
   disposition: v => dispositions.includes(v as string),
 }
 
@@ -190,7 +190,7 @@ export function lintLedger(text: string, corridorId?: string) {
     const id = String(r.tradeId)
     if (closed.has(id)) bad('record after terminal state for ' + id)
     if (r.state === 'settled' && !isNum(r.realizedUsd)) bad('settled without realizedUsd')
-    if (r.state === 'settled' || r.state === 'aborted' || (r.state === 'failed' && isNum(r.realizedUsd))) closed.add(id)
+    if (isTerminal(r as unknown as LedgerRecord)) closed.add(id)
   })
   return out
 }
@@ -200,6 +200,13 @@ export function lintLedgerDir(dir: string) {
     .flatMap(n => lintLedger(readFileSync(join(dir, n), 'utf8'), n.slice(0, -'-exec.jsonl'.length)).map(m => n + ' ' + m))
 }
 
+// Booking the whole principal as a loss hides what actually happened; failures go through outcomeRecord.
+const fullLoss = /(?:^|[=(,:?{]|\breturn)\s*-\s*(?:[\w$]+\.)*(?:usd|tradeUsd|principal)\b|\b0\s*-\s*(?:[\w$]+\.)*usd\b|-1\s*\*\s*(?:[\w$]+\.)*usd\b|\busd\s*\*\s*-1\b/
+export function fullLossWrites(sources: Sources) {
+  return Object.entries(sources).filter(([f]) => !f.startsWith('tests/')).flatMap(([f, s]) => s.split('\n').flatMap((line, i) =>
+    !/^\s*\/\//.test(line) && fullLoss.test(line) ? ['full-principal loss write: ' + f + ':' + (i + 1)] : []))
+}
+
 export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const sources = loadSources(root)
   return [
@@ -207,6 +214,7 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
     ['Shared engine venue isolation', () => venueImports(sources)],
     ['Single caps module', () => scatteredCaps(sources)],
     ['No stale docs', () => staleDocs(loadDocs(root))],
+    ['No full-principal loss writes', () => fullLossWrites(sources)],
     ['Ledger schema', () => lintLedgerDir(join(root, 'ledger'))],
   ]
 }

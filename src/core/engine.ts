@@ -60,9 +60,6 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
         const state = exposure(loadRecords(file), corridor.id, new Set([id]))
         if (state.paused || hasManualReconcile(state.riskRows) || state.blocked.has(assetId)) throw Error('manual_reconcile_required')
     }
-    function failure(info: Partial<LedgerRecord>) {
-        return record(pending ? 'manual_reconcile_required' : 'aborted', info)
-    }
-    return { plan, record, assertCanCommit, failure, assertLock: lock.assertLock, markPending: () => { pending = true },
+    return { plan, record, assertCanCommit, assertLock: lock.assertLock, markPending: () => { pending = true },
         isPending: () => pending, release: () => { unlock?.(); lock.release() } }
 }

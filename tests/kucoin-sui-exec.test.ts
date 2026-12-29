@@ -180,7 +180,7 @@ test('live reverse swap, transfer, credit and sell', async () => {
     assert.deepEqual(events.filter(x=>x!=='balance'), ['simulate', 'simulate', 'swap', 'simulate', 'simulate', 'transfer', 'credit', 'test-p2-in-tok 2200', 'lookup', 'sell', 'lookup', 'buy', 'buy-sui', 'xfer-sui', 'test-xfer-sui 10.88', 'withdraw', 'withdraw-sui'])
 });
 
-import {existsSync,readFileSync} from 'node:fs'
+import {existsSync} from 'node:fs'
 import {runCli} from '../scripts/exec-kucoin-sui.ts'
 test('real Cetus commands verify both pool types and guard output without gas splits',()=>{
     const i:exec.Swap={owner:defaults.whitelistedSuiAddress,recipient:defaults.whitelistedSuiAddress,
@@ -238,7 +238,7 @@ test('bucket IDs, lifecycle lock, withdrawal reuse and actual accounting',async(
     const result=await exec.executePath1(request,deps)
     assert.equal(result.realizedUsd,22)
     assert.ok(!events.includes('withdraw')&&!existsSync(ledgerPath+'.path1.lock'))
-    assert.equal(JSON.parse(readFileSync(ledgerPath+'.accounting.json','utf8')).entries[0].netProfit,22)
+    assert.equal(result.outcome,'settled')
     await assert.rejects(exec.executePath1(request,deps),/duplicate/)
 })
 test('missing internal credit records loss and blocks all later trades',async()=>{
@@ -246,9 +246,9 @@ test('missing internal credit records loss and blocks all later trades',async()=
     deps.kucoin!.innerTransfer=async()=>({orderId:'ignored'})
     const result=await exec.executePath1(request,deps)
     assert.equal(result.reason,'inner_transfer_not_credited')
-    assert.equal(result.realizedUsd,-20)
+    assert.equal(result.realizedUsd,undefined)
     assert.throws(()=>exec.riskStats(exec.loadRecords(ledgerPath)),/manual_reconcile/)
-    assert.equal(JSON.parse(readFileSync(ledgerPath+'.accounting.json','utf8')).entries[0].status,'failed')
+    assert.equal(result.outcome,'manual')
 })
 test('CLI and config reject invalid bounds before network access',async()=>{
     for(const [maxSlippageBps,minEdgeBps] of [[1,10],[200,10000],[50,10.5]])
@@ -599,10 +599,11 @@ for (const [path, run] of [[1, exec.executePath1], [2, exec.executePath2]] as co
 test('failure after a side effect starts still requires reconciliation and records the loss', async () => {
     const { deps, ledgerPath } = fixture()
     deps.kucoin!.placeOrder = async () => { throw Error('order rejected') }
+    assert.ok(!existsSync(ledgerPath + '.accounting.json'))
     const result = await exec.executePath1(request, deps)
     assert.equal(result.state, 'manual_reconcile_required')
-    assert.equal(result.realizedUsd, -request.usd)
-    assert.equal(JSON.parse(readFileSync(ledgerPath + '.accounting.json', 'utf8')).entries[0].status, 'failed')
+    assert.equal(result.realizedUsd, undefined)
+    assert.equal(result.outcome, 'manual')
     await assert.rejects(exec.executePath2({ ...request, tradeId: 'next' }, deps), /manual_reconcile_required/)
 })
 

@@ -4,7 +4,7 @@
 
 ## 帳本
 
-`ledger/<id>-exec.jsonl` 是唯一真相。只能追加，每個 `tradeId` 以最後一筆為準（`src/core/ledger.ts` 的 `latestStates`）。封鎖、額度、熔斷與看板都讀它。旁邊的 `*.accounting.json` 只是旁路紀錄，人工對帳後不會更新。
+`ledger/<id>-exec.jsonl` 是唯一真相。只能追加，每個 `tradeId` 以最後一筆為準（`src/core/ledger.ts` 的 `latestStates`）。封鎖、額度、熔斷與看板都讀它。沒有其他會計檔。
 
 ## 掃描與派單
 
@@ -60,18 +60,21 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
 
 ## 結果對照
 
-| 情況 | `state` | `realizedUsd` |
-| --- | --- | --- |
-| 完成 | `settled` | Path 2：回補 SUI − 投入 − gas。Path 1：有重疊或多所時用本筆資金流，否則用前後快照差 |
-| 送出任何資金動作前失敗 | `aborted` | 不記 |
-| USDT 不足、IOC 未成交 | `aborted`（`insufficient_kucoin_usdt`、`ioc_unfilled`） | 不記 |
-| 最後送出的換幣交易 `FAILURE` 且只有錢包 SUI gas 變動 | `aborted`（`onchain_tx_failed_gas_only`） | gas 變動 |
-| 續賣 6 筆後仍有餘量 | `manual_reconcile_required` | 實際所得 − 本金，另記 `netUsdt`、`remainingSize` |
-| 其他已送出後的失敗 | `manual_reconcile_required` | 暫列 `-usd` 或更低，不是實際損益 |
+結果由 `src/core/outcome.ts` 的 `outcomeRecord` 轉成帳本欄位，失敗分類在 `failureOutcome.ts`。
 
-注意：`knownFailureOutcome` 不分路徑。Path 1 若出現 `onchain_tx_failed_gas_only`，已提幣的代幣可能仍在錢包，須人工核對。
+| 情況 | `state` / `outcome` | `realizedUsd` 與其他欄位 |
+| --- | --- | --- |
+| 完成 | `settled` / `settled` | Path 2：回補 SUI − 投入 − gas。Path 1：有重疊或多所時用本筆資金流，否則用前後快照差 |
+| 送出任何資金動作前失敗 | `aborted` / `aborted` | 不記 |
+| USDT 不足、IOC 未成交 | `aborted`（`insufficient_kucoin_usdt`、`ioc_unfilled`） | 不記 |
+| **僅 Path 2**：進場換幣 `FAILURE` 且只有錢包 SUI gas 變動 | `aborted` / `gas_only`（`onchain_tx_failed_gas_only`） | gas 變動，另記 `suiDeltaRaw` |
+| 續賣 6 筆後仍有餘量 | `manual_reconcile_required` / `partial` | 實際所得 − 本金，另記 `netUsdt`、`remainingSize` |
+| 其他已送出後的失敗，含 Path 1 換回交易失敗 | `manual_reconcile_required` / `manual` | 不記損益。`knownMovements` 記已知資金流，`remainingSize` 記已知餘量 |
+| 對帳工具結案 | `settled` 或 `aborted` / `reconciled` | 依證據算出的損益 |
 
 ## 終態與封鎖
+
+終態只由 `src/core/ledger.ts` 的 `isTerminal` 定義，額度、帳本檢查、部署空檔與對帳共用。
 
 | 最新狀態 | 終態 | 影響 |
 | --- | --- | --- |
@@ -80,5 +83,5 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
 | `manual_reconcile_required`、無損益的 `failed`、重啟後殘留的中間狀態 | 否 | 占用本金。有 `assetId` 與 `corridorId` 時只封鎖該資產（`asset_paused`），否則停整條走廊 |
 
 - 熔斷：當日（UTC+8）虧損達 5 USD 或連續 2 次失敗即停走廊；`--disable-circuit-breaker` 可關閉。
-- 人工對帳：核對委託、充提與鏈上 receipt，經授權後以同一 `tradeId` 追加一筆終態與實際 `realizedUsd`，沿用原 `corridorId`、`assetId`、`path`、`symbol`、`usd`。手動出清的 `disposition` 可填 `manual_reconcile_liquidated`。每個 `tradeId` 只能有一筆終態，之後不得再追加。不刪帳、不重送。
+- 對帳先用 `scripts/reconcile.ts`（見 [incident-playbook.md](incident-playbook.md)）。工具無法結案時才人工處理：核對委託、充提與鏈上 receipt，經授權後以同一 `tradeId` 追加一筆終態與實際 `realizedUsd`，沿用原 `corridorId`、`assetId`、`path`、`symbol`、`usd`。手動出清的 `disposition` 可填 `manual_reconcile_liquidated`。每個 `tradeId` 只能有一筆終態，之後不得再追加。不刪帳、不重送。
 - 預演只寫 `dryRun: true` 的 `planned`，不影響實盤狀態。

@@ -39,6 +39,8 @@ export interface SpotExchange extends ExchangePort {
     market(symbol:string):Promise<MarketRules>
     network(currency:string):Promise<NetworkStatus|null>
     mid(symbol:string):Promise<number>
+    // Read-only lookup of a past order by exchange ID, still bound to its client ID.
+    findOrder?(symbol:string, oid:string, id:string):Promise<Order|null>
 }
 
 export async function accountTotal(k: ExchangePort, currency: string) {
@@ -73,6 +75,7 @@ export function contextualOrders(venue: Venue, live: boolean, read: SpotExchange
     const byId = new Map<string, { symbol: string; oid: string }>()
     return {
         market,
+        findOrder: (symbol: string, oid: string, id: string) => lookup(symbol, oid, id),
         async getOrderByClientOid(oid, symbol) {
             if (!symbol) throw Error('missing_pair')
             try {
@@ -105,7 +108,7 @@ export function contextualOrders(venue: Venue, live: boolean, read: SpotExchange
             byId.set(orderId, { symbol: order.symbol, oid: order.clientOid })
             return { orderId }
         }
-    } satisfies Pick<SpotExchange, 'market' | 'getOrderByClientOid' | 'getOrder' | 'placeOrder'>
+    } satisfies Pick<SpotExchange, 'market' | 'findOrder' | 'getOrderByClientOid' | 'getOrder' | 'placeOrder'>
 }
 
 const MAX_GET_ORDER_NOT_FOUND_RETRIES = 5

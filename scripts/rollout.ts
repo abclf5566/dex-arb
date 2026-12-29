@@ -1,13 +1,16 @@
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { parseArgs } from 'node:util'
 import { bind, validateAdapters, corridorFor, primary } from '../src/adapters/index.ts'
-import { advance, assertStage } from '../src/core/rollout.ts'
-import type { Corridor } from '../src/core/corridors.ts'
+import { acceptChecks, advance, assertStage, checkProof, releaseSha } from '../src/core/rollout.ts'
+import { corridors, type Corridor } from '../src/core/corridors.ts'
 import { validate } from '../src/execution/kucoin-sui/discovery.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 import { policyFor } from '../src/cex/registry.ts'
-import { proxyFor } from '../src/cex/ccxtFactory.ts'
+import { hasCredentials, proxyFor } from '../src/cex/ccxtFactory.ts'
 import { loadPolicy } from '../src/execution/kucoin-sui/riskGuard.ts'
 import { baseLot, raw } from '../src/core/amounts.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
@@ -44,18 +47,41 @@ async function probe(c:Corridor,symbol:string) {
     console.log(JSON.stringify(evidence))
 }
 
+const root = realpathSync(fileURLToPath(new URL('..', import.meta.url)))
+// Local or CI only. Writes a proof bound to a clean HEAD and never touches receipts.
+function localChecks(out: string) {
+    const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim()
+    const clean = () => {
+        if (realpathSync(git('rev-parse', '--show-toplevel')) !== root) throw Error('local_checkout_required')
+        if (git('status', '--porcelain', '--untracked-files=no')) throw Error('dirty_checkout')
+        return git('rev-parse', 'HEAD')
+    }
+    const sha = clean(), cli = process.env.npm_execpath
+    if (!cli || spawnSync(process.execPath, [cli, 'run', 'check'], { cwd: root, stdio: 'inherit' }).status !== 0) throw Error('checks_failed')
+    if (clean() !== sha) throw Error('checkout_changed')
+    writeFileSync(out, JSON.stringify(checkProof(sha, corridors)) + '\n')
+    console.log(JSON.stringify({ event: 'checks_proven', sha, out }))
+}
+function remoteChecks(c: Corridor, file?: string) {
+    if (realpathSync('.') !== root) throw Error('run_from_release_root')
+    const sha = releaseSha(root)
+    acceptChecks(c, JSON.parse(readFileSync(file ?? join(root, 'CHECK_PROOF.json'), 'utf8')), sha, {
+        config: () => { validateAdapters(c); const p = loadPolicy(); return !!p.owner && p.cap > 0 },
+        credentials: () => hasCredentials(c.exchange),
+    })
+    console.log(JSON.stringify({ event: 'checks_accepted', corridor: c.id, sha }))
+}
+
 try {
     const { positionals, values } = parseArgs({ allowPositionals: true, options: {
-        venue: { type:'string' }, symbol: { type: 'string' }, 'create-address': { type: 'boolean' }
+        venue: { type:'string' }, symbol: { type: 'string' }, 'create-address': { type: 'boolean' }, proof: { type: 'string' }
     } })
     const corridor=corridorFor(values.venue??primary.exchange)
     const [stage] = positionals
     if (positionals.length !== 1) throw Error('invalid_stage')
-    if (stage === 'checks') {
-        const cli = process.env.npm_execpath
-        if (!cli || spawnSync(process.execPath, [cli, 'run', 'check'], { stdio: 'inherit' }).status !== 0) throw Error('checks_failed')
-        advance(corridor, 'checks', { passed: true })
-    } else if (stage === 'contract' && values.symbol && values['create-address']) await probe(corridor,values.symbol)
+    if (stage === 'local-checks' && values.proof) localChecks(values.proof)
+    else if (stage === 'checks') remoteChecks(corridor, values.proof)
+    else if (stage === 'contract' && values.symbol && values['create-address']) await probe(corridor,values.symbol)
     else throw Error('invalid_stage_or_missing_consent')
 } catch (error) {
     console.error(JSON.stringify({ event: 'rollout_blocked', reason: redactErrorMessage(error) }))

@@ -150,7 +150,7 @@ function recentTrade(r: LedgerRecord & { corridorId: string }): RecentTrade {
     return {
         tradeId: String(r.tradeId).slice(0, 64), corridorId: r.corridorId, path: r.path === 2 ? 2 : 1,
         symbol: String(r.symbol ?? '').slice(0, 20), usd: finite(r.usd) ? r.usd : 0, state: String(r.state).slice(0, 40),
-        disposition: text(r.disposition, 20), at: r.at, realizedUsd: num(r.realizedUsd), realizedBps: num(r.realizedBps),
+        disposition: text(r.disposition, 32), at: r.at, realizedUsd: num(r.realizedUsd), realizedBps: num(r.realizedBps),
         edgeBps: num(r.edgeBps), reference: text(r.reference, 80),
         reason: reason === undefined ? null : redactErrorMessage(String(reason)).slice(0, 80),
     }

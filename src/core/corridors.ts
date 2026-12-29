@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { latestStates, type LedgerRecord } from './ledger.ts'
+import { openTrades, type LedgerRecord } from './ledger.ts'
 
 export interface Corridor {
     adapterRevision: number
@@ -58,8 +58,7 @@ export function exposure(rows: LedgerRecord[], corridor: string, active = new Se
     for (const row of rows) {
         if ((row.corridorId ?? 'kucoin-sui') !== corridor) throw Error('ledger_corridor_mismatch')
     }
-    for (const r of latestStates(rows).values()) {
-        if (r.dryRun || ['settled','aborted'].includes(r.state) || (r.state === 'failed' && Number.isFinite(r.realizedUsd))) continue
+    for (const r of openTrades(rows)) {
         used += cents(r.usd)
         if (active.has(r.tradeId) && !['manual_reconcile_required', 'failed'].includes(r.state)) continue
         if (typeof r.assetId !== 'string' || !r.assetId || !r.corridorId) paused = true

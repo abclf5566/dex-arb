@@ -61,6 +61,15 @@ function cached<V extends Venue>(venue:V, proxy:string,auth?:Auth) {
 export function publicClient<V extends Venue>(venue:V,request?:typeof fetch) {
     return request ? create(venue,DIRECT,undefined,request) : cached(venue,DIRECT)
 }
+// Close of the one-minute candle containing `at`.
+export async function historicalPrice(venue: string, currency: string, at: number, request?: typeof fetch) {
+    if (!supportedVenue(venue)) throw Error('unsupported_adapter')
+    const minute = Math.floor(at / 60000) * 60000
+    const [candle] = await (await publicClient(venue, request)).fetchOHLCV(currency + '/USDT', '1m', minute, 1)
+    const close = Number(candle?.[4])
+    if (candle?.[0] !== minute || !(close > 0) || !Number.isFinite(close)) throw Error('historical_price_unavailable')
+    return close
+}
 export async function privateApi<V extends Venue>(venue:V,proxyUrl?:string,env:Env=process.env,options:ClientOptions={}) {
     const proxy=proxyFor(venue,proxyUrl,env)
     const auth=credentials(venue,env,options.credentials)

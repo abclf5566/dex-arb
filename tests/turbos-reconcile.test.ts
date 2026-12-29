@@ -146,3 +146,23 @@ test('Path 2 partial sells that never complete stop after the bounded resells an
     assert.ok(Math.abs(result.realizedUsd! - (Number(result.netUsdt) - request.usd)) < 1e-9)
     assert.ok(!f.events.includes('buy-sui'))
 })
+
+test('Path 1 gas-only FAILURE keeps the bought tokens in manual reconcile without booking -usd', async t => {
+    const f = fixture(t)
+    const sign = f.adapter.signAndExecute
+    f.adapter.signAndExecute = async b => {
+        const e = await sign(b)
+        return { ...e, success: false, digest: FAILED, gasEffects: { netRaw: 1_000n },
+            balanceChanges: [{ owner, coinType: sui, amount: -1_000n }] }
+    }
+    const readTx = async () => ({ status: 'FAILURE', balanceChanges: [{ owner, coinType: sui, amount: -1_000n }] })
+    const result = await executePath1(first, { ...f.deps, readTx })
+    assert.equal(result.state, 'manual_reconcile_required', JSON.stringify(result))
+    assert.equal(result.outcome, 'manual')
+    assert.equal(result.reference, FAILED)
+    assert.equal(result.realizedUsd, undefined)
+    assert.equal(result.realizedBps, undefined)
+    assert.ok(Number(result.knownMovements?.spentUsdt) > 0)
+    assert.equal(result.knownMovements?.failedTxGasDeltaMist, '-1000')
+    assert.ok(Number(result.remainingSize) > 0)
+})

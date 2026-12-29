@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deadCode, lintLedger, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
+import { deadCode, fullLossWrites, lintLedger, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
 
 test('dead code gate flags unreachable files and unused exports', () => {
   const clean = {
@@ -73,4 +73,10 @@ test('ledger lint skips a missing directory and checks only exec ledgers', t => 
   assert.deepEqual(lintLedgerDir(dir), [])
   writeFileSync(join(dir, 'x-sui-exec.jsonl'), jsonl({ usd: -1 }))
   assert.deepEqual(lintLedgerDir(dir), ['x-sui-exec.jsonl line 1: invalid usd'])
+})
+
+test('loss gate forbids booking the full principal as a loss', () => {
+  for (const line of ['let loss=-r.usd', 'return record("failed", { realizedUsd: -usd })', 'const x = 0 - c.usd', 'loss = -1 * usd'])
+    assert.equal(fullLossWrites({ 'src/x.ts': line }).length, 1, line)
+  assert.deepEqual(fullLossWrites({ 'src/x.ts': 'const realizedUsd = proceeds - c.usd\n// loss = -usd' }), [])
 })

@@ -1,0 +1,238 @@
+import { decimal, scaledUnits } from '../core/amounts.ts'
+import { acquirePathLock } from '../core/concurrency.ts'
+import { appendTransition, isTerminal, loadRecords, type LedgerRecord } from '../core/ledger.ts'
+import type { ExchangePort, Order } from '../core/ports.ts'
+import { matchesDepositDigest } from '../execution/kucoin-sui/engineHelpers.ts'
+import { failedTxGasOnlyDelta, normalizeSuiTxDigest, receivedFromTxReceipt, type TxReceipt } from '../execution/kucoin-sui/suiChecks.ts'
+import { normalizeSuiHexAddress } from '../execution/sui/walletKey.ts'
+import { SUI_TOKEN, canonicalCoinTypeMatches } from '../strategies/kucoin-sui-arb/tokens.ts'
+
+type Withdrawal = Awaited<ReturnType<ExchangePort['listWithdrawals']>>['items'][number] & { fee?: string; withdrawFee?: string }
+type Asset = { currency: string; market: string; coinType: string; decimals: number }
+// Read-only by construction: no order, transfer, withdrawal or address-creation capability.
+export interface ReconcilePorts {
+    owner: string
+    asset: (symbol: string, assetId: string) => Promise<Asset>
+    order: (market: string, clientOid: string, id?: string) => Promise<Order | null>
+    deposits: ExchangePort['listDeposits']
+    withdrawals: ExchangePort['listWithdrawals']
+    receipt: (digest: string) => Promise<TxReceipt | null>
+    price: (currency: string, at: number) => Promise<number>
+}
+type Evidence = { orders?: Record<string, string>; txs?: string[]; withdrawals?: string[]; maxDustUsd?: number }
+type Proposal = Pick<LedgerRecord, 'state' | 'reason' | 'detail' | 'reference' | 'disposition' | 'realizedUsd' | 'realizedBps' |
+    'suiDeltaRaw' | 'remainingSize' | 'knownMovements' | 'outcome'>
+
+const NATIVE: Asset = { currency: 'SUI', market: 'SUI-USDT', coinType: SUI_TOKEN.coinType, decimals: 9 }
+const orderStates: Record<string, 'buy' | 'sell'> = { kucoin_order_placed: 'buy', kucoin_sell_submitted: 'sell', kucoin_sui_buy_submitted: 'buy' }
+const units = (v: string, d: number) => scaledUnits(v, d, false)
+const value = (n: bigint, d: number) => Number(n) / 10 ** d
+const signed = (n: bigint, d: number) => (n < 0n ? '-' : '') + decimal(n < 0n ? -n : n, d)
+
+function tradeRows(file: string, tradeId: string) {
+    const rows = loadRecords(file).filter(r => r.tradeId === tradeId && r.dryRun === false)
+    if (!rows.length) throw Error('trade_not_found')
+    return rows
+}
+
+async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
+    const first = rows[0], last = rows.at(-1)!, { path, tradeId, usd } = first
+    if (!first.assetId) throw Error('asset_unknown')
+    const token = await p.asset(first.symbol, first.assetId)
+    if (!canonicalCoinTypeMatches(token.coinType, first.assetId)) throw Error('identity')
+    const owner = normalizeSuiHexAddress(p.owner)
+    const blockers: string[] = [], evidence: string[] = []
+    const has = (s: string) => rows.some(r => r.state === s)
+    const ref = (s: string) => rows.find(r => r.state === s)?.reference
+    let usdt = 0n, sui = 0n, moved = false, manual = false, reference = last.reference
+    const held = { cex: 0n, wallet: 0n }, cexSui = { n: 0n }
+    const cexAdd = (a: Asset, n: bigint) => { if (a === NATIVE) { sui += n; cexSui.n += n } else held.cex += n }
+    const receipts = new Map<string, TxReceipt>()
+    const read = async (digest: string) => {
+        const r = receipts.get(digest) ?? await p.receipt(digest)
+        if (!r) blockers.push('receipt_unavailable:' + digest)
+        else receipts.set(digest, r)
+        return r
+    }
+
+    // Orders recorded by the engine, plus operator-supplied orders keyed by their own client ID.
+    const orders = new Map<string, { a: Asset; side?: 'buy' | 'sell'; id?: string }>()
+    for (const r of rows) {
+        const side = orderStates[r.state]
+        if (!side || !r.reference) continue
+        const native = r.state === 'kucoin_sui_buy_submitted' || (path === 1 && side === 'sell')
+        orders.set(r.reference, { a: native ? NATIVE : token, side, id: r.state === 'kucoin_order_placed' ? ref('kucoin_order_filled') : undefined })
+    }
+    for (const [key, id] of Object.entries(ev.orders ?? {})) {
+        const [market, oid] = key.includes(':') ? key.split(':') : ['', key]
+        const known = orders.get(oid)
+        if (known) known.id = id
+        else {
+            const a = market === 'SUI' ? NATIVE : market === token.currency ? token : undefined
+            if (!a) throw Error('invalid_order_mapping:' + key)
+            orders.set(oid, { a, id })
+            manual = true
+        }
+    }
+    const seen = new Set<string>()
+    for (const [oid, { a, side, id }] of orders) {
+        const o = await p.order(a.market, oid, id)
+        if (!o) { blockers.push('order_not_found:' + oid); continue }
+        if ((id && o.id !== id) || (o.clientOid !== undefined && o.clientOid !== oid) || o.symbol !== a.market ||
+            !['buy', 'sell'].includes(o.side) || (side && o.side !== side) || seen.has(o.id)) { blockers.push('order_mismatch:' + oid); continue }
+        seen.add(o.id)
+        if (o.isActive !== false) { blockers.push('order_active:' + oid); continue }
+        const size = units(o.dealSize, a.decimals), funds = units(o.dealFunds, 18)
+        evidence.push(['order', o.id, o.side, o.dealSize, a.currency, 'for', o.dealFunds, 'USDT fee', o.fee, o.feeCurrency].join(' '))
+        if (size === 0n && funds === 0n) continue
+        moved = true
+        const sign = o.side === 'buy' ? 1n : -1n
+        cexAdd(a, sign * size)
+        usdt -= sign * funds
+        if (units(o.fee, 18) > 0n) {
+            if (o.feeCurrency === 'USDT') usdt -= units(o.fee, 18)
+            else if (o.feeCurrency === a.currency) cexAdd(a, -units(o.fee, a.decimals))
+            else blockers.push('unsupported_fee:' + o.feeCurrency)
+        }
+    }
+
+    // Withdrawals: the engine's own, found by ID or remark, plus operator-supplied IDs.
+    const out = path === 1 ? token : NATIVE
+    const attempted = has(path === 1 ? 'kucoin_withdraw_transfer_pending' : 'kucoin_sui_transfer_pending')
+    const ownId = ref('withdrawal_submitted')
+    const extra = new Set(ev.withdrawals ?? [])
+    const withdrawalDigests = new Set<string>()
+    if (attempted || ownId || extra.size) {
+        let found = false
+        for (const a of extra.size ? [token, NATIVE] : [out]) {
+            for (const w of (await p.withdrawals(a.currency, first.at)).items as Withdrawal[]) {
+                const own = a === out && (ownId ? w.id === ownId : w.remark === tradeId || w.clientOid === tradeId)
+                if (!own && !extra.has(w.id)) continue
+                if (own) found = true
+                else {
+                    extra.delete(w.id)
+                    // A withdrawal submitted just before a crash has no recorded ID; the operator identifies it.
+                    if (!ownId && attempted && a === out && !found) found = true
+                    else manual = true
+                }
+                evidence.push('withdrawal ' + w.id + ' ' + w.amount + ' ' + a.currency + ' ' + w.status)
+                if (w.currency !== a.currency || !w.address || normalizeSuiHexAddress(w.address) !== owner) {
+                    blockers.push('withdrawal_mismatch:' + w.id); continue
+                }
+                if (['FAILURE', 'FAILED', 'CANCELLED'].includes(w.status)) continue
+                if (w.status !== 'SUCCESS') { blockers.push('withdrawal_pending:' + w.id); continue }
+                const digest = normalizeSuiTxDigest(w.walletTxId)
+                if (!digest) { blockers.push('withdrawal_tx_unknown:' + w.id); continue }
+                const r = await read(digest)
+                if (!r) continue
+                const got = receivedFromTxReceipt(r, owner, a.coinType), amount = units(w.amount, a.decimals)
+                if (got <= 0n || got > amount) { blockers.push('withdrawal_mismatch:' + w.id); continue }
+                withdrawalDigests.add(digest)
+                // Some venues report the net amount with the fee beside it.
+                const fee = w.fee ?? w.withdrawFee
+                cexAdd(a, -(got === amount && fee ? amount + units(fee, a.decimals) : amount))
+                if (a === NATIVE) sui += got
+                else held.wallet += got
+                moved = true
+            }
+        }
+        if ((attempted || ownId) && !found) blockers.push('withdrawal_not_found:' + (ownId ?? tradeId))
+        for (const id of extra) blockers.push('withdrawal_not_found:' + id)
+    }
+
+    // The wallet's own transactions.
+    const digests = new Set<string>()
+    for (const r of rows) {
+        if (!['sui_swap_confirmed', 'sui_deposit_submitted', 'kucoin_deposit_credited', 'manual_reconcile_required', 'failed'].includes(r.state)) continue
+        const d = normalizeSuiTxDigest(r.reference)
+        if (d) digests.add(d)
+    }
+    for (const t of ev.txs ?? []) {
+        const d = normalizeSuiTxDigest(t)
+        if (!d) throw Error('invalid_tx:' + t)
+        digests.add(d)
+    }
+    const into = path === 1 ? NATIVE : token
+    let gasOnly = 0, deposits = 0
+    const depositList = digests.size ? (await p.deposits(into.currency, first.at)).items : []
+    for (const d of digests) {
+        if (withdrawalDigests.has(d)) continue
+        const r = await read(d)
+        if (!r) continue
+        const gas = failedTxGasOnlyDelta(r, owner)
+        if (gas !== undefined) { sui += gas; gasOnly++; evidence.push('tx ' + d + ' FAILURE gas ' + gas); continue }
+        if (r.status !== 'SUCCESS') { blockers.push('tx_unexplained:' + d); continue }
+        let touched = false
+        for (const c of r.balanceChanges) {
+            if (normalizeSuiHexAddress(c.owner) !== owner || c.amount === 0n) continue
+            touched = true
+            if (canonicalCoinTypeMatches(c.coinType, NATIVE.coinType)) sui += c.amount
+            else if (canonicalCoinTypeMatches(c.coinType, token.coinType)) held.wallet += c.amount
+            else blockers.push('tx_foreign_asset:' + d)
+        }
+        if (!touched) { blockers.push('tx_unexplained:' + d); continue }
+        moved = true
+        reference = d
+        evidence.push('tx ' + d + ' SUCCESS')
+        const dep = depositList.find(x => x.currency === into.currency && matchesDepositDigest(x.walletTxId, d))
+        if (!dep) {
+            if (rows.some(x => x.reference === d && ['sui_deposit_submitted', 'kucoin_deposit_credited'].includes(x.state)))
+                blockers.push('deposit_not_found:' + d)
+            continue
+        }
+        evidence.push('deposit ' + d + ' ' + dep.amount + ' ' + into.currency + ' ' + dep.status)
+        if (dep.status !== 'SUCCESS') { blockers.push('deposit_pending:' + d); continue }
+        cexAdd(into, units(dep.amount, into.decimals))
+        deposits++
+    }
+    if (has('sui_swap_submitted') && !digests.size) blockers.push('swap_tx_unknown')
+    if (has('sui_deposit_submitted') && !deposits && !blockers.some(b => b.startsWith('deposit_'))) blockers.push('deposit_not_found')
+    // Earlier unwind slices are not in the ledger; the operator must supply them.
+    const sold = /soldRaw=(\d+)/.exec(last.detail ?? '')
+    if (path === 1 && sold && BigInt(sold[1]) > 0n && !ev.txs?.length) blockers.push('unwind_slices_missing')
+
+    const left = held.cex + held.wallet
+    const price = await p.price('SUI', last.at)
+    if (!(price > 0) || !Number.isFinite(price)) throw Error('historical_price_unavailable')
+    const realizedUsd = value(usdt, 18) + value(sui, 9) * price
+    const remaining = { currency: token.currency, total: signed(left, token.decimals), cex: signed(held.cex, token.decimals),
+        wallet: signed(held.wallet, token.decimals) }
+    if (held.cex < 0n || held.wallet < 0n) blockers.push('negative_inventory')
+    if (left > 0n) {
+        const dust = value(left, token.decimals) * await p.price(token.currency, last.at)
+        if (!(dust <= (ev.maxDustUsd ?? 0.05))) blockers.push('inventory_remaining')
+    }
+    const knownMovements = { usdtDelta: signed(usdt, 18), suiPriceUsd: String(price), pricedAt: String(last.at), cexSui: signed(cexSui.n, 9) }
+    const aborted = !moved
+    const disposition = manual ? 'manual_reconcile_liquidated' : path === 2 ? (withdrawalDigests.size ? 'replenish_native' : 'manual_reconcile_liquidated')
+        : deposits ? 'return_to_cex' : 'retain_native'
+    const proposal: Proposal = {
+        state: aborted ? 'aborted' : 'settled', outcome: 'reconciled', reason: aborted && gasOnly ? 'onchain_tx_failed_gas_only' : 'reconciled',
+        detail: 'reconciled from ' + last.state + (last.detail ? ': ' + last.detail : ''),
+        ...(reference ? { reference } : {}), ...(aborted ? {} : { disposition }),
+        realizedUsd, realizedBps: realizedUsd / usd * 10000, suiDeltaRaw: String(sui), remainingSize: remaining.total, knownMovements,
+    }
+    return { tradeId, path, symbol: first.symbol, lastState: last.state, events: rows.length, evidence, remaining, blockers,
+        proposal: blockers.length ? null : proposal, estimateUsd: realizedUsd }
+}
+
+export async function reconcile(file: string, tradeId: string, connect: (row: LedgerRecord) => ReconcilePorts | Promise<ReconcilePorts>,
+    ev: Evidence = {}, confirm = false) {
+    const closed = (rows: LedgerRecord[]) => ({ tradeId, status: 'already_closed', record: rows.at(-1)! })
+    let rows = tradeRows(file, tradeId)
+    if (isTerminal(rows.at(-1)!)) return closed(rows)
+    const lock = confirm ? acquirePathLock(file + '.path' + rows[0].path + '.lock') : undefined
+    try {
+        rows = tradeRows(file, tradeId)
+        const last = rows.at(-1)!
+        if (isTerminal(last)) return closed(rows)
+        const report = await propose(rows, await connect(rows[0]), ev)
+        if (!lock) return { ...report, status: 'preview' }
+        if (!report.proposal) return { ...report, status: 'blocked' }
+        lock.assertLock()
+        if (tradeRows(file, tradeId).length !== rows.length) throw Error('ledger_changed')
+        const { path, symbol, usd, corridorId, assetId } = last
+        const record = appendTransition({ ...report.proposal, path, tradeId, symbol, usd, dryRun: false, corridorId, assetId, at: Date.now() }, file)
+        return { ...report, status: 'written', record }
+    } finally { lock?.release() }
+}

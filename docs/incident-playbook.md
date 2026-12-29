@@ -2,10 +2,26 @@
 
 1. 從 journal 找 `watch_trade`、`watch_warning`、`execution_error`、`watch_error`、`corridor_paused`。
 2. 到 `ledger/<id>-exec.jsonl` 取出該 `tradeId` 全部紀錄。`reason` 多半是 `execution_failed`，真正的錯誤在 `detail`。
-3. 用各步的 `reference` 查交易所委託、充提與鏈上 receipt。狀態語意與對帳方式見 [execution-lifecycle.md](execution-lifecycle.md)。
+3. 用 `scripts/reconcile.ts` 預覽證據，或用各步的 `reference` 查交易所委託、充提與鏈上 receipt。狀態語意與對帳方式見 [execution-lifecycle.md](execution-lifecycle.md)。
 4. 先寫重現問題的隔離測試，再修根因。
 
 未標目錄的檔案在 `src/execution/kucoin-sui/`。
+
+## 對帳工具
+
+在與服務相同的目錄和環境下執行。`src/ops/reconcile.ts` 只讀帳本、委託、充提、receipt 與事發當分鐘的 K 線收盤價，不下單、不提幣、不建址。
+
+```sh
+node scripts/reconcile.ts --trade-id <id>            # 預覽，不寫入
+node scripts/reconcile.ts --trade-id <id> --confirm  # 取得授權後追加終態
+```
+
+- 損益 = USDT 淨流 + SUI 淨流 × 當時價格。粉塵不計價，上限預設 0.05 USD，`--max-dust-usd` 最多 1。
+- `--order <clientOid>=<訂單ID>`：補查不到的委託，例如 Gate 已結束的賣單。
+- `--order <幣種>:<clientOid>=<訂單ID>`、`--withdrawal <ID>`：納入人工出清的委託與提幣。
+- `--tx <digest>`：補帳本沒記的交易，例如 `unwind_slice` 事件裡較早的分批。
+- 有 `blockers` 就不寫入（`--confirm` 時結束碼 2）。寫入時持有該路徑的鎖；已終結的交易回 `already_closed`，不重複寫。
+- 委託或提幣確定沒送出、紀錄已過保存期、代幣已下架時工具無法結案，改走人工對帳。
 
 ## 啟動與監控
 
@@ -70,7 +86,7 @@
 | 代碼 | 位置 | 查什麼 |
 | --- | --- | --- |
 | `simulation_failed_before_sign` | `engine.ts` | 簽名前再模擬失敗，通常是價格移動 |
-| `onchain_tx_failed_gas_only` | `engineHelpers.ts` `knownFailureOutcome` | 看 `reference` 的鏈上錯誤 |
+| `onchain_tx_failed_gas_only`、`failedTxGasDeltaMist` | `failureOutcome.ts` | 看 `reference` 的鏈上錯誤。Path 1 會留在待對帳，代幣仍在錢包 |
 | `swap_output_below_minimum` | `suiChecks.ts`、`engine.ts` | 輸出低於 `minOutRaw` |
 | `slippage_exceeded` | `unwindSlippage.ts`、`suiPtbBuilder.ts` | 看 `unwind_swap_quote` 事件 |
 | `insufficient_balance`、`insufficient_coins`、`sui_execution_failed`、`incomplete_effects` | `suiChecks.ts`、`suiSwapAdapter.ts` | 餘額與 Sui 節點回應 |
@@ -97,5 +113,7 @@
 | --- | --- |
 | `unverified_order_miss`、`transfer_contract_unverified`、`need_unprovisioned_asset`、`deposit_readback_mismatch` | `scripts/rollout.ts` |
 | `invalid_total_usd`、`invalid_leg_usd`、`production_ledger_forbidden` | `closedLoopCapability.ts` |
+| `release_sha_unknown`、`invalid_check_proof`、`check_*_mismatch`、`check_config_invalid` | `src/core/rollout.ts` |
+| `dirty_checkout`、`local_checkout_required`、`run_from_release_root` | `scripts/rollout.ts` |
 | `incomplete_loop`、`unresolved_loop`、`invalid_rollout_evidence` | `src/core/rollout.ts` |
 | `unresolved_production_trade`、`invalid_live_loop` | `session.ts`、`src/cli/closedLoopTest.ts` |

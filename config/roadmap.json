@@ -32,7 +32,7 @@
       "title": "瘦身重整：文件、刪退役程式、自動檢查、營運工具、共用引擎改名",
       "owner": "鏈上套利研究員",
       "status": "in_progress",
-      "next": "營運工具：部署腳本、對帳 CLI、失敗記帳"
+      "next": "共用引擎改名"
     }
   ],
   "backlog": [
@@ -44,6 +44,11 @@
     {
       "id": "RM-035",
       "title": "移除 maintenance-gates 中暫列的豁免（共用引擎直接 import KuCoin 模組、未使用匯出）",
+      "status": "planned"
+    },
+    {
+      "id": "RM-036",
+      "title": "Path 1 代幣提幣改用 walletTxId 查 receipt 認定到帳",
       "status": "planned"
     }
   ]
