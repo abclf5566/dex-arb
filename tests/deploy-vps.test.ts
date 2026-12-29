@@ -362,7 +362,7 @@ test('inspection reports live state without changing anything',t=>{
     const r=inspect({ref:'ccccccc',sha,corridors:['x-sui'],scanned:{'x-sui':6},manifest:{pkg:{dependencies:{a:'1'}},lock:'{}'}},{VPS_APP_ROOT:root},io)
     assert.equal(r.current,old)
     assert.equal(r.nodeModules,'reuse '+join(old,'node_modules'))
-    assert.deepEqual(r.idle,{ok:true,blockers:[]})
+    assert.deepEqual(r.idle,{ok:true,blockers:[],optional:[]})
     assert.deepEqual(r.liveHealth,{pid:100,problems:['ticks:x-sui:0'],fatal:false,corridors:['x-sui: required (stage=loop)'],optional:[]})
     assert.deepEqual(r.dashboard,{result:'success',published:'ok'})
     assert.ok(state.calls.every(c=>/^(systemctl show|journalctl|curl) /.test(c)),state.calls.join('\n'))
@@ -378,6 +378,42 @@ test('remote dry run streams the inspector over SSH and takes no lock',t=>{
     assert.match(r.stdout,/CHECK_PROOF.json/)
     const report=JSON.parse(r.stdout.slice(r.stdout.indexOf('{\n')))
     assert.equal(report.current,old)
-    assert.deepEqual(report.idle,{ok:false,blockers:['no_recent_tick:x-sui']})
+    assert.deepEqual(report.idle,{ok:false,blockers:['no_recent_tick:x-sui'],optional:[]})
     assert.ok(!existsSync(join(root,'.deploy.lock')))
+})
+
+test('idle and dry-run ignore an optional corridor that never ticks',t=>{
+    const {root,old,shared,state,io}=host(t)
+    mkdirSync(join(old,'config/corridors'),{recursive:true})
+    writeFileSync(join(old,'config/corridors/bitget-sui.json'),'{}')
+    const candidate={ref:'ccccccc',sha,corridors:['x-sui','bitget-sui'],scanned:{'x-sui':5,'bitget-sui':6},
+        manifest:{pkg:{dependencies:{a:'1'}},lock:'{}'}}
+    const r=inspect(candidate,{VPS_APP_ROOT:root},io)
+    const idle=r.idle as {ok:boolean,blockers:string[],optional:string[]}
+    assert.equal(idle.ok,true)
+    assert.deepEqual(idle.blockers,[])
+    assert.ok(idle.optional.some(s=>s.startsWith('bitget-sui: optional')))
+    assert.ok(!JSON.stringify(r.liveHealth).includes('ticks:bitget-sui'))
+    assert.ok(shared)
+    assert.ok(state)
+})
+
+test('dry-run treats a corridor absent from the live release as optional',t=>{
+    const {root,io}=host(t)
+    const candidate={ref:'ccccccc',sha,corridors:['x-sui','bitget-sui'],scanned:{'x-sui':5,'bitget-sui':6},
+        manifest:{pkg:{dependencies:{a:'1'}},lock:'{}'}}
+    const r=inspect(candidate,{VPS_APP_ROOT:root},io)
+    const health=r.liveHealth as {problems:string[],optional:string[]}
+    assert.ok(!health.problems.some(p=>p.includes('bitget-sui')),JSON.stringify(health))
+    assert.ok(health.optional.some(s=>s.includes('bitget-sui')&&s.includes('status=absent')),JSON.stringify(health))
+})
+
+test('rollback to a release without bitget is verified even when expected-scanned lists bitget',t=>{
+    const {bundle,target,old,current,state,deploy}=host(t)
+    writeFileSync(join(bundle,'expected-scanned.json'),JSON.stringify({'x-sui':5,'bitget-sui':6}))
+    state.healthy=dir=>dir!==target
+    assert.throws(()=>deploy(),/automatic rollback/)
+    assert.equal(readlinkSync(current),old)
+    assert.ok(state.logs.includes('Rollback verified'),state.logs.join('\n'))
+    assert.ok(!state.logs.some(l=>l.includes('Rollback verification FAILED')))
 })

@@ -1,12 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { accountTotal } from '../src/cex/baseExchange.ts'
-import { supportedVenue } from '../src/cex/registry.ts'
+import { policyFor, supportedVenue } from '../src/cex/registry.ts'
 import { corridors } from '../src/core/corridors.ts'
 import { loadRecords } from '../src/core/ledger.ts'
 import { assertNoSecrets, buildDashboardStatus, type LiveBalances, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
+import { hasCredentials } from '../src/cex/ccxtFactory.ts'
+import { corridorRunState, corridorStages } from '../src/ops/deployStage.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 
 type Args = { out: string; ledgerDir: string; service?: string; live: boolean }
@@ -86,13 +88,27 @@ async function liveBalances(address: string): Promise<LiveBalances> {
     return live
 }
 
+// Boolean only: the credential values never leave hasCredentials.
+function policyMissing(exchange: string) {
+    return supportedVenue(exchange) && policyFor(exchange).requiresCredentials && !hasCredentials(exchange)
+}
+
 export async function exportDashboard(argv: string[]) {
     const args = parseArgs(argv)
     const { DEFAULT_KUCOIN_SUI_EXEC_CONFIG } = await import('../src/execution/corridor/riskGuard.ts')
     const walletAddress = DEFAULT_KUCOIN_SUI_EXEC_CONFIG.whitelistedSuiAddress
     const ledgers = corridors.map(c => ({ corridorId: c.id, rows: loadRecords(join(args.ledgerDir, c.id + '-exec.jsonl')) }))
+    // Same shared rollout receipts the deploy check reads: <ledgerDir>/rollout/<corridor>.json.
+    const receipts = Object.fromEntries(corridors.map(c => {
+        try { return [c.id, readFileSync(join(args.ledgerDir, 'rollout', c.id + '.json'), 'utf8')] } catch { return [c.id, undefined] }
+    }))
+    const states = Object.fromEntries(corridorStages(corridors.map(c => c.id), receipts).map(s => {
+        const exchange = corridors.find(c => c.id === s.id)!.exchange
+        const missing = policyMissing(exchange)
+        return [s.id, corridorRunState(exchange, s.required, missing)]
+    }))
     const status = buildDashboardStatus({
-        ledgers, commit: resolveCommit(), service: readService(args.service), walletAddress,
+        ledgers, commit: resolveCommit(), service: readService(args.service), walletAddress, states,
         live: args.live ? await liveBalances(walletAddress) : undefined,
     })
     const json = JSON.stringify(status, null, 2) + '\n'

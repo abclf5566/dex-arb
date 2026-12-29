@@ -3,7 +3,7 @@ import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from
 import { basename, join } from 'node:path'
 import { loadRecords } from '../core/ledger.ts'
 import { dashboardProblem, evaluateService, idleBlockers, parseEvents, parseScanned } from './deployPlan.ts'
-import { corridorStages, evaluateStages } from './deployStage.ts'
+import { corridorStages, evaluateStages, idleProblems, idleScope } from './deployStage.ts'
 
 export type Env = Record<string, string | undefined>
 export type Io = {
@@ -55,13 +55,20 @@ export function host(env: Env, io: Io, defaults: Record<string, number>) {
             return [p + ' must be a regular non-symlink file with mode 600']
         return []
     })
+    const receiptsOf = (ids: string[]) => Object.fromEntries(ids.map(id => {
+        try { return [id, readFileSync(join(shared, 'ledger/rollout', id + '.json'), 'utf8')] } catch { return [id, undefined] }
+    }))
     const blockers = (corridors: string[], parked = allowParked) => {
         const dir = join(shared, 'ledger')
         const ledgers = readdirSync(dir).filter(n => n.endsWith('-sui-exec.jsonl')).map(n => loadRecords(join(dir, n)))
         const since = Math.floor((io.now() - Math.max(quietMs, tickMaxAgeMs)) / 1000) - 1
         const recent = io.run('journalctl', ['--no-pager', '-o', 'cat', '-u', service, '--since=@' + since])
         if (recent.status !== 0) throw Error('Cannot read journal for idle check')
-        return idleBlockers(ledgers, parseEvents(recent.out), { corridors, now: io.now(), quietMs, tickMaxAgeMs, allowParked: parked })
+        const events = parseEvents(recent.out)
+        const stages = corridorStages(corridors, receiptsOf(corridors))
+        const scope = idleScope(stages, events)
+        const found = idleBlockers(ledgers, events, { corridors: scope.checked, now: io.now(), quietMs, tickMaxAgeMs, allowParked: parked })
+        return { blockers: idleProblems(found, scope, stages), optional: scope.optional }
     }
     const health = (dir: string, oldPid: number) => {
         const p = props(service), pid = Number(p.MainPID)
@@ -70,10 +77,7 @@ export function host(env: Env, io: Io, defaults: Record<string, number>) {
         const events = p.InvocationID ? parseEvents(io.run('journalctl', ['--no-pager', '-o', 'cat', '_SYSTEMD_INVOCATION_ID=' + p.InvocationID]).out) : []
         // Receipts live in shared/ledger/rollout, the target of the <release>/ledger symlink.
         const ids = corridorsOf(dir)
-        const receipts = Object.fromEntries(ids.map(id => {
-            try { return [id, readFileSync(join(shared, 'ledger/rollout', id + '.json'), 'utf8')] } catch { return [id, undefined] }
-        }))
-        const stages = corridorStages(ids, receipts)
+        const stages = corridorStages(ids, receiptsOf(ids))
         const ticks = evaluateStages(events, { corridors: ids, rounds, mode: env.VERIFY_MODE || 'live', scanned }, stages)
         return { pid, problems: [...bad, ...ticks.fatal, ...ticks.pending], fatal: ticks.fatal.length > 0 || Number(p.NRestarts) > 0,
             corridors: stages.map(s => s.id + ': ' + (s.required ? 'required' : 'optional') + ' (stage=' + s.stage + ')'),

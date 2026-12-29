@@ -20,6 +20,8 @@ export interface DashboardInput {
     service?: Partial<ServiceStatus>
     live?: LiveBalances
     walletAddress?: string | null
+    // Per-corridor run state from corridorRunState; codes only, never credential values.
+    states?: Record<string, { state: string; reason: string | null }>
 }
 interface RecentTrade {
     tradeId: string; corridorId: string; path: 1 | 2; symbol: string; usd: number; state: string
@@ -43,7 +45,7 @@ interface DashboardStatus {
         wallet: { sui: number | null; address: string | null }
         venues: Partial<Record<Venue, VenueBalance>>
     }
-    operations: Omit<CorridorSummary, 'corridorId'> & { corridors: CorridorSummary[] }
+    operations: Omit<CorridorSummary, 'corridorId'> & { corridors: (CorridorSummary & { state: string; reason: string | null })[] }
     dailySeries: DailyPoint[]
     recentTrades: RecentTrade[]
 }
@@ -159,8 +161,10 @@ function recentTrade(r: LedgerRecord & { corridorId: string }): RecentTrade {
 export function buildDashboardStatus(input: DashboardInput): DashboardStatus {
     const now = input.now ?? Date.now()
     const trades = tradesOf(input.ledgers)
-    const corridors = input.ledgers.map(l =>
-        summarize(l.corridorId, l.rows, trades.filter(t => t.corridorId === l.corridorId), now))
+    const corridors = input.ledgers.map(l => ({
+        ...summarize(l.corridorId, l.rows, trades.filter(t => t.corridorId === l.corridorId), now),
+        state: input.states?.[l.corridorId]?.state ?? 'active', reason: input.states?.[l.corridorId]?.reason ?? null,
+    }))
     // Aggregate per corridor: trade ids are only unique inside one corridor ledger.
     const sum = (k: 'dailyPnlUsd' | 'totalRealizedUsd' | 'settledCount' | 'failedCount' | 'abortedCount') =>
         round(corridors.reduce((n, c) => n + c[k], 0))

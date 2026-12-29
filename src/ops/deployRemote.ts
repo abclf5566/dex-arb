@@ -66,12 +66,12 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
             }
         }
         const beforeRollback = (corridors: string[], parked?: boolean, force = false) => () => {
-            const gate = rollbackGate(h.props(service).ActiveState, corridors, h.blockers(corridors, parked), force)
+            const gate = rollbackGate(h.props(service).ActiveState, corridors, h.blockers(corridors, parked).blockers, force)
             if (gate.skipped) io.log('WARNING rolling back without waiting (' + gate.skipped + ')')
             return gate.wait
         }
         const watched = prev ? liveCorridors : corridorsOf(target)
-        const blockers = waitIdle(mode === 'deploy' ? () => h.blockers(watched) : beforeRollback(watched, undefined, env.ROLLBACK_FORCE === '1'))
+        const blockers = waitIdle(mode === 'deploy' ? () => h.blockers(watched).blockers : beforeRollback(watched, undefined, env.ROLLBACK_FORCE === '1'))
         if (blockers.length) {
             if (mode === 'deploy') rmSync(target, { recursive: true, force: true })
             throw Error('Not idle, aborted without switching: ' + blockers.join(' ') + (mode === 'deploy' ? '' : ' (use --force to override)'))

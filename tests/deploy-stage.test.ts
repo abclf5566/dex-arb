@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BASELINE_LOOP_CORRIDORS, corridorStages, evaluateStages, receiptStage } from '../src/ops/deployStage.ts'
+import { BASELINE_LOOP_CORRIDORS, corridorRunState, corridorStages, evaluateStages, idleProblems, idleScope, receiptStage } from '../src/ops/deployStage.ts'
 
 const tick = (corridor: string, extra: object = {}) => ({ event: 'watch_tick', corridor, ready: true, mode: 'live', scanned: 20, ...extra })
 const three = (corridor: string, extra: object = {}) => [tick(corridor, extra), tick(corridor, extra), tick(corridor, extra)]
@@ -66,4 +66,34 @@ test('a corridor at loop whose scanned count is below its floor fails', () => {
     const optionalLow = evaluateStages([...live, ...three('bitget-sui', { scanned: 1 })], want, low)
     assert.equal(optionalLow.ok, true)
     assert.deepEqual(optionalLow.optional, ['bitget-sui: optional (stage=none) status=ready scanned=1'])
+})
+
+test('a corridor missing from the checked release is optional even when expected-scanned lists it', () => {
+    const old = ['kucoin-sui', 'gate-sui', 'bybit-sui']
+    const stages = corridorStages(old, looped)
+    const r = evaluateStages(live, { corridors: old, rounds: 3, mode: 'live', scanned }, stages)
+    assert.equal(r.ok, true)
+    assert.deepEqual(r.pending, [])
+    assert.deepEqual(r.required, old)
+    assert.deepEqual(r.optional, ['bitget-sui: optional (stage=none) status=absent'])
+})
+
+test('idle checks only required corridors and still lists optional ones', () => {
+    const stages = corridorStages(ids, looped)
+    const scope = idleScope(stages, [{ event: 'corridor_skipped', corridor: 'bitget-sui', reason: 'bitget_credentials_missing' }])
+    assert.deepEqual(scope.checked, ['kucoin-sui', 'gate-sui', 'bybit-sui'])
+    assert.deepEqual(scope.optional, ['bitget-sui: optional (stage=none) status=held'])
+    const blockers = ['no_recent_tick:bitget-sui', 'no_recent_tick:kucoin-sui', 'deferred_scan:bitget-sui']
+    assert.deepEqual(idleProblems(blockers, scope, stages), ['no_recent_tick:kucoin-sui'])
+    const paused = idleScope(corridorStages(ids, { ...looped, 'bitget-sui': receipt('loop') }),
+        [{ event: 'corridor_paused', corridor: 'bitget-sui', reason: 'breaker' }])
+    assert.ok(!paused.checked.includes('bitget-sui'))
+    const allOptional = idleScope(corridorStages(['bitget-sui'], {}), [])
+    assert.deepEqual(idleProblems(['no_corridors'], allOptional, corridorStages(['bitget-sui'], {})), [])
+})
+
+test('dashboard run state uses fixed codes and never credential values', () => {
+    assert.deepEqual(corridorRunState('bitget', false, true), { state: 'skipped', reason: 'bitget_credentials_missing' })
+    assert.deepEqual(corridorRunState('bitget', false, false), { state: 'paused', reason: 'rollout_required_loop' })
+    assert.deepEqual(corridorRunState('kucoin', true, false), { state: 'active', reason: null })
 })

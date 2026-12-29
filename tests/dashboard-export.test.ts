@@ -205,3 +205,11 @@ test('resolveCommit falls back to a hex release directory name when git is unava
     assert.equal(resolveCommit(link), 'd3c0eb0')
     assert.match(resolveCommit() ?? '', /^[0-9a-f]{7,40}$/)
 })
+
+test('corridor run state is exported and the dashboard shows it', () => {
+    const input = fixture()
+    const s = buildDashboardStatus({ ...input, states: { 'gate-sui': { state: 'skipped', reason: 'gate_credentials_missing' } } })
+    assert.deepEqual(s.operations.corridors.map(c => [c.corridorId, c.state, c.reason]),
+        [['kucoin-sui', 'active', null], ['gate-sui', 'skipped', 'gate_credentials_missing']])
+    assert.match(readFileSync(resolve('dashboard/index.html'), 'utf8'), /c\.state/)
+})
