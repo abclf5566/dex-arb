@@ -119,13 +119,20 @@ test('the common precision gate refuses incomplete live rules and closed markets
     const closed=orderRules(async()=>info,true)
     await assert.rejects(closed.prepare({symbol:pair,side:'sell',type:'market',size:'10',clientOid:'one'}),/market_closed/)
 })
-test('no private reads or writes can pass through dry-run adapters',async()=>{
+test('dry-run adapters block writes on every venue and read only with that venue API credentials',async t=>{
     const {bind}=await import('../src/adapters/index.ts')
     const {corridors}=await import('../src/core/corridors.ts')
+    const {credentialEnv, venueIds}=await import('../src/cex/registry.ts')
+    const saved=venueIds.flatMap(id=>Object.values(credentialEnv(id))).map(name=>[name,process.env[name]] as const)
+    t.after(()=>{ for(const [name,value] of saved) if(value===undefined) delete process.env[name]; else process.env[name]=value })
+    for(const [name] of saved) delete process.env[name]
     for(const c of corridors){
         const {exchange}=bind(c,{...direct,live:false})
-        await assert.rejects(exchange.getAccounts('USDT'),/private_disabled/)
-        await assert.rejects(exchange.submitWithdrawal({currency:'SUI',chain:'sui',address:'0x1',amount:'1',remark:'once'}),/private_disabled/)
+        await assert.rejects(exchange.getAccounts('USDT'), new RegExp(c.exchange + '_credentials_missing'))
+        await assert.rejects(exchange.innerTransfer({clientOid:'dry',currency:'USDT',from:'main',to:'trade',amount:'1'}),
+            /private_disabled|single_account|credentials_missing/)
+        await assert.rejects(exchange.submitWithdrawal({currency:'SUI',chain:'sui',address:'0x1',amount:'1',remark:'once'}),
+            /private_disabled/)
     }
 })
 

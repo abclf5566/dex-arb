@@ -15,9 +15,9 @@
 | `addressProof` | `created`（須新建地址）或 `addressVerified`（讀回比對） |
 | `requiresCredentials` | 為 `true` 時缺憑證即跳過該所 |
 | `atomicDeposit` | 單所啟動時是否預設加 `--atomic-deposit-ptb` |
-| `preview`、`feeReader` | 預演費率來源；`feeReader` 以延遲 import 回傳 `FeeSource`（`feeManager.ts`） |
+| `preview` | 沒有 API 憑證時，預演使用的公開費率來源 |
 
-環境變數自動推導為 `<VENUE>_API_KEY`、`<VENUE>_API_SECRET`、`<VENUE>_FEE_KEY`、`<VENUE>_FEE_SECRET`（需要時加 `_PASSPHRASE`）與 `<VENUE>_PROXY`。CCXT 交易所 ID 必須與鍵名相同（例如 `bitget`）。
+每家交易所只需一組憑證，名稱由 `src/cex/registry.ts` 推導：`<VENUE>_API_KEY`、`<VENUE>_API_SECRET`，registry 的 `passphrase` 為 `true` 時再加 `<VENUE>_API_PASSPHRASE`，另有 `<VENUE>_PROXY`。Bitget 只需 `BITGET_API_KEY`、`BITGET_API_SECRET`、`BITGET_API_PASSPHRASE`。其他程式不得寫死這些變數名。CCXT 交易所 ID 必須與鍵名相同（例如 `bitget`）。
 
 先用官方文件核對端點與簽名。文件網址可能改版並轉址到別的產品頁（Bitget 舊 `api-doc` 網址會轉到 UTA 介紹頁），此時改讀目前的文件目錄，並用公開端點的實際回應核對欄位。代理只接受 `direct` 或 `socks5h://127.0.0.1:<port>`。
 
@@ -39,14 +39,14 @@
 - 探索代幣把資料整理成 `CurrencyNetwork` 後交給 `resolveSuiTargets`。
 - 錯誤與限流用 `errors.ts`、`rateLimiter.ts`。只有冪等讀取可重試。
 - 查無訂單時呼叫 `onLookupMiss`；新建地址時呼叫 `onAddressCreated`。一般 404 或缺欄位不算查無訂單。
-- 預演模式（`live: false`）的私有呼叫須以 `private_disabled` 拒絕。
+- 預演模式（`live: false`）可用同一組 API 憑證呼叫唯讀私有端點；下單、撤單、提幣、劃轉與會建立地址的呼叫須以 `private_disabled` 拒絕。
 
 ## 3. 接線
 
 1. 在 `src/adapters/index.ts` 的 `exchanges` 註冊 `create` 與 `discover`。
 2. 新增 `config/corridors/<id>.json`。
 3. 在 `src/core/closedLoopCaps.ts` 新增該走廊的 `legUsd`、`totalUsd`、`sequential`。額度要高於該所最小下單額。未登記會報 `missing_loop_policy`。
-4. 新增共用 CEX 模組時登記到 `scripts/maintenance-gates.ts` 的 `sharedCex`。把新金鑰名稱加入 `scripts/publish-dashboard.sh` 的機密比對清單。
+4. 新增共用 CEX 模組時登記到 `scripts/maintenance-gates.ts` 的 `sharedCex`。看板發布腳本依 `[A-Z]+_API_(KEY|SECRET|PASSPHRASE)` 比對環境變數值，不必再手寫清單。
 5. 在 `deploy/expected-scanned.json` 加入該走廊的 `scanned` 下限，並同步 `tests/deploy-plan.test.ts` 與 [deploy.md](deploy.md) 的預設值。
 6. 看板依 `registry.ts` 與走廊設定自動列出新交易所，只需確認缺憑證時不會讓匯出失敗。
 
@@ -76,11 +76,10 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 
 `requiresCredentials: true` 的交易所在 `--venue=all` 下缺憑證時，`scripts/watch.ts` 記錄 `corridor_skipped`，其餘走廊照常運行：
 
-- 實盤缺 `_API_`：`<venue>_credentials_missing`
-- `--dry-run` 缺 `_FEE_`：`<venue>_fee_credentials_missing`
+- 實盤或缺憑證的 `--dry-run`：`<venue>_credentials_missing`
 - 兩者都沒指定：`explicit_dry_run_required`
 
-單獨指定該所則直接拒絕。預演不借用實盤金鑰。
+單獨指定該所則直接拒絕。`--dry-run` 與實盤使用同一組 API 憑證。
 
 ## 6. 三關驗收
 

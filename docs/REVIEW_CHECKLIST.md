@@ -2,7 +2,7 @@
 
 ## 每次交付
 
-- [ ] 本機與乾淨 worktree 的 `npm run check` 全過。
+- [ ] 本機與乾淨 worktree 的 `npm run check` 全過（15 道硬防線）。
 - [ ] 沒有金鑰、`.env`、`config/wallets.json`、`ledger/`，也沒改受保護設定。
 - [ ] 對應文件與 `config/roadmap.json` 在同一 commit 更新；同一事實只有一份，沒有修訂歷史。
 - [ ] 停用的程式、測試與 npm script 已刪除。

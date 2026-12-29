@@ -1,4 +1,4 @@
-import { DIRECT, supportedVenue, venues, type RawResponse, type Venue } from './registry.ts'
+import { DIRECT, credentialEnv, supportedVenue, venues, type RawResponse, type Venue } from './registry.ts'
 import { ExchangeError, OrderNotFoundError } from './errors.ts'
 import { runRequest, retryAfterMs, type RetryOptions } from './rateLimiter.ts'
 
@@ -13,10 +13,10 @@ export interface ClientOptions extends RetryOptions {
     credentials?:Credentials
     transport?:Transport
 }
-export function hasCredentials(venue:string,env:Env=process.env,kind:'API'|'FEE'='API') {
+export function hasCredentials(venue:string,env:Env=process.env) {
     if(!supportedVenue(venue))return false
-    const prefix=venue.toUpperCase()+'_'+kind+'_'
-    return Boolean(env[prefix+'KEY']?.trim() && env[prefix+'SECRET']?.trim() && (!venues[venue].passphrase || env[prefix+'PASSPHRASE']?.trim()))
+    const names=credentialEnv(venue)
+    return Boolean(env[names.key]?.trim() && env[names.secret]?.trim() && (!names.passphrase || env[names.passphrase]?.trim()))
 }
 export function proxyFor(venue:string,override?:string,env:Env=process.env) {
     if(!supportedVenue(venue))throw Error('unsupported_adapter')
@@ -26,8 +26,8 @@ export function proxyFor(venue:string,override?:string,env:Env=process.env) {
     return proxy
 }
 function credentials(venue:Venue,env:Env,override?:Credentials) {
-    const prefix=venue.toUpperCase()+'_API_'
-    const c=override??{apiKey:env[prefix+'KEY'],apiSecret:env[prefix+'SECRET'],passphrase:env[prefix+'PASSPHRASE']}
+    const names=credentialEnv(venue)
+    const c=override??{apiKey:env[names.key],apiSecret:env[names.secret],passphrase:names.passphrase?env[names.passphrase]:undefined}
     if(!c.apiKey?.trim() || !c.apiSecret?.trim() || venues[venue].passphrase && !c.passphrase?.trim())throw Error(venue+'_credentials_missing')
     return {apiKey:c.apiKey,secret:c.apiSecret,password:venues[venue].passphrase?c.passphrase:undefined}
 }
@@ -88,7 +88,8 @@ export async function privateApi<V extends Venue>(venue:V,proxyUrl?:string,env:E
 // Only an explicit order lookup may turn an exchange response into a verified miss.
 export function endpoint<V extends Venue>(venue: V, live: boolean, request: typeof fetch | undefined, options: ClientOptions) {
     return async <T>(mode: 'public' | 'read' | 'lookup' | 'write', send: (api: Clients[V]) => Promise<unknown>) => {
-        if (mode !== 'public' && !live) throw Error(venue + '_private_disabled')
+        // Dry-run may use the same API credentials for read-only endpoints; anything that changes state stays blocked.
+        if (mode === 'write' && !live) throw Error(venue + '_private_disabled')
         const api = mode === 'public' ? await publicClient(venue, request) : await privateApi(venue, options.proxyUrl, process.env, options)
         try {
             return await runRequest(mode === 'write' ? 'write' : 'read', () => send(api), options) as T

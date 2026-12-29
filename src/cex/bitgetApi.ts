@@ -1,5 +1,4 @@
 import { depth, midpoint, pairFor } from './unified.ts'
-import { accountNetwork, accountTrade, feeReaderEnabled } from './feeReader.ts'
 import { tradeRate, type FeeSource } from './feeManager.ts'
 import { endpoint, type ClientOptions } from './ccxtFactory.ts'
 import type { NetworkStatus, MarketRules, L2Orderbook } from './baseExchange.ts'
@@ -57,12 +56,12 @@ export type BitgetSymbol = {
     pricePrecision: string; quantityPrecision: string; quotePrecision: string
     minTradeUSDT: string; takerFeeRate: string; makerFeeRate: string
 }
-export type BitgetChain = {
+type BitgetChain = {
     chain: string; needTag: string; withdrawable: string; rechargeable: string
     withdrawFee: string; extraWithdrawFee?: string; minDepositAmount?: string; minWithdrawAmount: string
     contractAddress: string; withdrawMinScale: string
 }
-export type BitgetCoin = { coin: string; chains?: BitgetChain[] }
+type BitgetCoin = { coin: string; chains?: BitgetChain[] }
 
 export async function bitgetCurrencies(call: BitgetCall) {
     const coins = await call<BitgetCoin[]>('/api/v2/spot/public/coins')
@@ -76,7 +75,7 @@ export async function bitgetCurrencies(call: BitgetCall) {
     }))
 }
 
-export async function bitgetNetwork(call: BitgetCall, currency: string): Promise<NetworkStatus | null> {
+async function bitgetNetwork(call: BitgetCall, currency: string): Promise<NetworkStatus | null> {
     const coins = await call<BitgetCoin[]>('/api/v2/spot/public/coins', { coin: currency })
     const chain = coins.find(x => x.coin === currency)?.chains?.find(x => x.chain === 'SUI')
     if (!chain) return null
@@ -103,7 +102,7 @@ async function symbolInfo(call: BitgetCall, symbol: string) {
     return item
 }
 
-export function bitgetFeeSource(options: ClientOptions, call = bitgetApi(true, undefined, options)) {
+function bitgetFeeSource(options: ClientOptions, call = bitgetApi(true, undefined, options)) {
     async function trade(symbol: string) {
         const res = await call<{ makerFeeRate: string; takerFeeRate: string }>(
             '/api/v2/common/trade-rate', { symbol: bitgetPair(symbol), businessType: 'spot' }, true)
@@ -114,13 +113,11 @@ export function bitgetFeeSource(options: ClientOptions, call = bitgetApi(true, u
 
 export function bitgetMarkets(call: BitgetCall, authenticated: boolean) {
     async function network(currency: string) {
-        if (!authenticated && feeReaderEnabled('bitget')) return accountNetwork('bitget', currency)
         return bitgetNetwork(call, currency)
     }
     async function market(symbol: string): Promise<MarketRules> {
         const item = await symbolInfo(call, symbol)
-        const fees = authenticated ? await bitgetFeeSource({}, call).trade(symbol)
-            : feeReaderEnabled('bitget') ? await accountTrade('bitget', symbol) : undefined
+        const fees = authenticated ? await bitgetFeeSource({}, call).trade(symbol) : undefined
         return {
             ...(fees ?? { tradeSource: 'public' as const, takerFeeRate: item.takerFeeRate,
                 takerFeeBps: Math.ceil(Number(item.takerFeeRate) * 10000) }),

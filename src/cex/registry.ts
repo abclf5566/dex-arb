@@ -1,5 +1,3 @@
-import type { Credentials } from './ccxtFactory.ts'
-import type { FeeSource } from './feeManager.ts'
 import type { OrderRequest } from '../core/ports.ts'
 
 export const DIRECT = 'direct'
@@ -23,7 +21,6 @@ type Policy = {
     requiresCredentials: boolean
     atomicDeposit: boolean
     preview: { trade: 'public' | 'category'; withdrawal: 'public' | 'missing_or_estimated' }
-    feeReader: ((credentials: Credentials) => Promise<FeeSource>) | null
 }
 
 const spot = { uta: false, unifiedAccount: false }
@@ -41,7 +38,6 @@ export const venues = Object.freeze({
             /^(?:order_not_exist|(?:validation\.queryOrder\.)?orderNotExist)$/i.test(msg.trim())),
         addressProof: 'created', requiresCredentials: false, atomicDeposit: false,
         preview: { trade: 'category', withdrawal: 'public' },
-        feeReader: async (credentials): Promise<FeeSource> => ({ trade: (await import('./kucoinMarkets.ts')).kucoinFees({ credentials }) }),
     },
     gate: {
         proxy: DIRECT, passphrase: false, options: spot, separator: '_',
@@ -54,7 +50,6 @@ export const venues = Object.freeze({
         missCodes: ['ORDER_NOT_FOUND', 'CLIENT_ID_NOT_FOUND'],
         addressProof: 'addressVerified', requiresCredentials: false, atomicDeposit: true,
         preview: publicFees,
-        feeReader: async (credentials): Promise<FeeSource> => (await import('./gateApi.ts')).gateFeeSource({ credentials }),
     },
     bybit: {
         proxy: DIRECT, passphrase: false, options: { defaultType: 'spot' as const }, separator: '', orderParams: null,
@@ -64,7 +59,6 @@ export const venues = Object.freeze({
         missCodes: ['110001'], numericCode: true, emptyLookup: '0',
         addressProof: 'addressVerified', requiresCredentials: true, atomicDeposit: true,
         preview: publicFees,
-        feeReader: async (credentials): Promise<FeeSource> => (await import('./bybitApi.ts')).bybitFeeSource({ credentials }),
     },
     bitget: {
         proxy: DIRECT, passphrase: true, options: { defaultType: 'spot' as const }, separator: '', orderParams: null,
@@ -74,14 +68,19 @@ export const venues = Object.freeze({
         missCodes: ['43001'], emptyLookup: '00000',
         addressProof: 'addressVerified', requiresCredentials: true, atomicDeposit: true,
         preview: publicFees,
-        feeReader: async (credentials): Promise<FeeSource> => (await import('./bitgetApi.ts')).bitgetFeeSource({ credentials }),
     },
 } satisfies Record<string, Policy>)
 export type Venue = keyof typeof venues
 export const venueIds = Object.freeze(Object.keys(venues) as Venue[])
-export const credentialNames = venueIds.flatMap(id => ['API', 'FEE'].flatMap(kind =>
-    ['KEY', 'SECRET', 'PASSPHRASE'].map(field => [id.toUpperCase(), kind, field].join('_'))))
 export const supportedVenue = (id: string): id is Venue => Object.hasOwn(venues, id)
+// The only place credential variable names are spelled out. Passphrase names exist only where the venue needs one.
+export function credentialEnv(id: string) {
+    const base = id.toUpperCase() + '_API_'
+    const names: { key: string; secret: string; passphrase?: string } = { key: base + 'KEY', secret: base + 'SECRET' }
+    if (!supportedVenue(id) || venues[id].passphrase) names.passphrase = base + 'PASSPHRASE'
+    return names
+}
+export const credentialNames = venueIds.flatMap(id => Object.values(credentialEnv(id)))
 export function policyFor(id: string): Policy {
     if (!supportedVenue(id)) throw Error('unsupported_adapter')
     return venues[id]

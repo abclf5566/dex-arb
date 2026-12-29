@@ -92,7 +92,7 @@ const extraEntries = ['src/execution/sui/verifyWalletCli.ts', 'src/strategies/ku
 const deferredVenueImports = [
   'src/execution/corridor/discovery.ts -> src/cex/kucoinMarkets.ts',
 ]
-const sharedCex = /^src\/cex\/(baseExchange|ccxtFactory|errors|feeManager|feeReader|orders|precision|rateLimiter|registry|unified)\.ts$/
+const sharedCex = /^src\/cex\/(baseExchange|ccxtFactory|errors|feeManager|orders|precision|rateLimiter|registry|unified)\.ts$/
 
 // Any src/cex module outside the shared set is venue-specific, so new venues are covered automatically.
 export function venueImports(sources: Sources, allowed = deferredVenueImports) {
@@ -197,6 +197,18 @@ export function fullLossWrites(sources: Sources) {
     !/^\s*\/\//.test(line) && fullLoss.test(line) ? ['full-principal loss write: ' + f + ':' + (i + 1)] : []))
 }
 
+// Credential variable names are derived only in src/cex/registry.ts. Tests keep their own fixtures.
+const credentialLiteral = /[A-Z]+_API_(?:KEY|SECRET|PASSPHRASE)/
+function hardcodedCredentialNames(sources: Sources, root = '.') {
+  const shells: Sources = {}
+  if (existsSync(join(root, 'scripts'))) for (const name of readdirSync(join(root, 'scripts')))
+    if (name.endsWith('.sh')) shells['scripts/' + name] = readFileSync(join(root, 'scripts', name), 'utf8')
+  return Object.entries({ ...sources, ...shells }).flatMap(([f, s]) => {
+    if (f === 'src/cex/registry.ts' || !(f.startsWith('src/') || f.startsWith('scripts/'))) return []
+    return s.split('\n').flatMap((line, i) => credentialLiteral.test(line) ? ['hardcoded credential name: ' + f + ':' + (i + 1)] : [])
+  })
+}
+
 export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const sources = loadSources(root)
   return [
@@ -206,5 +218,6 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
     ['No stale docs', () => staleDocs(loadDocs(root))],
     ['No full-principal loss writes', () => fullLossWrites(sources)],
     ['Ledger schema', () => lintLedgerDir(join(root, 'ledger'))],
+    ['Credential names from registry', () => hardcodedCredentialNames(sources, root)],
   ]
 }

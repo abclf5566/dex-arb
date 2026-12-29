@@ -43,7 +43,6 @@ node scripts/reconcile.ts --trade-id <id> --confirm  # 取得授權後追加終�
 | `transfer_paused`、`native_route_unavailable`、`withdrawal_fee_unavailable` | `watchScanner.ts` | 交易所充提開關與提幣費 |
 | `return_cost_unavailable` | `src/strategies/kucoin-sui-arb/calculator.ts` | SUI 回程費率 |
 | `route_aborted` | `coordinator.ts` | 同時間的 `watch_trade` 或 `execution_error` |
-| `fee_read_failed` | `src/cex/feeReader.ts` | 唯讀金鑰權限與代理 |
 
 ## 進場檢查
 

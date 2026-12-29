@@ -4,6 +4,7 @@ import type { Order } from '../core/ports.ts'
 import { suiTransfers, type AddressOptions } from '../adapters/sui.ts'
 import type { Corridor } from '../core/corridors.ts'
 import { contextualOrders, type SpotExchange } from './baseExchange.ts'
+import { hasCredentials } from './ccxtFactory.ts'
 import { decimal, raw } from '../core/amounts.ts'
 import { resolveSuiTargets, validate, type Discovery } from '../execution/corridor/discovery.ts'
 
@@ -28,9 +29,10 @@ export async function discoverGate({symbols='ALL', decimalsCache=new Map(), incl
     return resolveSuiTargets(currencies, markets, symbols, includeSuspended, decimalsCache, request)
 }
 const orderText = (oid:string) => 't-' + createHash('sha256').update(oid).digest('hex').slice(0,28)
-export function gate(profile: Corridor, options: AddressOptions, call:GateCall = gateApi(options.live,undefined,{proxyUrl:options.proxyUrl})): SpotExchange {
+export function gate(profile: Corridor, options: AddressOptions, injected?: GateCall): SpotExchange {
     if (profile.account !== 'spot' || profile.chain !== 'sui') throw Error('unsupported_account')
-    const api = gateMarkets(call, options.live)
+    const call = injected ?? gateApi(options.live,undefined,{proxyUrl:options.proxyUrl})
+    const api = gateMarkets(call, options.live || !injected && hasCredentials('gate'))
     const queryOrder = async (id:string, symbol:string, oid:string):Promise<Order> => {
         const x = await call<GateOrder>('/spot/orders/'+encodeURIComponent(id),{currency_pair:pair(symbol)},true)
         if (!x.id || x.text !== orderText(oid) || x.currency_pair !== pair(symbol) ||

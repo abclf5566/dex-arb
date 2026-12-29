@@ -44,7 +44,6 @@ test('Gate fee reader signs wallet endpoints and isolates SUI terms',async()=>{
     assert.equal((await gateFees(call,'SUI-USDT')).takerFeeBps,15)
 })
 
-import {feeService} from '../src/cex/feeReader.ts'
 import type {GateCall} from '../src/cex/gateApi.ts'
 import {gateMarkets,gateFeeSource} from '../src/cex/gateApi.ts'
 test('one Gate bulk read, no cross-chain fallback, per-symbol isolation and venue separation',async()=>{
@@ -58,18 +57,13 @@ test('one Gate bulk read, no cross-chain fallback, per-symbol isolation and venu
             {currency:'ABC',withdraw_fix:'42',withdraw_percent:'0%',withdraw_fix_on_chains:{ETH:'42'}},
             {currency:'DEEP',withdraw_fix_on_chains:{SUI:'0.2'},withdraw_percent_on_chains:{SUI:'0%'}}] as T
     }
-    const read=feeService({gate:gateFeeSource({},gate),kucoin:{trade:async()=>tradeRate('0','0.0008')}})
-    const q={id:1,venue:'gate',kind:'withdraw',symbol:'SUI',single:true} as const
-    const results=await Promise.all([read(q),read({...q,single:false,symbol:'ABC'}),read({...q,single:false,symbol:'DEEP'})])
-    assert.deepEqual(results.map(x=>x && 'fee' in x?x.fee:null),['0.01','','0.2'])
+    const source=gateFeeSource({},gate)
+    const results=await Promise.all([source.withdraw!('SUI',true),source.withdraw!('ABC',false),source.withdraw!('DEEP',false)])
+    assert.deepEqual(results.map(x=>x.fee),['0.01','','0.2'])
     assert.equal(reads,1)
-    const trade={...q,kind:'trade',symbol:'SUI-USDT'} as const
-    assert.ok((await read(trade) as {tradeExpiresAt:number}).tradeExpiresAt>Date.now())
-    assert.equal((await read(trade) as {takerFeeBps:number}).takerFeeBps,15)
-    assert.equal((await read({...trade,venue:'kucoin'}) as {takerFeeBps:number}).takerFeeBps,8)
-    await assert.rejects(read({...q,venue:'kucoin'}))
-    await assert.rejects(read({...trade,symbol:'../../orders'}))
+    assert.equal((await source.trade('SUI-USDT')).takerFeeBps,15)
 })
+
 test('Gate execution reads fresh account terms every time',async()=>{
     let calls=0
     const call:GateCall=async<T>(path:string)=>{

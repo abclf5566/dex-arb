@@ -41,15 +41,21 @@ test('Bitget is skipped without credentials while the other corridors stay selec
     const partial = selectWatchCorridors('--venue=all', { BITGET_API_KEY: 'k', BITGET_API_SECRET: 's' }, corridors, 'live')
     assert.equal(partial.skipped.find(s => s.corridor === 'bitget-sui')?.reason, 'bitget_credentials_missing')
     const dry = selectWatchCorridors('--venue=all', {}, corridors, 'dry-run')
-    assert.equal(dry.skipped.find(s => s.corridor === 'bitget-sui')?.reason, 'bitget_fee_credentials_missing')
+    assert.equal(dry.skipped.find(s => s.corridor === 'bitget-sui')?.reason, 'bitget_credentials_missing')
     const withKeys = selectWatchCorridors('--venue=all',
         { BITGET_API_KEY: 'k', BITGET_API_SECRET: 's', BITGET_API_PASSPHRASE: 'p' }, corridors, 'live')
     assert.ok(withKeys.profiles.includes(bitget))
 })
 
-test('Bitget preview blocks private reads and writes; decimal places become increments', async () => {
+test('Bitget preview blocks writes but allows private reads; decimal places become increments', async () => {
     const call = bitgetApi(false)
-    await assert.rejects(call('/api/v2/spot/account/assets', { coin: 'SUI' }, true), /bitget_private_disabled/)
+    const saved = ['BITGET_API_KEY', 'BITGET_API_SECRET', 'BITGET_API_PASSPHRASE'].map(n => [n, process.env[n]] as const)
+    for (const [n] of saved) delete process.env[n]
+    try {
+        await assert.rejects(call('/api/v2/spot/account/assets', { coin: 'SUI' }, true), /bitget_credentials_missing/)
+    } finally {
+        for (const [n, v] of saved) if (v === undefined) delete process.env[n]; else process.env[n] = v
+    }
     await assert.rejects(call('/api/v2/spot/trade/place-order', {}, true, { symbol: 'CETUSUSDT' }), /bitget_private_disabled/)
     assert.equal(bitgetPair('CETUS-USDT'), 'CETUSUSDT')
     assert.throws(() => bitgetPair('CETUS_USDT'), /invalid_bitget_pair/)

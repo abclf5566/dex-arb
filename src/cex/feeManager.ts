@@ -28,7 +28,7 @@ export function tradeRate(maker:unknown,taker:unknown) {
     const makerFeeRate=typeof maker==='string' && /^-?\d+(?:\.\d+)?$/.test(maker) ? maker : undefined
     return {makerFeeRate,takerFeeRate:taker,takerFeeBps,tradeSource:'account' as const}
 }
-export type TradeRate=ReturnType<typeof tradeRate>
+type TradeRate=ReturnType<typeof tradeRate>
 export type CurrencyNetwork = { currency: string; chains?: Pick<NetworkStatus, 'chainId' | 'contractAddress' | 'isDepositEnabled' | 'isWithdrawEnabled'>[] }
 export interface FeeSource {
     currencies?(): Promise<CurrencyNetwork[]>

@@ -1,7 +1,6 @@
 import { depth, midpoint, pairFor, spotSymbol, submitSpot, tradingFee, type Steps } from './unified.ts'
 import type { OrderRequest } from '../core/ports.ts'
 import {cachedRead,feeTTL,tradeRate,fixedFee,type FeeSource} from './feeManager.ts'
-import {accountTrade,accountWithdrawal,feeReaderEnabled} from './feeReader.ts'
 import { endpoint, type ClientOptions } from './ccxtFactory.ts'
 import type { NetworkStatus, MarketRules, L2Orderbook } from './baseExchange.ts'
 import { SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
@@ -75,7 +74,7 @@ export const pair = pairFor('gate')
 type Chain = { chain:string; contract_address:string; decimal:string; is_tag:number; is_disabled:number
     is_deposit_disabled:number; is_withdraw_disabled:number; withdraw_amount_min:string }
 type Pair = { id:string; trade_status:string; amount_precision:number; precision:number; min_base_amount:string; min_quote_amount:string; fee:string }
-export const step = (n:number) => {
+const step = (n:number) => {
     if (!Number.isInteger(n) || n < 0 || n > 18) throw Error('invalid_gate_increment')
     return n === 0 ? '1' : '0.' + '0'.repeat(n-1) + '1'
 }
@@ -87,16 +86,16 @@ export function gateMarkets(call: GateCall, authenticated: boolean, snapshot?: F
         const places = Number(chain.decimal)
         if (!/^\d+$/.test(chain.decimal) || places > 18) throw Error('gate_precision_missing')
         let fee = '', min = chain.withdraw_amount_min
-        const account=authenticated || !!snapshot || feeReaderEnabled('gate')
+        const account=authenticated || !!snapshot
         if (account && chain.is_withdraw_disabled===0 && (chain.is_deposit_disabled===0 || currency==='SUI')) {
             const single=chains.length===1
             let terms
-            if(authenticated) {
+            if(authenticated || !snapshot) {
                 const rows=(await call<GateTerms[]>('/wallet/withdraw_status',{currency},true)).filter(x=>x.currency===currency)
                 if(rows.length!==1)throw Error('gate_fee_missing')
                 terms=gateTerms(rows[0],single)
                 if(!terms.fee)throw Error('gate_fee_unverified')
-            } else terms = await (snapshot ? snapshot(currency, single) : accountWithdrawal('gate', currency, single))
+            } else terms = await snapshot(currency, single)
             fee=terms.fee
             if(!isDecimal(min) && isDecimal(terms.min))min=terms.min
         }
@@ -113,7 +112,7 @@ export function gateMarkets(call: GateCall, authenticated: boolean, snapshot?: F
         const id = pair(symbol)
         const data = await call<Pair>('/spot/currency_pairs/'+id)
         if (data.id !== id || !isDecimal(data.min_quote_amount) || !isDecimal(data.min_base_amount)) throw Error('gate_invalid_pair')
-        const fees=authenticated ? await gateFees(call,symbol) : feeReaderEnabled('gate') ? await accountTrade('gate',symbol) : undefined
+        const fees=authenticated ? await gateFees(call,symbol) : undefined
         if(!fees && !isDecimal(data.fee))throw Error('gate_fee_missing')
         const takerFeeBps=fees?.takerFeeBps ?? Math.ceil(Number(data.fee)*100)
         if (!Number.isSafeInteger(takerFeeBps) || takerFeeBps > 1000) throw Error('gate_fee_invalid')

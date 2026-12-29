@@ -31,13 +31,14 @@ SECRET_RE="$SECRET_RE"'|(API_KEY|API_SECRET|PASSPHRASE|PRIVATE_KEY)[[:space:]]*[
 if grep -Eq "$SECRET_RE" "$DASHBOARD_DIR/status.json" "$DASHBOARD_DIR/index.html"; then
   echo "dashboard_secret_leak_blocked" >&2; exit 1
 fi
-for name in KUCOIN_API_KEY KUCOIN_API_SECRET KUCOIN_API_PASSPHRASE GATE_API_KEY GATE_API_SECRET KUCOIN_FEE_KEY \
-  KUCOIN_FEE_SECRET KUCOIN_FEE_PASSPHRASE GATE_FEE_KEY GATE_FEE_SECRET BYBIT_API_KEY BYBIT_API_SECRET BYBIT_FEE_KEY BYBIT_FEE_SECRET BITGET_API_KEY BITGET_API_SECRET BITGET_API_PASSPHRASE BITGET_FEE_KEY BITGET_FEE_SECRET BITGET_FEE_PASSPHRASE OPENAI_API_KEY SUI_ARB_TEST_01_PRIVATE_KEY GH_TOKEN GITHUB_TOKEN; do
+# Credential variable names come from the registry naming rule, plus the other secrets.
+while IFS= read -r name; do
+  [[ "$name" =~ ^[A-Z]+_API_(KEY|SECRET|PASSPHRASE)$ || "$name" == SUI_ARB_TEST_01_PRIVATE_KEY || "$name" == GH_TOKEN || "$name" == GITHUB_TOKEN ]] || continue
   value="${!name:-}"
   if [[ ${#value} -ge 6 ]] && grep -Fq -- "$value" "$DASHBOARD_DIR/status.json" "$DASHBOARD_DIR/index.html"; then
     echo "dashboard_secret_leak_blocked" >&2; exit 1
   fi
-done
+done < <(compgen -e)
 
 cd "$DASHBOARD_DIR"
 git add -- index.html status.json .nojekyll

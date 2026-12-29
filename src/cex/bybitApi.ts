@@ -1,5 +1,4 @@
 import { depth, midpoint, pairFor } from './unified.ts'
-import { accountNetwork, accountTrade, feeReaderEnabled } from './feeReader.ts'
 import type { FeeSource } from './feeManager.ts'
 import { endpoint, type ClientOptions } from './ccxtFactory.ts'
 import type { NetworkStatus, MarketRules, L2Orderbook } from './baseExchange.ts'
@@ -111,8 +110,7 @@ export function bybitFeeSource(options: ClientOptions, call = bybitApi(true, und
 export function bybitMarkets(call: BybitCall, authenticated: boolean) {
     const account = authenticated ? bybitFeeSource({}, call) : undefined
     async function network(currency: string) {
-        if (account) return account.network(currency)
-        return feeReaderEnabled('bybit') ? accountNetwork('bybit', currency) : null
+        return account ? account.network(currency) : null
     }
     async function market(symbol: string): Promise<MarketRules> {
         const id = bybitPair(symbol)
@@ -121,7 +119,7 @@ export function bybitMarkets(call: BybitCall, authenticated: boolean) {
         const lot = item?.lotSizeFilter, pf = item?.priceFilter
         if (!item || !lot || !pf || !isDecimal(lot.basePrecision) || !isDecimal(lot.quotePrecision) || !isDecimal(pf.tickSize) ||
             !isDecimal(lot.minOrderQty) || !isDecimal(lot.minOrderAmt)) throw Error('bybit_invalid_pair')
-        const fees = account ? await account.trade(symbol) : feeReaderEnabled('bybit') ? await accountTrade('bybit', symbol) : undefined
+        const fees = account ? await account.trade(symbol) : undefined
         return {
             ...(fees ?? { tradeSource: 'public', takerFeeBps: DEFAULT_SPOT_TAKER_BPS }),
             enableTrading: item.status === 'Trading', feeCategory: 0,

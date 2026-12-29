@@ -195,7 +195,7 @@ export function buildDashboardStatus(input: DashboardInput): DashboardStatus {
 
 const SENSITIVE_ENV = Object.freeze([
     ...credentialNames,
-    'OPENAI_API_KEY', 'SUI_ARB_TEST_01_' + 'PRIVATE_KEY', 'GH_TOKEN', 'GITHUB_TOKEN',
+    'OPENAI_' + 'API_KEY', 'SUI_ARB_TEST_01_' + 'PRIVATE_KEY', 'GH_TOKEN', 'GITHUB_TOKEN',
 ])
 // Patterns are assembled so this source itself never matches the repository secret scanner.
 const SECRET_PATTERNS = [

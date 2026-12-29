@@ -3,6 +3,7 @@ import type { Order } from '../core/ports.ts'
 import { suiTransfers, type AddressOptions } from '../adapters/sui.ts'
 import type { Corridor } from '../core/corridors.ts'
 import { contextualOrders, type SpotExchange } from './baseExchange.ts'
+import { hasCredentials } from './ccxtFactory.ts'
 import { decimal, raw } from '../core/amounts.ts'
 import { resolveSuiTargets, validate, type Discovery } from '../execution/corridor/discovery.ts'
 
@@ -52,9 +53,10 @@ function parseFee(detail: string | undefined, received: string) {
 }
 
 export function bitget(profile: Corridor, options: AddressOptions,
-    call: BitgetCall = bitgetApi(options.live, undefined, { proxyUrl: options.proxyUrl })): SpotExchange {
+    injected?: BitgetCall): SpotExchange {
     if (profile.account !== 'spot' || profile.chain !== 'sui') throw Error('unsupported_account')
-    const api = bitgetMarkets(call, options.live)
+    const call = injected ?? bitgetApi(options.live, undefined, { proxyUrl: options.proxyUrl })
+    const api = bitgetMarkets(call, options.live || !injected && hasCredentials('bitget'))
 
     async function history<T extends History>(kind: 'deposit' | 'withdrawal', coin?: string, start = Date.now() - 3600000) {
         if (!coin) throw Error('missing_currency')

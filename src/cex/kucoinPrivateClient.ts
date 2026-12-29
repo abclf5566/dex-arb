@@ -35,7 +35,10 @@ function normalizeOrder(data:Order & {active?:boolean}) {
 export function createKucoinPrivateClient(options:Options={}) {
     const proxy=proxyFor('kucoin',options.proxyUrl)
     async function call<T>(send:(api:kucoin)=>Promise<unknown>,mode:'read'|'write'|'lookup'|'poll'|'order'='read'):Promise<T> {
-        if(options.live===false || !options.live && !options.transport && !options.credentials)throw Error('kucoin_private_disabled')
+        const write=mode==='write'||mode==='order'
+        // Dry-run (live false) may read with the API credentials; writes need live true. Injected test doubles keep working.
+        if(write && options.live===false || !options.live && !options.transport && !options.credentials && (write || options.live===undefined))
+            throw Error('kucoin_private_disabled')
         const api=await privateApi('kucoin',proxy,process.env,options)
         try {
             return await runRequest(mode==='write'||mode==='order'?'write':'read',async()=>{

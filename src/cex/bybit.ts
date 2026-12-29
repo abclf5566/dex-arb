@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { bybitApi, bybitMarkets, bybitPair, bybitCurrencies, type BybitCall, type BybitInstrument } from './bybitApi.ts'
-import { accountCurrencies, feeReaderEnabled } from './feeReader.ts'
+import { hasCredentials } from './ccxtFactory.ts'
 import type { Order } from '../core/ports.ts'
 import { suiTransfers, type AddressOptions } from '../adapters/sui.ts'
 import type { Corridor } from '../core/corridors.ts'
@@ -38,9 +38,9 @@ export async function discoverBybit(options: Discovery = {}, injected?: BybitCal
     const { symbols = 'ALL', decimalsCache = new Map(), includeSuspended = true, fetch: request, live, proxyUrl } = options
     validate(symbols)
     const call = injected ?? bybitApi(live === true, request, { proxyUrl })
-    if (!injected && !live && !feeReaderEnabled('bybit')) throw Error('bybit_fee_credentials_missing')
+    if (!injected && !hasCredentials('bybit')) throw Error('bybit_credentials_missing')
     const [currencies, instRes] = await Promise.all([
-        injected || live ? bybitCurrencies(call) : accountCurrencies('bybit'),
+        bybitCurrencies(call),
         call<{ list?: BybitInstrument[] }>('/v5/market/instruments-info', { category: 'spot' }),
     ])
     const markets = new Set((instRes.list ?? []).filter(x => x.quoteCoin === 'USDT' && x.status === 'Trading').map(x => x.baseCoin + '-USDT'))
@@ -48,9 +48,10 @@ export async function discoverBybit(options: Discovery = {}, injected?: BybitCal
 }
 
 export function bybit(profile: Corridor, options: AddressOptions,
-    call: BybitCall = bybitApi(options.live, undefined, { proxyUrl: options.proxyUrl })): SpotExchange {
+    injected?: BybitCall): SpotExchange {
     if (profile.account !== 'unified' || profile.chain !== 'sui') throw Error('unsupported_account')
-    const api = bybitMarkets(call, options.live)
+    const call = injected ?? bybitApi(options.live, undefined, { proxyUrl: options.proxyUrl })
+    const api = bybitMarkets(call, options.live || !injected && hasCredentials('bybit'))
 
     async function history<T extends History>(kind: 'withdraw' | 'deposit', coin?: string, start = Date.now() - 3600000) {
         if (!coin) throw Error('missing_currency')

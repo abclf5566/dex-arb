@@ -14,8 +14,6 @@ import {
 import { discoverKucoinSuiTargets, validate } from '../execution/corridor/discovery.ts'
 import { executePath1, executePath2, type Dependencies } from '../execution/corridor/engine.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
-import { policyFor } from '../cex/registry.ts'
-import { feeReaderEnabled, startFeeReader } from '../cex/feeReader.ts'
 import { proxyFor } from '../cex/ccxtFactory.ts'
 
 const str = { type: 'string' } as const
@@ -74,8 +72,6 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
     if (execute && !deps.testPolicy && (mode !== 'both' || !atomicDepositPtb || legs.some(l => l.usd < MIN_LIVE_LOOP_USD))) throw Error('invalid_live_loop')
     if (execute && !deps.testPolicy) assertLoopClear(corridor, ledgerPath, repoRoot)
     const config = { ...engine.config, ledgerPath, proxyUrl, atomicDepositPtb, liveTradingEnabled: execute }
-    if (dryRun && !deps.discoverTargets && policyFor(corridor.exchange).requiresCredentials && !feeReaderEnabled(corridor.exchange))
-        startFeeReader([corridor.exchange], proxyUrl)
     const targets = await discoverTargets({ symbols: legs.map(leg => leg.symbol), live: execute && !deps.testPolicy, proxyUrl })
     // Resolve the whole run before dispatching either leg.
     const requests = legs.map(({ path, symbol, usd }) => {

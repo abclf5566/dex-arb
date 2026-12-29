@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync, mkdirSync, renameSync, writeFil
 import { basename, join } from 'node:path'
 import type { Corridor } from './corridors.ts'
 import { exposure } from './corridors.ts'
-import { policyFor, verifiedMiss } from '../cex/registry.ts'
+import { credentialEnv, policyFor, verifiedMiss } from '../cex/registry.ts'
 import { loopPolicy, MIN_LIVE_LOOP_USD } from './closedLoopCaps.ts'
 import type { LedgerRecord } from './ledger.ts'
 
@@ -11,7 +11,7 @@ type Stage = 'checks' | 'contract' | 'loop'
 type Receipt = { stage: Stage; revision: string; binding?: string; at: number; evidence: object }
 const revision = (c: Corridor) => createHash('sha256').update(JSON.stringify(c)).digest('hex')
 const binding = (exchange: string, owner: string) => {
-    const key = process.env[exchange.toUpperCase() + '_API_KEY']
+    const key = process.env[credentialEnv(exchange).key]
     if (!owner || !key) throw Error('missing_account_binding')
     return createHash('sha256').update(JSON.stringify([owner, key])).digest('hex')
 }

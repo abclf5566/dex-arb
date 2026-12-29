@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { validateAdapters } from '../src/adapters/index.ts'
-import { policyFor, venueIds } from '../src/cex/registry.ts'
+import { credentialEnv, policyFor, venueIds } from '../src/cex/registry.ts'
 import { corridors, ledgerFor } from '../src/core/corridors.ts'
 import { loopPolicy } from '../src/core/closedLoopCaps.ts'
 import { assertNoSecrets } from '../src/dashboard/exportStatus.ts'
@@ -24,18 +24,14 @@ test('every configured corridor binds both adapters and has a distinct explicit 
 
 test('all venue credentials are excluded from dashboard output', () => {
     for (const id of venueIds) {
-        const policy = policyFor(id)
-        if (policy.requiresCredentials) assert.equal(typeof policy.feeReader, 'function', id)
-        for (const kind of ['API', 'FEE']) for (const field of ['KEY', 'SECRET', 'PASSPHRASE']) {
-            const name = [id.toUpperCase(), kind, field].join('_')
+        for (const name of Object.values(credentialEnv(id)))
             assert.throws(() => assertNoSecrets('fixture-value', [], { [name]: 'fixture-value' }), /secret_leak/, name)
-        }
     }
 })
 
 test('shared entry points must not branch on exchange IDs or bypass the order lifecycle', () => {
     const shared = ['scripts/watch.ts', 'scripts/rollout.ts', 'scripts/export-dashboard.ts', 'dashboard/index.html',
-        ...['baseExchange','orders','ccxtFactory','errors','unified','feeReader','feeManager'].map(name => 'src/cex/' + name + '.ts')]
+        ...['baseExchange','orders','ccxtFactory','errors','unified','feeManager'].map(name => 'src/cex/' + name + '.ts')]
     for (const dir of ['src/core', 'src/cli', 'src/execution', 'src/dashboard']) {
         for (const path of readdirSync(dir, { recursive: true, encoding: 'utf8' })) if (path.endsWith('.ts')) shared.push(dir + '/' + path)
     }

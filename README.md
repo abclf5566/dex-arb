@@ -15,6 +15,11 @@ CEX 現貨與 Sui 鏈上之間的雙向套利機器人。Node.js 24 + TypeScript
 npm ci
 git config core.hooksPath .githooks
 npm run check
+```
+
+`npm run check` 執行 15 道硬防線、型別檢查與單元測試。
+
+```sh
 npm run watch -- --venue=all --dry-run --usd 10 --symbols CETUS,DEEP --max-ticks 1
 npm run test:closed-loop -- --atomic-deposit-ptb
 node scripts/export-dashboard.ts --out /tmp/status.json --ledger-dir ledger

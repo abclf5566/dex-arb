@@ -1,4 +1,4 @@
-import { accountTrade,feeReaderEnabled } from './feeReader.ts'
+import { hasCredentials } from './ccxtFactory.ts'
 import type { ExchangePort } from '../core/ports.ts'
 import * as clients from './kucoinMarkets.ts'
 import type { Corridor } from '../core/corridors.ts'
@@ -13,11 +13,10 @@ export function kucoin(profile: Corridor, options: Connection, mock?: KucoinPriv
     const k = mock ?? createKucoinPrivateClient({
         proxyUrl:options.proxyUrl,whitelistedSuiAddress:options.owner,live:options.live,onLookupMiss:options.onLookupMiss
     })
-    const account=options.live && !mock ? clients.kucoinFees({proxyUrl:options.proxyUrl}) : undefined
+    const account=(options.live || api === clients && hasCredentials('kucoin')) && !mock ? clients.kucoinFees({proxyUrl:options.proxyUrl}) : undefined
     const {market,prepare}=orderRules(async symbol=>{
         const info=await api.fetchKucoinSymbol(symbol)
         if(account)return {...info,...await account(symbol)}
-        if(!options.live && feeReaderEnabled('kucoin'))return {...info,...await accountTrade('kucoin',symbol)}
         return mock ? {priceIncrement:'0.0000000001',quoteIncrement:'0.0001',...info} : {...info,tradeSource:'category' as const}
     },options.live)
     let created=false
