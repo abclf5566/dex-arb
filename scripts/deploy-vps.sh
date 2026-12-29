@@ -41,7 +41,7 @@ trap 'rm -rf "$work"' EXIT
 bundle=$work/bundle
 mkdir -p "$bundle/helper/scripts" "$bundle/helper/src/ops" "$bundle/helper/src/core"
 echo '{"type":"module"}' >"$bundle/helper/package.json"
-for file in scripts/deploy-remote.ts src/ops/deployRemote.ts src/ops/deployHost.ts src/ops/deployPlan.ts src/core/ledger.ts; do
+for file in scripts/deploy-remote.ts src/ops/deployRemote.ts src/ops/deployHost.ts src/ops/deployPlan.ts src/ops/deployStage.ts src/core/ledger.ts; do
     cp "$here/$file" "$bundle/helper/$file"
 done
 cp "$here/deploy/expected-scanned.json" "$bundle/"

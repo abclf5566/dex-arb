@@ -82,8 +82,11 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
             swap(dir, current)
             if (io.run('sudo', ['systemctl', 'restart', service]).status !== 0) return ['restart_failed']
             const end = io.now() + h.verifyMs
+            let reported = ''
             for (;;) {
-                const { problems, fatal } = h.health(dir, oldPid)
+                const { problems, fatal, corridors, optional } = h.health(dir, oldPid)
+                const report = [...corridors, ...optional].join(' | ')
+                if (report !== reported) { io.log(report); reported = report }
                 if (!problems.length) break
                 if (fatal || io.now() >= end) return problems
                 io.sleep(2000)

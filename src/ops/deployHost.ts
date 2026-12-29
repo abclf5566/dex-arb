@@ -2,7 +2,8 @@ import { spawnSync } from 'node:child_process'
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { loadRecords } from '../core/ledger.ts'
-import { dashboardProblem, evaluateService, evaluateTicks, idleBlockers, parseEvents, parseScanned } from './deployPlan.ts'
+import { dashboardProblem, evaluateService, idleBlockers, parseEvents, parseScanned } from './deployPlan.ts'
+import { corridorStages, evaluateStages } from './deployStage.ts'
 
 export type Env = Record<string, string | undefined>
 export type Io = {
@@ -67,8 +68,16 @@ export function host(env: Env, io: Io, defaults: Record<string, number>) {
         const bad = evaluateService({ current: real(current), pid, active: p.ActiveState, restarts: Number(p.NRestarts),
             cwd: pid > 0 ? io.cwdOf(pid) : '' }, dir, oldPid)
         const events = p.InvocationID ? parseEvents(io.run('journalctl', ['--no-pager', '-o', 'cat', '_SYSTEMD_INVOCATION_ID=' + p.InvocationID]).out) : []
-        const ticks = evaluateTicks(events, { corridors: corridorsOf(dir), rounds, mode: env.VERIFY_MODE || 'live', scanned })
-        return { pid, problems: [...bad, ...ticks.fatal, ...ticks.pending], fatal: ticks.fatal.length > 0 || Number(p.NRestarts) > 0 }
+        // Receipts live in shared/ledger/rollout, the target of the <release>/ledger symlink.
+        const ids = corridorsOf(dir)
+        const receipts = Object.fromEntries(ids.map(id => {
+            try { return [id, readFileSync(join(shared, 'ledger/rollout', id + '.json'), 'utf8')] } catch { return [id, undefined] }
+        }))
+        const stages = corridorStages(ids, receipts)
+        const ticks = evaluateStages(events, { corridors: ids, rounds, mode: env.VERIFY_MODE || 'live', scanned }, stages)
+        return { pid, problems: [...bad, ...ticks.fatal, ...ticks.pending], fatal: ticks.fatal.length > 0 || Number(p.NRestarts) > 0,
+            corridors: stages.map(s => s.id + ': ' + (s.required ? 'required' : 'optional') + ' (stage=' + s.stage + ')'),
+            optional: ticks.optional }
     }
     const published = (dir: string) => {
         const r = io.run('curl', ['-fsS', '--max-time', '15', '-H', 'Cache-Control: no-cache', statusUrl + '?t=' + io.now()])

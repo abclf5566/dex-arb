@@ -97,7 +97,7 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 - 第 3 關先不加 `--execute` 預演。每腿至少 1 USDT。允許虧損的驗收可加 `--allow-loss-test`。
 - 閉環帳本預設在 `/tmp`，可用 `--ledger` 指定正式 `ledger/` 以外的絕對路徑。有未決交易先對帳。
 - 閉環中的 Path 1 一律走 `return_to_cex`。`verifyLoop` 核對兩腿完整狀態序列後才升級到 `loop`。
-- 走廊設定一旦加入 `config/corridors/`，下一次部署就會把它列為預期走廊。缺憑證時的 `corridor_skipped`，或實盤缺少 `loop` 收據時的 `corridor_paused`（`rollout_required_loop`），都會讓部署驗證失敗並回滾。因此第 1 關的程式可以先合併，但要等該所憑證放上 VPS 且三關完成後才能部署；否則部署時只能暫時覆寫驗證條件，這需要另行決定。
+- 走廊設定一旦加入 `config/corridors/`，下一次部署就會把它列為預期走廊。缺憑證時的 `corridor_skipped`，或實盤缺少 `loop` 收據時的 `corridor_paused`（`rollout_required_loop`），都會讓部署驗證失敗並回滾。部署驗證依 rollout 收據判斷：收據 `stage` 未達 `loop`（含收據不存在）的新走廊列為選填，允許 `corridor_skipped`／`corridor_paused`，也不檢查 `scanned` 下限，並在輸出列出 `optional (stage=...)`。所以第 1 關的程式可以先部署。該走廊通過第 3 關、收據變成 `loop` 後，就和其他走廊一樣必過。細節見 [deploy.md](deploy.md)。
 - 第 1 關分兩段。完整測試只在本機或 CI 跑；`scripts/deploy-vps.sh` 會自動產出證明並放進 release 的 `CHECK_PROOF.json`，手動部署的補寫方式見 [deploy.md](deploy.md)。VPS 上的 `checks` 不跑測試，只核對 release 的 `RELEASE_SHA` 與證明相符、`adapterRevision` 與走廊設定未變、共用設定可讀、該所憑證齊全，通過才寫收據。
 
 ### 收據升級

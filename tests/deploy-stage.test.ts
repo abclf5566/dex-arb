@@ -1,0 +1,69 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { BASELINE_LOOP_CORRIDORS, corridorStages, evaluateStages, receiptStage } from '../src/ops/deployStage.ts'
+
+const tick = (corridor: string, extra: object = {}) => ({ event: 'watch_tick', corridor, ready: true, mode: 'live', scanned: 20, ...extra })
+const three = (corridor: string, extra: object = {}) => [tick(corridor, extra), tick(corridor, extra), tick(corridor, extra)]
+const receipt = (stage: string) => JSON.stringify({ stage, revision: 'r', at: 1, evidence: {} })
+const ids = ['kucoin-sui', 'gate-sui', 'bybit-sui', 'bitget-sui']
+const scanned = { 'kucoin-sui': 14, 'gate-sui': 16, 'bybit-sui': 3, 'bitget-sui': 6 }
+const want = { corridors: ids, rounds: 3, mode: 'live', scanned }
+const live = [...three('kucoin-sui'), ...three('gate-sui'), ...three('bybit-sui', { scanned: 5 })]
+const looped = { 'kucoin-sui': receipt('loop'), 'gate-sui': receipt('loop'), 'bybit-sui': receipt('loop') }
+
+test('rollout receipt stage is read from the stage field and anything unreadable is none', () => {
+    assert.deepEqual(receiptStage(receipt('loop')), { stage: 'loop', readable: true })
+    assert.deepEqual(receiptStage(receipt('contract')), { stage: 'contract', readable: true })
+    assert.deepEqual(receiptStage(undefined), { stage: 'none', readable: false })
+    assert.deepEqual(receiptStage('{bad'), { stage: 'none', readable: false })
+    assert.deepEqual(receiptStage('{"stage":"done"}'), { stage: 'none', readable: false })
+    assert.deepEqual([...BASELINE_LOOP_CORRIDORS], ['kucoin-sui', 'gate-sui', 'bybit-sui'])
+})
+
+test('a corridor at loop that is skipped fails verification', () => {
+    const stages = corridorStages(ids, { ...looped, 'bitget-sui': receipt('loop') })
+    assert.equal(stages.find(s => s.id === 'bitget-sui')!.required, true)
+    const r = evaluateStages([...live, { event: 'corridor_skipped', corridor: 'bitget-sui', reason: 'bitget_credentials_missing' }], want, stages)
+    assert.equal(r.ok, false)
+    assert.deepEqual(r.fatal, ['corridor_skipped:bitget-sui:bitget_credentials_missing'])
+})
+
+test('a corridor below loop that is skipped or paused passes and is listed', () => {
+    for (const stage of ['checks', 'contract']) {
+        const stages = corridorStages(ids, { ...looped, 'bitget-sui': receipt(stage) })
+        const skipped = evaluateStages([...live, { event: 'corridor_skipped', corridor: 'bitget-sui', reason: 'bitget_credentials_missing' }],
+            want, stages)
+        assert.equal(skipped.ok, true)
+        assert.deepEqual(skipped.optional, ['bitget-sui: optional (stage=' + stage + ') status=corridor_skipped:bitget_credentials_missing'])
+        const paused = evaluateStages([...live, { event: 'corridor_paused', corridor: 'bitget-sui', reason: 'rollout_required_loop' }], want, stages)
+        assert.equal(paused.ok, true)
+        assert.deepEqual(paused.optional, ['bitget-sui: optional (stage=' + stage + ') status=corridor_paused:rollout_required_loop'])
+    }
+})
+
+test('a corridor without a receipt is optional, and baseline corridors stay required even when unreadable', () => {
+    const stages = corridorStages(ids, { 'kucoin-sui': receipt('loop'), 'gate-sui': '{bad' })
+    assert.deepEqual(stages.map(s => [s.id, s.stage, s.required]), [
+        ['kucoin-sui', 'loop', true], ['gate-sui', 'none', true], ['bybit-sui', 'none', true], ['bitget-sui', 'none', false],
+    ])
+    const r = evaluateStages([...live, { event: 'corridor_skipped', corridor: 'bitget-sui', reason: 'bitget_credentials_missing' }], want, stages)
+    assert.equal(r.ok, true)
+    assert.deepEqual(r.optional, ['bitget-sui: optional (stage=none) status=corridor_skipped:bitget_credentials_missing'])
+    const baseSkipped = evaluateStages([...three('kucoin-sui'), ...three('gate-sui'),
+        { event: 'corridor_skipped', corridor: 'bybit-sui', reason: 'bybit_credentials_missing' }], want, stages)
+    assert.deepEqual(baseSkipped.fatal, ['corridor_skipped:bybit-sui:bybit_credentials_missing'])
+    const basePaused = evaluateStages([...live, { event: 'corridor_paused', corridor: 'gate-sui', reason: 'breaker' }], want, stages)
+    assert.equal(basePaused.ok, false)
+})
+
+test('a corridor at loop whose scanned count is below its floor fails', () => {
+    const stages = corridorStages(ids, { ...looped, 'bitget-sui': receipt('loop') })
+    const r = evaluateStages([...live, ...three('bitget-sui', { scanned: 5 })], want, stages)
+    assert.equal(r.ok, false)
+    assert.deepEqual(r.pending, ['ticks:bitget-sui:0'])
+    assert.equal(evaluateStages([...live, ...three('bitget-sui', { scanned: 6 })], want, stages).ok, true)
+    const low = corridorStages(ids, looped)
+    const optionalLow = evaluateStages([...live, ...three('bitget-sui', { scanned: 1 })], want, low)
+    assert.equal(optionalLow.ok, true)
+    assert.deepEqual(optionalLow.optional, ['bitget-sui: optional (stage=none) status=ready scanned=1'])
+})

@@ -71,6 +71,7 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]   # 省略 SHA 時回到 prev
 6. **等空檔**（部署時）：`ledger/*-sui-exec.jsonl` 沒有未終結的 `tradeId`、近 2 分鐘沒有 `scan_deferred_active_trade`、線上版每條走廊在 2 分鐘內都有 `watch_tick` 且 `activeSlots` 為 0。缺 `watch_tick` 或缺 `activeSlots` 一律視為不空閒。多所模式下 `activeSlots` 恆為 0，不能只看它。逾時就中止，不切換。
 7. **原子切換**：`previous` 指向目前的 `current`；用 `ln -sfn` 建暫存連結再以 `mv -T` 取代 `current`；`sudo systemctl restart dex-arb-watch.service`。腳本不改 systemd 單元。
 8. **驗證**：`current` 與程序 cwd 是新 release，MainPID 已更換、`ActiveState=active`、`NRestarts=0`；每條預期走廊（release 內的走廊加上 `EXPECTED_SCANNED` 所列）連續 3 輪 `ready: true`、`mode: live`、`scanned` 達標；預期走廊出現 `corridor_skipped`，或有 `corridor_paused`、`watch_rejected` 即失敗。
+   - 必過與否依 rollout 收據判斷（`src/ops/deployStage.ts`）。收據在 `/opt/dex-arb/shared/ledger/rollout/<corridor>.json`，也就是 `<release>/ledger/rollout/`，看 `stage` 欄位。`stage` 為 `loop` 的走廊必過。`kucoin-sui`、`gate-sui`、`bybit-sui` 是基準清單，即使收據讀不到也必過。其餘走廊在 `stage` 未達 `loop`、收據不存在或讀不到時列為選填：允許 `corridor_skipped`、`corridor_paused`，不檢查 `scanned` 下限，也不要求 tick。輸出會列出每條走廊的 `required`／`optional` 與 stage，選填走廊另列 `status=`，例如 `bitget-sui: optional (stage=none) status=corridor_skipped:bitget_credentials_missing`。`--dry-run` 的 `liveHealth` 也會列出這些欄位。
 9. **看板**：`sudo systemctl start dex-arb-dashboard.service` 後 `Result=success`。到這裡就算上線成功。
 10. **事後確認**：每 15 秒讀一次 https://abclf5566.github.io/dex-arb-dashboard/status.json，看 `commit` 是否等於新短 SHA，最多 120 秒。GitHub Pages 快取最長 10 分鐘，所以沒對上只警告，不回滾，稍後人工再看一次。
 

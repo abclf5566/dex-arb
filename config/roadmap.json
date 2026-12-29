@@ -29,7 +29,7 @@
   "inProgress": [
     {
       "id": "RM-037",
-      "title": "bitget-sui 第 1 關轉接器已接入；待憑證與老闆確認後跑第 1b、2、3 關，資金配置於第 3 關前決定",
+      "title": "bitget-sui 第 1 關轉接器已接入；部署驗證已改為依 rollout 階段判斷；待憑證與老闆確認後跑第 1b、2、3 關，資金配置於第 3 關前決定",
       "status": "in_progress"
     }
   ],
