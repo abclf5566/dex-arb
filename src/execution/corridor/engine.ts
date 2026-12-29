@@ -16,7 +16,7 @@ import { acquireAssetLock, reserveSuiCapacity } from './concurrencyGuards.ts'
 import { assertClosedLoopPlan } from './closedLoopCapability.ts'
 import { withRedactedErrors } from '../../cex/errors.ts'
 import { fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot,
-    executionFailureInfo, moveFunds, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
+    executionFailureInfo, moveFunds, matchesDepositDigest, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST, swapMinOut, path2GasBuffer, assertGasReserve, guard, verify } from './riskGuard.ts';
 import { loadRecords, clientOid, inFlight } from '../../core/ledger.ts';
@@ -34,7 +34,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     const txReader = deps.readTx ?? (deps.balance ? undefined : readTxReceipt)
     const serializeFunds = <T>(fn:()=>Promise<T>) => serializeResource('funds:' + profile.exchange + ':' + profile.account, fn)
     const action = lifecycle<Awaited<ReturnType<typeof verify>>>({
-        corridor: profile, file, limit: ctx.limit, retry: !!r.tradeId,
+        corridor: profile, file, limit: ctx.limit, retry: !!r.tradeId, resumeDeposit: deps.resumeDeposit === true,
         trade: { path, tradeId: id, symbol: r.symbol, usd: r.usd, dryRun },
         validate: rows => chain.canonical(guard(r, c, rows, path).target.coinType),
         acquireAsset: plan => acquireAssetLock(plan.owner, plan.t.coinType),
@@ -48,7 +48,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     const { record, assertLock, assertCanCommit, markPending } = action
     let releaseCapacity: (() => void) | undefined
     try {
-        const { quote: plan, history, planned } = await action.plan()
+        const { quote: plan, history, planned, resumeDeposit } = await action.plan()
         if (dryRun || !policy) return planned
         const { t, owner, mid, min, fee, coinIn, coinOut, amount, quote } = plan
         const checkTransfers = transferRecheck(path, plan, ctx.marketData, () => atomicDepositPtb)
@@ -97,7 +97,9 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const required = path === 1 ? (atomicDepositPtb ? 2n : 1n) * SUI_GAS_BUFFER_MIST : amount + path2GasBuffer(atomicDepositPtb)
         const gas = async () => assertGasReserve(await balance(owner, SUI_TOKEN.coinType), transferredInput ? SUI_GAS_BUFFER_MIST : required, floor)
         const move = (x: Parameters<typeof moveFunds>[3]) => moveFunds(k, assertLock, interval, x, deps.spotCredit)
-        const { credit, prepareSale } = depositSale({ path, k, id, start, orders, plan, poll, record, move })
+        const submittedAt = history.filter(row => row.tradeId === id && row.state === 'sui_deposit_submitted').at(-1)?.at
+        const depositSince = resumeDeposit && submittedAt ? submittedAt - 3_600_000 : start
+        const { credit, prepareSale } = depositSale({ path, k, id, start, depositSince, orders, plan, poll, record, move })
         const trackCexSui = path === 1 && !!atomicDepositPtb
         const snapshot = () => takeSnapshot(k, balance, owner, currency, t.coinType, trackCexSui)
         let before:Awaited<ReturnType<typeof snapshot>>
@@ -189,7 +191,13 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 return await settle(transfer.digest!, result.gas + transfer.gas, recovered - spent, dust)
             }
             const recipient = await k.depositAddress(currency, owner)
-            const result = await swap(amount,atomicDepositPtb?recipient:owner);
+            const prior = history.filter(row => row.tradeId === id)
+            const submitted = [...prior].reverse().find(row => row.state === 'sui_deposit_submitted')
+            const confirmed = [...prior].reverse().find(row => row.state === 'sui_swap_confirmed')
+            const resumeDigest = submitted?.reference || confirmed?.reference
+            if (resumeDeposit && !resumeDigest) throw Error('resume_digest_missing')
+            const result = resumeDeposit ? { digest: resumeDigest, output: 0n, gas: 0n } : await swap(amount,atomicDepositPtb?recipient:owner);
+            if (!resumeDeposit) {
             transferredInput=true
             known.spentSuiMist=String(amount); known.receivedRaw=String(inventoryRaw=result.output)
             record('sui_swap_confirmed', { reference: result.digest });
@@ -197,12 +205,21 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             submittedDigest = undefined // A later transfer failure must not inherit the confirmed swap digest.
             if(!atomicDepositPtb)await gas()
             record('sui_deposit_submitted',atomicDepositPtb?{reference:result.digest}:{})
-            const transfer = atomicDepositPtb?{digest:result.digest,gas:0n}:await executeSui({
+            }
+            const transfer = resumeDeposit ? { digest: resumeDigest, gas: 0n } : atomicDepositPtb?{digest:result.digest,gas:0n}:await executeSui({
                 kind: 'transfer', owner, recipient, coinIn: coinOut, coinOut, amountRaw: result.output,
                 minOutRaw: result.output, protocols: [], funding: 'addressBalance'
             }, adapter, true);
             releaseCapacity?.()
-            const deposit=await credit(currency,recipient,transfer.digest!,result.output,d)
+            let expectedOutput = result.output
+            if (resumeDeposit) {
+                const found = (await k.listDeposits(currency, submittedAt ? submittedAt - 3_600_000 : start)).items
+                    .find(x => x.currency === currency && matchesDepositDigest(x.walletTxId, transfer.digest!))
+                if (!found) throw Error('resume_deposit_missing')
+                expectedOutput = raw(found.amount, d)
+                known.receivedRaw = String(expectedOutput)
+            }
+            const deposit=await credit(currency,recipient,transfer.digest!,expectedOutput,d)
             record('kucoin_deposit_credited', { reference: transfer.digest });
             if (!plan.replenish) throw Error('sui_replenish_unavailable')
             const gasPaid = result.gas + transfer.gas

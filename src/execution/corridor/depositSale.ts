@@ -10,14 +10,14 @@ import { checkSellFunds } from './marketPlan.ts'
 type SaleMarket = SellMarket & { currency: string; limitPrice: number }
 type SaleContext = {
     path: 1 | 2; k: ExchangePort; id: string; start: number; orders: OrderContext
-    plan: { depositPrecision?: number }
+    plan: { depositPrecision?: number }; depositSince?: number
     poll: OrderContext['poll']
     record: (state: 'kucoin_sell_transfer_pending') => unknown
     move: (x: Parameters<typeof moveFunds>[3]) => ReturnType<typeof moveFunds>
 }
-export function depositSale({ path, k, id, start, orders, plan, poll, record, move }: SaleContext) {
+export function depositSale({ path, k, id, start, depositSince, orders, plan, poll, record, move }: SaleContext) {
     async function credit(currency:string,recipient:string,digest:string,output:bigint,decimals:number){
-        const deposit=await poll(async()=> (await k.listDeposits(currency,start)).items.find(x=>x.currency===currency&&
+        const deposit=await poll(async()=> (await k.listDeposits(currency,depositSince ?? start)).items.find(x=>x.currency===currency&&
             matchesDepositDigest(x.walletTxId, digest)&&
             normalizeSuiHexAddress(x.address)===recipient&&x.status==='SUCCESS'))
         return validateDepositAmount(deposit.amount, output, decimals, plan.depositPrecision)

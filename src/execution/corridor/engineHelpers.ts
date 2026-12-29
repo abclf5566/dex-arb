@@ -85,7 +85,12 @@ export async function moveFunds(k: ExchangePort, assertLock: () => void, interva
     const available=async()=>raw((await k.getAccounts(x.currency)).find(a=>a.currency===x.currency&&a.type===x.to)?.available??'0',18)
     const required=await available()+raw(x.amount,18)
     assertLock()
-    await k.innerTransfer(x)
+    const moved = await k.innerTransfer(x)
+    // Bitget reports a no-op when the destination already holds the amount and the source does not.
+    if (moved.orderId === 'bitget-transfer-noop') {
+        if (await available() >= raw(x.amount, 18)) return
+        throw Error('inner_transfer_not_credited')
+    }
     for(let i=0;i<4;i++){
         if(await available()>=required)return
         await delay(Math.min(interval,500))

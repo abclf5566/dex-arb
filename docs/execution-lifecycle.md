@@ -86,3 +86,9 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
 - 熔斷：當日（UTC+8）虧損達 5 USD 或連續 2 次失敗即停走廊；`--disable-circuit-breaker` 可關閉。
 - 對帳先用 `scripts/reconcile.ts`（見 [incident-playbook.md](incident-playbook.md)）。工具無法結案時才人工處理：核對委託、充提與鏈上 receipt，經授權後以同一 `tradeId` 追加一筆終態與實際 `realizedUsd`，沿用原 `corridorId`、`assetId`、`path`、`symbol`、`usd`。手動出清的 `disposition` 可填 `manual_reconcile_liquidated`。每個 `tradeId` 只能有一筆終態，之後不得再追加。不刪帳、不重送。
 - 預演只寫 `dryRun: true` 的 `planned`，不影響實盤狀態。
+
+## Bitget Path 2 從 sui_deposit_submitted 續跑
+
+`npm run test:closed-loop -- --venue bitget --mode path2 --path2-symbol AIA --usd <原腿金額> --atomic-deposit-ptb --execute --resume-trade-id cl2-5e292f18aefc6773181b`
+
+只接受該 trade 最後狀態為 `sui_deposit_submitted`，沿用原 tradeId 與既有 clientOid。不重送鏈上交易。充值紀錄的 recordId 對上 digest 後，以該筆數量賣出。

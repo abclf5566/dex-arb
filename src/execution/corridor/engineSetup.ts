@@ -10,7 +10,7 @@ import type { Path1Request, KucoinSuiExecConfig, SuiAdapter } from './types.ts'
 
 export interface Dependencies {
     corridor?: Corridor; testCapitalCents?: number; sharedWallet?:boolean;
-    closedLoop?: ClosedLoopCapability; testPolicy?: ReturnType<typeof loadPolicy>; config?: Partial<KucoinSuiExecConfig>;
+    closedLoop?: ClosedLoopCapability; resumeDeposit?: boolean; testPolicy?: ReturnType<typeof loadPolicy>; config?: Partial<KucoinSuiExecConfig>;
     publicClients?: Parameters<typeof verify>[4]; kucoin?: MockExchange; sui?: SuiAdapter; balance?: typeof readBalance;
     readTx?: typeof readTxReceipt; timeoutMs?: number; intervalMs?: number; spotCredit?: SpotCreditWait;
 }

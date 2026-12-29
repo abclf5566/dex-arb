@@ -10,6 +10,7 @@ type Lifecycle<T extends Plan> = {
     limit: number
     trade: Trade
     retry: boolean
+    resumeDeposit?: boolean
     validate: (history: LedgerRecord[]) => string
     quote: (rows: LedgerRecord[]) => Promise<T>
     acquireAsset: (plan: T) => () => void
@@ -27,7 +28,9 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
         if (last?.corridorId && last.corridorId !== corridor.id) throw Error('ledger_corridor_mismatch')
         const resume = !dryRun && o.retry && last?.state === 'planned' && !last.dryRun &&
             last.path === path && last.symbol === trade.symbol && last.usd === trade.usd
-        const rows = resume ? history.filter(row => row.tradeId !== id) : history
+        const resumeDeposit = !dryRun && o.resumeDeposit === true && path === 2 && last?.state === 'sui_deposit_submitted' &&
+            !last.dryRun && last.path === 2 && last.symbol === trade.symbol && last.usd === trade.usd
+        const rows = resume || resumeDeposit ? history.filter(row => row.tradeId !== id) : history
         const state = exposure(rows, corridor.id)
         if (hasManualReconcile(state.riskRows)) throw Error('manual_reconcile_required')
         if (!/^[a-zA-Z0-9_-]{1,30}$/.test(id) || hasTrade(rows, id) || inFlight(state.riskRows, path).length) throw Error('duplicate_or_inflight')
@@ -40,7 +43,7 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
         if (state.paused) throw Error('manual_reconcile_required')
         if (state.used + cents(trade.usd) > o.limit) throw Error('corridor_cap_exceeded')
         assetId = asset
-        return { history, rows: state.riskRows }
+        return { history, rows: state.riskRows, resumeDeposit }
     }
     const lock = acquirePathLock(file + '.path' + path + '.lock')
     async function plan() {
@@ -49,9 +52,10 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
         lock.assertLock()
         const bucket = acquirePathLock(file + '.budget.lock')
         try {
-            const { history } = check()
+            const { history, resumeDeposit } = check()
             if (!dryRun) unlock = o.acquireAsset(quote)
-            return { quote, history, planned: record('planned', { edgeBps: quote.edge }) }
+            const planned = resumeDeposit ? latestStates(history).get(id)! : record('planned', { edgeBps: quote.edge })
+            return { quote, history, planned, resumeDeposit }
         } finally { bucket.release() }
     }
     function assertCanCommit(newBuy = false) {

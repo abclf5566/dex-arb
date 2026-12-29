@@ -141,7 +141,16 @@ export function bitgetMarkets(invoke: BitgetInvoke, authenticated: boolean) {
 // createOrder formats qty with the base step. A UTA market buy sends the quote amount in qty, so pin the quote step.
 export function bitgetPlace(invoke: BitgetInvoke, order: OrderRequest, quoteIncrement: string | undefined) {
     return invoke('write', api => serialize('spot:bitget:' + order.symbol, async () => {
-        const symbol = spotSymbol(api, bitgetPair(order.symbol))
+        const id = bitgetPair(order.symbol)
+        const symbol = id.slice(0, -4) + '/USDT'
+        // The private client does not share the public market cache. Load real spot precision before formatting.
+        if (api.markets?.[symbol]?.precision?.amount === undefined || api.markets?.[symbol]?.precision?.price === undefined) {
+            const cache = cacheOf(api)
+            await api.loadMarkets(cache.reload || api.markets !== undefined)
+            cache.reload = false
+            cache.markets = Object.values(api.markets ?? {}).filter(Boolean)
+        }
+        spotSymbol(api, id)
         const byFunds = order.type === 'market' && order.side === 'buy'
         // CCXT reads this option itself. Passing it in params copies it into the UTA request body.
         const createOrderOptions = (api.options.createOrder ??= {}) as Record<string, unknown>

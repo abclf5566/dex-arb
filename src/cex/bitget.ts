@@ -16,7 +16,7 @@ type Asset = { coin: string; available: string; balance?: string; equity?: strin
 type DepositAddress = { address?: string; chain?: string; coin?: string; tag?: string | null }
 type History = {
     orderId: string; recordId?: string; tradeId?: string; coin: string; chain: string; dest: string
-    size: string; status: string; toAddress: string; clientOid?: string | null
+    size: string; status: string; toAddress: string; clientOid?: string | null; createdTime?: string
 }
 
 const OPEN_STATUSES = new Set(['live', 'partially_filled'])
@@ -95,26 +95,45 @@ export function bitget(profile: Corridor, options: AddressOptions, injected?: Bi
         return null
     }
 
+    async function fundingLedger(currency: string, start: number) {
+        const since = Math.max(0, start - 60_000)
+        return invoke('read', async client => {
+            const rows = await client.fetchLedger(currency, since, 100, { type: 'funding' })
+            return rows.map(row => row.info as { coin?: string; type?: string; groupType?: string; amount?: string; ts?: string })
+        })
+    }
+
+    async function thisAccounts(currency: string) {
+        const kinds: ('main' | 'trade')[] = ['main', 'trade']
+        const lists = await Promise.all(kinds.map(async kind => {
+            const rows = await invoke('read', async client => {
+                const bal = kind === 'main' ? await client.fetchBalance({ type: 'funding' }) : await client.fetchBalance()
+                const info = bal.info as { data?: Asset[] | { assets?: Asset[] } }
+                const data = info?.data
+                return Array.isArray(data) ? data : data?.assets ?? []
+            })
+            return assetRow(rows, currency, kind)
+        }))
+        return lists.flat()
+    }
+
     return {
         ...api,
         ...contextualOrders('bitget', options.live, api.market, findOrder, async (order, info) =>
             bitgetPlace(invoke, order, info.quoteIncrement), options.onLookupMiss),
         async getAccounts(currency, type) {
             if (!currency) throw Error('missing_currency')
-            const kinds: ('main' | 'trade')[] = type ? [type] : ['main', 'trade']
-            const lists = await Promise.all(kinds.map(async kind => {
-                const rows = await invoke('read', async client => {
-                    const bal = kind === 'main' ? await client.fetchBalance({ type: 'funding' }) : await client.fetchBalance()
-                    const info = bal.info as { data?: Asset[] | { assets?: Asset[] } }
-                    const data = info?.data
-                    return Array.isArray(data) ? data : data?.assets ?? []
-                })
-                return assetRow(rows, currency, kind)
-            }))
-            return lists.flat()
+            const rows = await thisAccounts(currency)
+            return type ? rows.filter(x => x.type === type) : rows
         },
         async innerTransfer(x) {
             if (!x.currency || !x.amount || x.from === x.to) throw Error('invalid_transfer')
+            // Bitget may auto-move a funding deposit into the unified account. Skip a transfer whose destination already holds it
+            // and whose source does not, so the same funds are never moved twice or moved when they are absent.
+            const accounts = await thisAccounts(x.currency)
+            const available = (kind: 'main' | 'trade') => raw(accounts.find(a => a.type === kind)?.available ?? '0', 18)
+            const source = available(x.from), dest = available(x.to), amount = raw(x.amount, 18)
+            if (source < amount && dest >= amount) return { orderId: 'bitget-transfer-noop' }
             // Funding account is "spot" and the unified account is "uta" on the v3 transfer API.
             const res = await invoke('write', client => client.transfer(
                 x.currency, Number(x.amount), x.from === 'main' ? 'funding' : 'uta', x.to === 'main' ? 'funding' : 'uta',
@@ -135,9 +154,24 @@ export function bitget(profile: Corridor, options: AddressOptions, injected?: Bi
         }),
         async listDeposits(currency, start) {
             const rows = await history('deposit', currency, start)
-            return { items: rows.map(x => ({
-                currency: x.coin, address: x.toAddress, amount: x.size, walletTxId: txId(x) ?? '', status: status(x.status),
-            })) }
+            const pendingRows = rows.filter(x => status(x.status) === 'PENDING')
+            const accounts = pendingRows.length ? await thisAccounts(currency!) : []
+            const available = (kind: 'main' | 'trade') => raw(accounts.find(a => a.type === kind)?.available ?? '0', 18)
+            const ledger = pendingRows.length ? await fundingLedger(currency!, start ?? Date.now() - 3600000) : []
+            return { items: rows.map(x => {
+                const pending = status(x.status) === 'PENDING'
+                const size = raw(x.size, 18)
+                const created = Number(x.createdTime ?? 0)
+                // Pending counts as credited only when this record's own size appears as a funding deposit
+                // at or after its createdTime, and that size is already available in trade or main.
+                const booked = ledger.some(row => row.coin === x.coin && /deposit/i.test(row.type ?? row.groupType ?? '') &&
+                    raw(String(row.amount ?? '0').replace(/^-/, ''), 18) === size && Number(row.ts ?? 0) + 60_000 >= created)
+                const credited = pending && size > 0n && booked && (available('trade') >= size || available('main') >= size)
+                return {
+                    currency: x.coin, address: x.toAddress, amount: x.size, walletTxId: txId(x) ?? '',
+                    status: credited ? 'SUCCESS' : status(x.status),
+                }
+            }) }
         },
         async listWithdrawals(currency, start) {
             const rows = await history('withdrawal', currency, start)
