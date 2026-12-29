@@ -21,6 +21,8 @@ type Policy = {
     requiresCredentials: boolean
     atomicDeposit: boolean
     preview: { trade: 'public' | 'category'; withdrawal: 'public' | 'missing_or_estimated' }
+    spotMarketsOnly?: boolean
+    classicUnsupportedCode?: string
 }
 
 const spot = { uta: false, unifiedAccount: false }
@@ -61,11 +63,11 @@ export const venues = Object.freeze({
         preview: publicFees,
     },
     bitget: {
-        proxy: DIRECT, passphrase: true, options: { defaultType: 'spot' as const }, separator: '', orderParams: null,
+        proxy: DIRECT, passphrase: true, options: { defaultType: 'spot' as const, fetchMarkets: { types: ['spot'] } }, separator: '', orderParams: null,
         success: (s, d) => s === 200 && d?.code === '00000',
         code: d => d?.code, msg: d => d?.msg,
         failure: (code, reason) => 'bitget_' + code + ' (' + reason + ')',
-        missCodes: ['25204'], emptyLookup: '00000',
+        missCodes: ['25204'], emptyLookup: '00000', spotMarketsOnly: true, classicUnsupportedCode: '40085',
         addressProof: 'addressVerified', requiresCredentials: true, atomicDeposit: true,
         preview: publicFees,
     },

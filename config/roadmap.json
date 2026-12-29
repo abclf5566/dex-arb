@@ -29,7 +29,7 @@
   "inProgress": [
     {
       "id": "RM-037",
-      "title": "bitget-sui 第 1 關轉接器已接入；部署驗證、空檔判斷與回滾後驗證已改為依 rollout 階段區分必過與選填，看板顯示走廊 skipped／paused 狀態；已移除 FEE 唯讀金鑰路徑，dry-run 改用 API 憑證且硬擋寫入，並新增第 15 道憑證名稱防線；bitget-sui 改接 UTA，預設使用 CCXT 統一方法，並新增第 16 道原始端點註記防線；閉環上限改為每腿 6／合計 12 USDT；待憑證與老闆確認後跑第 1b、2、3 關，資金配置於第 3 關前決定",
+      "title": "bitget-sui 第 1 關轉接器已接入；部署驗證、空檔判斷與回滾後驗證已改為依 rollout 階段區分必過與選填，看板顯示走廊 skipped／paused 狀態；已移除 FEE 唯讀金鑰路徑，dry-run 改用 API 憑證且硬擋寫入，並新增第 15 道憑證名稱防線；bitget-sui 改接 UTA，預設使用 CCXT 統一方法，並新增第 16 道原始端點註記防線；閉環上限改為每腿 6／合計 12 USDT；Bitget 市場改為只載入現貨並快取 10 分鐘，40085 時清除 CCXT 的帳戶模式快取；待憑證與老闆確認後跑第 1b、2、3 關，資金配置於第 3 關前決定",
       "status": "in_progress"
     }
   ],

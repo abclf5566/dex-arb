@@ -5,7 +5,7 @@ CEX 現貨與 Sui 鏈上之間的雙向套利機器人。Node.js 24 + TypeScript
 ## 狀態
 
 - KuCoin、Gate、Bybit 三所皆已通過三關驗收，在東京 VPS 以單一 `watch` 程序實盤運行。
-- Bitget（`bitget-sui`）已改走 Bitget UTA（CCXT 統一方法），尚未跑三關；缺 `BITGET_API_*` 時自動跳過，不影響其他走廊。
+- Bitget（`bitget-sui`）已改走 Bitget UTA（CCXT 統一方法），第 1、2 關已通過，收據在 contract；缺 `BITGET_API_*` 時自動跳過，不影響其他走廊。
 - 公開看板已上線：https://abclf5566.github.io/dex-arb-dashboard/
 - 小額閉環驗收上限：KuCoin 每腿 2.5／合計 5 USDT，Gate 每腿 5 USDT（依序執行），Bybit 每腿 6／合計 12 USDT，Bitget 每腿 6／合計 12 USDT。以 `src/core/closedLoopCaps.ts` 為準。
 

@@ -88,7 +88,8 @@ test('Bitget transport signs ACCESS headers with the passphrase, retries GET 429
         transport: async (method, path, headers) => {
             attempts++
             seen.push(headers)
-                        if (path.includes('/coins')) return ok([{ coin: 'SUI', chains: [chain()] }, { coin: 'USDT', chains: [] }])
+                        if (path.includes('/margin/currencies')) return ok([])
+            if (path.includes('/coins')) return ok([{ coin: 'SUI', chains: [chain()] }, { coin: 'USDT', chains: [] }])
             if (path.includes('/symbols') || path.includes('/instruments')) return ok([instrument({ symbol: 'SUIUSDT', baseCoin: 'SUI' })])
             if (path.includes('/api/v3/account/settings')) return ok(settings)
             if (method === 'GET' && path.includes('/api/v3/account/assets') && assetHits++ < 2)
@@ -158,6 +159,7 @@ test('Bitget adapter maps UTA precision, funding/unified accounts, transfers, ad
             return ok([instrument()])
         if (path.includes('/api/v3/account/fee-rate') || path.includes('/api/v2/common/trade-rate'))
             return ok({ makerFeeRate: '0.001', takerFeeRate: '0.001' })
+        if (path.includes('/margin/currencies')) return ok([])
         if (path.includes('/api/v2/spot/public/coins')) return ok([{ coin: 'CETUS', chains: [chain()] }, { coin: 'SUI', chains: [chain({ contractAddress: '0x2::sui::SUI' })] }, { coin: 'USDT', chains: [] }])
         if (path.includes('/api/v3/account/funding-assets')) return ok([{ coin: 'USDT', available: '12.5', frozen: '0', balance: '12.5' }])
         if (path.includes('/api/v3/account/assets')) return ok({ assets: [{ coin: 'USDT', available: '50.25', locked: '1', balance: '51.25', equity: '51.25' }] })
@@ -229,6 +231,7 @@ test('Bitget adapter maps UTA precision, funding/unified accounts, transfers, ad
     const { orderId } = await ex.placeOrder({ clientOid: 'o1', symbol: 'CETUS-USDT', side: 'buy', type: 'market', funds: '10.1234' })
     assert.equal(orderId, 'ord-1')
     assert.equal(placed.qty, '10.1234')
+    assert.equal(Object.hasOwn(placed, 'createMarketBuyOrderRequiresPrice'), false)
     assert.equal(placed.category, 'SPOT')
     const filled = await ex.getOrder('ord-1', 'CETUS-USDT')
     assert.equal(filled.isActive, false)
@@ -262,4 +265,67 @@ test('Bitget public market rules use the symbol fee and reject withdrawal burn f
     const m = bitgetMarkets(bitgetApi(false, request), false)
     assert.equal((await m.market('DEEP-USDT')).tradeSource, 'public')
     await assert.rejects(m.network('DEEP'), /bitget_extra_withdraw_fee/)
+})
+
+test('Bitget clears a cached Classic route after 40085 so the next read probes UTA again', async () => {
+    const saved = ['BITGET_API_KEY', 'BITGET_API_SECRET', 'BITGET_API_PASSPHRASE'].map(n => [n, process.env[n]] as const)
+    process.env.BITGET_API_KEY = fake.apiKey
+    process.env.BITGET_API_SECRET = fake.apiSecret
+    process.env.BITGET_API_PASSPHRASE = fake.passphrase
+    const paths: string[] = []
+    let probes = 0
+    const transport = async (_m: string, path: string) => {
+        paths.push(path)
+        if (path.includes('/margin/currencies')) return ok([])
+        if (path.includes('/coins')) return ok([{ coin: 'USDT', chains: [] }])
+        if (path.includes('/symbols') || path.includes('/instruments')) return ok([instrument()])
+        if (path.includes('/api/v3/account/settings')) {
+            probes++
+            if (probes === 1) return { status: 400, headers: {}, body: JSON.stringify({ code: '40018', msg: 'Invalid IP' }) }
+            return ok(settings)
+        }
+        if (path.includes('/api/v2/spot/account/assets'))
+            return { status: 400, headers: {}, body: JSON.stringify({ code: '40085', msg: 'You are in Unified Account mode' }) }
+        if (path.includes('/api/v3/account/assets')) return ok({ assets: [{ coin: 'USDT', available: '1', locked: '0', balance: '1' }] })
+        throw Error('unexpected:' + path)
+    }
+    try {
+        const invoke = bitgetApi(true, undefined, { ...noDelay, transport })
+        const bal = await invoke('read', async api => {
+            await assert.rejects(api.fetchBalance(), /40085|40018/)
+            assert.equal(api.options.uta, undefined)
+            return api.fetchBalance()
+        })
+        assert.equal((bal.info as { data: { assets: { available: string }[] } }).data.assets[0].available, '1')
+        assert.ok(probes >= 2, paths.join(' '))
+        assert.ok(paths.some(p => p.includes('/api/v3/account/assets')), paths.join(' '))
+    } finally {
+        for (const [n, v] of saved) if (v === undefined) delete process.env[n]; else process.env[n] = v
+    }
+})
+
+test('Bitget loads spot markets once per client and never requests mix contracts', async () => {
+    const paths: string[] = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (url: string) => {
+        const path = new URL(String(url)).pathname
+        paths.push(path)
+        if (path.includes('/coins')) return new Response(JSON.stringify({ code: '00000', data: [{ coin: 'CETUS', chains: [chain()] }] }))
+        if (path.includes('/margin/currencies')) return new Response(JSON.stringify({ code: '00000', data: [] }))
+        return new Response(JSON.stringify({ code: '00000', data: [instrument()] }))
+    }) as typeof fetch
+    try {
+        const invoke = bitgetApi(false)
+        const markets = bitgetMarkets(invoke, false)
+        await markets.market('CETUS-USDT')
+        await markets.market('CETUS-USDT')
+        await markets.network('CETUS')
+        await markets.network('CETUS')
+        const symbols = paths.filter(p => p.includes('/spot/public/symbols') || p.includes('/market/instruments')).length
+        assert.equal(paths.filter(p => p.includes('/mix/')).length, 0, paths.join(' '))
+        assert.equal(paths.filter(p => p.includes('/spot/public/symbols')).length, 1, paths.join(' '))
+        assert.ok(symbols >= 1)
+    } finally {
+        globalThis.fetch = original
+    }
 })

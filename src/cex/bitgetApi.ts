@@ -37,10 +37,29 @@ type BitgetChain = {
 }
 type BitgetCoin = { coin: string; chains?: BitgetChain[] }
 
+const MARKET_TTL_MS = 10 * 60_000
+type MarketCache = { at: number; reload: boolean; markets?: Awaited<ReturnType<BitgetClient['fetchMarkets']>>; currencies?: BitgetCoin[] }
+const caches = new WeakMap<object, MarketCache>()
+
+function cacheOf(api: BitgetClient) {
+    let cache = caches.get(api)
+    if (!cache || Date.now() - cache.at > MARKET_TTL_MS) {
+        cache = { at: Date.now(), reload: cache !== undefined }
+        caches.set(api, cache)
+    }
+    return cache
+}
+
 // fetchCurrencies is CCXT's unified coin list; its raw info keeps extraWithdrawFee, withdrawMinScale and contractAddress.
 async function coins(invoke: BitgetInvoke): Promise<BitgetCoin[]> {
-    const all = await invoke('public', api => api.fetchCurrencies())
-    return Object.values(all ?? {}).map(c => c.info as BitgetCoin).filter(c => typeof c?.coin === 'string')
+    return invoke('public', async api => {
+        const cache = cacheOf(api)
+        if (!cache.currencies) {
+            const all = await api.fetchCurrencies()
+            cache.currencies = Object.values(all ?? {}).map(c => c.info as BitgetCoin).filter(c => typeof c?.coin === 'string')
+        }
+        return cache.currencies
+    })
 }
 
 export async function bitgetCurrencies(invoke: BitgetInvoke): Promise<CurrencyNetwork[]> {
@@ -72,7 +91,16 @@ async function bitgetNetwork(invoke: BitgetInvoke, currency: string): Promise<Ne
 }
 
 async function markets(invoke: BitgetInvoke) {
-    return invoke('public', api => api.fetchMarkets())
+    return invoke('public', async api => {
+        const cache = cacheOf(api)
+        if (!cache.markets) {
+            // loadMarkets reuses CCXT's per-client snapshot. Reload when this TTL window starts over a previous snapshot.
+            const loaded = await api.loadMarkets(cache.reload)
+            cache.reload = false
+            cache.markets = Object.values(loaded ?? {}).filter(Boolean)
+        }
+        return cache.markets
+    })
 }
 
 export async function bitgetSpotPairs(invoke: BitgetInvoke) {
@@ -115,6 +143,10 @@ export function bitgetPlace(invoke: BitgetInvoke, order: OrderRequest, quoteIncr
     return invoke('write', api => serialize('spot:bitget:' + order.symbol, async () => {
         const symbol = spotSymbol(api, bitgetPair(order.symbol))
         const byFunds = order.type === 'market' && order.side === 'buy'
+        // CCXT reads this option itself. Passing it in params copies it into the UTA request body.
+        const createOrderOptions = (api.options.createOrder ??= {}) as Record<string, unknown>
+        const savedFlag = createOrderOptions.createMarketBuyOrderRequiresPrice
+        if (byFunds) createOrderOptions.createMarketBuyOrderRequiresPrice = false
         const market = api.markets![symbol]
         const saved = market.precision.amount
         if (byFunds) market.precision.amount = quoteIncrement
@@ -122,7 +154,6 @@ export function bitgetPlace(invoke: BitgetInvoke, order: OrderRequest, quoteIncr
             const params = {
                 clientOid: order.clientOid,
                 ...(order.type === 'limit' ? { timeInForce: 'IOC' } : {}),
-                ...(byFunds ? { createMarketBuyOrderRequiresPrice: false } : {}),
             }
             const amount = Number(byFunds ? order.funds : order.size)
             const placed = await api.createOrder(symbol, order.type, order.side, amount,
@@ -130,6 +161,10 @@ export function bitgetPlace(invoke: BitgetInvoke, order: OrderRequest, quoteIncr
             return placed.id
         } finally {
             market.precision.amount = saved
+            if (byFunds) {
+                if (savedFlag === undefined) delete createOrderOptions.createMarketBuyOrderRequiresPrice
+                else createOrderOptions.createMarketBuyOrderRequiresPrice = savedFlag
+            }
         }
     }))
 }

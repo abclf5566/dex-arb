@@ -1,4 +1,4 @@
-import { DIRECT, credentialEnv, supportedVenue, venues, type RawResponse, type Venue } from './registry.ts'
+import { DIRECT, credentialEnv, supportedVenue, venues, policyFor, type RawResponse, type Venue } from './registry.ts'
 import { ExchangeError, OrderNotFoundError } from './errors.ts'
 import { runRequest, retryAfterMs, type RetryOptions } from './rateLimiter.ts'
 
@@ -42,13 +42,21 @@ async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:
         options:opts,socksProxy:!request && proxy!==DIRECT ? proxy.replace(/^socks5h:/,'socks5:') : undefined
     })
     api.options.partner={}
+    if (policyFor(venue).spotMarketsOnly) {
+        // Market lists must stay on spot. Unified-account market loading also pulls futures instruments.
+        const loadMarketsFromExchange = api.fetchMarkets.bind(api)
+        api.fetchMarkets = (params = {}) => loadMarketsFromExchange({ ...params, uta: false })
+    }
     if(request || !auth)api.fetchImplementation=(url:string,init:RequestInit)=>(request??fetch)(url,{...init,redirect:'error'})
     const secrets=auth?[auth.apiKey,auth.secret,auth.password??'']:[]
     api.handleErrors=(status,_reason,_url,_method,headers,_body,response)=>{
         const data=response as RawResponse|undefined
-        const policy=venues[venue]
-        if(!policy.success(status??0,data))
+        const policy=policyFor(venue)
+        if(!policy.success(status??0,data)) {
+            // A failed UTA probe is swallowed by CCXT and cached as Classic; 40085 means that cached route is wrong.
+            if (policy.classicUnsupportedCode && String(policy.code(data)) === policy.classicUnsupportedCode) delete api.options.uta
             throw new ExchangeError(venue,status??0,policy.code(data),policy.msg(data),retryAfterMs(headers),secrets)
+        }
         return undefined
     }
     return api as Clients[V]
