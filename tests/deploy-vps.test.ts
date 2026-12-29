@@ -186,14 +186,14 @@ function host(t:TestContext){
     writeFileSync(join(bundle,'sha'),sha+'\n')
     writeFileSync(join(bundle,'CHECK_PROOF.json'),JSON.stringify({sha,passed:true}))
     writeFileSync(join(bundle,'expected-scanned.json'),JSON.stringify({'x-sui':5}))
-    const state={pid:100,running:old,now:1_000_000,calls:[] as string[],logs:[] as string[],recent:'',dashboard:'success',
+    const state={pid:100,running:old,now:1_000_000,calls:[] as string[],logs:[] as string[],recent:'',dashboard:'success',active:'active',
         healthy:(_dir:string)=>true, published:(_dir:string):string|undefined=>undefined}
     const io:Io={
         run:(cmd,args,dir)=>{
             if(['tar','sha256sum','ln','mv'].includes(cmd)) return systemIo.run(cmd,args,dir)
             state.calls.push([cmd,...args].join(' '))
-            if(args[1]==='restart'){state.pid++;state.running=readlinkSync(current)}
-            if(cmd==='systemctl') return {status:0,out:'MainPID='+state.pid+'\nActiveState=active\nNRestarts=0\nInvocationID=i'+state.pid+'\nResult='+state.dashboard+'\n'}
+            if(args[1]==='restart'){state.active='active';state.pid++;state.running=readlinkSync(current)}
+            if(cmd==='systemctl') return {status:0,out:'MainPID='+state.pid+'\nActiveState='+state.active+'\nNRestarts=0\nInvocationID=i'+state.pid+'\nResult='+state.dashboard+'\n'}
             if(cmd==='journalctl'){
                 if(args.includes('-u')) return {status:0,out:state.recent||JSON.stringify({event:'watch_tick',corridor:'x-sui',timestamp:state.now,activeSlots:0})}
                 const tick=JSON.stringify({event:'watch_tick',corridor:'x-sui',mode:'live',ready:state.healthy(state.running),scanned:5})
@@ -290,17 +290,52 @@ test('a failed dashboard run also rolls back',t=>{
     assert.ok(state.logs.some(l=>l.includes('Rollback verification FAILED: dashboard_failed')))
 })
 
-test('deployment waits for the public dashboard commit and rolls back if it never appears',t=>{
+test('a stale public dashboard commit only warns after a short wait',t=>{
     const a=host(t)
     let polls=0
     a.state.published=dir=>++polls<3?'aaaaaaa':dir.slice(-7)
     a.deploy()
     assert.equal(polls,3)
+    assert.ok(!a.state.logs.some(l=>l.includes('WARNING')))
     const b=host(t)
     b.state.published=()=>'aaaaaaa'
-    assert.throws(()=>b.deploy({DASHBOARD_TIMEOUT_SEC:'60'}),/automatic rollback/)
-    assert.ok(b.state.logs.some(l=>l.includes('dashboard_commit:aaaaaaa')))
-    assert.equal(readlinkSync(b.current),b.old)
+    b.deploy()
+    assert.equal(b.state.now,1_120_000)
+    assert.ok(b.state.logs.includes('WARNING public dashboard not confirmed: dashboard_commit:aaaaaaa'))
+    assert.equal(readlinkSync(b.current),b.target)
+})
+
+function deployed(t:TestContext){
+    const f=host(t)
+    f.deploy()
+    writeFileSync(join(f.shared,'ledger/x-sui-exec.jsonl'),JSON.stringify({tradeId:'t1',state:'sui_swap_submitted',dryRun:false})+'\n')
+    const rollback=(env:Record<string,string>={})=>remoteDeploy('rollback','',f.bundle,{VPS_APP_ROOT:f.root,...env},f.io)
+    return {...f,rollback}
+}
+
+test('rollback proceeds at once when the service is down or silent',t=>{
+    for(const down of ['failed','inactive','silent']){
+        const f=deployed(t)
+        if(down==='silent') f.state.recent='Started'
+        else f.state.active=down
+        f.rollback()
+        assert.equal(f.state.now,1_000_000)
+        assert.equal(readlinkSync(f.current),f.old)
+        assert.ok(f.state.logs.some(l=>l.includes('WARNING')&&l.includes('t1')))
+    }
+})
+
+test('rollback of an active service with an open trade waits or needs --force',t=>{
+    const f=deployed(t)
+    assert.throws(()=>f.rollback(),/Not idle.*t1.*--force/)
+    assert.equal(f.state.now,1_300_000)
+    assert.equal(readlinkSync(f.current),f.target)
+    f.rollback({ROLLBACK_FORCE:'1'})
+    assert.equal(readlinkSync(f.current),f.old)
+    assert.match(f.run('--force').stderr,/Invalid arguments/)
+    f.put('ssh','#!/bin/sh\ncat >/dev/null\necho "$2" >> "$HOME/calls"')
+    assert.equal(f.run('--rollback','--force').status,0)
+    assert.match(f.log('calls'),/ROLLBACK_FORCE=1/)
 })
 
 test('manual rollback swaps current and previous',t=>{

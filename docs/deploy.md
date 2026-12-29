@@ -31,7 +31,7 @@ scripts/deploy-vps.sh --dry-run        # 本機完整檢查、印出計畫，再
 scripts/deploy-vps.sh --dry-run-local  # 只在本機，不連 VPS
 scripts/deploy-vps.sh [<sha>]
 scripts/deploy-vps.sh --status
-scripts/deploy-vps.sh --rollback [<sha>]   # 省略時回到 previous
+scripts/deploy-vps.sh --rollback [<sha>] [--force]   # 省略 SHA 時回到 previous
 ```
 
 `--dry-run` 把檢查程式從 stdin 交給 VPS 上的 node 執行，不寫檔、不取鎖、不動服務。它讀 symlink、帳本、journal、`systemctl show` 與公開看板，輸出 `node_modules` 是否共用、目前是否空檔，以及把驗證標準套在線上版本的結果。發現問題時仍以 0 結束，請看輸出內容。
@@ -43,8 +43,8 @@ scripts/deploy-vps.sh --rollback [<sha>]   # 省略時回到 previous
 | `IDLE_TICK_MAX_AGE_SEC` | 120 | 各走廊最新 `watch_tick` 的最大年齡 |
 | `VERIFY_TIMEOUT_SEC` | 180 | 驗證上限 |
 | `VERIFY_ROUNDS` | 3 | 每條走廊連續健康輪數，最少 3 |
-| `EXPECTED_SCANNED` | `kucoin-sui=18,gate-sui=21,bybit-sui=5` | 各走廊 `scanned` 下限。預設值在 `deploy/expected-scanned.json`；設定後整組取代，未列的走廊須大於 0 |
-| `DASHBOARD_TIMEOUT_SEC` | 900 | 等公開看板更新的上限 |
+| `EXPECTED_SCANNED` | `kucoin-sui=14,gate-sui=16,bybit-sui=3` | 各走廊 `scanned` 下限。預設值直接寫在 `deploy/expected-scanned.json`，比常見的 18／21／5 低，少數標的下架不會觸發回滾。設定後整組取代，未列的走廊須大於 0 |
+| `DASHBOARD_TIMEOUT_SEC` | 120 | 事後確認公開看板的等待上限 |
 | `VERIFY_MODE` | `live` | 預期的 `watch_tick.mode` |
 | `DEPLOY_ALLOW_PARKED` | 0 | 設 1 時略過待對帳交易 |
 
@@ -68,19 +68,24 @@ scripts/deploy-vps.sh --rollback [<sha>]   # 省略時回到 previous
    | `node_modules` | 共用的 `node_modules`，目前在 `/opt/dex-arb/releases/9cdead7/node_modules` |
 
    `config/chains.json` 與 `config/roadmap.json` 用 release 自帶的版本。
-6. **等空檔**：`ledger/*-sui-exec.jsonl` 沒有未終結的 `tradeId`、近 2 分鐘沒有 `scan_deferred_active_trade`、線上版每條走廊在 2 分鐘內都有 `watch_tick` 且 `activeSlots` 為 0。缺 `watch_tick` 或缺 `activeSlots` 一律視為不空閒。多所模式下 `activeSlots` 恆為 0，不能只看它。逾時就中止，不切換。
+6. **等空檔**（部署時）：`ledger/*-sui-exec.jsonl` 沒有未終結的 `tradeId`、近 2 分鐘沒有 `scan_deferred_active_trade`、線上版每條走廊在 2 分鐘內都有 `watch_tick` 且 `activeSlots` 為 0。缺 `watch_tick` 或缺 `activeSlots` 一律視為不空閒。多所模式下 `activeSlots` 恆為 0，不能只看它。逾時就中止，不切換。
 7. **原子切換**：`previous` 指向目前的 `current`；用 `ln -sfn` 建暫存連結再以 `mv -T` 取代 `current`；`sudo systemctl restart dex-arb-watch.service`。腳本不改 systemd 單元。
 8. **驗證**：`current` 與程序 cwd 是新 release，MainPID 已更換、`ActiveState=active`、`NRestarts=0`；每條預期走廊（release 內的走廊加上 `EXPECTED_SCANNED` 所列）連續 3 輪 `ready: true`、`mode: live`、`scanned` 達標；預期走廊出現 `corridor_skipped`，或有 `corridor_paused`、`watch_rejected` 即失敗。
-9. **看板**：`sudo systemctl start dex-arb-dashboard.service` 後 `Result=success`，再每 15 秒讀一次 https://abclf5566.github.io/dex-arb-dashboard/status.json，直到 `commit` 等於新短 SHA。GitHub Pages 快取最長 10 分鐘，所以預設最多等 15 分鐘。
+9. **看板**：`sudo systemctl start dex-arb-dashboard.service` 後 `Result=success`。到這裡就算上線成功。
+10. **事後確認**：每 15 秒讀一次 https://abclf5566.github.io/dex-arb-dashboard/status.json，看 `commit` 是否等於新短 SHA，最多 120 秒。GitHub Pages 快取最長 10 分鐘，所以沒對上只警告，不回滾，稍後人工再看一次。
 
 ## 回滾
 
 規則只有一條：`previous` 永遠指向剛離開的版本。
 
-- **自動回滾**：第 8、9 步失敗時，先等進行中的交易（略過待對帳交易，逾時仍回滾並警告），把 `previous` 指向失敗的版本以供追查，再把 `current` 切回舊版、重啟並重做第 8、9 步，最後以非零結束。
-- **手動回滾**：`scripts/deploy-vps.sh --rollback [<sha>]` 先等空檔，把 `previous` 指向目前版本，再切到目標並做第 8、9 步。失敗時同樣自動切回。
+- **自動回滾**：第 8、9 步失敗時，依下方回滾空檔規則等待（略過待對帳交易，逾時仍回滾並警告），把 `previous` 指向失敗的版本以供追查，再把 `current` 切回舊版、重啟並重做第 8、9 步，最後以非零結束。
+- **手動回滾**：`scripts/deploy-vps.sh --rollback [<sha>]` 依下方回滾空檔規則等待，把 `previous` 指向目前版本，再切到目標並做第 8、9 步。失敗時同樣自動切回。
 - 回滾後再執行一次不帶 SHA 的 `--rollback` 會切回剛才離開的版本。要退到更早的版本請指定 SHA。
-- 服務已停止或走廊沒有 `watch_tick` 時，空檔檢查不會通過，腳本不會切換。這種情況須人工確認帳本後處理。
+
+回滾空檔規則：
+
+- 服務不是 `active`，或所有走廊都沒有近期 `watch_tick`：立即回滾。帳本若有未終結交易只發出警告。
+- 服務運行中：只有部分走廊缺 `watch_tick` 不擋。有未終結交易、近期 `scan_deferred_active_trade` 或 `activeSlots` 大於 0 時最多等 5 分鐘，逾時中止。加 `--force` 可略過等待。
 
 不要刪舊 release；`9cdead7` 存放共用 `node_modules`，必須保留。若改過走廊設定或帳本格式，回滾前確認舊版能讀。
 

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { checkRelease, dashboardProblem, evaluateService, evaluateTicks, idleBlockers, parseEvents, parseScanned, reuseNodeModules } from '../src/ops/deployPlan.ts'
+import { checkRelease, dashboardProblem, evaluateService, evaluateTicks, idleBlockers, parseEvents, parseScanned, reuseNodeModules, rollbackGate } from '../src/ops/deployPlan.ts'
 import type { LedgerRecord } from '../src/core/ledger.ts'
 
 const row = (tradeId: string, state: string, extra: object = {}) => ({ tradeId, state, dryRun: false, ...extra }) as unknown as LedgerRecord
@@ -62,7 +62,7 @@ test('service checks cover target, pid, state, restarts and cwd', () => {
 
 test('shipped scanned minimums apply unless overridden', () => {
     const defaults = JSON.parse(readFileSync('deploy/expected-scanned.json', 'utf8'))
-    assert.deepEqual(parseScanned(undefined, defaults), { 'kucoin-sui': 18, 'gate-sui': 21, 'bybit-sui': 5 })
+    assert.deepEqual(parseScanned(undefined, defaults), { 'kucoin-sui': 14, 'gate-sui': 16, 'bybit-sui': 3 })
     assert.deepEqual(parseScanned('kucoin-sui=10,gate-sui:12', defaults), { 'kucoin-sui': 10, 'gate-sui': 12 })
     assert.ok(evaluateTicks([], { corridors: [], rounds: 3, mode: 'live', scanned: defaults }).pending.includes('ticks:bybit-sui:0'))
 })
@@ -75,4 +75,13 @@ test('dashboard commit and check proof must match the release', () => {
     checkRelease(sha, JSON.stringify({ sha, passed: true }), 'abcdef1')
     assert.throws(() => checkRelease(sha, JSON.stringify({ sha, passed: true }), '1234567'), /invalid_release_sha/)
     assert.throws(() => checkRelease(sha, JSON.stringify({ sha, passed: false }), 'abcdef1'), /invalid_check_proof/)
+})
+
+test('rollback gate ignores outages and holds only for live activity', () => {
+    const ids = ['x', 'y'], trade = 'open_trade:t:planned'
+    assert.deepEqual(rollbackGate('failed', ids, [trade], false), { wait: [], skipped: 'service_failed: ' + trade })
+    assert.deepEqual(rollbackGate('active', ids, [trade, 'no_recent_tick:x', 'no_recent_tick:y'], false).wait, [])
+    assert.deepEqual(rollbackGate('active', ids, ['no_recent_tick:y', 'no_active_slots:x'], false), { wait: [], skipped: '' })
+    assert.deepEqual(rollbackGate('active', ids, [trade, 'no_recent_tick:y'], false).wait, [trade])
+    assert.deepEqual(rollbackGate('active', ids, [trade], true), { wait: [], skipped: 'forced: ' + trade })
 })

@@ -36,8 +36,7 @@ export function host(env: Env, io: Io, defaults: Record<string, number>) {
     const idleMs = num(env.IDLE_TIMEOUT_SEC, 300) * 1000, quietMs = num(env.IDLE_QUIET_SEC, 120) * 1000
     const tickMaxAgeMs = num(env.IDLE_TICK_MAX_AGE_SEC, 120) * 1000
     const verifyMs = num(env.VERIFY_TIMEOUT_SEC, 180) * 1000, rounds = Math.max(3, num(env.VERIFY_ROUNDS, 3))
-    // GitHub Pages serves status.json with max-age=600 and ignores query strings.
-    const dashMs = num(env.DASHBOARD_TIMEOUT_SEC, 900) * 1000
+    const dashMs = num(env.DASHBOARD_TIMEOUT_SEC, 120) * 1000
     const scanned = parseScanned(env.EXPECTED_SCANNED, defaults), allowParked = env.DEPLOY_ALLOW_PARKED === '1'
     const releases = join(root, 'releases'), shared = join(root, 'shared'), current = join(root, 'current'), previous = join(root, 'previous')
     const must = (cmd: string, args: string[], cwd?: string) => {

@@ -7,6 +7,7 @@ root=${VPS_APP_ROOT:-/opt/dex-arb}
 service=${VPS_SERVICE:-dex-arb-watch.service}
 mode=deploy
 dry=
+force=
 ref=
 die() { echo "$*" >&2; exit 1; }
 [[ $host =~ ^[a-zA-Z0-9._@-]+$ && $host != -* ]] || die "Invalid VPS_SSH_HOST"
@@ -16,12 +17,13 @@ case ${1:-} in
 esac
 for arg in "$@"; do
     if [[ $mode == deploy && ! $dry && ( $arg == --dry-run || $arg == --dry-run-local ) ]]; then dry=$arg
+    elif [[ $mode == rollback && $arg == --force ]]; then force=" ROLLBACK_FORCE=1"
     elif [[ $mode != status && ! $ref && $arg != -* && $arg ]]; then ref=$arg
     else die "Invalid arguments"; fi
 done
 [[ $root =~ ^/[a-zA-Z0-9_/.-]+$ && $root != *..* && $service =~ ^[a-zA-Z0-9_.@-]+\.service$ ]] || die "Invalid destination"
 if [[ $ref ]]; then [[ $ref =~ ^[0-9a-f]{7,40}$ ]] || die "Invalid release"; fi
-settings="VPS_APP_ROOT=$root VPS_SERVICE=$service"
+settings="VPS_APP_ROOT=$root VPS_SERVICE=$service$force"
 for name in IDLE_TIMEOUT_SEC IDLE_QUIET_SEC IDLE_TICK_MAX_AGE_SEC VERIFY_TIMEOUT_SEC VERIFY_ROUNDS VERIFY_MODE \
     EXPECTED_SCANNED DASHBOARD_TIMEOUT_SEC DEPLOY_ALLOW_PARKED; do
     value=${!name:-}
@@ -61,8 +63,9 @@ Smoke-import entry points (no full check on the VPS)
 Link $root/shared/config/{wallets.json,rules.json,bot.config.json}, $root/shared/ledger and $root/shared/.env into release
 Wait for idle (no open tradeId, no recent scan_deferred_active_trade, a fresh watch_tick with activeSlots 0 per corridor), abort on timeout
 Point $root/previous at the old release, atomically swap $root/current, restart $service
-Verify PID, ActiveState, NRestarts, cwd, 3+ healthy watch_tick rounds per corridor and the public dashboard commit
+Verify PID, ActiveState, NRestarts, cwd, 3+ healthy watch_tick rounds per corridor and the dashboard service
 On failure automatic rollback, leaving $root/previous on the failed release
+Then check the public dashboard commit (warning only)
 Default EXPECTED_SCANNED: $(tr -d ' \n' <"$bundle/expected-scanned.json")
 Settings: $settings
 PLAN

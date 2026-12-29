@@ -45,6 +45,15 @@ export function idleBlockers(ledgers: LedgerRecord[][], events: WatchEvent[], ru
     return [...new Set(out)]
 }
 
+// Rollback is the way out of an outage, so a stopped or silent service never holds it up.
+export function rollbackGate(active: string, corridors: string[], blockers: string[], force: boolean) {
+    const silent = blockers.filter(b => b.startsWith('no_recent_tick:'))
+    const busy = blockers.filter(b => !b.startsWith('no_recent_tick:') && !b.startsWith('no_active_slots:') && b !== 'no_corridors')
+    const down = active !== 'active' ? 'service_' + active : corridors.every(id => silent.includes('no_recent_tick:' + id)) ? 'no_ticks' : ''
+    if (force || down) return { wait: [], skipped: busy.length ? (force ? 'forced' : down) + ': ' + busy.join(' ') : '' }
+    return { wait: busy, skipped: '' }
+}
+
 type Expectation = { corridors: string[]; rounds: number; mode: string; scanned: Record<string, number> }
 
 export function parseScanned(spec: string | undefined, defaults: Record<string, number>): Record<string, number> {
