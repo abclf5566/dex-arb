@@ -49,15 +49,18 @@ for (const mode of ['recovered','thin','partial','empty','lost','zero'] as const
         const sales = orders.filter(x=>x.side==='sell')
         const buys = orders.filter(x=>x.side==='buy')
         const rows = loadRecords(f.ledgerPath).filter(r=>r.state==='sell_slice_filled')
-        assert.equal(reads,mode==='thin'?3:2)
+        assert.equal(reads,mode==='thin'?3:mode==='partial'?4:2)
         assert.equal(rows[0].remainingSize,'1.2')
         assert.equal(rows[0].netUsdt,'0.998')
-        assert.deepEqual(sales.map(x=>x.clientOid),['second-sell','second-sell2','second-sell3'].slice(0,sales.length))
-        if (mode==='recovered' || mode==='thin') {
+        const planned = mode==='partial' ? ['second-sell','second-sell2','second-sell3','second-sell4'] : ['second-sell','second-sell2','second-sell3']
+        assert.deepEqual(sales.map(x=>x.clientOid),planned.slice(0,sales.length))
+        if (mode==='recovered' || mode==='thin' || mode==='partial') {
             assert.equal(result.state,'settled',result.detail)
-            assert.deepEqual(sales.map(x=>x.size),mode==='thin'?['1','0.6','0.6']:['1','1.2'])
+            assert.deepEqual(sales.map(x=>x.size),mode==='thin'?['1','0.6','0.6']:mode==='partial'?['1','0.6','0.6','0.3']:['1','1.2'])
+            if (mode==='partial') assert.deepEqual(sales.map(x=>x.clientOid),['second-sell','second-sell2','second-sell3','second-sell4'])
             assert.equal(rows.at(-1)?.remainingSize,'0')
-            assert.deepEqual(buys.map(x=>x.funds),[mode==='thin'?'2.194':'2.196'])
+            if (mode!=='partial') assert.deepEqual(buys.map(x=>x.funds),[mode==='thin'?'2.194':'2.196'])
+            else assert.equal(buys.length,1)
         } else {
             assert.equal(result.state,'manual_reconcile_required')
             assert.equal(rows.length,1)

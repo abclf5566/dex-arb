@@ -159,7 +159,7 @@ test('live buy, funding, withdrawal, one-unit receipt shortfall and settlement',
     const result = await exec.executePath1(request, deps);
     assert.equal(result.state, 'settled');
     assert.ok(result.realizedUsd! > 0);
-    assert.deepEqual(events.filter(x=>x!=='balance'), ['test-in-usdt 20', 'lookup', 'buy', 'test-out-tok 1968', 'withdraw', 'simulate', 'swap']);
+    assert.deepEqual(events.filter(x=>x!=='balance'), ['test-in-usdt 20', 'lookup', 'buy', 'test-out-tok 1968', 'withdraw', 'simulate', 'simulate', 'swap']);
     assert.deepEqual(exec.loadRecords(ledgerPath).at(-1), result);
 });
 test('existing order and failed simulation require reconciliation', async () => {
@@ -177,7 +177,7 @@ test('insufficient funds stop before mutation', async () => {
 test('live reverse swap, transfer, credit and sell', async () => {
     const { deps, events } = fixture(false);
     assert.equal((await exec.executePath2(request, deps)).state, 'settled');
-    assert.deepEqual(events.filter(x=>x!=='balance'), ['simulate', 'swap', 'simulate', 'transfer', 'credit', 'test-p2-in-tok 2200', 'lookup', 'sell', 'lookup', 'buy', 'buy-sui', 'xfer-sui', 'test-xfer-sui 10.88', 'withdraw', 'withdraw-sui'])
+    assert.deepEqual(events.filter(x=>x!=='balance'), ['simulate', 'simulate', 'swap', 'simulate', 'simulate', 'transfer', 'credit', 'test-p2-in-tok 2200', 'lookup', 'sell', 'lookup', 'buy', 'buy-sui', 'xfer-sui', 'test-xfer-sui 10.88', 'withdraw', 'withdraw-sui'])
 });
 
 import {existsSync,readFileSync} from 'node:fs'
@@ -420,8 +420,8 @@ for(const first of [true,false]){
         assert.equal(result.state,'settled')
         assert.equal(result.reference,'digest')
         assert.deepEqual(events.filter(e=>e!=='balance'),first?
-            ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1968','withdraw','simulate','swap','simulate','transfer','credit','test-p1-in-sui 11','lookup','sell']:
-            ['destination','simulate','swap','credit','test-p2-in-tok 2200','lookup','sell','lookup', 'buy', 'buy-sui', 'xfer-sui', 'test-xfer-sui 10.88', 'withdraw', 'withdraw-sui'])
+            ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1968','withdraw','simulate','simulate','swap','simulate','simulate','transfer','credit','test-p1-in-sui 11','lookup','sell']:
+            ['destination','simulate','simulate','swap','credit','test-p2-in-tok 2200','lookup','sell','lookup', 'buy', 'buy-sui', 'xfer-sui', 'test-xfer-sui 10.88', 'withdraw', 'withdraw-sui'])
         if(first)assert.equal(result.realizedUsd,2.058)
     })
     test('invalid atomic destination aborts before mutation '+run.name,async()=>{
@@ -613,13 +613,14 @@ for (const dealSize of ['11433.8171','11433.8170']) test('sell lot '+dealSize, a
     const k=deps.kucoin!, get=k.getOrder, place=k.placeOrder, accounts=k.getAccounts
     k.getAccounts=async c=>c==='NAVX'?[{currency:c,type:'trade',available:events.some(e=>e.includes('-tok '))?amount:'0'}]:accounts(c)
     k.listDeposits=async()=>({items:[{walletTxId:'digest:0',currency:'NAVX',status:'SUCCESS',address:remote,amount}]})
-    let size
-    k.placeOrder=async x=>{if(x.side==='sell')size=x.size;return place(x)}
+    let size: string | undefined
+    k.placeOrder=async x=>{if(x.side==='sell'&&size===undefined)size=x.size;return place(x)}
     k.getOrder=async id=>{const o=await get(id);return o.symbol==='SUI-USDT'?o:{...o,dealSize}}
     const result=await exec.executePath2(request,deps)
     assert.equal(size,'11433.8171',JSON.stringify(result))
     assert.equal(result.state,dealSize===size?'settled':'manual_reconcile_required')
-    if(dealSize!==size)assert.equal(result.detail,'sell_fill_mismatch')
+    // The mock repeats the oversized dealSize on the fresh-clientOid resell of the 0.0001 remainder: inconsistent, fail closed.
+    if(dealSize!==size)assert.equal(result.detail,'order_size_exceeded')
 })
 test('missing address and KuCoin details',async()=>{
     const summary='KuCoin request failed (status=200, code=400006, msg=Invalid request)'

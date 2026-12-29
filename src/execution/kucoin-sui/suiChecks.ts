@@ -122,6 +122,7 @@ export function verifyEffects(intent: Swap, e: Effects) {
 export type TxReceipt = {
     status: string;
     balanceChanges: { owner: string; coinType: string; amount: bigint }[];
+    gasMist?: bigint;
 };
 
 export function normalizeSuiTxDigest(value: unknown): string | undefined {
@@ -144,7 +145,7 @@ export function receivedFromTxReceipt(receipt: TxReceipt, owner: string, coinTyp
 
 export const readTxReceipt = withRedactedErrors(async function readTxReceipt(digest: string): Promise<TxReceipt | null> {
     const query = 'query($digest:String!){transaction(digest:$digest){digest effects{status ' +
-        'balanceChanges{nodes{owner{address} coinType{repr} amount}}}}}';
+        'balanceChanges{nodes{owner{address} coinType{repr} amount}} gasEffects{gasSummary{computationCost storageCost storageRebate}}}}}';
     const res = await fetch('https://graphql.mainnet.sui.io/graphql', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, variables: { digest } }), signal: AbortSignal.timeout(10000)
@@ -165,5 +166,39 @@ export const readTxReceipt = withRedactedErrors(async function readTxReceipt(dig
             balanceChanges.push({ owner: normalizeSuiId(addr), coinType: normalizeCoinType(repr), amount: BigInt(amount) });
         }
     }
-    return { status: effects.status, balanceChanges };
+    const g = effects.gasEffects?.gasSummary;
+    const gas = [g?.computationCost, g?.storageCost, g?.storageRebate];
+    const gasMist = gas.every(v => (typeof v === 'string' || typeof v === 'number') && /^-?\d+$/.test(String(v)))
+        ? BigInt(gas[0]) + BigInt(gas[1]) - BigInt(gas[2]) : undefined;
+    return { status: effects.status, balanceChanges, ...(gasMist === undefined ? {} : { gasMist }) };
 });
+
+function ownerDelta(receipt: TxReceipt, owner: string, coinType: string) {
+    const target = normalizeSuiId(owner);
+    let sum = 0n;
+    for (const change of receipt.balanceChanges) {
+        if (normalizeSuiId(change.owner) === target && canonicalCoinTypeMatches(change.coinType, coinType)) sum += change.amount;
+    }
+    return sum;
+}
+
+// A swap measured from its own receipt: owner input debit and owner output credit (net of gas when the output is SUI).
+export function swapFillFromTxReceipt(receipt: TxReceipt, owner: string, coinIn: string, coinOut: string) {
+    if (receipt.status !== 'SUCCESS') return undefined;
+    const soldRaw = -ownerDelta(receipt, owner, coinIn);
+    const suiReceivedRaw = ownerDelta(receipt, owner, coinOut);
+    if (soldRaw <= 0n || suiReceivedRaw <= 0n) return undefined;
+    return { soldRaw, suiReceivedRaw, gasMist: receipt.gasMist ?? 0n };
+}
+
+// Definitive on-chain failure that moved nothing except the owner's SUI gas: returns the owner SUI gas delta (mist).
+export function failedTxGasOnlyDelta(receipt: TxReceipt, owner: string): bigint | undefined {
+    if (receipt.status !== 'FAILURE' || !receipt.balanceChanges.length) return undefined;
+    const target = normalizeSuiId(owner);
+    let delta = 0n;
+    for (const change of receipt.balanceChanges) {
+        if (normalizeSuiId(change.owner) !== target || !canonicalCoinTypeMatches(change.coinType, SUI_TOKEN.coinType)) return undefined;
+        delta += change.amount;
+    }
+    return delta;
+}

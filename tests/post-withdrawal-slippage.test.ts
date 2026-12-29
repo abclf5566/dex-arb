@@ -156,11 +156,19 @@ for (const mode of ['partial', 'unknown'] as const) {
         const request = { ...second, atomicDepositPtb: true }
         const result = await executePath2(request, f.deps)
         assert.equal(result.state, 'manual_reconcile_required')
-        assert.equal(result.detail, mode === 'partial' ? 'sell_fill_mismatch' : 'lost_sell_response')
-        assert.equal(loadRecords(f.ledgerPath).at(-2)?.state, 'kucoin_sell_submitted')
+        if (mode === 'partial') {
+            // Partial fills are kept and the remainder is resold with fresh clientOids, bounded; exhaustion records the remainder.
+            assert.match(result.detail ?? '', /^sell_incomplete remainingRaw=700000 remaining=0.7 proceedsRaw=\d+ netUsdt=/)
+            assert.equal(result.remainingSize, '0.7')
+            assert.equal(result.netUsdt, '0.288')
+            assert.ok(result.realizedUsd! > -request.usd, String(result.realizedUsd))
+            assert.ok(attempts > 1 && attempts <= 6, String(attempts))
+        } else {
+            assert.equal(result.detail, 'lost_sell_response')
+            assert.equal(attempts, 1)
+        }
         assert.ok(!f.events.includes('buy-sui') && !f.events.includes('withdraw-sui'))
         await assert.rejects(executePath2(request, f.deps), /manual_reconcile_required|duplicate_or_inflight/)
-        assert.equal(attempts, 1)
     })
 }
 

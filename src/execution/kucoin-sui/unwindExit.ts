@@ -1,9 +1,12 @@
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { unwindSwap } from './unwindSlippage.ts'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Swap } from './types.ts'
+import { swapFillFromTxReceipt, type TxReceipt } from './suiChecks.ts'
 
 type UnwindPlan = Parameters<typeof unwindSwap>[0] & { quote: { protocols: string[]; poolId?: string } }
 type Fill = { output: bigint; gas: bigint; digest?: string }
+type Measured = { soldRaw: bigint; suiReceivedRaw: bigint; gasMist: bigint }
 export interface UnwindExit {
     plan: UnwindPlan
     input: bigint
@@ -15,6 +18,9 @@ export interface UnwindExit {
     assertLock: () => void
     readToken: () => Promise<bigint>
     baseline: bigint
+    // Receipt of a submitted swap; lets the exit measure its own tx instead of the shared wallet balance.
+    readTx?: (digest: string) => Promise<TxReceipt | null>
+    lastDigest?: () => string | undefined
 }
 
 export const UNWIND_MAX_ATTEMPTS = 12
@@ -39,11 +45,26 @@ export async function exitPath1Unwind(x: UnwindExit) {
     const { plan, input } = x
     let soldRaw = 0n, totalSuiOutRaw = 0n, totalGasMist = 0n, attempts = 0, sliceIndex = 0
     const digests: string[] = []
+    let measuredDigests = 0
+    const measure = async (digest: string) => {
+        if (!x.readTx) return undefined
+        try {
+            // A just-executed digest can be briefly unindexed; retry a few times before falling back.
+            for (let i = 0; i < 5; i++) {
+                const receipt = await x.readTx(digest)
+                if (receipt) return swapFillFromTxReceipt(receipt, x.owner, plan.coinIn, plan.coinOut)
+                await delay(1000)
+            }
+            return undefined
+        } catch { return undefined }
+    }
     const dust = input / DUST_DIVISOR
     // Tokens of this lot still on chain, capped at the unsold part of the received lot.
     const remaining = async () => {
-        const held = await x.readToken() - x.baseline
         const unsold = input - soldRaw
+        // Every counted fill was measured from its own receipt: the shared wallet balance may include concurrent trades.
+        if (soldRaw > 0n && measuredDigests === digests.length) return unsold > 0n ? unsold : 0n
+        const held = await x.readToken() - x.baseline
         if (held < unsold - dust) throw Error('unwind_balance_mismatch')
         return held < unsold ? (held > 0n ? held : 0n) : unsold
     }
@@ -56,17 +77,28 @@ export async function exitPath1Unwind(x: UnwindExit) {
         await x.ensureGas()
         const unwind = await unwindSwap({ ...plan, dexSlippageBps }, amount, x.unwindBps, x.marketData)
         x.assertLock()
-        const fill = await x.execute({
-            kind: 'swap', owner: x.owner, recipient: x.owner, completeRoute: unwind.completeRoute, coinIn: plan.coinIn,
-            coinOut: plan.coinOut, amountRaw: amount, minOutRaw: unwind.minOutRaw,
-            funding: 'addressBalance', protocols: plan.quote.protocols, poolId: plan.quote.poolId
-        })
+        let fill: Fill, measured: Measured | undefined
+        try {
+            fill = await x.execute({
+                kind: 'swap', owner: x.owner, recipient: x.owner, completeRoute: unwind.completeRoute, coinIn: plan.coinIn,
+                coinOut: plan.coinOut, amountRaw: amount, minOutRaw: unwind.minOutRaw,
+                funding: 'addressBalance', protocols: plan.quote.protocols, poolId: plan.quote.poolId
+            })
+            measured = fill.digest ? await measure(fill.digest) : undefined
+        } catch (error) {
+            // The swap may have landed even though verification rejected it (e.g. Aftermath fee credit above 20 bps).
+            const digest = x.lastDigest?.()
+            measured = digest && !digests.includes(digest) ? await measure(digest) : undefined
+            if (!measured || !digest) throw error
+            fill = { output: measured.suiReceivedRaw, gas: measured.gasMist, digest }
+        }
         if (!(fill.output > 0n)) throw Error('unwind_zero_output')
-        soldRaw += amount
-        totalSuiOutRaw += fill.output
+        soldRaw += measured ? (measured.soldRaw < amount ? measured.soldRaw : amount) : amount
+        totalSuiOutRaw += measured ? measured.suiReceivedRaw : fill.output
         totalGasMist += fill.gas
         if (fill.digest) digests.push(fill.digest)
-        return { fill, dexSlippageBps }
+        if (measured) measuredDigests++
+        return { fill: measured ? { ...fill, output: measured.suiReceivedRaw } : fill, dexSlippageBps }
     }
     const log = (amount: bigint, outcome: string, left: bigint, extra: { fill?: Fill; dexSlippageBps: number; reason?: string }) =>
         logSlice({

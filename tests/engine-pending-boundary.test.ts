@@ -284,5 +284,5 @@ test('Path 2 settles after two transient getOrder misses', async t => {
     };
     assert.equal((await exec.executePath2(request, deps)).state, 'settled');
     assert.deepEqual(ids.slice(0, 3), [order.id, order.id, order.id]);
-    assert.deepEqual(events, ['simulate', 'swap', 'transferFunds', 'sell', 'buy', 'buy-sui', 'xfer-sui', 'transferFunds', 'withdraw', 'withdraw-sui']);
+    assert.deepEqual(events, ['simulate', 'simulate', 'swap', 'transferFunds', 'sell', 'buy', 'buy-sui', 'xfer-sui', 'transferFunds', 'withdraw', 'withdraw-sui']);
 });

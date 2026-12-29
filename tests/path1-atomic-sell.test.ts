@@ -112,10 +112,20 @@ for (const failure of ['zero', 'partial', 'fee', 'transfer', 'place', 'poll', '4
             return failure === 'partial' ? { ...fill, dealSize: '2.9' } : { ...fill, feeCurrency: 'SUI' }
         }
         const result = await executePath1(atomic, deps)
+        // A zero or partial fill of the first SUI sell is kept and the remainder is resold with a fresh clientOid.
+        if (failure === 'zero' || failure === 'partial') {
+            assert.equal(result.state, 'settled', result.detail)
+            assert.equal(polls, 1)
+            const resold = loadRecords(ledgerPath).filter(r => r.state === 'sell_slice_filled')
+            assert.ok(resold.length >= 1 && resold[0].reference === 'first-sell', JSON.stringify(resold))
+            if (failure === 'zero') assert.ok(resold.some(r => r.reference === 'first-sell2'), JSON.stringify(resold))
+            else assert.equal(resold[0].sellSize, '2.9')
+            return
+        }
         assert.equal(result.state, 'manual_reconcile_required')
         assert.equal(polls, failure === '400100' ? 6 : ['transfer', 'place'].includes(failure) ? 0 : 1)
         assert.equal(loadRecords(ledgerPath).at(-2)?.state, failure === 'transfer' ? 'kucoin_sell_transfer_pending' : 'kucoin_sell_submitted')
-        if (['zero', 'partial', 'fee'].includes(failure)) assert.equal(result.detail, 'sell_fill_mismatch')
+        if (failure === 'fee') assert.equal(result.detail, 'sell_fill_mismatch')
         else if (failure !== '400100') assert.equal(result.detail, failure + '_failed')
     })
 }

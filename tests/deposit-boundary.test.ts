@@ -72,7 +72,7 @@ test('P2 confirmed output below the approved boundary stays in the wallet, with 
         assertManual(result)
         assert.equal(result.reference, 'digest')
         assert.equal(result.reason, 'swap_output_below_minimum')
-        assert.deepEqual(events, ['simulate', 'swap'])
+        assert.deepEqual(events, ['simulate', 'simulate', 'swap'])
         assert.equal(build.mock.callCount(), 1)
         assert.ok(!states().includes('sui_deposit_submitted'))
     }

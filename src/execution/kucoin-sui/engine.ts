@@ -17,7 +17,7 @@ import type { KucoinPrivateClient } from '../../cex/kucoinPrivateClient.ts'
 import { withRedactedErrors } from '../../cex/errors.ts'
 import { proxyFor } from '../../cex/ccxtFactory.ts'
 import { fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot, serializeSnapshot as serialize,
-    executionFailureInfo, snapshotValueUsd, recordAccounting, moveFunds, matchesDepositDigest,
+    executionFailureInfo, knownFailureOutcome, snapshotValueUsd, recordAccounting, moveFunds, matchesDepositDigest,
     type SpotCreditWait, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
@@ -55,6 +55,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     const ctx = session(c, deps, path, r, dryRun, policy)
     const { profile, exchange: k, backend, chain, floor } = ctx
     const balance = chain.balance
+    const txReader = deps.readTx ?? (deps.balance ? undefined : readTxReceipt)
     const serializeFunds = <T>(fn:()=>Promise<T>) => serializeResource('funds:' + profile.exchange + ':' + profile.account, fn)
     const action = lifecycle<Awaited<ReturnType<typeof verify>>>({
         corridor: profile, file, limit: ctx.limit, retry: !!r.tradeId,
@@ -93,6 +94,10 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 await gas()
                 if (path === 2) await checkTransfers()
                 else if (atomicDepositPtb && (await k.network('SUI'))?.isDepositEnabled!==true) throw Error('sui_deposit_disabled')
+                assertCanCommit()
+                // Re-simulate right before signing: the checks above take network time, and a PTB that would now abort
+                // (e.g. Aftermath min-out balance::split) must never be signed. Failure here is pre-sign, so not pending.
+                if ((await backend.simulateTransaction(bytes.slice())).success !== true) throw Error('simulation_failed_before_sign')
                 assertCanCommit()
                 if (!transferredInput) {
                     markPending();
@@ -211,7 +216,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 // Path 1 always swaps back to the bot wallet; a CEX return is a separate clean SUI transfer.
                 // Path 1 sells tokens that already arrived on Sui: fresh route, one widened retry, then bounded slices.
                 const result=await exitPath1Unwind({ plan, input: delta>bought?bought:delta, unwindBps, owner, marketData: ctx.marketData,
-                    execute: intent => executeSui(intent, adapter, true), ensureGas: gas, assertLock, readToken: read, baseline })
+                    execute: intent => executeSui(intent, adapter, true), ensureGas: gas, assertLock, readToken: read, baseline,
+                    readTx: txReader, lastDigest: () => submittedDigest })
                 const spent = Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0)
                 if (!atomicDepositPtb) return await settle(result.digest!, result.gas, -spent, result.output)
                 record('sui_swap_confirmed', { reference: result.digest })
@@ -254,7 +260,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             // Hold the funds mutex from the token sale through the SUI withdrawal so Path 1 cannot spend the intermediate USDT.
             const replenish = {
                 orders, k, market: plan.replenish, owner, overlap: overlapping, unwindBps: PATH2_SUI_BUYBACK_SPIKE_CAP_BPS,
-                publicClients: ctx.marketData, balance, readTx: deps.readTx ?? (deps.balance ? undefined : readTxReceipt), start, assertLock, move,
+                publicClients: ctx.marketData, balance, readTx: txReader, start, assertLock, move,
                 poll: <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval),
                 record: (state: LedgerRecord['state'], extra?: { reference: string }) => { record(state, extra) }
             }
@@ -269,11 +275,10 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         catch(error) {
             const info = executionFailureInfo(error)
             if(!action.isPending())return action.failure(info)
-            const failure = action.failure({
-                ...info, reference: submittedDigest, realizedUsd: loss, realizedBps: loss / r.usd * 10000
-            })
-            recordAccounting(file,profile.id,'failed',id,r.usd,r.usd+loss)
-            return failure
+            const known = await knownFailureOutcome(error, submittedDigest, txReader, owner, mid, r.usd, loss)
+            recordAccounting(file,profile.id,'failed',id,r.usd,r.usd+known.realizedUsd)
+            if (known.aborted) return record('aborted', { ...info, ...known.extra })
+            return action.failure({ ...info, reference: submittedDigest, ...known.extra })
         }
     }
     finally { releaseCapacity?.(); action.release() }

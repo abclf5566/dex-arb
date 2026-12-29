@@ -124,7 +124,7 @@ test('P1 partial fill transfers net tokens and swaps the INTERNAL withdrawal rec
     };
     assert.equal((await exec.executePath1(request, deps)).state, 'settled');
     assert.equal(polls, 2);
-    assert.deepEqual(events, ['buy', 'transferFunds', 'withdraw', 'simulate', 'swap']);
+    assert.deepEqual(events, ['buy', 'transferFunds', 'withdraw', 'simulate', 'simulate', 'swap']);
 });
 
 test('P1 receipt at the threshold succeeds and one unit short times out', async t => {
@@ -349,7 +349,7 @@ test('P2 moves and sells full or 8-place credit and rejects under- and over-cred
         } else {
             assertManual(result);
             assert.equal(result.detail, 'deposit_amount_mismatch');
-            assert.deepEqual(events, ['simulate', 'swap']);
+            assert.deepEqual(events, ['simulate', 'simulate', 'swap']);
         }
     }
 });
@@ -407,7 +407,7 @@ test('P2 rejects a one-unit credit mismatch and sub-unit precision before moving
         kucoin.listDeposits = async () => ({ items: [{ currency, address, amount, status: 'SUCCESS', walletTxId: 'digest' }] });
         const result = await exec.executePath2(request, deps);
         assertManual(result);
-        assert.deepEqual(events, ['simulate', 'swap']);
+        assert.deepEqual(events, ['simulate', 'simulate', 'swap']);
     }
 });
 

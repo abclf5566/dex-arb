@@ -102,7 +102,8 @@ export function trackOrderFills(prior: Order | null, size: string, d: number, bu
         if (needsTerminalSize && fill.size === undefined) throw Error('order_size_missing');
         if (!('dealSize' in fill)) throw Error('ioc_fill_mismatch');
         observe(fill);
-        if (!buy && (reportedSize !== expected || filled !== expected)) throw Error('sell_fill_mismatch');
+        // A sell may fill partially (market order remainder cancelled); the caller accounts the actual dealSize.
+        if (!buy && (reportedSize !== expected || filled > expected)) throw Error('sell_fill_mismatch');
         if (!isDecimal(fill.fee)) throw Error('invalid_order_fee');
         if (!isDecimal(fill.dealFunds)) throw Error('invalid_order_funds');
         if (filled === 0n && sawFundsOrFee) throw Error('ioc_fill_mismatch');

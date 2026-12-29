@@ -385,6 +385,12 @@
       "title": "Path 2 SUI 補倉到帳改以提幣紀錄 walletTxId 鏈上 GraphQL 驗收（免疫共用錢包並行轉出干擾，補齊 Gate txid→walletTxId 映射與回歸測試）",
       "owner": "鏈上套利研究員",
       "status": "done"
+    },
+    {
+      "id": "RM-031",
+      "title": "修復 TURBOS 三筆對帳異常：簽名前記錄後再次模擬並攔截將失敗的 PTB、鏈上 FAILURE 僅扣 gas 記 aborted、Path 1 換回以交易自身 balanceChanges 認列並續走回充、部分成交市價賣出保留實際成交並以新 clientOid 有界續賣，未售完時記錄實際所得與剩餘庫存",
+      "owner": "鏈上套利研究員",
+      "status": "done"
     }
   ],
   "history": "4840726cff4722b26f184a32dd2915f948e0c1e4",
