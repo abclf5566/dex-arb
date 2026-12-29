@@ -3,8 +3,8 @@ import { credentialNames, policyFor, venueIds, type Venue } from '../cex/registr
 import { hasManualReconcile, inFlight, latestStates, type LedgerRecord } from '../core/ledger.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
 
-export interface CorridorLedger { corridorId: string; rows: LedgerRecord[] }
-export interface VenueBalance { usdt: number | null; sui: number | null }
+interface CorridorLedger { corridorId: string; rows: LedgerRecord[] }
+interface VenueBalance { usdt: number | null; sui: number | null }
 export interface LiveBalances {
     suiPriceUsd?: number | null
     walletSui?: number | null
@@ -21,18 +21,18 @@ export interface DashboardInput {
     live?: LiveBalances
     walletAddress?: string | null
 }
-export interface RecentTrade {
+interface RecentTrade {
     tradeId: string; corridorId: string; path: 1 | 2; symbol: string; usd: number; state: string
     disposition: string | null; at: number; realizedUsd: number | null; realizedBps: number | null
     edgeBps: number | null; reference: string | null; reason: string | null
 }
-export interface CorridorSummary {
+interface CorridorSummary {
     corridorId: string; manualReconcileRequired: boolean; inFlightCount: number; dailyPnlUsd: number
     totalRealizedUsd: number; settledCount: number; failedCount: number; abortedCount: number
     winRatePct: number | null; avgRealizedBps: number | null
 }
-export interface DailyPoint { date: string; trades: number; settled: number; realizedUsd: number; volumeUsd: number }
-export interface DashboardStatus {
+interface DailyPoint { date: string; trades: number; settled: number; realizedUsd: number; volumeUsd: number }
+interface DashboardStatus {
     schemaVersion: 1
     generatedAt: number
     generatedAtTaipei: string
@@ -53,7 +53,7 @@ const round = (n: number, d = 6) => Math.round(n * 10 ** d) / 10 ** d
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
 const num = (n: unknown) => finite(n) ? n : null
 const taipeiDate = (at: number) => new Date(at + OFFSET).toISOString().slice(0, 10)
-export const taipeiTime = (at: number) => new Date(at + OFFSET).toISOString().slice(0, 19).replace('T', ' ') + ' UTC+8'
+const taipeiTime = (at: number) => new Date(at + OFFSET).toISOString().slice(0, 19).replace('T', ' ') + ' UTC+8'
 
 // Ledger snapshots store raw integers as strings: CEX balances at 18 decimals, wallet SUI in MIST (9).
 function rawAmount(value: unknown, decimals: number) {
@@ -189,7 +189,7 @@ export function buildDashboardStatus(input: DashboardInput): DashboardStatus {
     }
 }
 
-export const SENSITIVE_ENV = Object.freeze([
+const SENSITIVE_ENV = Object.freeze([
     ...credentialNames,
     'OPENAI_API_KEY', 'SUI_ARB_TEST_01_' + 'PRIVATE_KEY', 'GH_TOKEN', 'GITHUB_TOKEN',
 ])

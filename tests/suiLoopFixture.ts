@@ -3,7 +3,7 @@ import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 import { suiMarket } from './suiSellFixture.ts'
 
 type Placed = Parameters<KucoinPrivateClient['placeOrder']>[0]
-export interface LoopOptions {
+interface LoopOptions {
     suiAsk?: number
     withdrawFee?: string
     withdrawMinSize?: string
@@ -78,7 +78,7 @@ export function withSuiLoop(deps: Dependencies, events: string[], o: LoopOptions
     return { placed, received: () => receivedMist, bought: () => boughtSui }
 }
 
-export type PublicClients = NonNullable<Dependencies['publicClients']>
+type PublicClients = NonNullable<Dependencies['publicClients']>
 
 // Give Path 2 verification a SUI-USDT ask book near the SUI mid price and explicit KuCoin SUI withdrawal settings.
 export function withSuiReplenishMarket<T extends PublicClients>(api: T, o: LoopOptions = {}): T {

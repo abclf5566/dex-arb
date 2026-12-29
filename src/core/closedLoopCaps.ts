@@ -1,3 +1,7 @@
+// Single source for per-corridor closed-loop caps and thresholds.
+export const MIN_LIVE_LOOP_USD = 1
+export const DEFAULT_LOOP_USD = 2
+export const LEGACY_LOOP_CORRIDOR = 'kucoin-sui'
 // Keep existing isolated files so an upgrade cannot hide outstanding funded tests.
 export const DEFAULT_CLOSED_LOOP_LEDGER = '/tmp/dex-arb-closed-loop-test.jsonl'
 type Loop = { legUsd: number; totalUsd: number; sequential: boolean; ledger?: string; checkLegacy?: boolean }

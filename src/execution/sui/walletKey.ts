@@ -15,7 +15,7 @@ export interface SuiWalletConfig {
   maxTestTradeUsdt: number
 }
 
-export interface WalletConfigFile {
+interface WalletConfigFile {
   liveTradingEnabled: boolean
   wallets: SuiWalletConfig[]
   strategies: {
@@ -30,7 +30,7 @@ export interface WalletConfigFile {
   verifiedContracts: {chain:string; address:string}[]
   approvedExternalAddresses: {chain:string; address:string}[]
 }
-export type Env = Record<string, string | undefined>;
+type Env = Record<string, string | undefined>;
 
 export function loadWalletsConfig(filePath: string | URL = new URL("../../../config/wallets.json", import.meta.url)): WalletConfigFile {
   try { return JSON.parse(readFileSync(filePath, "utf8")); }

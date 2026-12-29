@@ -1,7 +1,7 @@
 import { exposure, type Corridor } from '../core/corridors.ts'
 import { loadRecords } from '../core/ledger.ts'
 import { advance, verifyLoop } from '../core/rollout.ts'
-import { loopPolicy } from '../core/closedLoopCaps.ts'
+import { loopPolicy, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD } from '../core/closedLoopCaps.ts'
 import { corridorFor, primary, validateAdapters } from '../adapters/index.ts'
 import { loadPolicy } from '../execution/kucoin-sui/riskGuard.ts'
 import { randomBytes } from 'node:crypto'
@@ -35,8 +35,8 @@ export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
     if (mode !== 'path1' && mode !== 'path2' && mode !== 'both') throw Error('invalid_mode')
     if (mode === 'both' && v.symbol !== undefined) throw Error('invalid_symbols')
     const legs = [
-        { path: 1 as const, symbol: v['path1-symbol'] ?? v.symbol ?? 'CETUS', usd: Number(v['path1-usd'] ?? v.usd ?? 2) },
-        { path: 2 as const, symbol: v['path2-symbol'] ?? v.symbol ?? 'DEEP', usd: Number(v['path2-usd'] ?? v.usd ?? 2) }
+        { path: 1 as const, symbol: v['path1-symbol'] ?? v.symbol ?? 'CETUS', usd: Number(v['path1-usd'] ?? v.usd ?? DEFAULT_LOOP_USD) },
+        { path: 2 as const, symbol: v['path2-symbol'] ?? v.symbol ?? 'DEEP', usd: Number(v['path2-usd'] ?? v.usd ?? DEFAULT_LOOP_USD) }
     ].filter(leg => mode === 'both' || mode === 'path' + leg.path)
     const symbols = legs.map(leg => leg.symbol)
     validate(symbols)
@@ -71,7 +71,7 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
     const {discoverTargets = validateAdapters(corridor).discover,repoRoot,...engine} = deps
     const { mode, legs, totalUsd, ledgerPath, proxyUrl, execute, allowLossTest, atomicDepositPtb } = options
     const dryRun = !execute
-    if (execute && !deps.testPolicy && (mode !== 'both' || !atomicDepositPtb || legs.some(l => l.usd < 1))) throw Error('invalid_live_loop')
+    if (execute && !deps.testPolicy && (mode !== 'both' || !atomicDepositPtb || legs.some(l => l.usd < MIN_LIVE_LOOP_USD))) throw Error('invalid_live_loop')
     if (execute && !deps.testPolicy) assertLoopClear(corridor, ledgerPath, repoRoot)
     const config = { ...engine.config, ledgerPath, proxyUrl, atomicDepositPtb, liveTradingEnabled: execute }
     if (dryRun && !deps.discoverTargets && policyFor(corridor.exchange).requiresCredentials && !feeReaderEnabled(corridor.exchange))

@@ -6,7 +6,7 @@ export interface RetryOptions {
     random?: () => number;
 }
 
-export const RATE_LIMIT_RETRIES = 4;
+const RATE_LIMIT_RETRIES = 4;
 const BASE_MS = 1000, CAP_MS = 8000, MAX_RETRY_AFTER_MS = 30000;
 
 // Matches HTTP 429, KuCoin body codes 429000/429001, and the summarized client error text.

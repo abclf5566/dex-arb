@@ -20,7 +20,7 @@ function toNum(v: unknown, field: string) {
 
 /** Net change in the base asset. Balances are snapshots of the base asset; gasPaidBase is
  *  subtracted only when gas was paid in the base asset and is NOT already reflected in balanceAfter. */
-export function netChange(entry: Balances) {
+function netChange(entry: Balances) {
   const before = toNum(entry.balanceBefore, "balanceBefore");
   const after = toNum(entry.balanceAfter, "balanceAfter");
   let net = after - before;
@@ -153,7 +153,7 @@ interface Balances {
   gasIncludedInBalances?: boolean;
   status?: string;
 }
-export interface LedgerInput extends Key, Balances {
+interface LedgerInput extends Key, Balances {
   chain: string;
   baseAsset: string;
   recordedAt?: string;

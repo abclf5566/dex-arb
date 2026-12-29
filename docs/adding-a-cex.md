@@ -43,7 +43,7 @@
 1. 在 `src/adapters/index.ts` 的 `exchanges` 註冊 `create` 與 `discover`。
 2. 新增 `config/corridors/<id>.json`。
 3. 在 `src/core/closedLoopCaps.ts` 新增該走廊的 `legUsd`、`totalUsd`、`sequential`。額度要高於該所最小下單額。未登記會報 `missing_loop_policy`。
-4. 把新金鑰名稱加入 `scripts/publish-dashboard.sh` 的機密比對清單。
+4. 新增共用 CEX 模組時登記到 `scripts/maintenance-gates.ts` 的 `sharedCex`。把新金鑰名稱加入 `scripts/publish-dashboard.sh` 的機密比對清單。
 
 ### 走廊欄位（`src/core/corridors.ts`）
 

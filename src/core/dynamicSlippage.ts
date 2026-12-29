@@ -1,5 +1,5 @@
 export const MAX_ORDERBOOK_SLIPPAGE_BPS = 1000
-export const HARD_EXEC_SLIPPAGE_CAP_BPS = 300
+const HARD_EXEC_SLIPPAGE_CAP_BPS = 300
 export const HARD_EXEC_LEG_SLIPPAGE_CAP_BPS = 150
 
 export function computeDynamicSlippage(path:1|2, bestPrice:number, orderbookSlippageBps:number, edgeBps:number, tick:bigint, minLegBps = 0) {

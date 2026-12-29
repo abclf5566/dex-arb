@@ -10,7 +10,7 @@ import { assertNoSecrets, buildDashboardStatus, type LiveBalances, type ServiceS
 import { redactErrorMessage } from '../src/cex/errors.ts'
 
 type Args = { out: string; ledgerDir: string; service?: string; live: boolean }
-export function parseArgs(argv: string[]): Args {
+function parseArgs(argv: string[]): Args {
     const args: Args = { out: '', ledgerDir: 'ledger', live: false }
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i]
@@ -40,7 +40,7 @@ export function resolveCommit(repoRoot = resolve(dirname(fileURLToPath(import.me
 }
 
 // Read-only systemd query. Missing systemctl or unit leaves the service block empty.
-export function readService(unit: string | undefined): Partial<ServiceStatus> {
+function readService(unit: string | undefined): Partial<ServiceStatus> {
     if (!unit) return {}
     try {
         const props = ['ActiveState', 'SubState', 'ActiveEnterTimestampMonotonic', 'MemoryCurrent']

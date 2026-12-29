@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts'
 import type { Path1Request } from './types.ts'
-import { loopPolicy } from '../../core/closedLoopCaps.ts'
+import { loopPolicy, LEGACY_LOOP_CORRIDOR } from '../../core/closedLoopCaps.ts'
 
 export { DEFAULT_CLOSED_LOOP_LEDGER } from '../../core/closedLoopCaps.ts'
 
@@ -59,7 +59,7 @@ interface Options {
 
 export type ClosedLoopCapability = Readonly<Options & { [brand]: true }>
 
-export function checkClosedLoopLimits(legUsd: number, totalUsd: number, corridorId='kucoin-sui') {
+export function checkClosedLoopLimits(legUsd: number, totalUsd: number, corridorId=LEGACY_LOOP_CORRIDOR) {
     const caps = loopPolicy(corridorId)
     if (!Number.isFinite(totalUsd) || totalUsd <= 0 || totalUsd > caps.totalUsd) throw Error('invalid_total_usd')
     if (!Number.isFinite(legUsd) || legUsd <= 0 || legUsd > caps.legUsd || legUsd > totalUsd) throw Error('invalid_leg_usd')
@@ -74,9 +74,10 @@ export function createClosedLoopCapability(options: Options): ClosedLoopCapabili
     return cap
 }
 
-export function consumeClosedLoopCapability(cap: ClosedLoopCapability, path: 1 | 2, request: Path1Request, ledgerPath: string, corridorId='kucoin-sui') {
+export function consumeClosedLoopCapability(cap: ClosedLoopCapability, path: 1 | 2, request: Path1Request, ledgerPath: string,
+    corridorId=LEGACY_LOOP_CORRIDOR) {
     if (consumed.has(cap)) throw Error('closed_loop_capability_reused')
-    if ((cap.corridorId??'kucoin-sui')!==corridorId) throw Error('invalid_closed_loop_capability')
+    if ((cap.corridorId??LEGACY_LOOP_CORRIDOR)!==corridorId) throw Error('invalid_closed_loop_capability')
     if (!issued.has(cap) || cap[brand] !== true || path !== cap.path || request.symbol !== cap.symbol ||
         request.tradeId !== cap.tradeId || ledgerPath !== cap.ledgerPath || request.usd !== cap.legUsd)
         throw Error('invalid_closed_loop_capability')

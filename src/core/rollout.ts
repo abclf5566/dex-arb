@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { Corridor } from './corridors.ts'
 import { exposure } from './corridors.ts'
 import { policyFor, verifiedMiss } from '../cex/registry.ts'
-import { loopPolicy } from './closedLoopCaps.ts'
+import { loopPolicy, MIN_LIVE_LOOP_USD } from './closedLoopCaps.ts'
 import type { LedgerRecord } from './ledger.ts'
 
 type Stage = 'checks' | 'contract' | 'loop'
@@ -67,7 +67,7 @@ export function verifyLoop(c: Corridor, rows: LedgerRecord[], ids: string[]) {
         const events = rows.filter(r => r.tradeId === id)
         const final = events.at(-1)
         if (!final || final.state !== 'settled' || !final.before || !final.after || !final.reference || !Number.isFinite(final.realizedUsd) ||
-            !final.assetId || !(final.usd >= 1 && final.usd <= legUsd) ||
+            !final.assetId || !(final.usd >= MIN_LIVE_LOOP_USD && final.usd <= legUsd) ||
             events.some(r => r.dryRun !== false || r.corridorId !== c.id || r.path !== path || r.assetId !== final.assetId || r.usd !== final.usd))
             throw Error('incomplete_loop')
         let cursor = 0

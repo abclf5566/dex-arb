@@ -20,7 +20,7 @@ export interface Order {
     side: string;
 }
 
-export interface Deposit {
+interface Deposit {
     walletTxId: string;
     status: string;
     amount: string;

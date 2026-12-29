@@ -80,5 +80,5 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
 | `manual_reconcile_required`、無損益的 `failed`、重啟後殘留的中間狀態 | 否 | 占用本金。有 `assetId` 與 `corridorId` 時只封鎖該資產（`asset_paused`），否則停整條走廊 |
 
 - 熔斷：當日（UTC+8）虧損達 5 USD 或連續 2 次失敗即停走廊；`--disable-circuit-breaker` 可關閉。
-- 人工對帳：核對委託、充提與鏈上 receipt，經授權後以同一 `tradeId` 追加一筆終態與實際 `realizedUsd`，沿用原 `corridorId`、`assetId`、`path`、`symbol`、`usd`。不刪帳、不重送。
+- 人工對帳：核對委託、充提與鏈上 receipt，經授權後以同一 `tradeId` 追加一筆終態與實際 `realizedUsd`，沿用原 `corridorId`、`assetId`、`path`、`symbol`、`usd`。手動出清的 `disposition` 可填 `manual_reconcile_liquidated`。每個 `tradeId` 只能有一筆終態，之後不得再追加。不刪帳、不重送。
 - 預演只寫 `dryRun: true` 的 `planned`，不影響實盤狀態。

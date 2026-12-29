@@ -1,4 +1,4 @@
-export const SUPPORTED_CHAINS = Object.freeze(["sui"]);
+const SUPPORTED_CHAINS = Object.freeze(["sui"]);
 const SUI_COIN_TYPE_RE = /^0x[0-9a-fA-F]{1,64}::[A-Za-z_][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*$/;
 export function isValidCanonicalId(chain: string, id: unknown) {
   if (typeof id !== "string" || id.length === 0) return false;
@@ -6,7 +6,7 @@ export function isValidCanonicalId(chain: string, id: unknown) {
   return chain === "sui" && SUI_COIN_TYPE_RE.test(id);
 }
 
-export function normalizeId(chain: string, id: string) {
+function normalizeId(chain: string, id: string) {
   if (chain === "sui") {
     // Sui addresses may be written short (0x2) or padded (0x000...002); normalize the package part.
     const m = /^(0x)([0-9a-fA-F]+)(::.*)$/.exec(id);
@@ -30,7 +30,7 @@ function extractCanonicalId(chain: string, token: Token) {
  * Names / tickers / symbols are ignored entirely. Both sides must carry a valid
  * canonical on-chain identifier for the chain, and the identifiers must match exactly.
  */
-export function validDecimals(d: unknown) { return Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 255; }
+function validDecimals(d: unknown) { return Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 255; }
 
 export function verifyTokenIdentity(chain: string, tokenA: Token, tokenB: Token) {
   const c = typeof chain === "string" ? chain.toLowerCase() : chain;
@@ -107,7 +107,7 @@ export function validateTransferDestination({ toAddress,
 const SENSITIVE_KEY_RE = new RegExp(
   "(private[-_ ]?key|priv[-_ ]?key|mnemonic|seed[-_ ]?phrase|seedphrase|secret[-_ ]?key|signing[-_ ]?key" +
   "|keypair|key[-_ ]?pair|keystore|wallet[-_ ]?secret)", "i");
-export const REDACTED = "[REDACTED]";
+const REDACTED = "[REDACTED]";
 
 export function redactSensitiveData<T>(value: T, seen?: WeakMap<object, unknown>): T;
 export function redactSensitiveData(value: unknown, seen = new WeakMap<object, unknown>()): unknown {
@@ -149,14 +149,14 @@ interface TokenInfo {
   ticker?: string;
   decimals?: unknown;
 }
-export type Token = TokenInfo | string | null | undefined;
+type Token = TokenInfo | string | null | undefined;
 type Address = string | { chain?: string; address: string };
-export interface AddressLists {
+interface AddressLists {
   approvedExternalAddresses?: Address[];
   verifiedContracts?: Address[];
   ownWalletAddresses?: Address[];
 }
-export interface TransferInput extends AddressLists {
+interface TransferInput extends AddressLists {
   chain?: string;
   toAddress?: string;
 }

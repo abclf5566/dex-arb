@@ -1,27 +1,4 @@
-export type StrategyChain = 'sui'
-export type PtbFundingMode = 'address_balance' | 'coin_object'
-export type StrategyBaseAsset = { symbol: string; coinType?: string; canonicalId?: string; decimals: number }
-
-export interface StrategyPlugin<Pair = unknown, Input = unknown, Result = unknown> {
-  id: string
-  chain: StrategyChain
-  baseAsset: StrategyBaseAsset
-  status: string
-  dexes: string[]
-  pairs: Pair[]
-  tradeSizes: number[]
-  ptbFundingSource?: PtbFundingMode
-  dryRunQuote(input: Input): Result
-  buildPlan(input: Input): unknown
-  evaluate?(input: Input): Result
-  buildPtbSpec?(): unknown
-  buildArbitragePtb?(input: unknown): unknown
-}
-
-export const ACTIVE_STRATEGY_STATUSES = new Set(['active', 'active_small_test'])
-export function isStrategyStatusActive(status: unknown): boolean {
-  return typeof status === 'string' && ACTIVE_STRATEGY_STATUSES.has(status)
-}
+type StrategyBaseAsset = { symbol: string; coinType?: string; canonicalId?: string; decimals: number }
 
 const nonempty = (value: unknown): value is string => typeof value === 'string' && !!value.trim()
 const list = (value: unknown): value is unknown[] => Array.isArray(value) && value.length > 0

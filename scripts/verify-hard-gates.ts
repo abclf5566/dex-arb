@@ -2,9 +2,10 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { corridors } from '../src/core/corridors.ts'
-import { loopPolicy } from '../src/core/closedLoopCaps.ts'
+import { loopPolicy, MIN_LIVE_LOOP_USD } from '../src/core/closedLoopCaps.ts'
 import { primary, validateAdapters } from '../src/adapters/index.ts'
 import { validateStrategyModule } from '../src/strategies/contract.ts'
+import { maintenanceGates } from './maintenance-gates.ts'
 
 const rules: [string, RegExp][] = [
   ['api-key', /sk-(?:proj|live)-/g],
@@ -68,7 +69,7 @@ function chains() {
   for (const c of corridors) {
     validateAdapters(c)
     const { ledger, legUsd, totalUsd, sequential } = loopPolicy(c.id)
-    if (ledgers.has(ledger) || !(legUsd >= 1 && totalUsd >= legUsd) || (sequential && totalUsd !== legUsd)) return false
+    if (ledgers.has(ledger) || !(legUsd >= MIN_LIVE_LOOP_USD && totalUsd >= legUsd) || (sequential && totalUsd !== legUsd)) return false
     ledgers.add(ledger)
   }
   if (!existsSync('src/bots/executor/bot.config.json')) return false
@@ -198,5 +199,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try { ok = await check() } catch { /* Avoid printing sensitive exception data. */ }
     console.log(ok ? 'PASS' : 'FAIL', name)
     if (!ok) process.exitCode = 1
+  }
+  for (const [name, check] of maintenanceGates()) {
+    let findings = ['gate error']
+    try { findings = check() } catch { /* Avoid printing sensitive exception data. */ }
+    for (const finding of findings) console.error(finding)
+    console.log(findings.length ? 'FAIL' : 'PASS', name)
+    if (findings.length) process.exitCode = 1
   }
 }
