@@ -1,5 +1,7 @@
 import { isOrderNotFound } from './errors.ts'
 import type { Levels, ExchangePort, OrderRequest, Order } from '../core/ports.ts'
+import type { Venue } from './registry.ts'
+import { raw } from '../core/amounts.ts'
 import { quantize } from './precision.ts'
 
 export interface NetworkStatus {
@@ -39,6 +41,11 @@ export interface SpotExchange extends ExchangePort {
     mid(symbol:string):Promise<number>
 }
 
+export async function accountTotal(k: ExchangePort, currency: string) {
+    return (await k.getAccounts(currency)).filter(a => a.currency === currency && ['main', 'trade'].includes(a.type))
+        .reduce((sum, a) => sum + raw(a.balance ?? a.available, 18), 0n)
+}
+
 // A plan and its order must use the same precision snapshot. The engine creates a new adapter per execution.
 export function orderRules(read:SpotExchange['market'], live:boolean) {
     const rules=new Map<string,MarketRules>()
@@ -55,6 +62,50 @@ export function orderRules(read:SpotExchange['market'], live:boolean) {
         return {snapped,info}
     }
     return {market,prepare}
+}
+
+// Venues that must send an already aligned plan and need the original client ID to validate later snapshots.
+export function contextualOrders(venue: Venue, live: boolean, read: SpotExchange['market'],
+    lookup: (symbol: string, oid: string, id?: string) => Promise<Order | null>,
+    submit: (order: OrderRequest, info: MarketRules) => Promise<string | undefined>,
+    onMiss?: (status: number, code: string) => void) {
+    const { market, prepare } = orderRules(read, live)
+    const byId = new Map<string, { symbol: string; oid: string }>()
+    return {
+        market,
+        async getOrderByClientOid(oid, symbol) {
+            if (!symbol) throw Error('missing_pair')
+            try {
+                const found = await lookup(symbol, oid)
+                if (found) byId.set(found.id, { symbol, oid })
+                return found
+            } catch (error) {
+                if (!isOrderNotFound(error)) throw error
+                onMiss?.(error.status, error.code)
+                return null
+            }
+        },
+        async getOrder(id) {
+            const ctx = byId.get(id)
+            if (!ctx) throw Error(venue + '_order_context')
+            const found = await lookup(ctx.symbol, ctx.oid, id)
+            if (!found) throw Error(venue + '_order_not_found')
+            return found
+        },
+        async placeOrder(order) {
+            const { info, snapped } = await prepare(order)
+            const amount = snapped.size ?? snapped.funds!
+            const value = snapped.funds ? Number(snapped.funds) : snapped.price ? Number(amount) * Number(snapped.price) : undefined
+            if ((snapped.size && Number(amount) < Number(info.baseMinSize)) ||
+                (value !== undefined && (!Number.isFinite(value) || value < Number(info.minFunds)))) throw Error(venue + '_below_minimum')
+            if (raw(amount, 18) !== raw((order.size ?? order.funds)!, 18) ||
+                order.price && raw(order.price, 18) !== raw(snapped.price!, 18)) throw Error(venue + '_rules_changed')
+            const orderId = await submit(snapped, info)
+            if (!orderId) throw Error(venue + '_missing_order_id')
+            byId.set(orderId, { symbol: order.symbol, oid: order.clientOid })
+            return { orderId }
+        }
+    } satisfies Pick<SpotExchange, 'market' | 'getOrderByClientOid' | 'getOrder' | 'placeOrder'>
 }
 
 const MAX_GET_ORDER_NOT_FOUND_RETRIES = 5

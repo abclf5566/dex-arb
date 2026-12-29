@@ -1,15 +1,15 @@
 import { serialize } from '../core/concurrency.ts'
-import type { bybit, gate, kucoin } from 'ccxt'
+import { policyFor, type Venue } from './registry.ts'
 import type { OrderRequest } from '../core/ports.ts'
 import type { L2Orderbook, MarketRules } from './baseExchange.ts'
-import { raw } from '../execution/kucoin-sui/amounts.ts'
+import { raw } from '../core/amounts.ts'
 
-type Spot = bybit | gate | kucoin
+type Spot = InstanceType<typeof import('ccxt')[Venue]>
 export type Steps = Pick<MarketRules, 'baseIncrement' | 'quoteIncrement' | 'priceIncrement'>
 
 // Reuse the native pair and the execution plan's precision. Avoid a second, account-wide loadMarkets snapshot.
 function register(api: Spot, id: string, steps?: Steps) {
-    const sep = api.id === 'gate' ? '_' : api.id === 'bybit' ? '' : '-'
+    const sep = policyFor(api.id).separator
     const base = sep ? id?.split(sep)[0] : id?.endsWith('USDT') ? id.slice(0, -4) : ''
     if (!/^[A-Z0-9]+$/.test(base) || id !== base + sep + 'USDT') throw Error('invalid_spot_pair')
     const symbol = base + '/USDT'
@@ -21,6 +21,11 @@ function register(api: Spot, id: string, steps?: Steps) {
         precision:{ amount, price, cost }, info:{ quoteIncrement:cost } }
     api.setMarkets([...Object.values(api.markets ?? {}).filter(m => m?.symbol !== symbol), market])
     return symbol
+}
+
+export const pairFor = (venue: Venue) => (symbol: string) => {
+    if (!/^[A-Z0-9]+-USDT$/.test(symbol)) throw Error('invalid_' + venue + '_pair')
+    return symbol.replace('-', policyFor(venue).separator)
 }
 
 export const spotSymbol = (api: Spot, id: string) => register(api, id)
@@ -48,19 +53,19 @@ export function submitSpot(api: Spot, order: OrderRequest, steps: Steps) {
 
 async function send(api: Spot, order: OrderRequest, steps: Steps) {
     const { type, side, price, size, funds, clientOid } = order
-    const gate = api.id === 'gate'
+    const { separator, orderParams } = policyFor(api.id)
     const byCost = type === 'market' && side === 'buy'
     if (!/^[A-Z0-9]+-USDT$/.test(order.symbol) || !steps.baseIncrement || !steps.priceIncrement || !steps.quoteIncrement || !clientOid ||
-        (type === 'limit' && order.timeInForce !== 'IOC') || (gate && !/^t-[a-f0-9]{28}$/.test(clientOid))) throw Error('invalid_spot_order')
-    const id = gate ? order.symbol.replace('-', '_') : order.symbol
+        (type === 'limit' && order.timeInForce !== 'IOC') || !orderParams) throw Error('invalid_spot_order')
+    const id = order.symbol.replace('-', separator)
     const symbol = register(api, id, steps)
     const amount = Number(byCost ? funds : size)
     const formatted = byCost ? api.costToPrecision(symbol, amount) : api.amountToPrecision(symbol, amount)
     if (!(amount > 0) || raw(formatted!, 18) !== raw((byCost ? funds : size)!, 18) ||
         type === 'limit' && raw(api.priceToPrecision(symbol, Number(price))!, 18) !== raw(price!, 18)) throw Error('spot_precision_changed')
     const params = {
-        ...(gate ? { clientOrderId:clientOid.slice(2), account:'spot' } : { clientOrderId:clientOid, hf:true }),
-        ...(gate || type === 'limit' ? { timeInForce:'IOC' } : {}),
+        ...orderParams(order),
+        ...(type === 'limit' ? { timeInForce:'IOC' } : {}),
         ...(byCost ? { cost:amount } : {})
     }
     return (await api.createOrder(symbol, type, side, amount, price === undefined ? undefined : Number(price), params)).info

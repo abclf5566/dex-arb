@@ -23,15 +23,7 @@ export const KUCOIN_SUI_TARGETS = [
   target('TURBOS', '0x5d1f47ea69bb0de31c313d7acf89b890dbb8991ea8e03c6c355171f84bb1ba4a::turbos::TURBOS')
 ]
 
-// Scale the decimal representation before truncating fractional raw units.
-export function toRawUnits(amount: number, decimals: number): bigint {
-  if (!Number.isFinite(amount) || amount <= 0) return 0n
-  const [mantissa, exponent = '0'] = String(amount).split('e')
-  const [whole, fraction = ''] = mantissa.split('.')
-  const digits = BigInt(whole + fraction)
-  const shift = decimals + Number(exponent) - fraction.length
-  return shift >= 0 ? digits * 10n ** BigInt(shift) : digits / 10n ** BigInt(-shift)
-}
+export { toRawUnits } from '../../core/amounts.ts'
 
 export function currencyPrecision(value?: number) {
   return value !== undefined && Number.isInteger(value) && value >= 0 ? value : undefined

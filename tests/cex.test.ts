@@ -120,8 +120,9 @@ test('the common precision gate refuses incomplete live rules and closed markets
     await assert.rejects(closed.prepare({symbol:pair,side:'sell',type:'market',size:'10',clientOid:'one'}),/market_closed/)
 })
 test('no private reads or writes can pass through dry-run adapters',async()=>{
-    const {bind,primary}=await import('../src/adapters/index.ts')
-    for(const c of [profile,primary]){
+    const {bind}=await import('../src/adapters/index.ts')
+    const {corridors}=await import('../src/core/corridors.ts')
+    for(const c of corridors){
         const {exchange}=bind(c,{...direct,live:false})
         await assert.rejects(exchange.getAccounts('USDT'),/private_disabled/)
         await assert.rejects(exchange.submitWithdrawal({currency:'SUI',chain:'sui',address:'0x1',amount:'1',remark:'once'}),/private_disabled/)

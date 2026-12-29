@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { executePath1, executePath2, loadRecords } from '../src/execution/kucoin-sui/index.ts'
 import { failedTxGasOnlyDelta, swapFillFromTxReceipt } from '../src/execution/kucoin-sui/suiChecks.ts'
-import { MAX_SELL_ORDERS } from '../src/cex/marketOrder.ts'
+import { MAX_SELL_ORDERS } from '../src/cex/orders.ts'
 import { fixture, first, second, sui, owner, address } from './closedLoopFixture.ts'
 
 const TURBOS = '0x5d1f47ea69bb0de31c313d7acf89b890dbb8991ea8e03c6c355171f84bb1ba4a::turbos::TURBOS'

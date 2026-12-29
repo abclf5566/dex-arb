@@ -1,4 +1,3 @@
-import { kucoinFees } from './feeManager.ts'
 import { accountTrade,feeReaderEnabled } from './feeReader.ts'
 import type { ExchangePort } from '../core/ports.ts'
 import * as clients from './kucoinMarkets.ts'
@@ -9,12 +8,12 @@ import { assertValidLiveDepositAddress } from '../execution/kucoin-sui/riskGuard
 import { redactErrorMessage } from './errors.ts'
 import { orderRules, type SpotExchange } from './baseExchange.ts'
 // Bind the order rules to the same fresh metadata used for the execution plan.
-export function kucoin(profile: Corridor, options: Connection, mock?: KucoinPrivateClient, api:Omit<typeof clients,'kucoinRead'> = clients) {
+export function kucoin(profile: Corridor, options: Connection, mock?: KucoinPrivateClient, api:Omit<typeof clients,'kucoinRead'|'kucoinFees'> = clients) {
     if (profile.account !== 'main') throw Error('unsupported_account')
     const k = mock ?? createKucoinPrivateClient({
         proxyUrl:options.proxyUrl,whitelistedSuiAddress:options.owner,live:options.live,onLookupMiss:options.onLookupMiss
     })
-    const account=options.live && !mock ? kucoinFees({proxyUrl:options.proxyUrl}) : undefined
+    const account=options.live && !mock ? clients.kucoinFees({proxyUrl:options.proxyUrl}) : undefined
     const {market,prepare}=orderRules(async symbol=>{
         const info=await api.fetchKucoinSymbol(symbol)
         if(account)return {...info,...await account(symbol)}

@@ -397,6 +397,12 @@
       "title": "Aftermath 協議費上限改為可配置的 `AFTERMATH_FEE_CAP_BPS`，swap 預設 100 bps（transfer 仍禁止任何費用地址入帳、非官方地址仍攔截），錢包實收仍由 minOut 保護，避免到帳後出場被 66.7 bps 協議費擋下",
       "owner": "鏈上套利研究員",
       "status": "done"
+    },
+    {
+      "id": "RM-033",
+      "title": "統一 CEX 能力註冊、委託及費率讀取，依走廊隔離驗收帳本，重用同輪估價與拆單加碼規則，加入跨所契約測試及 Agent 擴充指引",
+      "owner": "鏈上套利研究員",
+      "status": "done"
     }
   ],
   "history": "4840726cff4722b26f184a32dd2915f948e0c1e4",

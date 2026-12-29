@@ -1,5 +1,6 @@
 import { KUCOIN_SUI_TARGETS, normalizeSuiCoinType } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { withRedactedErrors } from '../../cex/errors.ts'
+import type { CurrencyNetwork } from '../../cex/feeManager.ts'
 import { kucoinRead } from '../../cex/kucoinMarkets.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
 
@@ -11,35 +12,28 @@ export function validate(symbols:Symbols) {
     if(symbols!=='ALL' && (!Array.isArray(symbols)||!symbols.length||!symbols.every(valid))) throw Error('invalid_symbols')
 }
 export interface Discovery {
+    live?: boolean
+    proxyUrl?: string
     includeSuspended?: boolean
     symbols?: Symbols
     fetch?: typeof fetch
     decimalsCache?: Map<string,number>
 }
-interface Currency {
-    currency:string
-    chains?: {chainId:string; contractAddress:string; isDepositEnabled:boolean; isWithdrawEnabled:boolean}[]
-}
 export const discoverKucoinSuiTargets = withRedactedErrors(async function discover({
     symbols='ALL', includeSuspended=false, fetch:request, decimalsCache=new Map<string,number>()
 }:Discovery={}) {
     validate(symbols)
-    async function json(url:string, init?:RequestInit) {
-        const response=await (request??fetch)(url,{...init,signal:AbortSignal.timeout(10000)})
-        if(!response.ok) throw Error('HTTP '+response.status)
-        return response.json()
-    }
     const [currencies,markets]=await Promise.all([
-        kucoinRead<Currency[]>(api=>api.publicGetCurrencies(),request),
+        kucoinRead<CurrencyNetwork[]>(api=>api.publicGetCurrencies(),request),
         kucoinRead<{symbol:string;enableTrading:boolean}[]>(api=>api.publicGetSymbols(),request)
     ])
     if (!Array.isArray(currencies) || !Array.isArray(markets)) throw Error('invalid_kucoin_response')
     const active=new Set(markets.filter(x=>x.enableTrading===true).map(x=>x.symbol))
-    return resolveSuiTargets(currencies, active, symbols, includeSuspended, decimalsCache, json)
+    return resolveSuiTargets(currencies, active, symbols, includeSuspended, decimalsCache, request, 10000)
 })
 
-export async function resolveSuiTargets(currencies: Currency[], active: Set<string>, symbols: Symbols, includeSuspended: boolean,
-    decimalsCache: Map<string,number>, json: (url:string, init:RequestInit)=>Promise<{data?:{coinMetadata?:{decimals?:unknown}}}>) {
+export async function resolveSuiTargets(currencies: CurrencyNetwork[], active: Set<string>, symbols: Symbols, includeSuspended: boolean,
+    decimalsCache: Map<string,number>, request: typeof fetch = fetch, timeout = 8000) {
     const targets:Target[]=[]
     for(const {currency:symbol,chains} of currencies){
         const kucoinSymbol=symbol+'-USDT'
@@ -52,11 +46,11 @@ export async function resolveSuiTargets(currencies: Currency[], active: Set<stri
         if(decimals===undefined){
             let value:unknown
             try {
-                const response=await json('https://graphql.mainnet.sui.io/graphql',{
-                    method:'POST',headers:{'Content-Type':'application/json'},
+                const response=await request('https://graphql.mainnet.sui.io/graphql',{
+                    method:'POST',signal:AbortSignal.timeout(timeout),headers:{'Content-Type':'application/json'},
                     body:JSON.stringify({query:'query($type:String!){coinMetadata(coinType:$type){decimals}}',variables:{type:coinType}})
                 })
-                value=response.data?.coinMetadata?.decimals
+                if (response.ok) value=(await response.json())?.data?.coinMetadata?.decimals
             } catch { /* Only use a fallback for the exact contract. */ }
             decimals=typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=18 ? value :
                 KUCOIN_SUI_TARGETS.find(t=>t.symbol===symbol&&t.coinType===coinType)?.decimals

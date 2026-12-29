@@ -1,6 +1,6 @@
 import type { OrderRequest } from '../core/ports.ts'
 import type { MarketRules as Rules } from './baseExchange.ts'
-import { baseLot, decimal, raw, floorToLot } from '../execution/kucoin-sui/amounts.ts'
+import { baseLot, decimal, raw, floorToLot } from '../core/amounts.ts'
 
 function align(value: string | undefined, increment: string | undefined, up = false) {
     const units = raw(value ?? '', 18), step = baseLot(increment, 18)

@@ -1,10 +1,22 @@
-import { depth as readDepth, midpoint } from './unified.ts'
-import { fixedFee } from './feeManager.ts'
-import { publicClient } from './ccxtFactory.ts'
+import { depth as readDepth, midpoint, tradingFee } from './unified.ts'
+import { fixedFee, tradeRate } from './feeManager.ts'
+import { privateApi, publicClient, type ClientOptions } from './ccxtFactory.ts'
 import { ExchangeError } from './errors.ts'
 import { runRequest } from './rateLimiter.ts'
 import { currencyPrecision } from '../strategies/kucoin-sui-arb/tokens.ts'
 import type { NetworkStatus, MarketRules } from './baseExchange.ts'
+
+export function kucoinFees(options:ClientOptions) {
+    let client:ReturnType<typeof privateApi<'kucoin'>>|undefined
+    return async(symbol:string)=>{
+        if(!/^[A-Z0-9]+-USDT$/.test(symbol))throw Error('invalid_fee_pair')
+        const api=await (client??=privateApi('kucoin',options.proxyUrl,process.env,options).catch(e=>{client=undefined;throw e}))
+        const response=await runRequest('read',()=>tradingFee(api,symbol),options)
+        const rows=response.data
+        if(response.code!=='200000'||!Array.isArray(rows)||rows.length!==1||rows[0].symbol!==symbol)throw Error('kucoin_fee_missing')
+        return tradeRate(rows[0].makerFeeRate,rows[0].takerFeeRate)
+    }
+}
 
 export async function kucoinRead<T>(read:(api:import('ccxt').kucoin)=>Promise<unknown>, request?:typeof fetch) {
   const api=await publicClient('kucoin',request)

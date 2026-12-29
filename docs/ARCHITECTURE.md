@@ -16,31 +16,31 @@ Sui 掃描與執行共用 `src/execution/sui/tokenRegistry.ts` 的六種固定�
 
 ## 擴充步驟
 
-1. **先檢查已註冊的兩端。** 都相容時只新增一份走廊 JSON。檔名與 `id` 相同，ID 必須穩定且唯一。參考 [現行設定](../config/corridors/kucoin-sui.json)。同一交易所帳戶和鏈上錢包組合禁止重複。配置只放非機密資料。
-2. **新增交易所。** 在 `src/cex/` 實作繼承 `ExchangePort` 的 `SpotExchange`，在工廠註冊 CCXT 類別、代理預設值、認證欄位及回應驗證。統一主帳戶和交易帳戶語意，提供深度、精度、委託、按客戶端 ID 查單、查成交、內轉、提幣、充提歷史和自動建址。用最小單位整數向下取數量，買入限價向下、賣出限價向上，市價買按報價幣步進。缺規格即拒絕。保留 HTTP 狀態和原始業務碼，僅對已確認的查無訂單回應回傳空值。限流只重試冪等讀取。
+1. **先檢查已註冊的兩端。** 兩端都相容時新增一份走廊 JSON，並在 `src/core/closedLoopCaps.ts` 明訂驗收額度、順序和獨立帳本。檔名與 `id` 相同，ID 必須穩定且唯一。參考 [現行設定](../config/corridors/kucoin-sui.json)。同一交易所帳戶和鏈上錢包組合禁止重複。配置只放非機密資料。
+2. **新增交易所。** 在 `src/cex/` 實作繼承 `ExchangePort` 的 `SpotExchange`，在 `src/cex/registry.ts` 宣告 CCXT ID、代理、認證方式、回應驗證、查單證據、建址要求與費率來源。在 `src/adapters/index.ts` 的 `Record<Venue, Adapter>` 一次註冊 `create` 與 `discover`。型別檢查會攔截漏接，`tests/venue-contract.test.ts` 檢查共用入口、帳本隔離與看板遮罩。統一主帳戶和交易帳戶語意，提供深度、精度、委託、按客戶端 ID 查單、查成交、內轉、提幣、充提歷史和自動建址。用最小單位整數向下取數量，買入限價向下、賣出限價向上，市價買按報價幣步進。缺規格即拒絕。保留 HTTP 狀態和原始業務碼，僅對已確認的查無訂單回應回傳空值。限流只重試冪等讀取。
 3. **新增鏈。** 實作 `DexPort`，核對合約、精度、池、餘額、收款人、鏈上最低輸出和實際異動。以鏈和錢包為簽名鎖鍵，不能只鎖簽名動作。註冊到 `src/adapters/index.ts` 的對應 Map。新能力在共用合約上擴充，禁止把既有交易所名稱寫入共用核心。
 4. **新增策略。** 依 [策略契約](../src/strategies/README.md) 建立外掛。所有 Bot 共讀 `corridors` 與 `ledgerFor`。Researcher 產生候選，Coordinator 檢查核准，Executor 才能透過 lifecycle 執行。這三個入口仍是角色骨架，實際監控由 watch 負責。
 5. **測試與驗收。** 參照 [隔離測試](../tests/corridors.test.ts)，覆蓋精度邊界、未知訂單、建址失敗、鎖遺失、低水位、兩路搶額度、重啟對帳與三關拒絕條件。在轉接層加入真端點驗收，依 [上線清單](REVIEW_CHECKLIST.md) 完成。勿複製整個雙向引擎。
 
 ## CEX 接線與升級
 
-公開與私有端點均透過 CCXT 4.5.98。共用設定在 `src/cex/ccxtFactory.ts`，私有客戶端按交易所與連線設定重用。兩所共用 src/cex/unified.ts 的 fetchOrderBook、fetchTradingFee、createOrder，Gate 查單使用 fetchOrder。以交易對 ID 和本次訂單規格註冊現貨市場，避免另拉全市場或探測帳戶模式。同所同交易對的規格設定與送單依序執行，避免非同步格式化時套到其他委託的步進。送單前比對 CCXT 格式化結果與整數取整金額，精度改變就拒絕。費率與查單仍驗證 info 原始欄位。KuCoin HF 查單須區分明確空值與省略欄位。帳戶、V2 內轉、地址、充提與網路狀態等使用 [CCXT 交易所原生方法](https://github.com/ccxt/ccxt/wiki/manual#implicit-api-methods)，保留金額字串、原始委託 ID 與充提網路欄位。單一 KuCoin 交易對規格透過 CCXT 的 request 讀取。Aftermath 與 Sui GraphQL 保留鏈上介面。充提複查、精度取整、白名單、滑點、鎖及帳本仍由本專案負責。
+公開與私有端點均透過 CCXT 4.5.98。共用設定在 `src/cex/ccxtFactory.ts`，私有客戶端按交易所與連線設定重用。三所透過 `unified.ts` 讀取盤口。KuCoin 和 Gate 共用 fetchTradingFee、createOrder，Gate 查單使用 fetchOrder。Bybit 使用 CCXT 原生 v5 方法保留 marketUnit、FUND／UNIFIED 帳戶和 retCode。以交易對 ID 和本次訂單規格註冊現貨市場，避免另拉全市場或探測帳戶模式。同所同交易對的規格設定與送單依序執行，避免非同步格式化時套到其他委託的步進。送單前比對 CCXT 格式化結果與整數取整金額，精度改變就拒絕。費率與查單仍驗證 info 原始欄位。KuCoin HF 查單須區分明確空值與省略欄位。帳戶、V2 內轉、地址、充提與網路狀態等使用 [CCXT 交易所原生方法](https://github.com/ccxt/ccxt/wiki/manual#implicit-api-methods)，保留金額字串、原始委託 ID 與充提網路欄位。單一 KuCoin 交易對規格透過 CCXT 的 request 讀取。Aftermath 與 Sui GraphQL 保留鏈上介面。充提複查、精度取整、白名單、滑點、鎖及帳本仍由本專案負責。
 
 KuCoin revision 5 使用 [HF 下單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/add-order)、[按 clientOid 查單](https://www.kucoin.com/docs-new/rest/spot-trading/orders/get-order-by-clientoid)。內轉使用 V2 POST /api/v2/accounts/inner-transfer，請求帶 clientOid、currency、from、to、amount（from/to 為小寫 main/trade），回應 data.orderId；不使用需要 Universal Transfer 權限的 V3 universal-transfer。查單會帶入交易對，將 active 對應到引擎的 isActive。只有 HF 查單回 HTTP 200 且 `data` 明確為 `null`，或符合舊版查無訂單業務碼與訊息的回應，才能視為不存在。一般 404、省略 `data` 的成功回應和缺失狀態全部拒絕。讀取限流可退避，寫入不自動重試。私有連線沿用 direct 或本機 SOCKS5 的遠端 DNS。新版驗收紀錄須綁定同一轉接器版本、金鑰及錢包，不能沿用舊版免驗收啟動模式。
 
-`src/cex/baseExchange.ts` 提供共用行情型別、精度快照與查單輪詢。委託必須經 `iocOrder.ts` 或 `marketOrder.ts`，精度由 `precision.ts` 統一處理。舊帳本的事件名稱為相容性保留，走廊 ID 才是場地識別。Sui 的回補與入帳核對留在執行層。
+`src/cex/baseExchange.ts` 提供共用行情型別、精度快照與查單輪詢。Gate 與 Bybit 透過 `src/adapters/sui.ts` 共用 Sui 地址輪詢及提幣目的地驗證，並共用 `contextualOrders` 保存查單上下文。所有委託經 `orders.ts` 共用查單、記帳、送單、輪詢和成交核對，精度由 `precision.ts` 統一處理。舊帳本的事件名稱為相容性保留，走廊 ID 才是場地識別。Sui 的回補與入帳核對留在執行層。
 
 `ccxtFactory.ts` 依交易所、公開或私有權限、代理方式重用 CCXT 實例。公開請求不帶金鑰，私有請求使用該交易所的環境變數。金鑰不符時拒絕重用舊連線。CLI、watch、實盤執行、契約驗收及小額閉環均使用 `proxyFor`。測試傳輸獨立於生產快取。
 
 `errors.ts` 按單次回應判斷 HTTP 狀態和原始業務碼。KuCoin HF 查單在 HTTP 200 回 `{"code":"200000","data":null}` 時視為無單：按 clientOid 查單回傳空值並記錄該狀態與業務碼，按訂單 ID 查單拋出查無訂單錯誤；`data` 省略或為其他空值不算無單，帳戶、下單、地址等非查單呼叫仍拒絕。舊版 KuCoin 需 400100 且訊息明確指向無單，Gate 需 ORDER_NOT_FOUND（按數字訂單 ID 查單）或 CLIENT_ID_NOT_FOUND（按 `t-` 客製訂單 ID 查單），且 HTTP 狀態必須是 200、400 或 404。Gate 契約驗收同樣接受這兩個查無回碼。Gate 首次讀取新幣種充幣地址時會非同步產生地址，回傳 SUI 項目 `obtain_failed` 為 1 且地址為空；此時最多讀取五次，每次間隔 1500 毫秒，仍未取得或地址為空即拒絕。幣種不符、缺少無 payment_id 的 SUI 項目時立即拒絕，不重讀。KuCoin 契約驗收接受 HTTP 200 的 `200000` 或舊版 `400100` 查無回碼。一般 404 不視為無單。已提交委託查無結果時最多再查五次，仍未確認則進入對帳。限流由 `rateLimiter.ts` 統一處理，僅冪等讀取重試，使用 1、2、4、8 秒退避加隨機延遲，並採計秒數型 Retry-After，最多 30 秒。CCXT 內部自動重試關閉，避免重複重試。新增交易所時須補上專屬業務碼和授權驗收測試。
 
-兩所未宣告總本金時都使用 `source=watch_usd`，金額最多小數兩位。每條走廊獨立計額，單次拆單另有總額限制。watch 保留最初的 `--usd`，每次派單按可用金額縮小，執行時以原上限重讀帳本。單筆 CLI 以該次 `--usd` 為上限。小額閉環使用獨立帳本。各走廊上限由 `src/core/closedLoopCaps.ts` 單一來源提供，CLI 檢查、實盤閉環檢查與閉環證據核對共用。KuCoin 兩腿共用上限，每腿最多 2.5 USDT、合計最多 5 USDT；Gate 逐腿驗收，每腿最多 5 USDT；Bybit 兩腿並行，每腿最多 6 USDT、`mode both` 合計最多 12 USDT（Bybit 現貨 Sui 交易對最小下單額為 5 USDT）。`source=allocation` 使用已配置的總本金及走廊比例。
+未宣告總本金時使用 `source=watch_usd`，金額最多小數兩位。每條走廊獨立計額，單次拆單另有總額限制。watch 保留最初的 `--usd`，每次派單按可用金額縮小，執行時以原上限重讀帳本。單筆 CLI 以該次 `--usd` 為上限。小額閉環使用獨立帳本。各走廊上限由 `src/core/closedLoopCaps.ts` 單一來源提供，CLI 檢查、實盤閉環檢查與閉環證據核對共用。KuCoin 兩腿共用上限，每腿最多 2.5 USDT、合計最多 5 USDT；Gate 逐腿驗收，每腿最多 5 USDT；Bybit 兩腿並行，每腿最多 6 USDT、`mode both` 合計最多 12 USDT（Bybit 現貨 Sui 交易對最小下單額為 5 USDT）。`source=allocation` 使用已配置的總本金及走廊比例。
 
 ## 跨所路由
 
-`--venue=all` 讓兩個走廊使用 `coordinator.ts`。每輪最多等待另一所 2 秒，未收到對方資料時獨立評估。比較結果只對本輪到齊的資料有效。每次選一個方案，使用中的場地和同合約會被鎖住。單所等待入帳時另一所仍可掃其他資產。兩腿都要單獨通過利差、額度及流動性檢查。
+`--venue=all` 讓所有可用走廊共用 `coordinator.ts`。每輪最多等待其他交易所 2 秒，未收到對方資料時獨立評估。比較結果只對本輪到齊的資料有效。每次選一個方案，使用中的場地和同合約會被鎖住。單所等待入帳時另一所仍可掃其他資產。兩腿都要單獨通過利差、額度及流動性檢查。
 
-`src/core/routing.ts` 以每腿預估淨利加總再除以總本金計算整體收益率。路徑 B 僅配對相同 Sui coinType 及 decimals，測試 25/75、50/50、75/25 和兩種順序。每腿各計 gas、成交深度、提幣費和精度。第二次 swap 使用獨立報價與合計輸入報價減第一腿輸出兩者較小值，屬於價格衝擊估算，無法精確預測池狀態。兩筆交易不具跨所原子性。首筆必須完成，下一筆重新驗證市場、網路和餘額。單腿失敗即結束本次方案，已完成的交易不會撤銷。
+`src/core/routing.ts` 以每腿預估淨利加總再除以總本金計算整體收益率。單所與拆單共用 `ladder`，100 USDT 已有合格報價時直接沿用。300 USDT 淨利非正或低於前檔即停止。相同走廊和金額的估價只在本輪重用，第二腿衝擊修正及執行前的報價獨立計算。路徑 B 先按 Sui coinType 及 decimals 分組，再配對不同交易所，測試 25/75、50/50、75/25 和兩種順序。每腿各計 gas、成交深度、提幣費和精度。第二次 swap 使用獨立報價與合計輸入報價減第一腿輸出兩者較小值，屬於價格衝擊估算，無法精確預測池狀態。兩筆交易不具跨所原子性。首筆必須完成，下一筆重新驗證市場、網路和餘額。單腿失敗即結束本次方案，已完成的交易不會撤銷。
 
 交易精度短期快取，充提狀態每輪重讀。暫停的幣仍參與網路狀態檢查。代幣充提兩向都要開放，A 回充另查 SUI 入金，B 另查 SUI 出金。新買單、鏈上簽送和提幣前再查。若已成交才停提，須人工對帳。重新開放只恢復候選，不會自動重送未決交易。
 
@@ -54,7 +54,7 @@ Gate revision 5 透過 `src/cex/gateApi.ts` 呼叫 CCXT 的公開與私有方法
 
 ### 入帳後的市價賣出
 
-兩條路徑由 `prepareSale` 核對本次入帳、數量步進及交易所最低下單要求。`src/cex/marketOrder.ts` 先用 clientOid 查單，已有委託時直接核對成交。只有確認查無委託才重讀該所買盤。有效買盤的價格和數量都必須是有限正數。核心 exitPlanner.ts 與掃描共用 orderbook.ts 的逐檔成交模擬。以最新最高買價為基準，剩餘量 VWAP 低逾 2% 或可見深度不足時分批。每批優先使用最佳買價下方 2% 內可見量，至少按剩餘批數均分並向下取整。調整批量讓本批與尾批符合步進、最小數量及估算最低金額。無法分兩筆或已是第三筆時，有有效買盤就送出全餘量，不設價格下限。
+兩條路徑由 `prepareSale` 核對本次入帳、數量步進及交易所最低下單要求。`src/cex/orders.ts` 先用 clientOid 查單，已有委託時直接核對成交。只有確認查無委託才重讀該所買盤。有效買盤的價格和數量都必須是有限正數。核心 exitPlanner.ts 與掃描共用 orderbook.ts 的逐檔成交模擬。以最新最高買價為基準，剩餘量 VWAP 低逾 2% 或可見深度不足時分批。每批優先使用最佳買價下方 2% 內可見量，至少按剩餘批數均分並向下取整。調整批量讓本批與尾批符合步進、最小數量及估算最低金額。無法分兩筆或已是第三筆時，有有效買盤就送出全餘量，不設價格下限。
 
 批次沿用整筆資金鎖。以 sell、sell2、sell3 產生獨立 clientOid，每筆送單前記錄數量。每批全成才寫入 sell_slice_filled，保存已售量、扣費後 USDT、剩餘量，再重新讀盤。單筆完成沿用原帳本流程。Path 2 使用整數累加扣費後收入，只回購一次。進場保留限價 IOC，Gate 市價單帶交易所需要的 ioc 有效期，沒有掛限價賣單。
 
@@ -77,12 +77,13 @@ Path 2 的 `evaluatePath2` 從賣出所得扣除回程買回 SUI 的 SUI-USDT ta
 
 ## 費率來源與有效期
 
-新增交易所的費率讀取接入 `feeReader.ts` 和 `feeManager.ts`。`scripts/gate-fee-watch.ts` 僅保留指定幣種的限次快照預演。全市場探索由 `scripts/watch.ts` 使用轉接器註冊表處理。
+新增交易所在轉接器實作 `FeeSource` 並透過 `registry.ts` 註冊，禁止在 `feeReader.ts` 寫所別分支。`scripts/gate-fee-watch.ts` 僅保留指定幣種的限次快照預演。全市場探索由 `scripts/watch.ts` 使用轉接器註冊表處理。
 
-`feeManager.ts` 統一固定費檢核、現貨費率與快取。預演明確使用 `--dry-run` 且有專用憑證時，`feeReader.ts` 的 Worker 接收限定的費率查詢。只傳入對應憑證及代理設定，掃描端只取標準化結果。Worker 屬同程序，並非獨立的安全邊界。實盤執行建立新的轉接器直接讀取帳戶費率，不使用預演快取。每個交易對使用普通 taker 費率，不預先扣除優惠。
+`feeManager.ts` 統一固定費檢核、現貨費率與快取。預演明確使用 `--dry-run` 且有專用憑證時，`feeReader.ts` 的 Worker 只接收費率與幣種網路查詢。只傳入對應憑證及代理設定，掃描端只取標準化結果。Worker 屬同程序，並非獨立的安全邊界。實盤執行建立新的轉接器直接讀取帳戶費率，不使用預演快取。每個交易對使用普通 taker 費率，不預先扣除優惠。
 
 - Gate 使用 [Wallet](https://www.gate.com/docs/developers/apiv4/en/wallet/) 的 /wallet/fee 及 /wallet/withdraw_status。預演將提幣費清單共用五分鐘，逐幣核對 SUI。多鏈不借用其他鏈或幣種預設費率。
 - KuCoin 走 [trade-fees](https://www.kucoin.com/docs-new/rest/account-info/trade-fee/get-actual-fee-spot-margin/)，提幣使用 [公開幣種資料](https://www.kucoin.com/docs-new/rest/spot-trading/market-data/get-currency)。withdrawFeeRate 必須明確為零才使用 withdrawalMinFee。
+- Bybit 明確指定 `--dry-run` 或使用閉環預演時，透過 `BYBIT_FEE_KEY` 和 `BYBIT_FEE_SECRET` 查費率、幣種與充提狀態。`--venue=all` 缺少所需憑證時記錄 `corridor_skipped`，不借用實盤金鑰。
 - 預演帳戶交易費按交易所及交易對快取三十分鐘。市場資料最多快取三十秒。充提開關每輪查詢，成交簿、DEX 報價與執行前複核不共用長期快取。刷新失敗不沿用過期費率。
 
 ## 動態多檔下單與盤口深度安全倍數（全走廊共用）
@@ -95,4 +96,4 @@ Path 2 的 `evaluatePath2` 從賣出所得扣除回程買回 SUI 的 SUI-USDT ta
 
 ## 即時看板
 
-看板與交易路徑分離，只讀不寫帳本。`src/dashboard/exportStatus.ts` 以 `latestStates` 取每筆實盤交易的最新狀態，排除 dryRun，彙總 `kucoin-sui`、`gate-sui` 與 `bybit-sui`（Bybit 未設憑證或無帳本快照時自動省略，不影響既有關鍵欄位）。資金優先使用傳入的即時餘額，缺少時取各帳本最新的 `after` 快照：交易所餘額以 18 位原始整數、錢包 SUI 以 MIST 儲存。輸出只含白名單欄位，原因文字經 `redactErrorMessage` 並截為 80 字。`assertNoSecrets` 是失敗即關閉的外洩閘門。發布腳本只提交 `index.html`、`status.json`、`.nojekyll`，歷史固定一個 commit。
+看板與交易路徑分離，只讀不寫帳本。`src/dashboard/exportStatus.ts` 以 `latestStates` 取每筆實盤交易的最新狀態，排除 dryRun，依已註冊走廊彙總交易，Bybit 沒有餘額資料與帳本快照時省略對應欄位。資金優先使用傳入的即時餘額，缺少時取各帳本最新的 `after` 快照：交易所餘額以 18 位原始整數、錢包 SUI 以 MIST 儲存。輸出只含白名單欄位，原因文字經 `redactErrorMessage` 並截為 80 字。`assertNoSecrets` 是失敗即關閉的外洩閘門。發布腳本只提交 `index.html`、`status.json`、`.nojekyll`，歷史固定一個 commit。

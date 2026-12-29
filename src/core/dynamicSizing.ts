@@ -16,7 +16,7 @@ export const DEFAULT_SIZING_CONFIG: Required<SizingConfig> = {
 export const AMORTIZATION_MARGIN_BPS = 25
 
 const positive = (n: number) => Number.isFinite(n) && n > 0
-const floorCents = (n: number) => Math.floor(n * 100 + 1e-9) / 100
+export const floorCents = (n: number) => Math.floor(n * 100 + 1e-9) / 100
 
 export function validateSizingConfig(config?: Partial<SizingConfig>): Required<SizingConfig> {
   const depthSafetyMultiplier = config?.depthSafetyMultiplier ?? DEFAULT_SIZING_CONFIG.depthSafetyMultiplier
@@ -89,20 +89,12 @@ export function generateCandidateTiers(
   return [...unique].sort((a, b) => a - b)
 }
 
-export interface DepthFilterResult {
-  availableDepthUsd: number
-  maxSafeUsd: number
-  passingTiers: number[]
-  rejectedTiers: number[]
-  blockReason?: 'insufficient_depth_safety'
-}
-
 export function filterTiersByDepth(
   tiers: readonly number[],
   levels: Levels,
   path: 1 | 2,
   config: SizingConfig = DEFAULT_SIZING_CONFIG,
-): DepthFilterResult {
+) {
   const side = path === 1 ? 'asks' : 'bids'
   const availableDepthUsd = fillableDepthUsd(levels, side, config.depthBandBps)
   const maxSafeUsd = maxSafeTradeUsd(availableDepthUsd, config.depthSafetyMultiplier)
@@ -113,10 +105,7 @@ export function filterTiersByDepth(
     else rejectedTiers.push(tier)
   }
   return {
-    availableDepthUsd,
-    maxSafeUsd,
-    passingTiers,
-    rejectedTiers,
+    availableDepthUsd, maxSafeUsd, passingTiers, rejectedTiers,
     ...(tiers.length > 0 && passingTiers.length === 0 ? { blockReason: 'insufficient_depth_safety' as const } : {}),
   }
 }
@@ -133,67 +122,37 @@ export function upperBoundEdgeBps(probeEdgeBps: number, probeUsd: number, maxTie
   return probeEdgeBps + gainBps + AMORTIZATION_MARGIN_BPS
 }
 
-export interface TierEvalResult {
-  choice?: Choice
-  stop?: boolean
-}
-
-export interface OptimalTierResult {
-  evaluated: Choice[]
-  best?: Choice
-  winner?: Choice
-  shortCircuited: boolean
-  blockReason?: 'insufficient_depth_safety'
-}
-
 export async function selectOptimalTier(params: {
   passingTiers: readonly number[]
   minEdgeBps: number
   fixedCostUsd: number
-  evaluate: (usd: number) => Promise<TierEvalResult>
-}): Promise<OptimalTierResult> {
+  evaluate: (usd: number) => Promise<{ choice?: Choice; stop?: boolean }>
+}) {
   const { passingTiers, minEdgeBps, fixedCostUsd, evaluate } = params
-  if (!passingTiers.length) {
-    return { evaluated: [], shortCircuited: false, blockReason: 'insufficient_depth_safety' }
-  }
   const evaluated: Choice[] = []
-  const maxTierUsd = passingTiers[passingTiers.length - 1]
   let shortCircuited = false
-  let probeIndex = -1
-
-  for (let i = 0; i < passingTiers.length; i++) {
-    const res = await evaluate(passingTiers[i])
-    if (res.choice) {
-      evaluated.push(res.choice)
-      probeIndex = i
-      break
-    }
-    if (res.stop) break
-  }
-
-  if (probeIndex >= 0 && probeIndex < passingTiers.length - 1) {
-    const probe = evaluated[0]
-    const bound = upperBoundEdgeBps(probe.edge, probe.usd, maxTierUsd, fixedCostUsd)
-    if (bound < minEdgeBps) {
-      shortCircuited = true
-    } else {
-      for (let i = probeIndex + 1; i < passingTiers.length; i++) {
-        const res = await evaluate(passingTiers[i])
-        if (res.choice) evaluated.push(res.choice)
-        if (res.stop) break
+  let best: Choice | undefined, winner: Choice | undefined
+  const maxUsd = passingTiers.at(-1)
+  for (const usd of passingTiers) {
+    const { choice, stop } = await evaluate(usd)
+    if (choice) {
+      evaluated.push(choice)
+      if (!best || choice.profit > best.profit) best = choice
+      if (choice.profit > 0 && choice.edge >= minEdgeBps && betterProfit(choice, winner)) winner = choice
+      // Only the first usable probe bounds the gain from amortizing fixed costs.
+      if (evaluated.length === 1 && maxUsd !== undefined && usd < maxUsd &&
+          upperBoundEdgeBps(choice.edge, choice.usd, maxUsd, fixedCostUsd) < minEdgeBps) {
+        shortCircuited = true
+        break
       }
     }
+    if (stop) break
   }
+  return { evaluated, best, winner, shortCircuited,
+    blockReason: passingTiers.length ? undefined : 'insufficient_depth_safety' as const }
+}
 
-  let best: Choice | undefined
-  let winner: Choice | undefined
-  for (const c of evaluated) {
-    if (!best || c.profit > best.profit) best = c
-    if (c.profit > 0 && c.edge >= minEdgeBps) {
-      if (!winner || c.profit > winner.profit || (c.profit === winner.profit && c.usd < winner.usd)) {
-        winner = c
-      }
-    }
-  }
-  return { evaluated, best, winner, shortCircuited }
+type Profit = Pick<Choice, 'profit' | 'usd'>
+export function betterProfit(next: Profit, prev?: Profit) {
+  return !prev || next.profit > prev.profit || (next.profit === prev.profit && next.usd < prev.usd)
 }

@@ -1,18 +1,8 @@
 import { currencyPrecision, SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type { KucoinChainStatus } from '../../strategies/kucoin-sui-arb/types.ts'
 
-export function decimal(n: bigint, d: number) {
-    if (d === 0) return String(n)
-    const s = n.toString().padStart(d + 1, '0');
-    return (s.slice(0, -d) + '.' + s.slice(-d)).replace(/0+$/, '').replace(/\.$/, '');
-}
-export const isDecimal = (value: unknown): value is string => typeof value === 'string' && /^\d+(\.\d+)?$/.test(value);
-export function raw(value: string, d: number) {
-    if (!isDecimal(value)) throw Error();
-    const [whole, f = ''] = value.split('.');
-    if (/[1-9]/.test(f.slice(d))) throw Error();
-    return BigInt(whole + f.padEnd(d, '0').slice(0, d));
-}
+import { decimal, raw, scaledUnits, floorToLot } from '../../core/amounts.ts'
+export { decimal, raw, baseLot, floorToLot } from '../../core/amounts.ts'
 
 export function validateDepositAmount(amount: string, output: bigint, decimals: number, precision?: number) {
     let creditedRaw: bigint
@@ -22,14 +12,6 @@ export function validateDepositAmount(amount: string, output: bigint, decimals: 
         throw Error('deposit_amount_mismatch')
     }
     return { amount: decimal(creditedRaw, decimals), creditedRaw }
-}
-
-export function baseLot(increment: string | undefined, decimals: number) {
-    try {
-        const lot = raw(increment ?? '', decimals)
-        if (lot > 0n) return lot
-    } catch { /* Reject non-decimal and sub-unit increments alike. */ }
-    throw Error('invalid_increment')
 }
 
 export function baseMinSizeRaw(value: string | undefined, decimals: number, lot: bigint): bigint {
@@ -53,21 +35,10 @@ export function expectedDepositRaw(output: bigint, decimals: number, precision?:
     return credit
 }
 
-export function floorToLot(amount: bigint, lot: bigint) {
-    return amount / lot * lot
-}
-
 function minimumDepositRaw(value: KucoinChainStatus['depositMinSize'], decimals: number) {
     if (value == null) return 0n
-    // Numeric metadata may stringify in exponential notation. Keep string amounts exact.
-    const [amount, exponent] = typeof value === 'number' ? String(value).split('e') : [value]
-    if (!isDecimal(amount)) throw Error('invalid_deposit_min_size')
-    const [whole, fraction = ''] = amount.split('.')
-    const digits = BigInt(whole + fraction)
-    const shift = decimals + Number(exponent ?? 0) - fraction.length
-    if (shift >= 0) return digits * 10n ** BigInt(shift)
-    const divisor = 10n ** BigInt(-shift)
-    return (digits + divisor - 1n) / divisor
+    try { return scaledUnits(value, decimals, true) }
+    catch { throw Error('invalid_deposit_min_size') }
 }
 
 export function planOutput(path: 1 | 2, output: bigint, tokenDecimals: number, lot: bigint,

@@ -27,7 +27,8 @@ function linuxCheck() {
         if (git('diff', '--name-only', 'HEAD', tree, '--', ...protectedFiles).length) throw Error('protected_config_changed')
         const tar = git('-c', 'core.autocrlf=false', 'archive', '--format=tar', tree, '--', '.',
             ':(exclude)ledger', ':(exclude).env*', ':(exclude)config/wallets.json')
-        run('docker', ['run', '--rm', '-i', '-w', '/repo', 'node:24-bookworm', 'bash', '-ec',
+        // Exercise release-directory version detection on the archived snapshot without copying .git.
+        run('docker', ['run', '--rm', '-i', '-w', '/repo/' + tree, 'node:24-bookworm', 'bash', '-ec',
             'tar xf - && npm ci --no-audit --no-fund && npm run check'], tar)
     } finally {
         rmSync(tmp, { recursive: true, force: true })

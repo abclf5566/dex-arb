@@ -1,9 +1,9 @@
-import type { bybit, gate, kucoin } from 'ccxt'
-import { ExchangeError } from './errors.ts'
-import { retryAfterMs, type RetryOptions } from './rateLimiter.ts'
+import { DIRECT, supportedVenue, venues, type RawResponse, type Venue } from './registry.ts'
+import { ExchangeError, OrderNotFoundError } from './errors.ts'
+import { runRequest, retryAfterMs, type RetryOptions } from './rateLimiter.ts'
 
-type Clients={bybit:bybit;gate:gate;kucoin:kucoin}
-export type Venue=keyof Clients
+type Clients = { [V in Venue]: InstanceType<typeof import('ccxt')[V]> }
+export { DIRECT, LOCAL_SOCKS } from './registry.ts'
 type Env=Record<string,string|undefined>
 export type Credentials={apiKey:string;apiSecret:string;passphrase?:string}
 export type Transport=(method:string,path:string,headers:Record<string,string>,body:string)=>
@@ -13,33 +13,9 @@ export interface ClientOptions extends RetryOptions {
     credentials?:Credentials
     transport?:Transport
 }
-export const DIRECT='direct'
-export const LOCAL_SOCKS='socks5h://127.0.0.1:10808'
-type RawResponse = {code?:unknown;msg?:unknown;label?:unknown;retCode?:unknown;retMsg?:unknown}
-const venues={
-    kucoin:{
-        proxy:LOCAL_SOCKS, passphrase:true,
-        success:(status:number,data?:RawResponse)=>status===200 && data?.code==='200000',
-        code:(data?:RawResponse)=>data?.code,
-        msg:(data?:RawResponse)=>data?.msg,
-    },
-    gate:{
-        proxy:DIRECT, passphrase:false,
-        success:(status:number,data?:RawResponse)=>status>=200 && status<300 && data!=null && data.label===undefined,
-        code:(data?:RawResponse)=>data?.label,
-        msg:(data?:RawResponse)=>data?.msg,
-    },
-    bybit:{
-        proxy:DIRECT, passphrase:false,
-        success:(status:number,data?:RawResponse)=>status===200 && data?.retCode===0,
-        code:(data?:RawResponse)=>data?.retCode,
-        msg:(data?:RawResponse)=>data?.retMsg,
-    }
-}
-export const supportedVenue=(venue:string):venue is Venue=>Object.hasOwn(venues,venue)
-export function hasCredentials(venue:string,env:Env=process.env) {
+export function hasCredentials(venue:string,env:Env=process.env,kind:'API'|'FEE'='API') {
     if(!supportedVenue(venue))return false
-    const prefix=venue.toUpperCase()+'_API_'
+    const prefix=venue.toUpperCase()+'_'+kind+'_'
     return Boolean(env[prefix+'KEY']?.trim() && env[prefix+'SECRET']?.trim() && (!venues[venue].passphrase || env[prefix+'PASSPHRASE']?.trim()))
 }
 export function proxyFor(venue:string,override?:string,env:Env=process.env) {
@@ -59,7 +35,7 @@ type Auth=ReturnType<typeof credentials>
 const pool=new Map<string,Promise<Clients[Venue]>>()
 async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:typeof fetch) {
     const ccxt=await import('ccxt')
-    const opts=venue==='bybit' ? {maxRetriesOnFailure:0,defaultType:'spot' as const} : {maxRetriesOnFailure:0,uta:false,unifiedAccount:false}
+    const opts = { ...venues[venue].options, maxRetriesOnFailure: 0 }
     const api=new ccxt[venue]({
         ...auth, enableRateLimit:true, timeout:10000, verbose:false, fetchHistoryCacheSize:0,
         setLastRequest:()=>{},enableLastHttpResponse:false,enableLastJsonResponse:false,enableLastResponseHeaders:false,
@@ -98,4 +74,19 @@ export async function privateApi<V extends Venue>(venue:V,proxyUrl?:string,env:E
     if(api.apiKey!==auth.apiKey || api.secret!==auth.secret || auth.password!==undefined && api.password!==auth.password)
         throw Error(venue+'_restart_required')
     return api
+}
+
+// Only an explicit order lookup may turn an exchange response into a verified miss.
+export function endpoint<V extends Venue>(venue: V, live: boolean, request: typeof fetch | undefined, options: ClientOptions) {
+    return async <T>(mode: 'public' | 'read' | 'lookup' | 'write', send: (api: Clients[V]) => Promise<unknown>) => {
+        if (mode !== 'public' && !live) throw Error(venue + '_private_disabled')
+        const api = mode === 'public' ? await publicClient(venue, request) : await privateApi(venue, options.proxyUrl, process.env, options)
+        try {
+            return await runRequest(mode === 'write' ? 'write' : 'read', () => send(api), options) as T
+        } catch (error) {
+            if (!(error instanceof ExchangeError)) throw Error(venue + '_REQUEST_FAILED')
+            if (mode === 'lookup' && error.missing) throw new OrderNotFoundError(error)
+            throw error
+        }
+    }
 }

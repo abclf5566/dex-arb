@@ -1,3 +1,5 @@
+import { corridors as catalog } from '../core/corridors.ts'
+import { credentialNames, policyFor, venueIds, type Venue } from '../cex/registry.ts'
 import { hasManualReconcile, inFlight, latestStates, type LedgerRecord } from '../core/ledger.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
 
@@ -6,7 +8,7 @@ export interface VenueBalance { usdt: number | null; sui: number | null }
 export interface LiveBalances {
     suiPriceUsd?: number | null
     walletSui?: number | null
-    venues?: Partial<Record<'kucoin' | 'gate' | 'bybit', Partial<VenueBalance>>>
+    venues?: Partial<Record<Venue, Partial<VenueBalance>>>
 }
 export interface ServiceStatus {
     active: string | null; subState: string | null; uptimeSec: number | null; rssMb: number | null; unit: string | null
@@ -39,7 +41,7 @@ export interface DashboardStatus {
     capital: {
         totalUsd: number | null; suiPriceUsd: number | null; balanceSource: 'live' | 'mixed' | 'ledger'
         wallet: { sui: number | null; address: string | null }
-        venues: { kucoin: VenueBalance; gate: VenueBalance; bybit?: VenueBalance }
+        venues: Partial<Record<Venue, VenueBalance>>
     }
     operations: Omit<CorridorSummary, 'corridorId'> & { corridors: CorridorSummary[] }
     dailySeries: DailyPoint[]
@@ -83,18 +85,20 @@ function capital(ledgers: CorridorLedger[], live: LiveBalances | undefined, addr
         if (fallback !== null) ledgerUsed = true
         return fallback === null ? null : round(fallback, 9)
     }
-    const venue = (name: 'kucoin' | 'gate' | 'bybit'): VenueBalance => {
-        const s = snaps.find(x => x.id === name + '-sui')
-        return { usdt: pick(live?.venues?.[name]?.usdt, s?.usdt ?? null), sui: pick(live?.venues?.[name]?.sui, s?.cexSui ?? null) }
+    const venues: Partial<Record<Venue, VenueBalance>> = {}
+    for (const name of venueIds) {
+        const corridor = catalog.find(c => c.exchange === name && c.chain === 'sui')
+        if (!corridor) continue
+        const s = snaps.find(x => x.id === corridor.id)
+        const current = live?.venues?.[name]
+        const usdt = pick(current?.usdt, s?.usdt ?? null), sui = pick(current?.sui, s?.cexSui ?? null)
+        if (current || usdt !== null || sui !== null || !policyFor(name).requiresCredentials) venues[name] = { usdt, sui }
     }
-    const bybitBal = venue('bybit')
-    const hasBybit = live?.venues?.bybit !== undefined || bybitBal.usdt !== null || bybitBal.sui !== null
-    const venues = { kucoin: venue('kucoin'), gate: venue('gate'), ...(hasBybit ? { bybit: bybitBal } : {}) }
     const walletSui = pick(live?.walletSui, walletSnap?.walletSui ?? null)
     const suiPriceUsd = finite(live?.suiPriceUsd) && live.suiPriceUsd > 0 ? round(live.suiPriceUsd, 6) : null
-    const parts = [venues.kucoin.usdt, venues.gate.usdt, venues.bybit?.usdt ?? null]
-    const suiParts = [venues.kucoin.sui, venues.gate.sui, venues.bybit?.sui ?? null, walletSui].filter((x): x is number => x !== null)
-    const usdtParts = parts.filter((x): x is number => x !== null)
+    const balances = Object.values(venues)
+    const suiParts = [...balances.map(b => b.sui), walletSui].filter(finite)
+    const usdtParts = balances.map(b => b.usdt).filter(finite)
     const totalUsd = !usdtParts.length && !suiParts.length ? null
         : suiParts.length && suiPriceUsd === null ? null
         : round(usdtParts.reduce((a, b) => a + b, 0) + suiParts.reduce((a, b) => a + b, 0) * (suiPriceUsd ?? 0), 4)
@@ -186,8 +190,7 @@ export function buildDashboardStatus(input: DashboardInput): DashboardStatus {
 }
 
 export const SENSITIVE_ENV = Object.freeze([
-    'KUCOIN_API_KEY', 'KUCOIN_API_SECRET', 'KUCOIN_API_PASSPHRASE', 'GATE_API_KEY', 'GATE_API_SECRET',
-    'KUCOIN_FEE_KEY', 'KUCOIN_FEE_SECRET', 'KUCOIN_FEE_PASSPHRASE', 'GATE_FEE_KEY', 'GATE_FEE_SECRET',
+    ...credentialNames,
     'OPENAI_API_KEY', 'SUI_ARB_TEST_01_' + 'PRIVATE_KEY', 'GH_TOKEN', 'GITHUB_TOKEN',
 ])
 // Patterns are assembled so this source itself never matches the repository secret scanner.

@@ -1,21 +1,11 @@
 // Run from repo root: node scripts/gate-fee-watch.ts CETUS,DEEP,CHIRP 50
 // Use a dedicated read-only wallet key in GATE_FEE_KEY and GATE_FEE_SECRET.
 import { spawnSync } from 'node:child_process'
-import { gateApi, gateMarkets, type GateCall } from '../src/cex/gateApi.ts'
-import { isDecimal } from '../src/execution/kucoin-sui/amounts.ts'
+import { gateApi, gateFeeSource, gateMarkets, type GateCall } from '../src/cex/gateApi.ts'
+import { isDecimal } from '../src/core/amounts.ts'
 
 export async function snapshot(call:GateCall,symbols:string[],skipped?:string[]) {
-    const rows=await call<{currency:string}[]>('/wallet/withdraw_status',{},true)
-    const read:GateCall=async <T>(path:string,query?:Record<string,string>,auth?:boolean,body?:object)=>{
-        if(!body && auth && path==='/wallet/withdraw_status') {
-            const matches=rows.filter(row=>row.currency===query?.currency)
-            if(matches.length!==1) throw Error('gate_fee_missing')
-            return matches as T
-        }
-        if(body || auth || path!=='/wallet/currency_chains') throw Error('unexpected_gate_request')
-        return call<T>(path,query)
-    }
-    const {network}=gateMarkets(read,true)
+    const { network } = gateMarkets(call, false, gateFeeSource({}, call).withdraw)
     const fees:Record<string,string>={}
     for(const symbol of new Set(['SUI',...symbols])) {
         try {

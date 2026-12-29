@@ -1,5 +1,5 @@
 import {feeTTL,observeFees} from '../../cex/feeManager.ts'
-import { bind, discoveries, primary, validateAdapters } from '../../adapters/index.ts'
+import { bind, primary, validateAdapters } from '../../adapters/index.ts'
 import { cents, exposure, inventory, ledgerFor, type Corridor } from '../../core/corridors.ts'
 import type { coordinator } from './coordinator.ts'
 import { liveLimits } from './liveLimits.ts'
@@ -71,7 +71,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     validate(symbols)
     if(!Number.isFinite(usd)||usd<=0||usd>100||maxTicks!==undefined&&(!Number.isSafeInteger(maxTicks)||maxTicks<1)) throw Error('invalid_arguments')
     const profile = d.corridor ?? primary
-    validateAdapters(profile)
+    const adapter = validateAdapters(profile)
     if(live&&ledgerPath!==ledgerFor(profile)) throw Error('live_ledger_override_forbidden')
     const funding = live ? (d.loadPolicy ?? loadPolicy)() : undefined
     const limits = funding && liveLimits(profile, funding, usd)
@@ -97,7 +97,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         } catch(e){ if(!signal.aborted) throw e }
     }
     const decimalsCache=new Map<string,number>()
-    const discover=d.discoverTargets??(()=>discoveries.get(profile.exchange)!({symbols,decimalsCache,includeSuspended:true}))
+    const discover=d.discoverTargets??(()=>adapter.discover({symbols,decimalsCache,includeSuspended:true,live,proxyUrl}))
     let targets:Target[]|undefined,lastRefresh=0,ticks=0,trades=0,errors=0
     const {concurrency=6,tickTimeoutMs=30000}=o
     if(!Number.isInteger(concurrency)||concurrency<1||concurrency>12)throw Error('invalid_concurrency')
@@ -164,7 +164,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             let report:Awaited<ReturnType<typeof scan>>|undefined
             let period=intervalSec, funds: Awaited<ReturnType<typeof levels>>, scanned = 0
             try {
-                // While a live trade is in flight and no slot can dispatch, skip KuCoin scanning to leave rate-limit headroom.
+                // While a live trade is in flight and no slot can dispatch, skip CEX scanning to leave rate-limit headroom.
                 const activeSlots=slots.filter(s=>s.active).length
                 const dispatchable=paths.some(p=>!slots[p-1].active&&slots[p-1].cooldownUntil<=now())
                 if(d.router?.busy(profile.exchange) || targets&&activeSlots>0&&!dispatchable) log('scan_deferred_active_trade',{tick:ticks,activeSlots})

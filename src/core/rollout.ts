@@ -3,7 +3,8 @@ import { readFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Corridor } from './corridors.ts'
 import { exposure } from './corridors.ts'
-import { closedLoopCaps } from './closedLoopCaps.ts'
+import { policyFor, verifiedMiss } from '../cex/registry.ts'
+import { loopPolicy } from './closedLoopCaps.ts'
 import type { LedgerRecord } from './ledger.ts'
 
 type Stage = 'checks' | 'contract' | 'loop'
@@ -17,15 +18,9 @@ const binding = (exchange: string, owner: string) => {
 function validateEvidence(stage: Stage, evidence: object, c: Corridor) {
     const data = evidence as { passed?: boolean; created?: boolean; addressVerified?: boolean; balances?: boolean; lot?: string; tick?: string
         miss?: { status: number; code: string }; ids?: string[] }
+    const policy = policyFor(c.exchange)
     const valid = stage === 'checks' ? data.passed === true : stage === 'contract'
-        ? (c.exchange==='gate'
-            ? data.addressVerified===true && ['ORDER_NOT_FOUND','CLIENT_ID_NOT_FOUND'].includes(data.miss?.code ?? '') &&
-                [200,400,404].includes(data.miss?.status ?? 0)
-            : c.exchange==='bybit'
-                ? data.addressVerified===true && ((data.miss?.code==='0' && data.miss.status===200) ||
-                    (data.miss?.code==='110001' && [200,400,404].includes(data.miss.status)))
-            : data.created===true && (data.miss?.code==='200000' && data.miss.status===200 ||
-                data.miss?.code==='400100' && [200,400,404].includes(data.miss.status)))
+        ? data[policy.addressProof] === true && verifiedMiss(policy, data.miss)
             && data.balances === true && !!data.lot && !!data.tick
         : Array.isArray(data.ids) && data.ids.length === 2 && new Set(data.ids).size === 2 && data.ids.every(id => typeof id === 'string' && id)
     if (!valid) throw Error('invalid_rollout_evidence')
@@ -62,16 +57,17 @@ const flow = {
 export function verifyLoop(c: Corridor, rows: LedgerRecord[], ids: string[]) {
     if (exposure(rows, c.id).used !== 0) throw Error('unresolved_loop')
     if (ids.length !== 2 || new Set(ids).size !== 2) throw Error('incomplete_loop')
-    if (c.id==='gate-sui') {
+    const { sequential, legUsd } = loopPolicy(c.id)
+    if (sequential) {
         const lastA=rows.map(r=>r.tradeId).lastIndexOf(ids[0])
-        if (lastA<0 || rows.findIndex(r=>r.tradeId===ids[1])<=lastA) throw Error('gate_loop_must_be_sequential')
+        if (lastA<0 || rows.findIndex(r=>r.tradeId===ids[1])<=lastA) throw Error(c.exchange + '_loop_must_be_sequential')
     }
     for (const [i, id] of ids.entries()) {
         const path = i === 0 ? 1 : 2
         const events = rows.filter(r => r.tradeId === id)
         const final = events.at(-1)
         if (!final || final.state !== 'settled' || !final.before || !final.after || !final.reference || !Number.isFinite(final.realizedUsd) ||
-            !final.assetId || !(final.usd >= 1 && final.usd <= closedLoopCaps(c.id).legUsd) ||
+            !final.assetId || !(final.usd >= 1 && final.usd <= legUsd) ||
             events.some(r => r.dryRun !== false || r.corridorId !== c.id || r.path !== path || r.assetId !== final.assetId || r.usd !== final.usd))
             throw Error('incomplete_loop')
         let cursor = 0

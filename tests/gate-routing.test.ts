@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { OrderNotFoundError, ExchangeError } from '../src/cex/errors.ts'
-import { sellCredited } from '../src/cex/marketOrder.ts'
+import { sellCredited } from '../src/cex/orders.ts'
 import { gate } from '../src/cex/gate.ts'
 import { gateMarkets, gateApi, type GateCall } from '../src/cex/gateApi.ts'
 import { corridorFor } from '../src/adapters/index.ts'
@@ -295,4 +295,22 @@ test('Gate deposit address waits for first-time async generation, bounded and fa
     const later=await run([pending,{...pending,currency:'DEEP'},ready])
     await assert.rejects(later.result,/deposit_address_missing/)
     assert.equal(later.calls(),2)
+})
+
+test('a winning base quote is reused and declining absolute profit stops escalation', async () => {
+    const calls:number[]=[]
+    const route=curve('gate',usd=>{calls.push(usd); return usd===100?2:1})
+    const seed=await single(route,100)
+    const results=await ladder(100,n=>single(route,n),seed)
+    assert.equal(results[0],seed)
+    assert.deepEqual(calls,[100,300])
+})
+
+test('split trials retain both directions and all ratios within one compatible group',async()=>{
+    const routes=['one','two','three'].map(id=>curve(id,()=>1))
+    const ignored=curve('skip',()=>assert.fail('unrelated quote'))
+    const trials=await splitTrials([...routes,{...ignored,path:1},{...ignored,decimals:8},{...ignored,asset:'other'}],
+        80,new AbortController().signal)
+    assert.equal(trials.length,18)
+    assert.equal(new Set(trials.map(t=>t.legs.map(l=>l.venue+':'+l.usd).join('/'))).size,18)
 })

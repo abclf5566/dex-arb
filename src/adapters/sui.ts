@@ -1,11 +1,37 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import { assertValidLiveDepositAddress } from '../execution/kucoin-sui/riskGuard.ts'
+import { normalizeSuiHexAddress } from '../execution/sui/walletKey.ts'
 import type { Connection } from './index.ts'
 import type { Corridor } from '../core/corridors.ts'
 import { createSuiAdapter } from '../execution/kucoin-sui/suiSwapAdapter.ts'
-import type { DexPort } from '../core/ports.ts'
+import type { DexPort, ExchangePort } from '../core/ports.ts'
 import type { SuiAdapter } from '../execution/kucoin-sui/types.ts'
 import { readBalance } from '../execution/kucoin-sui/suiChecks.ts'
 import { normalizeSuiCoinType } from '../strategies/kucoin-sui-arb/tokens.ts'
 import { fetchAftermathQuote } from '../strategies/kucoin-sui-arb/clients.ts'
+
+export type AddressOptions = Connection & { sleep?: (ms: number) => Promise<void>; depositRetryMs?: number }
+// Only an explicit pending result may cause a reread. Never repeat a creation or a withdrawal.
+export function suiTransfers(options: AddressOptions, attempts: number, address: (currency: string) => Promise<string | undefined>,
+    withdraw: (input: Parameters<ExchangePort['submitWithdrawal']>[0]) => Promise<{ id?: string }>) {
+    return {
+        async depositAddress(currency: string, owner: string) {
+            for (let n = 0; n < attempts; n++) {
+                if (n) await (options.sleep ?? delay)(options.depositRetryMs ?? 1500)
+                const result = await address(currency)
+                if (result !== undefined) return assertValidLiveDepositAddress(result, owner)
+            }
+            throw Error('deposit_address_missing')
+        },
+        async submitWithdrawal(x) {
+            if (x.chain !== 'sui' || normalizeSuiHexAddress(x.address) !== normalizeSuiHexAddress(options.owner) || !x.remark)
+                throw Error('invalid_destination')
+            const { id } = await withdraw(x)
+            if (!id) throw Error('withdrawal_mismatch')
+            return { withdrawalId: id }
+        }
+    } satisfies Pick<ExchangePort, 'depositAddress' | 'submitWithdrawal'>
+}
 
 export function sui(profile: Corridor, options: Connection, mock?: SuiAdapter, balance = readBalance, quote = fetchAftermathQuote) {
     if (profile.wallet !== 'sui-test-01') throw Error('unsupported_wallet')

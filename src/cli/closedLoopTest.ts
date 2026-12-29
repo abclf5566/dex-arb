@@ -1,7 +1,8 @@
-import { exposure } from '../core/corridors.ts'
+import { exposure, type Corridor } from '../core/corridors.ts'
 import { loadRecords } from '../core/ledger.ts'
 import { advance, verifyLoop } from '../core/rollout.ts'
-import { corridorFor, discoveries } from '../adapters/index.ts'
+import { loopPolicy } from '../core/closedLoopCaps.ts'
+import { corridorFor, primary, validateAdapters } from '../adapters/index.ts'
 import { loadPolicy } from '../execution/kucoin-sui/riskGuard.ts'
 import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
@@ -13,6 +14,8 @@ import {
 import { discoverKucoinSuiTargets, validate } from '../execution/kucoin-sui/discovery.ts'
 import { executePath1, executePath2, type Dependencies } from '../execution/kucoin-sui/engine.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
+import { policyFor } from '../cex/registry.ts'
+import { feeReaderEnabled, startFeeReader } from '../cex/feeReader.ts'
 import { proxyFor } from '../cex/ccxtFactory.ts'
 
 const str = { type: 'string' } as const
@@ -26,8 +29,8 @@ export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
             'atomic-deposit-ptb': flag, 'allow-loss-test': flag, execute: flag
         }
     })
-    const corridor = corridorFor(v.venue ?? 'kucoin')
-    const sequential = corridor.exchange==='gate'
+    const corridor = corridorFor(v.venue ?? primary.exchange)
+    const { sequential, ledger } = loopPolicy(corridor.id)
     const mode = v.mode ?? 'both'
     if (mode !== 'path1' && mode !== 'path2' && mode !== 'both') throw Error('invalid_mode')
     if (mode === 'both' && v.symbol !== undefined) throw Error('invalid_symbols')
@@ -40,7 +43,7 @@ export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
     if (new Set(symbols).size !== symbols.length) throw Error('duplicate_symbol_not_allowed')
     const totalUsd = legs.reduce((sum, leg) => sum + leg.usd, 0)
     for (const leg of legs) checkClosedLoopLimits(leg.usd, sequential ? leg.usd : totalUsd, corridor.id)
-    const ledgerPath = v.ledger ?? (sequential ? '/tmp/dex-arb-gate-loop.jsonl' : DEFAULT_CLOSED_LOOP_LEDGER)
+    const ledgerPath = v.ledger ?? ledger
     assertIsolatedTestLedgerPath(ledgerPath, repoRoot)
     const proxyUrl = proxyFor(corridor.exchange, v.proxy)
     return {
@@ -54,16 +57,26 @@ interface TestDependencies extends Omit<Dependencies, 'closedLoop'> {
     repoRoot?: string
 }
 
+export function assertLoopClear(c: Corridor, path: string, root?: string, read = loadRecords) {
+    if (exposure(read(path), c.id).used) throw Error('unresolved_loop')
+    if (!loopPolicy(c.id).checkLegacy || path === DEFAULT_CLOSED_LOOP_LEDGER) return
+    assertIsolatedTestLedgerPath(DEFAULT_CLOSED_LOOP_LEDGER, root)
+    const prior = read(DEFAULT_CLOSED_LOOP_LEDGER).filter(r => r.corridorId === c.id)
+    if (exposure(prior, c.id).used) throw Error('unresolved_loop')
+}
+
 export async function runClosedLoopTest(argv: string[], deps: TestDependencies = {}) {
     const options = parseClosedLoopArgs(argv, deps.repoRoot)
     const {corridor,sequential} = options
-    const {discoverTargets = discoveries.get(corridor.exchange)!,repoRoot,...engine} = deps
+    const {discoverTargets = validateAdapters(corridor).discover,repoRoot,...engine} = deps
     const { mode, legs, totalUsd, ledgerPath, proxyUrl, execute, allowLossTest, atomicDepositPtb } = options
     const dryRun = !execute
     if (execute && !deps.testPolicy && (mode !== 'both' || !atomicDepositPtb || legs.some(l => l.usd < 1))) throw Error('invalid_live_loop')
-    if (execute && !deps.testPolicy && exposure(loadRecords(ledgerPath), corridor.id).used) throw Error('unresolved_loop')
+    if (execute && !deps.testPolicy) assertLoopClear(corridor, ledgerPath, repoRoot)
     const config = { ...engine.config, ledgerPath, proxyUrl, atomicDepositPtb, liveTradingEnabled: execute }
-    const targets = await discoverTargets({ symbols: legs.map(leg => leg.symbol) })
+    if (dryRun && !deps.discoverTargets && policyFor(corridor.exchange).requiresCredentials && !feeReaderEnabled(corridor.exchange))
+        startFeeReader([corridor.exchange], proxyUrl)
+    const targets = await discoverTargets({ symbols: legs.map(leg => leg.symbol), live: execute && !deps.testPolicy, proxyUrl })
     // Resolve the whole run before dispatching either leg.
     const requests = legs.map(({ path, symbol, usd }) => {
         const matches = targets.filter(t => t.symbol === symbol)

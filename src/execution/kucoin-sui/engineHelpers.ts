@@ -1,3 +1,4 @@
+import { accountTotal } from '../../cex/baseExchange.ts'
 import type { ExchangePort } from '../../core/ports.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
 import { decimal, raw } from './amounts.ts'
@@ -9,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import type { readBalance } from './suiSwapAdapter.ts'
 import { failedTxGasOnlyDelta, type TxReceipt } from './suiChecks.ts'
-import { SellIncompleteError } from '../../cex/marketOrder.ts'
+import { SellIncompleteError } from '../../cex/orders.ts'
 
 export function executionFailureInfo(error: unknown) {
     const message = redactErrorMessage(error)
@@ -49,15 +50,10 @@ export async function pollUntil<T>(read: () => Promise<T | undefined>, timeout: 
 
 export async function takeSnapshot(k: ExchangePort, balance: typeof readBalance, owner: string,
     currency: string, coinType: string, includeSui: boolean) {
-    async function total(symbol: string) {
-        const accounts = await k.getAccounts(symbol)
-        return accounts.filter(a => a.currency === symbol && ['main', 'trade'].includes(a.type))
-            .reduce((sum, a) => sum + raw(a.balance ?? a.available, 18), 0n)
-    }
     return {
-        ...(includeSui ? {kucoinSui: await total('SUI')} : {}),
-        usdt: await total('USDT'),
-        token: await total(currency),
+        ...(includeSui ? {kucoinSui: await accountTotal(k, 'SUI')} : {}),
+        usdt: await accountTotal(k, 'USDT'),
+        token: await accountTotal(k, currency),
         sui: await balance(owner, SUI_TOKEN.coinType),
         target: await balance(owner, coinType)
     }

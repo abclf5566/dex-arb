@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cachedRead, fixedFee, tradeRate, kucoinFees, gateFees } from '../src/cex/feeManager.ts'
-import { gateApi } from '../src/cex/gateApi.ts'
+import { cachedRead, fixedFee, tradeRate } from '../src/cex/feeManager.ts'
+import { kucoinFees } from '../src/cex/kucoinMarkets.ts'
+import { gateApi, gateFees } from '../src/cex/gateApi.ts'
 
 test('expired fees are discarded, parallel consumers share one refresh, failures retry',async()=>{
     let now=0, count=0
@@ -45,7 +46,7 @@ test('Gate fee reader signs wallet endpoints and isolates SUI terms',async()=>{
 
 import {feeService} from '../src/cex/feeReader.ts'
 import type {GateCall} from '../src/cex/gateApi.ts'
-import {gateMarkets} from '../src/cex/gateApi.ts'
+import {gateMarkets,gateFeeSource} from '../src/cex/gateApi.ts'
 test('one Gate bulk read, no cross-chain fallback, per-symbol isolation and venue separation',async()=>{
     let reads=0
     const gate:GateCall=async<T>(path:string,_query?:Record<string,string>,auth?:boolean,body?:object)=>{
@@ -57,10 +58,10 @@ test('one Gate bulk read, no cross-chain fallback, per-symbol isolation and venu
             {currency:'ABC',withdraw_fix:'42',withdraw_percent:'0%',withdraw_fix_on_chains:{ETH:'42'}},
             {currency:'DEEP',withdraw_fix_on_chains:{SUI:'0.2'},withdraw_percent_on_chains:{SUI:'0%'}}] as T
     }
-    const read=feeService(gate,async()=>tradeRate('0','0.0008'))
+    const read=feeService({gate:gateFeeSource({},gate),kucoin:{trade:async()=>tradeRate('0','0.0008')}})
     const q={id:1,venue:'gate',kind:'withdraw',symbol:'SUI',single:true} as const
     const results=await Promise.all([read(q),read({...q,single:false,symbol:'ABC'}),read({...q,single:false,symbol:'DEEP'})])
-    assert.deepEqual(results.map(x=>'fee' in x?x.fee:null),['0.01','','0.2'])
+    assert.deepEqual(results.map(x=>x && 'fee' in x?x.fee:null),['0.01','','0.2'])
     assert.equal(reads,1)
     const trade={...q,kind:'trade',symbol:'SUI-USDT'} as const
     assert.ok((await read(trade) as {tradeExpiresAt:number}).tradeExpiresAt>Date.now())

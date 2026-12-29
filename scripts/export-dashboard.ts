@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { accountTotal } from '../src/cex/baseExchange.ts'
+import { supportedVenue } from '../src/cex/registry.ts'
 import { corridors } from '../src/core/corridors.ts'
 import { loadRecords } from '../src/core/ledger.ts'
 import { assertNoSecrets, buildDashboardStatus, type LiveBalances, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
@@ -62,23 +64,21 @@ function uptime() {
 // Optional read-only balances. Any failure leaves that field undefined so the ledger snapshot is used.
 async function liveBalances(address: string): Promise<LiveBalances> {
     const live: LiveBalances = { venues: {} }
-    const [{ bind }, { proxyFor }, { readBalance }, { SUI_TOKEN }, { fetchKucoinMidPrice }] = await Promise.all([
+    const [{ bind, primary }, { proxyFor, hasCredentials }, { readBalance }, { SUI_TOKEN }] = await Promise.all([
         import('../src/adapters/index.ts'), import('../src/cex/ccxtFactory.ts'), import('../src/execution/kucoin-sui/suiChecks.ts'),
-        import('../src/strategies/kucoin-sui-arb/tokens.ts'), import('../src/cex/kucoinMarkets.ts'),
+        import('../src/strategies/kucoin-sui-arb/tokens.ts'),
     ])
     const attempt = async <T>(read: () => Promise<T>) => { try { return await read() } catch { return undefined } }
-    live.suiPriceUsd = await attempt(() => fetchKucoinMidPrice('SUI-USDT')) ?? null
+    live.suiPriceUsd = await attempt(() => bind(primary, {
+        owner: address, proxyUrl: proxyFor(primary.exchange), live: false
+    }).exchange.mid('SUI-USDT')) ?? null
     const wallet = await attempt(async () => Number(await readBalance(address, SUI_TOKEN.coinType)) / 1e9)
     live.walletSui = wallet ?? null
     for (const c of corridors) {
-        if (c.exchange !== 'kucoin' && c.exchange !== 'gate' && c.exchange !== 'bybit') continue
-        const prefix = c.exchange.toUpperCase()
-        if (!process.env[prefix + '_API_KEY'] || !process.env[prefix + '_API_SECRET']) continue
+        if (c.chain !== 'sui' || !supportedVenue(c.exchange) || !hasCredentials(c.exchange)) continue
         const venue = await attempt(async () => {
             const { exchange } = bind(c, { owner: address, proxyUrl: proxyFor(c.exchange), live: true })
-            const total = async (symbol: string) => (await exchange.getAccounts(symbol))
-                .filter(a => a.currency === symbol && ['main', 'trade'].includes(a.type))
-                .reduce((sum, a) => sum + Number(a.balance ?? a.available ?? 0), 0)
+            const total = async (symbol: string) => Number(await accountTotal(exchange, symbol)) / 1e18
             return { usdt: await total('USDT'), sui: await total('SUI') }
         })
         if (venue) live.venues![c.exchange] = venue

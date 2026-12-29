@@ -1,10 +1,10 @@
-import { depth, midpoint } from './unified.ts'
-import { privateApi, publicClient, type ClientOptions } from './ccxtFactory.ts'
-import { ExchangeError, OrderNotFoundError } from './errors.ts'
-import { runRequest } from './rateLimiter.ts'
+import { depth, midpoint, pairFor } from './unified.ts'
+import { accountNetwork, accountTrade, feeReaderEnabled } from './feeReader.ts'
+import type { FeeSource } from './feeManager.ts'
+import { endpoint, type ClientOptions } from './ccxtFactory.ts'
 import type { NetworkStatus, MarketRules, L2Orderbook } from './baseExchange.ts'
 import { SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
-import { isDecimal } from '../execution/kucoin-sui/amounts.ts'
+import { isDecimal } from '../core/amounts.ts'
 
 export type BybitCall = <T>(path: string, params?: Record<string, string>, privateRead?: boolean, body?: object) => Promise<T>
 type Envelope<T> = { retCode?: number; retMsg?: string; result?: T }
@@ -12,10 +12,11 @@ type Envelope<T> = { retCode?: number; retMsg?: string; result?: T }
 // Native v5 CCXT methods are used for order/asset calls so marketUnit (quoteCoin/baseCoin), FUND<->UNIFIED transfers,
 // and raw retCode/retMsg stay exact without triggering an account-wide loadMarkets() snapshot.
 export function bybitApi(live: boolean, request?: typeof fetch, options: ClientOptions = {}): BybitCall {
+    const invoke = endpoint('bybit', live, request, options)
     return async <T>(path: string, params: Record<string, string> = {}, privateRead = false, body?: object) => {
-        if ((privateRead || body) && !live) throw Error('bybit_private_disabled')
-        const api = privateRead || body ? await privateApi('bybit', options.proxyUrl, process.env, options) : await publicClient('bybit', request)
-        async function send(): Promise<unknown> {
+        const lookup = path === '/v5/order/realtime' || path === '/v5/order/history'
+        const mode = body ? 'write' : !privateRead ? 'public' : lookup ? 'lookup' : 'read'
+        return invoke<T>(mode, async api => {
             if (body) {
                 if (path === '/v5/order/create') return unwrap(await api.privatePostV5OrderCreate(body))
                 if (path === '/v5/asset/transfer/inter-transfer') return unwrap(await api.privatePostV5AssetTransferInterTransfer(body))
@@ -35,18 +36,7 @@ export function bybitApi(live: boolean, request?: typeof fetch, options: ClientO
                 if (path === '/v5/market/orderbook') return await depth(api, params.symbol, Number(params.limit))
             }
             throw Error('unsupported_bybit_method')
-        }
-        try {
-            const mode = body ? 'write' : 'read'
-            return await runRequest(mode, send, options) as T
-        } catch (error) {
-            if (error instanceof ExchangeError) {
-                if (error.missing && !body && (path === '/v5/order/realtime' || path === '/v5/order/history'))
-                    throw new OrderNotFoundError(error)
-                throw error
-            }
-            throw Error('bybit_REQUEST_FAILED')
-        }
+        })
     }
 }
 
@@ -55,17 +45,14 @@ function unwrap<T>(res: Envelope<T> | undefined): T {
     return res.result
 }
 
-export const bybitPair = (symbol: string) => {
-    if (!/^[A-Z0-9]+-USDT$/.test(symbol)) throw Error('invalid_bybit_pair')
-    return symbol.replace('-', '')
-}
+export const bybitPair = pairFor('bybit')
 
 export type BybitInstrument = {
     symbol: string; baseCoin: string; quoteCoin: string; status: string
     lotSizeFilter?: { basePrecision: string; quotePrecision: string; minOrderQty: string; minOrderAmt: string }
     priceFilter?: { tickSize: string }
 }
-export type BybitCoinRow = {
+type BybitCoinRow = {
     coin: string
     chains?: {
         chain: string; contractAddress: string; minAccuracy: string
@@ -76,9 +63,19 @@ export type BybitCoinRow = {
 
 const DEFAULT_SPOT_TAKER_BPS = 10
 
-export function bybitMarkets(call: BybitCall, authenticated: boolean) {
+export async function bybitCurrencies(call: BybitCall) {
+    const coinRes = await call<{ rows?: BybitCoinRow[] }>('/v5/asset/coin/query-info', {}, true)
+    return (coinRes.rows ?? []).map(c => ({
+        currency: c.coin,
+        chains: c.chains?.filter(x => x.chain === 'SUI').map(x => ({
+            chainId: 'sui', contractAddress: x.contractAddress,
+            isDepositEnabled: x.chainDeposit === '1', isWithdrawEnabled: x.chainWithdraw === '1',
+        })),
+    }))
+}
+
+export function bybitFeeSource(options: ClientOptions, call = bybitApi(true, undefined, options)) {
     async function network(currency: string): Promise<NetworkStatus | null> {
-        if (!authenticated) return null
         const data = await call<{ rows?: BybitCoinRow[] }>('/v5/asset/coin/query-info', { coin: currency }, true)
         const row = data.rows?.find(x => x.coin === currency)
         const chain = row?.chains?.find(x => x.chain === 'SUI')
@@ -89,18 +86,33 @@ export function bybitMarkets(call: BybitCall, authenticated: boolean) {
         const min = isDecimal(chain.withdrawMin) ? chain.withdrawMin : ''
         const rate = isDecimal(chain.withdrawPercentageFee) && Number(chain.withdrawPercentageFee) > 0 ? chain.withdrawPercentageFee : undefined
         return {
-            withdrawalSource: fee ? 'account' : 'missing',
-            chainId: 'sui',
+            withdrawalSource: fee ? 'account' : 'missing', chainId: 'sui',
             contractAddress: currency === 'SUI' && !chain.contractAddress ? SUI_TOKEN.coinType : chain.contractAddress,
-            precision: places,
-            withdrawPrecision: places,
+            precision: places, withdrawPrecision: places,
             depositMinSize: chain.depositMin ?? null,
-            isDepositEnabled: chain.chainDeposit === '1',
-            isWithdrawEnabled: chain.chainWithdraw === '1',
-            withdrawalMinFee: fee,
-            withdrawalMinSize: min,
+            isDepositEnabled: chain.chainDeposit === '1', isWithdrawEnabled: chain.chainWithdraw === '1',
+            withdrawalMinFee: fee, withdrawalMinSize: min,
             ...(rate ? { withdrawFeeRate: rate } : {}),
         }
+    }
+    async function trade(symbol: string) {
+        const id = bybitPair(symbol)
+        const res = await call<{ list?: { symbol: string; takerFeeRate: string; makerFeeRate: string }[] }>(
+            '/v5/account/fee-rate', { category: 'spot', symbol: id }, true)
+        const f = res.list?.find(x => x.symbol === id)
+        if (!f || !isDecimal(f.takerFeeRate)) throw Error('bybit_fee_missing')
+        const takerFeeBps = Math.ceil(Number(f.takerFeeRate) * 10000)
+        if (!Number.isSafeInteger(takerFeeBps) || takerFeeBps < 0 || takerFeeBps > 1000) throw Error('bybit_fee_invalid')
+        return { makerFeeRate: f.makerFeeRate, takerFeeRate: f.takerFeeRate, takerFeeBps, tradeSource: 'account' as const }
+    }
+    return { currencies: () => bybitCurrencies(call), network, trade } satisfies FeeSource
+}
+
+export function bybitMarkets(call: BybitCall, authenticated: boolean) {
+    const account = authenticated ? bybitFeeSource({}, call) : undefined
+    async function network(currency: string) {
+        if (account) return account.network(currency)
+        return feeReaderEnabled('bybit') ? accountNetwork('bybit', currency) : null
     }
     async function market(symbol: string): Promise<MarketRules> {
         const id = bybitPair(symbol)
@@ -109,28 +121,12 @@ export function bybitMarkets(call: BybitCall, authenticated: boolean) {
         const lot = item?.lotSizeFilter, pf = item?.priceFilter
         if (!item || !lot || !pf || !isDecimal(lot.basePrecision) || !isDecimal(lot.quotePrecision) || !isDecimal(pf.tickSize) ||
             !isDecimal(lot.minOrderQty) || !isDecimal(lot.minOrderAmt)) throw Error('bybit_invalid_pair')
-        let takerFeeBps = DEFAULT_SPOT_TAKER_BPS, makerFeeRate: string | undefined, takerFeeRate: string | undefined
-        if (authenticated) {
-            const feeRes = await call<{ list?: { symbol: string; takerFeeRate: string; makerFeeRate: string }[] }>(
-                '/v5/account/fee-rate', { category: 'spot', symbol: id }, true)
-            const f = feeRes.list?.find(x => x.symbol === id)
-            if (!f || !isDecimal(f.takerFeeRate)) throw Error('bybit_fee_missing')
-            takerFeeRate = f.takerFeeRate
-            makerFeeRate = f.makerFeeRate
-            takerFeeBps = Math.ceil(Number(f.takerFeeRate) * 10000)
-        }
-        if (!Number.isSafeInteger(takerFeeBps) || takerFeeBps < 0 || takerFeeBps > 1000) throw Error('bybit_fee_invalid')
+        const fees = account ? await account.trade(symbol) : feeReaderEnabled('bybit') ? await accountTrade('bybit', symbol) : undefined
         return {
-            tradeSource: authenticated ? 'account' : 'public',
-            ...(takerFeeRate ? { takerFeeRate, makerFeeRate } : {}),
-            enableTrading: item.status === 'Trading',
-            feeCategory: 0,
-            takerFeeBps,
-            baseIncrement: lot.basePrecision,
-            quoteIncrement: lot.quotePrecision,
-            priceIncrement: pf.tickSize,
-            baseMinSize: lot.minOrderQty,
-            minFunds: lot.minOrderAmt,
+            ...(fees ?? { tradeSource: 'public', takerFeeBps: DEFAULT_SPOT_TAKER_BPS }),
+            enableTrading: item.status === 'Trading', feeCategory: 0,
+            baseIncrement: lot.basePrecision, quoteIncrement: lot.quotePrecision, priceIncrement: pf.tickSize,
+            baseMinSize: lot.minOrderQty, minFunds: lot.minOrderAmt,
         }
     }
     const orderbook = (symbol: string) => call<L2Orderbook>('/v5/market/orderbook', { category: 'spot', symbol: bybitPair(symbol), limit: '100' })

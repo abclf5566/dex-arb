@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hasCredentials, privateApi, proxyFor, publicClient } from '../src/cex/ccxtFactory.ts'
-import { bybitApi, bybitMarkets, bybitPair } from '../src/cex/bybitApi.ts'
+import { feeService } from '../src/cex/feeReader.ts'
+import { bybitFeeSource, bybitApi, bybitMarkets, bybitPair } from '../src/cex/bybitApi.ts'
 import { bybit, discoverBybit } from '../src/cex/bybit.ts'
 import { corridorFor } from '../src/adapters/index.ts'
 import { isOrderNotFound, redactErrorMessage } from '../src/cex/errors.ts'
@@ -228,11 +229,12 @@ test('discoverBybit resolves canonical Sui coinType and decimals via GraphQL', a
 })
 
 test('missing BYBIT credentials gracefully degrades --venue=all and dashboard export without affecting KuCoin+Gate', async t => {
-    const withoutBybit = selectWatchCorridors('--venue=all', { KUCOIN_API_KEY: 'k', GATE_API_KEY: 'g' })
+    const sample = [profile, corridorFor('gate'), corridorFor('kucoin')]
+    const withoutBybit = selectWatchCorridors('--venue=all', { KUCOIN_API_KEY: 'k', GATE_API_KEY: 'g' }, sample)
     assert.deepEqual(withoutBybit.profiles.map(c => c.id), ['gate-sui', 'kucoin-sui'])
     assert.deepEqual(withoutBybit.skipped, [{ corridor: 'bybit-sui', reason: 'bybit_credentials_missing' }])
 
-    const withBybit = selectWatchCorridors('--venue=all', { BYBIT_API_KEY: 'bk', BYBIT_API_SECRET: 'bs' })
+    const withBybit = selectWatchCorridors('--venue=all', { BYBIT_API_KEY: 'bk', BYBIT_API_SECRET: 'bs' }, sample)
     assert.deepEqual(withBybit.profiles.map(c => c.id), ['bybit-sui', 'gate-sui', 'kucoin-sui'])
     assert.deepEqual(withBybit.skipped, [])
 
@@ -253,4 +255,44 @@ test('missing BYBIT credentials gracefully degrades --venue=all and dashboard ex
     })
     assert.deepEqual(withLiveBybit.capital.venues.bybit, { usdt: 60, sui: 5 })
     assert.equal(withLiveBybit.capital.totalUsd, 182)
+})
+
+test('Bybit preview accepts dedicated read credentials only and skips implicit private discovery', async () => {
+    const trade = { BYBIT_API_KEY: 'k', BYBIT_API_SECRET: 's' }
+    const fees = { BYBIT_FEE_KEY: 'k', BYBIT_FEE_SECRET: 's' }
+    const select = (env: Record<string, string>, mode: 'live' | 'dry-run' | 'implicit') =>
+        selectWatchCorridors('--venue=all', env, [profile], mode)
+    assert.equal(select(trade, 'dry-run').skipped[0].reason, 'bybit_fee_credentials_missing')
+    assert.equal(select(fees, 'live').profiles.length, 0)
+    assert.equal(select(fees, 'dry-run').profiles[0], profile)
+    assert.equal(select(fees, 'implicit').skipped[0].reason, 'explicit_dry_run_required')
+    await assert.rejects(discoverBybit({live: false}), /bybit_fee_credentials_missing/)
+})
+
+test('Bybit preview caches fees but rechecks both transfer switches after reopening', async () => {
+    let rates = 0, enabled = '0'
+    const bybit = bybitFeeSource({}, async <T>(path: string, _params?: Record<string,string>, privateRead?:boolean, body?:object) => {
+        assert.equal(privateRead, true)
+        assert.equal(body, undefined)
+        if (path === '/v5/account/fee-rate') {
+            rates++
+            return { list: [{ symbol: 'CETUSUSDT', takerFeeRate: '0.001', makerFeeRate: '0.001' }] } as T
+        }
+        assert.equal(path, '/v5/asset/coin/query-info')
+        return { rows: [{ coin: 'CETUS', chains: [{ chain: 'SUI', minAccuracy: '6', chainDeposit: enabled, chainWithdraw: enabled }] }] } as T
+    })
+    const ask = feeService({bybit})
+    const query = { venue: 'bybit', id: 1, kind: 'trade', symbol: 'CETUS-USDT' } as const
+    await Promise.all([ask(query), ask(query)])
+    assert.equal(rates, 1)
+    const net = () => ask({...query, kind: 'network', symbol: 'CETUS'})
+    assert.equal((await net() as {isDepositEnabled:boolean}).isDepositEnabled, false)
+    enabled = '1'
+    assert.equal((await net() as {isWithdrawEnabled:boolean}).isWithdrawEnabled, true)
+    await assert.rejects(ask({...query, kind: 'network', symbol: 'CETUS/USDT'}), /invalid_fee_query/)
+})
+
+test('a malformed Bybit lookup never produces proof of absence', async () => {
+    const ex = bybit(profile, {...direct, onLookupMiss: () => assert.fail('false proof')}, async <T>() => ({} as T))
+    await assert.rejects(ex.getOrderByClientOid('test', 'CETUS-USDT'), /bybit_invalid_order_list/)
 })

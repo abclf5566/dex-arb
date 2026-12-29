@@ -1,6 +1,6 @@
-import { supportedVenue } from '../cex/ccxtFactory.ts'
+import { supportedVenue, type Venue } from '../cex/registry.ts'
 import type { SpotExchange } from '../cex/baseExchange.ts'
-import { compose, type DexPort, type Factory } from '../core/ports.ts'
+import type { DexPort, Factory } from '../core/ports.ts'
 import { corridors, type Corridor } from '../core/corridors.ts'
 import { bybit, discoverBybit } from '../cex/bybit.ts'
 import { gate, discoverGate } from '../cex/gate.ts'
@@ -17,22 +17,27 @@ export type Connection = {
 }
 // The current execution recipe requires the extra market data and finality capabilities defined here.
 type Chain = Omit<DexPort, 'quote' | 'buildAtomic'> & Pick<ReturnType<typeof sui>, 'backend' | 'quote' | 'buildAtomic'>
-const exchanges = new Map<string, Factory<SpotExchange, Connection>>([['kucoin', kucoin], ['gate', gate], ['bybit', bybit]])
+type Adapter = { create: Factory<SpotExchange, Connection>; discover: typeof discoverKucoinSuiTargets }
+const exchanges: Record<Venue, Adapter> = {
+    kucoin: { create: kucoin, discover: discoverKucoinSuiTargets },
+    gate: { create: gate, discover: discoverGate },
+    bybit: { create: bybit, discover: discoverBybit },
+}
 const chains = new Map<string, Factory<Chain, Connection>>([['sui', sui]])
 
-export const discoveries = new Map([['kucoin',discoverKucoinSuiTargets],['gate',discoverGate],['bybit',discoverBybit]])
-export const corridorFor = (venue:string) => {
-    const c = corridors.find(item => item.exchange === venue && item.chain === 'sui')
+export const corridorFor = (venue:string, chain='sui') => {
+    const c = corridors.find(item => item.exchange === venue && item.chain === chain)
     if (!c) throw Error('unknown_venue')
     return c
 }
 export const primary = corridors.find(c => c.id === 'kucoin-sui')!
 export function validateAdapters(c: Corridor) {
     if (!corridors.includes(c)) throw Error('unknown_corridor')
-    if (!supportedVenue(c.exchange) || !exchanges.has(c.exchange) || !discoveries.has(c.exchange) || !chains.has(c.chain))
-        throw Error('unsupported_adapter')
+    const chain = chains.get(c.chain)
+    if (!supportedVenue(c.exchange) || !chain) throw Error('unsupported_adapter')
+    return { ...exchanges[c.exchange], chain }
 }
 export function bind(c: Corridor, options: Connection) {
-    validateAdapters(c)
-    return compose(c, exchanges, chains, options)
+    const { create, chain } = validateAdapters(c)
+    return { exchange: create(c, options), chain: chain(c, options) }
 }

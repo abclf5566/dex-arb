@@ -1,21 +1,20 @@
-import { depth, midpoint, spotSymbol, submitSpot, tradingFee, type Steps } from './unified.ts'
+import { depth, midpoint, pairFor, spotSymbol, submitSpot, tradingFee, type Steps } from './unified.ts'
 import type { OrderRequest } from '../core/ports.ts'
-import {gateFees,gateTerms,type GateTerms} from './feeManager.ts'
+import {cachedRead,feeTTL,tradeRate,fixedFee,type FeeSource} from './feeManager.ts'
 import {accountTrade,accountWithdrawal,feeReaderEnabled} from './feeReader.ts'
-import { privateApi, publicClient, type ClientOptions } from './ccxtFactory.ts'
-import { ExchangeError, OrderNotFoundError } from './errors.ts'
-import { runRequest } from './rateLimiter.ts'
+import { endpoint, type ClientOptions } from './ccxtFactory.ts'
 import type { NetworkStatus, MarketRules, L2Orderbook } from './baseExchange.ts'
 import { SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
-import { isDecimal } from '../execution/kucoin-sui/amounts.ts'
+import { isDecimal } from '../core/amounts.ts'
 
 export type GateCall = <T>(path: string, query?: Record<string,string>, privateRead?: boolean, data?: object, steps?: Steps) => Promise<T>
 
 export function gateApi(live:boolean,request?:typeof fetch,options:ClientOptions={}):GateCall {
+    const invoke = endpoint('gate', live, request, options)
     return async <T>(path:string,params:Record<string,string>={},privateRead=false,body?:object,steps?:Steps)=>{
-        if((privateRead || body) && !live)throw Error('gate_private_disabled')
-        const api=privateRead || body ? await privateApi('gate',options.proxyUrl,process.env,options) : await publicClient('gate',request)
-        async function send() {
+        const lookup = path.startsWith('/spot/orders/')
+        const mode = body || (privateRead && path === '/wallet/deposit_address') ? 'write' : !privateRead ? 'public' : lookup ? 'lookup' : 'read'
+        return invoke<T>(mode, async api => {
             if (body) {
                 if (path === '/spot/orders' && steps) return submitSpot(api,body as OrderRequest,steps)
                 if (path === '/withdrawals') return await api.privateWithdrawalsPostWithdrawals(body)
@@ -31,34 +30,48 @@ export function gateApi(live:boolean,request?:typeof fetch,options:ClientOptions
                     return (await api.fetchOrder(order_id,spotSymbol(api,params.currency_pair))).info
                 }
             } else {
-                if (path==='/spot/currencies') return await api.publicSpotGetCurrencies() as T
-                if (path==='/spot/currency_pairs') return await api.publicSpotGetCurrencyPairs() as T
-                if (path==='/wallet/currency_chains') return await api.publicWalletGetCurrencyChains(params) as T
+                if (path==='/spot/currencies') return api.publicSpotGetCurrencies()
+                if (path==='/spot/currency_pairs') return api.publicSpotGetCurrencyPairs()
+                if (path==='/wallet/currency_chains') return api.publicWalletGetCurrencyChains(params)
                 if (path==='/spot/order_book') return await depth(api,params.currency_pair,Number(params.limit))
                 if (path.startsWith('/spot/currency_pairs/')) {
                     const currency_pair=path.slice('/spot/currency_pairs/'.length)
-                    return await api.publicSpotGetCurrencyPairsCurrencyPair({currency_pair}) as T
+                    return api.publicSpotGetCurrencyPairsCurrencyPair({currency_pair})
                 }
             }
             throw Error('unsupported_gate_method')
-        }
-        try {
-            const mode=body || path==='/wallet/deposit_address' ? 'write' : 'read'
-            return await runRequest(mode,send,options) as T
-        } catch(error) {
-            if(error instanceof ExchangeError) {
-                if(error.missing && !body && path.startsWith('/spot/orders/')) throw new OrderNotFoundError(error)
-                throw error
-            }
-            throw Error('gate_REQUEST_FAILED')
-        }
+        })
     }
 }
 
-export const pair = (symbol:string) => {
-    if (!/^[A-Z0-9]+-USDT$/.test(symbol)) throw Error('invalid_gate_pair')
-    return symbol.replace('-', '_')
+export async function gateFees(call:GateCall,symbol:string) {
+    const row=await call<{maker_fee:string;taker_fee:string}>('/wallet/fee',{currency_pair:pair(symbol)},true)
+    return tradeRate(row.maker_fee,row.taker_fee)
 }
+type GateTerms={currency:string;withdraw_fix?:string;withdraw_percent?:string;withdraw_amount_mini?:string
+    withdraw_fix_on_chains?:Record<string,string>;withdraw_percent_on_chains?:Record<string,string>}
+function gateTerms(row:GateTerms,single:boolean) {
+    const fixed=row.withdraw_fix_on_chains?.SUI ?? (single ? row.withdraw_fix : undefined)
+    const rate=row.withdraw_percent_on_chains?.SUI ?? (single ? row.withdraw_percent : undefined)
+    return {fee:fixedFee(fixed,rate),min:row.withdraw_amount_mini}
+}
+
+export function gateFeeSource(options: ClientOptions, call = gateApi(true, undefined, options)) {
+    const all = cachedRead(feeTTL.withdraw, async () => {
+        const rows = await call<GateTerms[]>('/wallet/withdraw_status', {}, true)
+        if (!Array.isArray(rows) || !rows.length) throw Error('gate_fee_missing')
+        return rows
+    })
+    return {
+        trade: symbol => gateFees(call, symbol),
+        async withdraw(symbol, single) {
+            const rows = (await all('SUI')).filter(r => r.currency === symbol)
+            return rows.length === 1 ? gateTerms(rows[0], single) : { fee: '', min: undefined }
+        }
+    } satisfies FeeSource
+}
+
+export const pair = pairFor('gate')
 type Chain = { chain:string; contract_address:string; decimal:string; is_tag:number; is_disabled:number
     is_deposit_disabled:number; is_withdraw_disabled:number; withdraw_amount_min:string }
 type Pair = { id:string; trade_status:string; amount_precision:number; precision:number; min_base_amount:string; min_quote_amount:string; fee:string }
@@ -66,7 +79,7 @@ export const step = (n:number) => {
     if (!Number.isInteger(n) || n < 0 || n > 18) throw Error('invalid_gate_increment')
     return n === 0 ? '1' : '0.' + '0'.repeat(n-1) + '1'
 }
-export function gateMarkets(call: GateCall, authenticated: boolean) {
+export function gateMarkets(call: GateCall, authenticated: boolean, snapshot?: FeeSource['withdraw']) {
     async function network(currency:string): Promise<NetworkStatus|null> {
         const chains = await call<Chain[]>('/wallet/currency_chains', {currency})
         const chain = chains.find(x => x.chain === 'SUI')
@@ -74,7 +87,7 @@ export function gateMarkets(call: GateCall, authenticated: boolean) {
         const places = Number(chain.decimal)
         if (!/^\d+$/.test(chain.decimal) || places > 18) throw Error('gate_precision_missing')
         let fee = '', min = chain.withdraw_amount_min
-        const account=authenticated||feeReaderEnabled('gate')
+        const account=authenticated || !!snapshot || feeReaderEnabled('gate')
         if (account && chain.is_withdraw_disabled===0 && (chain.is_deposit_disabled===0 || currency==='SUI')) {
             const single=chains.length===1
             let terms
@@ -83,7 +96,7 @@ export function gateMarkets(call: GateCall, authenticated: boolean) {
                 if(rows.length!==1)throw Error('gate_fee_missing')
                 terms=gateTerms(rows[0],single)
                 if(!terms.fee)throw Error('gate_fee_unverified')
-            } else terms=await accountWithdrawal(currency,single)
+            } else terms = await (snapshot ? snapshot(currency, single) : accountWithdrawal('gate', currency, single))
             fee=terms.fee
             if(!isDecimal(min) && isDecimal(terms.min))min=terms.min
         }

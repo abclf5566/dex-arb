@@ -60,10 +60,3 @@ export interface DexPort {
     buildAtomic(intent: AtomicIntent): Promise<{ bytes: Uint8Array; onChainMinOutRaw: bigint }>
 }
 export type Factory<T, Options> = (profile: Corridor, options: Options) => T
-
-export function compose<E extends ExchangePort, D extends DexPort, Options>(profile: Corridor,
-    exchanges: ReadonlyMap<string, Factory<E, Options>>, chains: ReadonlyMap<string, Factory<D, Options>>, options: Options) {
-    const exchange = exchanges.get(profile.exchange), chain = chains.get(profile.chain)
-    if (!exchange || !chain) throw Error('unsupported_adapter')
-    return { exchange: exchange(profile, options), chain: chain(profile, options) }
-}

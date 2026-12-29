@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { corridors } from '../src/core/corridors.ts'
+import { loopPolicy } from '../src/core/closedLoopCaps.ts'
 import { primary, validateAdapters } from '../src/adapters/index.ts'
 import { validateStrategyModule } from '../src/strategies/contract.ts'
 
@@ -63,7 +64,13 @@ const config = (name: string) => JSON.parse(readFileSync('config/' + name + '.js
 
 function chains() {
   if (!primary || primary.exchange !== 'kucoin' || primary.chain !== 'sui') return false
-  for (const c of corridors) validateAdapters(c)
+  const ledgers = new Set<string>()
+  for (const c of corridors) {
+    validateAdapters(c)
+    const { ledger, legUsd, totalUsd, sequential } = loopPolicy(c.id)
+    if (ledgers.has(ledger) || !(legUsd >= 1 && totalUsd >= legUsd) || (sequential && totalUsd !== legUsd)) return false
+    ledgers.add(ledger)
+  }
   for (const bot of readdirSync('src/bots', { withFileTypes: true }).filter(entry => entry.isDirectory())) {
     const entry = readFileSync(join('src/bots', bot.name, 'index.ts'), 'utf8')
     if (!entry.includes("from '../../core/corridors.ts'")) return false
