@@ -336,6 +336,7 @@ test('warm precision cache never masks a transfer outage or reopening',async()=>
         const report=await scan([targets[0]],[1],100,50,data,new AbortController().signal,cache,2)
         assert.equal(!!report.winnerByPath[1],open)
         assert.deepEqual(report.suspended,open?[]:[targets[0].symbol])
+        assert.deepEqual(report.transferBlocks,open?[]:[targets[0].symbol+':deposit'])
     }
     assert.equal(reads,3)
 })

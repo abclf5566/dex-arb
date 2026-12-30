@@ -1,5 +1,6 @@
 import { closeSync, constants, fsyncSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
+import { signalDashboard } from './dashboardEvent.ts';
 import { createHash } from 'node:crypto';
 type Common = 'planned' | 'sui_swap_submitted' | 'settled' | 'aborted' | 'failed' | 'manual_reconcile_required';
 type DepositSale = 'sell_slice_filled' |
@@ -51,6 +52,10 @@ export function appendTransition(record: LedgerRecord, path = defaultLedger) {
     } finally {
         closeSync(fd);
     }
+    // Fire only after durable live writes. Monitoring must never change the result of an append.
+    const dir = dirname(path)
+    const root = basename(dir) === 'closed-loop' ? dirname(dir) : dir
+    if (!record.dryRun && basename(root) === 'ledger') void signalDashboard(root).catch(() => {})
     return record;
 }
 

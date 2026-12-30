@@ -8,17 +8,38 @@ DASHBOARD_SSH_KEY="${DASHBOARD_SSH_KEY:-/opt/dex-arb/shared/dashboard_deploy_key
 APP_DIR="${APP_DIR:-/opt/dex-arb/current}"
 LEDGER_DIR="${LEDGER_DIR:-/opt/dex-arb/shared/ledger}"
 
+mkdir -p "$DASHBOARD_DIR"
+exec 9>"$DASHBOARD_DIR/.publish.lock"
+flock -n 9 || { echo "dashboard_busy" >&2; exit 1; }
+# Claim before reading inputs. Events arriving during export or push create a new pending file.
+rm -f -- "$LEDGER_DIR/dashboard.pending"
 [[ -n "$DASHBOARD_REPO" ]] || { echo "dashboard_repo_missing" >&2; exit 1; }
 [[ -r "$DASHBOARD_SSH_KEY" ]] || { echo "dashboard_deploy_key_missing" >&2; exit 1; }
 export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=8 -i $DASHBOARD_SSH_KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 
-mkdir -p "$DASHBOARD_DIR"
-exec 9>"$DASHBOARD_DIR/.publish.lock"
-flock -n 9 || { echo "dashboard_busy" >&2; exit 1; }
 started=$SECONDS
-timeout -k 3 40 node "$APP_DIR/scripts/export-dashboard.ts" --out "$DASHBOARD_DIR/status.json" --ledger-dir "$LEDGER_DIR" \
-  --watch-snapshot --service dex-arb-watch.service --include-closed-loops
+delivery=$(timeout -k 3 40 node "$APP_DIR/scripts/export-dashboard.ts" --publication --out "$DASHBOARD_DIR/status.json" --ledger-dir "$LEDGER_DIR" \
+  --watch-snapshot --service dex-arb-watch.service --include-closed-loops)
 echo "dashboard_export_seconds=$((SECONDS-started))"
+DASHBOARD_DIR=$(cd "$DASHBOARD_DIR" && pwd)
+# Only a confirmed remote result may suppress retries. Bind the receipt to the destination and both files.
+receipt="$DASHBOARD_DIR/.published"
+fingerprint=$( { printf '%s\n' "$DASHBOARD_REPO"; sha256sum "$DASHBOARD_DIR/status.json" "$APP_DIR/dashboard/index.html" | cut -d' ' -f1; } | sha256sum )
+if [[ -f "$receipt" && "$(<"$receipt")" == "$fingerprint" ]]; then
+  echo "dashboard_unchanged"
+  exit 0
+fi
+if [[ -z "$delivery" ]]; then echo "dashboard_plan_missing" >&2; exit 1; fi
+if [[ "$delivery" == defer ]]; then
+  echo "dashboard_deferred"
+  exit 0
+fi
+acknowledge() {
+  printf '%s\n' "$delivery" > "$DASHBOARD_DIR/.delivery.tmp"
+  mv -f -- "$DASHBOARD_DIR/.delivery.tmp" "$DASHBOARD_DIR/.delivery.json"
+  printf '%s\n' "$fingerprint" > "$receipt.tmp"
+  mv -f -- "$receipt.tmp" "$receipt"
+}
 cp "$APP_DIR/dashboard/index.html" "$DASHBOARD_DIR/index.html"
 : > "$DASHBOARD_DIR/.nojekyll"
 
@@ -56,8 +77,11 @@ timeout -k 3 20 git fetch -q --no-tags origin
 echo "dashboard_fetch_finished_seconds=$((SECONDS-started))"
 base=$(git rev-parse --verify -q refs/remotes/origin/main || true)
 if [[ -n "$base" && "$(git rev-parse "$base^{tree}")" == "$tree" ]]; then
+  acknowledge
   echo "dashboard_unchanged"
   exit 0
 fi
+rm -f -- "$receipt"
 timeout -k 3 25 git push -q --force-with-lease="refs/heads/main:$base" origin "$commit:refs/heads/main"
+acknowledge
 echo "dashboard_published $(git rev-parse --short "$commit") total_seconds=$((SECONDS-started))"

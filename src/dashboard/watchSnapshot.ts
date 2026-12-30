@@ -1,6 +1,7 @@
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { signalDashboard } from '../core/dashboardEvent.ts'
 import type { Corridor } from '../core/corridors.ts'
 import type { ExchangePort } from '../core/ports.ts'
 import { accountTotal, totalBalance } from '../cex/baseExchange.ts'
@@ -8,14 +9,24 @@ import { supportedVenue } from '../cex/registry.ts'
 import type { LiveBalances } from './exportStatus.ts'
 
 const SAMPLE_MS = 300_000
+const HEARTBEAT_MS = 60_000 // Keeps the 120s freshness checks valid without waking the publisher.
+export function priceChanged(before: number | null | undefined, current: number | null | undefined) {
+    if (before == null || current == null) return before !== current
+    return before !== current && (current >= before * 1.005 || current <= before * 0.995)
+}
+const validBlocks = (blocks: unknown) => Array.isArray(blocks)
+    ? [...new Set(blocks.filter((v): v is string => typeof v === 'string' && /^[A-Z0-9._-]{1,32}:(deposit|withdraw)$/.test(v)))].sort()
+    : []
 const file = (root: string, id: string) => join(root, '.dashboard', id + '.json')
 type Funds = { balance: bigint; accounts: Awaited<ReturnType<ExchangePort['getAccounts']>> }
 type Sample = { at: number; value: number }
 type Snapshot = {
     version: 1; id: string; at: number; ready: boolean; durationMs: number; scanned: number
+    blocks?: string[]
     funds?: { at: number; walletSui: number; usdt: number }; price?: Sample; sui?: Sample
 }
 type Tick = Pick<Snapshot, 'ready' | 'durationMs' | 'scanned'> & {
+    blocks?: string[]
     started: number; funds?: Funds; price?: number; idle: boolean; trades: number
 }
 const amount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
@@ -26,9 +37,14 @@ export function watchSnapshot(root: string, profile: Corridor, exchange: Pick<Ex
     warn: () => void, now = Date.now) {
     const path = file(root, profile.id)
     const folder = join(root, '.dashboard')
-    const state: Snapshot = { version: 1, id: profile.id, at: 0, ready: false, durationMs: 0, scanned: 0 }
+    const state: Snapshot = { version: 1, blocks: [], id: profile.id, at: 0, ready: false, durationMs: 0, scanned: 0 }
     let pending = false, sampling = false, writing = false, next = 0, lastWarning = -Infinity
     let completed = 0, generation = 0
+    let writtenAt = 0, signature = '', anchor: number | undefined
+    function material() {
+        const { ready, scanned, funds, sui, blocks } = state
+        return JSON.stringify([ready, scanned, funds?.usdt, funds?.walletSui, sui?.value, blocks])
+    }
     function failed() {
         if (now() - lastWarning > 60_000) {
             lastWarning = now()
@@ -40,6 +56,9 @@ export function watchSnapshot(root: string, profile: Corridor, exchange: Pick<Ex
             pending = true
             return
         }
+        const key = material(), at = state.at, price = state.price?.value
+        const changed = key !== signature || priceChanged(anchor, price) || at - writtenAt > 120_000
+        if (!changed && at >= writtenAt && at - writtenAt < HEARTBEAT_MS) return
         writing = true
         const tmp = path + '.' + process.pid + '.tmp'
         try {
@@ -47,6 +66,12 @@ export function watchSnapshot(root: string, profile: Corridor, exchange: Pick<Ex
             await mkdir(folder, { recursive: true, mode: 0o700 })
             await writeFile(tmp, data, { mode: 0o600, flag: 'wx' })
             await rename(tmp, path)
+            if (changed) {
+                await signalDashboard(root)
+                signature = key
+                anchor = price
+            }
+            writtenAt = at
         } catch {
             await unlink(tmp).catch(() => {})
             failed()
@@ -76,19 +101,23 @@ export function watchSnapshot(root: string, profile: Corridor, exchange: Pick<Ex
                 next = 0
             }
             Object.assign(state, { at, ready: t.ready, durationMs: t.durationMs, scanned: t.scanned })
+            if (t.blocks) state.blocks = validBlocks(t.blocks)
             if (t.idle && t.funds) {
                 const usdt = Number(totalBalance(t.funds.accounts, 'USDT')) / 1e18
                 const walletSui = Number(t.funds.balance) / 1e9
                 if (amount(usdt) && amount(walletSui)) state.funds = { at: t.started, usdt, walletSui }
             }
             if (amount(t.price) && t.price > 0) state.price = { at: t.started, value: t.price }
+            if (state.funds && !fresh(state.funds.at, at, 120_000)) delete state.funds
+            if (state.price && !fresh(state.price.at, at, 120_000)) delete state.price
+            if (state.sui && !fresh(state.sui.at, at, 2 * SAMPLE_MS)) delete state.sui
             const sample = t.idle && t.ready && t.funds && at >= next && !sampling
             await Promise.all([save(), sample && refreshSui(at, generation)])
         } catch { failed() }
     }
 }
 
-type Scan = { at: number; ready: boolean; durationMs: number; scanned: number }
+type Scan = { blocks: string[]; at: number; ready: boolean; durationMs: number; scanned: number }
 export function readSnapshots(root: string, profiles: readonly Corridor[], now: number) {
     const live: LiveBalances = { venues: {} }
     const scans: Record<string, Scan> = {}
@@ -106,7 +135,7 @@ export function readSnapshots(root: string, profiles: readonly Corridor[], now: 
             missing.push(c.id)
             continue
         }
-        scans[c.id] = { at: s.at, ready: s.ready, durationMs: s.durationMs, scanned: s.scanned }
+        scans[c.id] = { blocks: validBlocks(s.blocks), at: s.at, ready: s.ready, durationMs: s.durationMs, scanned: s.scanned }
         const funds = s.funds, price = s.price, sui = s.sui
         const balance: { usdt?: number; sui?: number } = {}
         if (funds && fresh(funds.at, now, 120_000) && amount(funds.usdt) && amount(funds.walletSui)) {

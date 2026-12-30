@@ -1,5 +1,5 @@
 [Unit]
-Description=Publish dex-arb GitHub Pages dashboard every 5 minutes
+Description=Recheck dashboard health, missed events and failed deliveries every 5 minutes
 
 [Timer]
 OnBootSec=1min

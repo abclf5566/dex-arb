@@ -169,7 +169,9 @@ test('dashboard page is static, dependency free and renders untrusted text safel
     assert.doesNotMatch(html, /<script[^>]+src=|<link[^>]+stylesheet|https?:\/\/[^"']*cdn/i)
     assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|document\.write/)
     for (const label of ['資金狀況', '營運狀況', '營運明細', '全部', 'Path 1', 'Path 2', 'Settled', '異常']) assert.ok(html.includes(label), label)
-    assert.match(html, /\.\/status\.json\?t=/)
+    assert.match(html, /fetch\('\.\/status\.json', \{ cache: 'no-cache' \}/)
+    assert.match(html, /body !== lastBody/)
+    assert.doesNotMatch(html, /status\.json\?t=/)
     assert.match(html, /60000/)
 })
 

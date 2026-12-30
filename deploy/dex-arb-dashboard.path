@@ -1,0 +1,9 @@
+[Unit]
+Description=Publish material dex-arb dashboard events
+
+[Path]
+PathExists=/opt/dex-arb/shared/ledger/dashboard.pending
+Unit=dex-arb-dashboard.service
+
+[Install]
+WantedBy=multi-user.target

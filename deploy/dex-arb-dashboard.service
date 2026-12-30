@@ -10,6 +10,8 @@ Group=ubuntu
 WorkingDirectory=/opt/dex-arb/current
 EnvironmentFile=/opt/dex-arb/shared/.env
 EnvironmentFile=-/opt/dex-arb/shared/dashboard.env
+# Allow simultaneous corridor updates to share a single export.
+ExecStartPre=/usr/bin/sleep 5
 ExecStart=/opt/dex-arb/current/scripts/publish-dashboard.sh
 Nice=10
 CPUWeight=20

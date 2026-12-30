@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SUI_DESTINATION } from '../src/core/walletAddress.ts'
 import { readSnapshots } from '../src/dashboard/watchSnapshot.ts'
+import { dashboardOutput, followDashboard, materialWatch, publicationPlan, writeDashboardFile } from '../src/dashboard/events.ts'
 import { readDashboardLedger } from '../src/dashboard/ledgerCache.ts'
 import { policyFor, supportedVenue } from '../src/cex/registry.ts'
 import { corridors } from '../src/core/corridors.ts'
@@ -37,18 +37,14 @@ function parseArgs(argv: string[]): Args {
     return args
 }
 
-// VPS release dirs have no .git, so fall back to the release directory name (short or full sha).
+// The VPS release directory is named after the SHA. Avoid starting Git on idle health checks.
 export function resolveCommit(repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')): string | null {
     try {
+        const name = basename(realpathSync(repoRoot))
+        if (/^[0-9a-f]{7,40}$/i.test(name) && !existsSync(join(repoRoot, '.git'))) return name.slice(0, 7)
         return execFileSync('git', ['-C', repoRoot, 'rev-parse', '--short', 'HEAD'],
             { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
-    } catch {
-        try {
-            const name = basename(realpathSync(repoRoot))
-            if (/^[0-9a-f]{7,40}$/i.test(name)) return name.slice(0, 7)
-        } catch { /* missing root */ }
-        return null
-    }
+    } catch { return null }
 }
 
 // Read-only systemd query. Missing systemctl or unit leaves the service block empty.
@@ -83,17 +79,24 @@ function prefers(candidate: LedgerRecord, current: LedgerRecord) {
     return candidate.at > current.at
 }
 
-function exportOnce(args: Args, commit: string | null) {
-    const read = (file: string) => args.snapshot ? readDashboardLedger(args.ledgerDir, file) : loadRecords(file)
-    const ledgers = corridors.map(c => ({ corridorId: c.id, rows: read(join(args.ledgerDir, c.id + '-exec.jsonl')) }))
-    // Closed-loop tests write separate ledgers. Merge them for reporting only.
-    const sources = [
+function sourcesFor(args: Args) {
+    return [
         ...(args.includeClosedLoops ? [
             ...corridors.map(c => ({ corridorId: c.id, file: legacyLoopLedger(c.id) })),
             ...corridors.map(c => ({ corridorId: c.id, file: loopPolicy(c.id, args.ledgerDir).ledger })),
         ] : []),
         ...args.closedLoopLedgers.map(file => ({ corridorId: '', file })),
     ]
+}
+
+function ledgerFiles(args: Args) {
+    return [...corridors.map(c => join(args.ledgerDir, c.id + '-exec.jsonl')), ...sourcesFor(args).map(s => s.file)]
+}
+
+function readLedgers(args: Args) {
+    const sources = sourcesFor(args)
+    const read = (file: string) => args.snapshot ? readDashboardLedger(args.ledgerDir, file) : loadRecords(file)
+    const ledgers = corridors.map(c => ({ corridorId: c.id, rows: read(join(args.ledgerDir, c.id + '-exec.jsonl')) }))
     const seenFiles = new Set<string>()
     for (const source of sources) {
         const file = resolve(source.file)
@@ -117,6 +120,10 @@ function exportOnce(args: Args, commit: string | null) {
             ].sort((a, b) => a.at - b.at)
         }
     }
+    return ledgers
+}
+
+function exportOnce(args: Args, commit: string | null) {
     // Same shared rollout receipts the deploy check reads: <ledgerDir>/rollout/<corridor>.json.
     const receipts = Object.fromEntries(corridors.map(c => {
         try { return [c.id, readFileSync(join(args.ledgerDir, 'rollout', c.id + '.json'), 'utf8')] } catch { return [c.id, undefined] }
@@ -132,19 +139,20 @@ function exportOnce(args: Args, commit: string | null) {
         const missing = !snapshot?.watch.scans[s.id] && policyMissing(exchange)
         return [s.id, corridorRunState(exchange, s.required, missing)]
     }))
+    const service = readService(args.service)
+    const out = resolve(args.out)
+    const { suiPriceUsd, ...balances } = snapshot?.live ?? {}
+    const inputs = [commit, service.unit, service.active, service.subState,
+        states, balances, materialWatch(snapshot?.watch)]
+    const output = args.snapshot ? dashboardOutput(out, args.ledgerDir, ledgerFiles(args), inputs, suiPriceUsd ?? null, now) : undefined
+    if (output?.current) return output.current
     const status = buildDashboardStatus({
-        ledgers, now, commit, service: readService(args.service), walletAddress: SUI_DESTINATION, states,
-        ...snapshot,
+        ledgers: readLedgers(args), now, commit, service, walletAddress: SUI_DESTINATION, states, ...snapshot,
     })
+    if (output?.save) return output.save(status)
     const json = JSON.stringify(status, null, 2) + '\n'
     assertNoSecrets(json)
-    const out = resolve(args.out)
-    mkdirSync(dirname(out), { recursive: true })
-    const tmp = out + '.' + process.pid + '.tmp'
-    try {
-        writeFileSync(tmp, json, { mode: 0o644 })
-        renameSync(tmp, out)
-    } finally { rmSync(tmp, { force: true }) }
+    writeDashboardFile(out, json, 0o644)
     return status
 }
 
@@ -152,16 +160,16 @@ export async function exportDashboard(argv: string[]) {
     return exportOnce(parseArgs(argv), resolveCommit())
 }
 
-async function follow(argv: string[]) {
+function follow(argv: string[]) {
     const args = parseArgs([...argv.filter(x => x !== '--follow'), '--watch-snapshot'])
     const commit = resolveCommit()
-    for (;;) {
+    const files = corridors.flatMap(c => ['rollout', '.dashboard'].map(dir => join(args.ledgerDir, dir, c.id + '.json')))
+    followDashboard([...ledgerFiles(args), ...files], () => {
         try { exportOnce(args, commit) }
         catch (error) {
             process.stderr.write(JSON.stringify({ event: 'dashboard_refresh_failed', reason: redactErrorMessage(error) }) + '\n')
         }
-        await sleep(5000)
-    }
+    })
 }
 
 function isMain() {
@@ -172,8 +180,13 @@ function isMain() {
 if (isMain()) {
     try {
         const argv = process.argv.slice(2)
-        if (argv.includes('--follow')) await follow(argv)
-        else await exportDashboard(argv)
+        if (argv.includes('--follow')) follow(argv)
+        else if (argv[0] === '--publication') {
+            const args = parseArgs(argv.slice(1))
+            const status = exportOnce(args, resolveCommit())
+            const path = join(dirname(args.out), '.delivery.json')
+            process.stdout.write(publicationPlan(status, existsSync(path) ? readFileSync(path, 'utf8') : ''))
+        } else await exportDashboard(argv)
     }
     catch (error) {
         process.stderr.write(JSON.stringify({ event: 'dashboard_export_failed', reason: redactErrorMessage(error) }) + '\n')

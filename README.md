@@ -8,7 +8,7 @@ CEX 現貨與 Sui 鏈上之間的雙向套利機器人。Node.js 24 + TypeScript
 - Bitget（`bitget-sui`）使用 Bitget UTA；是否進入 `loop` 以 rollout 收據為準。pending 充值只有在該筆數量已出現在資金帳戶流水、且 trade 或 main 可用餘額不少於該筆數量時才視為入帳。
 - 四所 Path 2 都先把 SUI 換成代幣送回 `sui-test-01`，再以獨立轉帳充值到交易所；入帳以第二筆 digest 認定。
 - SUI 換幣允許本次路由內、限額內的中轉幣手續費與退回自己錢包的殘塵，詳見 [交易生命週期](docs/execution-lifecycle.md)。
-- [公開看板](https://abclf5566.github.io/dex-arb-dashboard/) 每 5 分鐘發布一次，顯示各走廊最近一輪掃描與資金取樣時間。內部可選 [本機快照模式](docs/deploy.md#看板快照與發布)，每 5 秒更新。
+- [公開看板](https://abclf5566.github.io/dex-arb-dashboard/) 由實盤事件觸發，顯示上次變動時的掃描、餘額與充提限制。相同內容不重複推送。內部可選 [本機快照模式](docs/deploy.md#看板快照與發布)，監聽檔案變動。
 - 小額閉環驗收上限：KuCoin 每腿 2.5／合計 5 USDT，Gate 每腿 5 USDT（依序執行），Bybit 每腿 6／合計 12 USDT，Bitget 每腿 6／合計 12 USDT。以 `src/core/closedLoopCaps.ts` 為準。
 
 ## 執行

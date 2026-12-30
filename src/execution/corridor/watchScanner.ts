@@ -44,6 +44,7 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         paths.includes(2) ? fetchSuiReplenishMarket(native).catch(() => undefined) : undefined
     ])
     const suspended:string[]=[], reopened:string[]=[], missingFees:string[]=[], routes:Route[]=[], trials:Choice[]=[]
+    const transferBlocks: string[] = []
     const quotes=new Map<string,Promise<bigint>>()
     const nativeBlocked = [...(returnSuiToCex && paths.includes(1) && !sui ? ['SUI:deposit']:[]),
         ...(paths.includes(2) && !replenish ? ['SUI:withdraw']:[])]
@@ -64,7 +65,11 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         if (!data) { failedAssets++; continue }
         const [chain,info] = data
         if(signal.aborted)return
-        if (!chain || chain.isDepositEnabled !== true || chain.isWithdrawEnabled !== true) suspended.push(symbol)
+        if (!chain || chain.isDepositEnabled !== true || chain.isWithdrawEnabled !== true) {
+            suspended.push(symbol)
+            if (chain?.isDepositEnabled !== true) transferBlocks.push(symbol + ':deposit')
+            if (chain?.isWithdrawEnabled !== true) transferBlocks.push(symbol + ':withdraw')
+        }
         const gate=validateTokenGate(target,chain,info)
         if(!chain||!gate.ok||!verifyTokenIdentity('sui',target,{...target,coinType:chain.contractAddress}).ok) continue
         reopened.push(symbol)
@@ -170,7 +175,7 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
       }
       }
     await Promise.all(Array.from({length:Math.min(targets.length,concurrency)},worker))
-    return {routes,trials,suspended,reopened,missingFees,nativeBlocked,bestByPath,winnerByPath,best,
+    return {routes,trials,suspended,reopened,missingFees,nativeBlocked,transferBlocks,bestByPath,winnerByPath,best,
         failedAssets,skippedNoRoute,depthBlocked,suiPriceUsd,cacheHits,cacheMisses}
 }
 

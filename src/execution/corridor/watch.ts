@@ -48,6 +48,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     let haltReason:string|undefined,lastResult:Awaited<ReturnType<typeof executePath1>>|Awaited<ReturnType<typeof executePath2>>|undefined
     function halt(reason:string){haltReason??=reason;stop()}
     const suspended = new Set<string>()
+    const transferBlocks = new Set<string>()
     let blocked = new Set<string>(), remaining = limit
     function check(){
         const rows = loadRecords(ledgerPath)
@@ -98,6 +99,10 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                         const next=(await bounded(discover(symbols))).filter(t=>valid(t.symbol)&&(symbols==='ALL'||symbols.includes(t.symbol)))
                         const previous=(targets??[]).map(t=>t.symbol), current=next.map(t=>t.symbol)
                         targets=next
+                        if (transferBlocks.size) {
+                            const tracked = new Set(current)
+                            for (const block of transferBlocks) if (!tracked.has(block.split(':')[0])) transferBlocks.delete(block)
+                        }
                         cache.clear()
                         lastRefresh=now()
                         log('tokens_refreshed',{count:current.length,added:current.filter(s=>!previous.includes(s)),
@@ -113,7 +118,16 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                         publicApi,abort,cache,workers,config.returnSuiToCex && !funds?.native.retain,
                         {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,...sizing}))
                 }
-                if (report) reportStatus(report,suspended,log,usd)
+                if (report) {
+                    reportStatus(report,suspended,log,usd)
+                    if (snapshot && (transferBlocks.size || report.transferBlocks.length)) {
+                        for (const symbol of [...report.suspended, ...report.reopened]) {
+                            transferBlocks.delete(symbol + ':deposit')
+                            transferBlocks.delete(symbol + ':withdraw')
+                        }
+                        for (const block of report.transferBlocks) transferBlocks.add(block)
+                    }
+                }
                 errors=0
                 if (d.router && report) {
                     const tick=report
@@ -199,6 +213,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     ticks,now,tickStart,scanned,report,slots})
                 log('watch_tick', tick)
                 if (snapshot && !signal.aborted) void snapshot({ ...tick, started:tickStart,
+                    blocks: report ? [...transferBlocks, ...report.nativeBlocked] : undefined,
                     funds:beforeTrades===trades ? funds : undefined, price:report?.suiPriceUsd,
                     idle: !tick.activeSlots && !d.router?.busy(profile.exchange), trades })
             }
