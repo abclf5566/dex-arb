@@ -15,7 +15,7 @@ const record={tradeId:'test',symbol:'NAVX',usd:100,dryRun:false,at:Date.now(),st
 function fixture(){
     const logs:string[]=[], calls:string[]=[], sleeps:number[]=[]
     const o:WatchOptions={ledgerPath:mkdtempSync(tmpdir()+'/watch-')+'/ledger',maxTicks:1,paths:[1],usd:100,
-        minEdgeBps:50,maxSlippageBps:50,live:false,confirmOverLimit:false,disableCircuitBreaker:false}
+        minEdgeBps:50,maxSlippageBps:50,live:false,disableCircuitBreaker:false}
     const d:WatchDeps={
         discoverTargets:async()=>targets,
         publicClients:{
@@ -84,14 +84,14 @@ test('production launch forwards live options with an isolated ledger', async t 
     d.loadPolicy=()=>({...loadPolicy(dryPaths()),enabled:true})
     let forwarded:unknown
     d.executePath2=async(r,{config:c}={})=>{
-        forwarded=[r.confirmed,r.usd,c?.minEdgeBps,c?.liveTradingEnabled,r.dryRun,c?.disableCircuitBreaker,c?.ledgerPath && resolve(c.ledgerPath)]
+        forwarded=[Object.hasOwn(r,'confirmed'),r.usd,c?.minEdgeBps,c?.liveTradingEnabled,r.dryRun,c?.disableCircuitBreaker,c?.ledgerPath && resolve(c.ledgerPath)]
         return {...record,path:2}
     }
     const args = '--watch --interval-sec 10 --symbols NAVX,LOFI --paths 1,2 --usd 100 --min-edge-bps 50 ' +
-        '--live --confirm-live --confirm-over-limit --disable-circuit-breaker --max-ticks 1'
+        '--live --confirm-live --disable-circuit-breaker --max-ticks 1'
     await assert.rejects(runCli([...args.split(' '), '--ledger', o.ledgerPath], d), /live_ledger_override_forbidden/)
     await runCli(args.split(' '),d)
-    assert.deepEqual(forwarded,[true,100,50,true,false,true,resolve(dir,'ledger/kucoin-sui-exec.jsonl')])
+    assert.deepEqual(forwarded,[false,100,50,true,false,true,resolve(dir,'ledger/kucoin-sui-exec.jsonl')])
 })
 test('historical and current breakers and explicit bypass',async()=>{
     for(const states of [['settled'],['failed','failed'],['manual_reconcile_required'],['sui_swap_submitted']]){
@@ -292,7 +292,7 @@ test('live upgrade shares --usd across slots before the first planned event and 
         rmSync(dir,{recursive:true,force:true})
     })
     isolatedRollout(t)
-    const args='--watch --live --confirm-live --confirm-over-limit --paths 1,2 --usd 100 --max-ticks 1'.split(' ')
+    const args='--watch --live --confirm-live --paths 1,2 --usd 100 --max-ticks 1'.split(' ')
     d.loadPolicy=()=>({...loadPolicy(dryPaths()),enabled:true})
     d.getPoolAvailableUsd=async path=>path===2?60:100
     const dispatched:number[]=[]

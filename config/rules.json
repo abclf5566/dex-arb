@@ -23,8 +23,6 @@
       "kaspa": "kcc20:<64 lowercase hex covenantId>, krc20:<64 lowercase hex hashRev>, or evm:<202555|38833>:0x<40 hex EIP-55 checksummed address>; matching integer decimals 0..255 required"
     }
   },
-  "maxAutoExecuteUsdt": 20,
-  "overThresholdPolicy": "require_explicit_user_confirmation",
   "newStrategyPolicy": "alert_only",
   "newPoolPolicy": "alert_only",
   "forbidPrivateKeyLogging": true,

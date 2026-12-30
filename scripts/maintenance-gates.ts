@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { isTerminal, type LedgerRecord } from '../src/core/ledger.ts'
@@ -235,4 +236,51 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
     ['Credential names from registry', () => hardcodedCredentialNames(sources, root)],
     ['Raw endpoint reasons', () => rawEndpointNotes(sources)],
   ]
+}
+
+// Match the code that the current check will commit, is developing, or has already committed.
+export function docsSyncChangedFiles(root = '.'): string[] {
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
+  const list = (s: string) => s.split('\0').filter(Boolean)
+  try {
+    let changed: string[]
+    const snapshot = process.env.ARB_CHECK_CHANGED_FILES
+    if (snapshot !== undefined && !existsSync(join(root, '.git'))) {
+      changed = JSON.parse(snapshot)
+    } else {
+      if (!existsSync(join(root, '.git'))) throw Error('missing_git_metadata')
+      const diff = (...args: string[]) => list(git('diff', '--name-only', '-z', '--no-renames', ...args, '--'))
+      changed = diff('--cached')
+      if (!changed.length && !process.env.ARB_CHECK_STAGED) {
+        const head = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, stdio: 'ignore' }).status === 0
+        changed = [...(head ? diff('HEAD') : diff()), ...list(git('ls-files', '--others', '--exclude-standard', '-z'))]
+        if (!changed.length && head) {
+          const parent = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD~1'], { cwd: root, stdio: 'ignore' }).status === 0
+          changed = parent ? diff('HEAD~1', 'HEAD') :
+            list(git('diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD'))
+        }
+      }
+    }
+    if (!Array.isArray(changed) || changed.some(f => typeof f !== 'string')) throw Error('invalid_changed_files')
+    return changed
+  } catch {
+    throw Error('Cannot determine changed files for Docs & Roadmap sync.')
+  }
+}
+
+function docsChangeAllowed(changed: string[]) {
+    if (!changed.some(f => f.startsWith('src/'))) return true
+    if (changed.some(f => f === 'config/roadmap.json' || f.startsWith('docs/') || f === 'README.md' ||
+      f === 'README' || f === 'AGENTS.md')) return true
+    console.error('Changes in src/ require a matching change in config/roadmap.json, docs/, README.md or AGENTS.md.')
+    return false
+}
+
+export function docsAndRoadmapSync(root = '.') {
+  try { return docsChangeAllowed(docsSyncChangedFiles(root)) }
+  catch (e) {
+    console.error(e instanceof Error ? e.message : 'Cannot determine changed files for Docs & Roadmap sync.')
+    return false
+  }
 }

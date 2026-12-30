@@ -114,7 +114,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     const tick=report
                     await bounded(d.router.submit({
                         venue:profile.exchange, report, signal:abort, usd, threshold:minEdgeBps, remaining:remaining/100, log,
-                        eligible:(path,total)=>slots[path-1].cooldownUntil<=now() && (!funding || total<=funding.cap || o.confirmOverLimit),
+                        eligible:(path)=>slots[path-1].cooldownUntil<=now(),
                         execute:async(choice,leg)=>{
                             check()
                             const path=choice.path
@@ -122,7 +122,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                             if(!target || signal.aborted || blocked.has(choice.asset) || cents(leg.usd)>remaining)return false
                             lock.pulse()
                             const execute=path===1?d.executePath1??executePath1:d.executePath2??executePath2
-                            const request={symbol:target.symbol,target,usd:leg.usd,dryRun:!live,confirmed:o.confirmOverLimit,
+                            const request={symbol:target.symbol,target,usd:leg.usd,dryRun:!live,
                                 returnSuiToCex:config.returnSuiToCex && path===1 && !funds?.native.retain,
                                 tradeId:tradeId(path,profile.id+':'+choice.asset,leg.usd,Date.now())}
                             const result=await execute(request,{config,corridor:profile,sharedWallet:true,publicClients:d.publicClients})
@@ -153,7 +153,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     const execute=path===1?d.executePath1??executePath1:d.executePath2??executePath2
                     slot.active=(async()=>{
                         const returnSuiToCex = config.returnSuiToCex && path === 1 && !funds?.native.retain
-                        const request={tradeId:id,returnSuiToCex,symbol,target,usd:size,confirmed:o.confirmOverLimit,dryRun:!live}
+                        const request={tradeId:id,returnSuiToCex,symbol,target,usd:size,dryRun:!live}
                         const result=await execute(request,{config,corridor:profile,
                             sui:d.createSuiAdapter?.(live),publicClients:d.publicClients})
                         trades++

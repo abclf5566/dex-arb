@@ -14,7 +14,7 @@ const record = { tradeId: 'test', symbol: 'X', usd: 10, dryRun: true, at: Date.n
 function fixture() {
     const logs: string[] = [], counts = { book: 0, meta: 0, mid: 0 }
     const o: WatchOptions = { ledgerPath: mkdtempSync(tmpdir() + '/watch-rl-') + '/ledger', maxTicks: 4, paths: [1], usd: 100,
-        minEdgeBps: 50, maxSlippageBps: 50, live: false, confirmOverLimit: false, disableCircuitBreaker: true, cooldownSec: 0 }
+        minEdgeBps: 50, maxSlippageBps: 50, live: false, disableCircuitBreaker: true, cooldownSec: 0 }
     const d: WatchDeps = {
         discoverTargets: async () => targets,
         publicClients: {

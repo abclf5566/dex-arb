@@ -26,7 +26,6 @@ export interface WatchOptions {
     depthSafetyMultiplier?: number
     depthBandBps?: number
     live: boolean
-    confirmOverLimit: boolean
     disableCircuitBreaker: boolean
     ledgerPath: string
 }

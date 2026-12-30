@@ -66,7 +66,7 @@ function remoteChecks(c: Corridor, file?: string) {
     if (realpathSync('.') !== root) throw Error('run_from_release_root')
     const sha = releaseSha(root)
     acceptChecks(c, JSON.parse(readFileSync(file ?? join(root, 'CHECK_PROOF.json'), 'utf8')), sha, {
-        config: () => { validateAdapters(c); const p = loadPolicy(); return !!p.owner && p.cap > 0 },
+        config: () => { validateAdapters(c); const p = loadPolicy(); return !!p.owner },
         credentials: () => hasCredentials(c.exchange),
     })
     console.log(JSON.stringify({ event: 'checks_accepted', corridor: c.id, sha }))

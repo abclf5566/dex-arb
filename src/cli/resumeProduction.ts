@@ -9,7 +9,7 @@ import type { WatchDeps } from '../execution/corridor/watchTypes.ts'
 import { canonicalCoinTypeMatches } from '../strategies/kucoin-sui-arb/tokens.ts'
 
 export async function resumeProduction(o: {
-    id: string; venue?: string; symbol?: string; usd?: string; confirmed?: boolean
+    id: string; venue?: string; symbol?: string; usd?: string
     config: KucoinSuiExecConfig; deps: WatchDeps
 }) {
     const corridor = o.deps.corridor ?? (o.venue !== undefined ? corridorFor(o.venue) : primary)
@@ -34,7 +34,7 @@ export async function resumeProduction(o: {
         const deps: Dependencies = { config: o.config, corridor,
             resumeDeposit: true, sui: o.deps.createSuiAdapter?.(true), publicClients: o.deps.publicClients }
         return await (o.deps.executePath2 ?? executePath2)({
-            symbol: last.symbol, usd: last.usd, target: matches[0], tradeId: o.id, confirmed: o.confirmed, dryRun: false
+            symbol: last.symbol, usd: last.usd, target: matches[0], tradeId: o.id, dryRun: false
         }, deps)
     } finally {
         for (const lock of locks.reverse()) lock.release()

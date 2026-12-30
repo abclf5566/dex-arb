@@ -4,7 +4,7 @@ import { toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, type loadPolicy } from './riskGuard.ts'
 
 export function liveLimits(c: Corridor, policy: ReturnType<typeof loadPolicy>, usd: number, closedLoop = false) {
-    if (policy?.enabled !== true || policy.owner !== defaults.whitelistedSuiAddress || !Number.isFinite(policy.cap) || policy.cap <= 0)
+    if (policy?.enabled !== true || policy.owner !== defaults.whitelistedSuiAddress)
         throw Error('live_switches_disabled')
     const rollout = closedLoop ? 'contract' : 'loop'
     assertStage(c,rollout,policy.owner)

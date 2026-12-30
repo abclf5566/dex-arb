@@ -43,7 +43,7 @@ node scripts/reconcile.ts --trade-id <id> --ledger /opt/dex-arb/shared/ledger/cl
 | `corridor_skipped` | `scripts/watch.ts` `selectWatchCorridors` | 缺該所憑證或未指定模式 |
 | `corridor_paused`、`watch_rejected` | `scripts/watch.ts` | 看 `reason` |
 | `live_switches_disabled` | `liveLimits.ts`、`riskGuard.ts` `loadPolicy` | 三份共用設定的實盤開關與錢包 |
-| `confirmation_required` | `scripts/exec-kucoin-sui.ts`、`engineSetup.ts` | 缺 `--confirm-live`，或超過自動額度缺 `--confirm-over-limit` |
+| `confirmation_required` | `scripts/exec-kucoin-sui.ts` | 實盤缺 `--confirm-live`，或同時指定 `--live` 與 `--dry-run` |
 | `rollout_required_*`、`missing_account_binding` | `src/core/rollout.ts` | 驗收收據、走廊設定或 API Key 是否變動 |
 | `invalid_watch_budget`、`capital_not_configured` | `liveLimits.ts`、`src/core/corridors.ts` | `--usd` 或 `ARB_TOTAL_USD_CENTS` |
 | `watch_daemon_already_running` | `src/core/watchLock.ts` | 是否有另一個 watch |

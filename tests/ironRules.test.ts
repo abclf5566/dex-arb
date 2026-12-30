@@ -9,7 +9,6 @@ const SUI_SUI = "0x2::sui::SUI";
 test("rules.json encodes every iron rule", () => {
   const r = JSON.parse(readFileSync(new URL("../config/rules.json", import.meta.url), "utf8"));
   assert.equal(r.matchByTokenNameAllowed, false);
-  assert.equal(r.maxAutoExecuteUsdt, 20);
   assert.equal(r.newStrategyPolicy, "alert_only");
   assert.equal(r.newPoolPolicy, "alert_only");
   assert.equal(r.forbidPrivateKeyLogging, true);

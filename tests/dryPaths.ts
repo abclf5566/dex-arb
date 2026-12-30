@@ -6,7 +6,7 @@ export function dryPaths(){
     const dir=mkdtempSync(tmpdir()+'/dry-')
     function fixture(name:string, fields = {}){
         const dest=dir+'/'+name+'.json'
-        writeFileSync(dest,JSON.stringify({mode:'dry_run',liveTradingEnabled:false,maxAutoExecuteUsdt:20,...fields}))
+        writeFileSync(dest,JSON.stringify({mode:'dry_run',liveTradingEnabled:false,...fields}))
         return dest
     }
     const wallet={walletId:'sui-test-01',publicAddress:defaults.whitelistedSuiAddress,enabled:true,chain:'sui'}

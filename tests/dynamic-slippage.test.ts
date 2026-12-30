@@ -108,7 +108,7 @@ test('watch reports rejection context',async()=>{
     const d={edgeBps:34,slippageBps:120,effectiveSlippageBps:132.25}
     assert.equal(parseExecutionDiagnostics(formatExecutionDiagnostics({...d,edgeBps:NaN})).edgeBps,null)
     await exec.runWatchLoop({ledgerPath:mkdtempSync(tmpdir()+'/watch-')+'/ledger',maxTicks:1,paths:[1],usd:20,
-        minEdgeBps:50,maxSlippageBps:50,live:false,confirmOverLimit:false,disableCircuitBreaker:false},{
+        minEdgeBps:50,maxSlippageBps:50,live:false,disableCircuitBreaker:false},{
         discoverTargets:async()=>[target],publicClients,loadPolicy:()=>exec.loadPolicy(dryPaths()),
         executePath1:async()=>{throw Error('edge_or_slippage'+formatExecutionDiagnostics(d))},log:s=>logs.push(s)
     })

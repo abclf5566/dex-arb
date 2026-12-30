@@ -220,7 +220,6 @@ test('deposit and gas gates precede mutations',async()=>{
 test('disk policy, proxy, approval and canonical ledger fail closed',async()=>{
     assert.equal(exec.loadPolicy(dryPaths()).enabled,false)
     const {deps}=fixture()
-    await assert.rejects(exec.executePath1({...request,usd:21},deps),/confirmation_required/)
     deps.config!.proxyUrl='socks5h://localhost:9999'
     await assert.rejects(exec.executePath1(request,deps),/invalid_proxy/)
     delete deps.testPolicy

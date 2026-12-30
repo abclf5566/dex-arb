@@ -29,7 +29,6 @@ export function engineSetup(path: 1 | 2, r: Path1Request, deps: Dependencies) {
     const policy = dryRun ? undefined : deps.testPolicy ?? loadPolicy()
     if(!dryRun){
         if(!policy?.enabled||policy.owner!==c.whitelistedSuiAddress) throw Error('live_switches_disabled')
-        if(!Number.isFinite(policy.cap)||r.usd>policy.cap&&r.confirmed!==true) throw Error('confirmation_required')
     }
     const profileId = (deps.corridor ?? primary).id
     const bucketKey = profileId === primary.id ? r.symbol : profileId + ':' + r.symbol

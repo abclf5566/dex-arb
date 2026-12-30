@@ -103,8 +103,7 @@ export function loadPolicy(paths?:{wallets:string;executor:string;rules:string})
     const reserve=wallet.gasReserveSui??0.5
     if(!Number.isFinite(reserve)||reserve<0.5) throw Error('invalid_reserve')
     return {enabled:[w,b,r].every(x=>x.liveTradingEnabled===true)&&w.mode==='live'&&b.mode==='live'&&wallet.enabled===true,
-        owner:normalizeSuiHexAddress(wallet.publicAddress),reserve:BigInt(Math.ceil(reserve*1e9)),
-        cap:Math.min(20,r.maxAutoExecuteUsdt,b.maxAutoExecuteUsdt)}
+        owner:normalizeSuiHexAddress(wallet.publicAddress),reserve:BigInt(Math.ceil(reserve*1e9))}
 }
 export function assertGasReserve(balance:bigint,spend:bigint,reserve=loadPolicy().reserve){
     if(balance<reserve+spend) throw Error('insufficient_sui_gas_reserve')

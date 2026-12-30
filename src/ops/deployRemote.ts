@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { join } from 'node:path'
 import { corridorsOf, host, links, manifest, real, type Env, type Io } from './deployHost.ts'
 import { checkRelease, reuseNodeModules, rollbackGate } from './deployPlan.ts'
+import { verifyReusedRelease } from './deployReuse.ts'
 
 const smokeEntries = ['scripts/watch.ts', 'scripts/export-dashboard.ts', 'src/cli/closedLoopTest.ts']
 
@@ -32,6 +33,7 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
                 const markerStat = lstatSync(marker, { throwIfNoEntry: false })
                 const actual = existing.isDirectory() && markerStat?.isFile() ? readFileSync(marker, 'utf8').trim() : ''
                 if (actual !== sha) throw Error('Release exists with different or missing RELEASE_SHA: ' + ref)
+                verifyReusedRelease(target, bundle, shared, releases, stage, proof)
                 reused = true
                 io.log('Reusing existing release ' + target)
             } else {

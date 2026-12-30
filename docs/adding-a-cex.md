@@ -6,18 +6,7 @@
 
 在 `src/cex/registry.ts` 的 `venues` 新增一筆，`Venue` 型別由此推導。鍵名同時是 CCXT 交易所 ID。
 
-| 欄位 | 用途 |
-| --- | --- |
-| `proxy`、`passphrase`、`options` | 預設代理、是否需要 passphrase、CCXT 初始化選項。交易所要求 passphrase（KuCoin、Bitget）時必須設 `true`，否則缺 `_PASSPHRASE` 不會被視為缺憑證 |
-| `separator`、`orderParams` | 交易對分隔符；走 `unified.ts` 下單時的參數，自訂下單填 `null` |
-| `success`、`code`、`msg`、`failure` | 成功判定與原始業務碼、訊息的擷取 |
-| `missCodes`、`numericCode`、`emptyLookup`、`missMessage` | 查無訂單的證據 |
-| `addressProof` | `created`（須新建地址）或 `addressVerified`（讀回比對） |
-| `requiresCredentials` | 為 `true` 時缺憑證即跳過該所 |
-| `returnSuiToCex` | 單所啟動 watch 時，Path 1 是否預設把 SUI 回充交易所 |
-| `preview` | 沒有 API 憑證時，預演使用的公開費率來源 |
-
-每家交易所只需一組憑證，名稱由 `src/cex/registry.ts` 推導：`<VENUE>_API_KEY`、`<VENUE>_API_SECRET`，registry 的 `passphrase` 為 `true` 時再加 `<VENUE>_API_PASSPHRASE`，另有 `<VENUE>_PROXY`。Bitget 只需 `BITGET_API_KEY`、`BITGET_API_SECRET`、`BITGET_API_PASSPHRASE`。其他程式不得寫死這些變數名。CCXT 交易所 ID 必須與鍵名相同（例如 `bitget`）。
+依現有條目與 `Policy` 型別填寫能力。憑證環境變數由 `credentialEnv()` 推導；交易所要求 passphrase 時須設 `passphrase: true`。
 
 先用官方文件核對端點與簽名。文件網址可能改版並轉址到別的產品頁（Bitget 舊 `api-doc` 網址會轉到 UTA 介紹頁），此時改讀目前的文件目錄，並用公開端點的實際回應核對欄位。代理只接受 `direct` 或 `socks5h://127.0.0.1:<port>`。
 
@@ -32,7 +21,7 @@
 
 共用元件：
 
-- 新交易所預設使用 ccxt 統一方法，用原始端點必須註明理由。連線用 `ccxtFactory.ts`，優先走 `unified.ts`。統一方法拿不到實盤必要欄位（例如手續費內扣或外扣、提幣最小額、充提紀錄的 txId）時，才呼叫原始端點，並在 `src/cex/*Api.ts` 的呼叫處或上一行寫 `// raw-endpoint: <reason>`。第 16 道防線會擋下沒有這則註記的原始端點。帳戶模式交給 CCXT 偵測；Bitget 會探測 `/api/v3/account/settings`，統一帳戶走 v3。探測失敗時 CCXT 會把 `options.uta` 記成 Classic；若後續回 `40085`，這一輪失敗並刪除 `options.uta`，下一輪重新探測。Bitget 市場清單只載入現貨，並在同一個 CCXT 實例上快取 markets 與 currencies 10 分鐘。UTA 市價買單的 `qty` 可能是 `0`，委託金額在 `amount`；市價賣與限價單的數量仍在 `qty`。
+- 新交易所預設使用 ccxt 統一方法，用原始端點必須註明理由。連線用 `ccxtFactory.ts`，優先走 `unified.ts`。統一方法拿不到實盤必要欄位（例如手續費內扣或外扣、提幣最小額、充提紀錄的 txId）時，才呼叫原始端點，並在 `src/cex/*Api.ts` 的呼叫處或上一行寫 `// raw-endpoint: <reason>`。帳戶模式交給 CCXT 偵測；Bitget 會探測 `/api/v3/account/settings`，統一帳戶走 v3。探測失敗時 CCXT 會把 `options.uta` 記成 Classic；若後續回 `40085`，這一輪失敗並刪除 `options.uta`，下一輪重新探測。Bitget 市場清單只載入現貨，並在同一個 CCXT 實例上快取 markets 與 currencies 10 分鐘。UTA 市價買單的 `qty` 可能是 `0`，委託金額在 `amount`；市價賣與限價單的數量仍在 `qty`。
 - 交易所若只給小數位數（Bitget `pricePrecision` 等），要先換算成步進值再填 `MarketRules`。
 - 精度與查單用 `orderRules` 或 `contextualOrders`、`precision.ts`。
 - 充幣地址與提幣目的地檢查用 `src/adapters/sui.ts` 的 `suiTransfers`。
@@ -45,7 +34,7 @@
 
 1. 在 `src/adapters/index.ts` 的 `exchanges` 註冊 `create` 與 `discover`。
 2. 新增 `config/corridors/<id>.json`。
-3. 在 `src/core/closedLoopCaps.ts` 新增該走廊的 `legUsd`、`totalUsd`、`sequential`。額度要高於該所最小下單額。未登記會報 `missing_loop_policy`。
+3. 在 `src/core/closedLoopCaps.ts` 新增該走廊，額度依該所最小下單額決定。
 4. 新增共用 CEX 模組時登記到 `scripts/maintenance-gates.ts` 的 `sharedCex`。看板發布腳本依 `[A-Z]+_API_(KEY|SECRET|PASSPHRASE)` 比對環境變數值，不必再手寫清單。
 5. 在 `deploy/expected-scanned.json` 加入該走廊的 `scanned` 下限，並同步 `tests/deploy-plan.test.ts` 與 [deploy.md](deploy.md) 的預設值。
 6. 看板依 `registry.ts` 與走廊設定自動列出新交易所，只需確認缺憑證時不會讓匯出失敗。
@@ -93,7 +82,7 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 | 3 `loop` | `npm run test:closed-loop -- --venue <venue> --mode both --path1-symbol A --path2-symbol B --usd N --execute` | 兩筆已結算的 tradeId |
 
 - 第 2、3 關須先取得授權。`addressProof: 'created'` 要選尚未建址的代幣。
-- 第 3 關先不加 `--execute` 預演。每腿至少 1 USDT。允許虧損的驗收可加 `--allow-loss-test`。
+- 第 3 關先不加 `--execute` 預演。每腿下限依 `src/core/closedLoopCaps.ts`。允許虧損的驗收可加 `--allow-loss-test`。
 - 閉環帳本預設在 `ledger/closed-loop/<venue>.jsonl`，可用 `CLOSED_LOOP_LEDGER_DIR` 或優先的 `--ledger <絕對路徑>` 覆寫。不可使用正式執行帳本。有未決交易先對帳。
 - 閉環中的 Path 1 一律走 `return_to_cex`。`verifyLoop` 核對兩腿完整狀態序列後才升級到 `loop`。
 - 走廊設定一旦加入 `config/corridors/`，下一次部署就會把它列為預期走廊。缺憑證時的 `corridor_skipped`，或實盤缺少 `loop` 收據時的 `corridor_paused`（`rollout_required_loop`），都會讓部署驗證失敗並回滾。部署驗證依 rollout 收據判斷：收據 `stage` 未達 `loop`（含收據不存在）的新走廊列為選填，允許 `corridor_skipped`／`corridor_paused`，也不檢查 `scanned` 下限，並在輸出列出 `optional (stage=...)`。所以第 1 關的程式可以先部署。該走廊通過第 3 關、收據變成 `loop` 後，就和其他走廊一樣必過。細節見 [deploy.md](deploy.md)。

@@ -91,7 +91,8 @@ test('gate requires plugins, wallet coverage and TypeScript-only trees', async t
   assert.equal(await strategies(root), true)
 })
 
-import { docsAndRoadmapSync, moduleSizeAndReadability, archiveBoundary, liveConfigIndependentTests } from '../scripts/verify-hard-gates.ts'
+import { moduleSizeAndReadability, archiveBoundary, liveConfigIndependentTests } from '../scripts/verify-hard-gates.ts'
+import { docsAndRoadmapSync } from '../scripts/maintenance-gates.ts'
 
 function fixture(t: import('node:test').TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'gate-'))
@@ -100,26 +101,65 @@ function fixture(t: import('node:test').TestContext) {
   return { root, put: (path: string, data: string) => writeFileSync(join(root, path), data) }
 }
 
-test('documentation and roadmap must be present and current', t => {
+import { execFileSync } from 'node:child_process'
+
+test('source changes require synchronized documentation in staged, working and committed changes', t => {
   const { root, put } = fixture(t)
+  // Pre-commit hooks can export repository-specific Git variables; isolate the fixture repository.
+  const keys = Object.keys(process.env).filter(k => k.startsWith('GIT_') || k === 'ARB_CHECK_STAGED' || k === 'ARB_CHECK_CHANGED_FILES')
+  const saved = Object.fromEntries(keys.map(k => [k, process.env[k]!]))
+  for (const k of keys) delete process.env[k]
+  t.after(() => {
+    for (const k of Object.keys(process.env))
+      if (k.startsWith('GIT_') || k === 'ARB_CHECK_STAGED' || k === 'ARB_CHECK_CHANGED_FILES') delete process.env[k]
+    Object.assign(process.env, saved)
+  })
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, stdio: 'pipe' })
+  t.mock.method(console, 'error', () => {})
   assert.equal(docsAndRoadmapSync(root), false)
-  for (const doc of ['AGENTS.md', 'docs/adding-a-cex.md', 'docs/execution-lifecycle.md', 'docs/incident-playbook.md', 'docs/deploy.md']) put(doc, 'guide')
-  put('docs/REVIEW_CHECKLIST.md', 'review')
-  put('config/roadmap.json', '{}')
-  put('README.md', 'current')
-  assert.ok(docsAndRoadmapSync(root))
-  for (const bad of ['old.MJS', 'Dry-run  Only']) {
-    put('README.md', bad)
-    assert.equal(docsAndRoadmapSync(root), false)
-  }
-  put('README.md', 'current')
-  put('docs/execution-lifecycle.md', '  ')
+  git('init', '-q')
+  put('src/sub/a.ts', 'initial')
+  put('README.md', 'initial')
+  git('add', '.')
+  assert.equal(docsAndRoadmapSync(root), true)
+  git('commit', '-qm', 'initial')
+  assert.equal(docsAndRoadmapSync(root), true)
+
+  put('src/sub/a.ts', 'working')
   assert.equal(docsAndRoadmapSync(root), false)
-  put('docs/execution-lifecycle.md', 'guide')
-  for (const bad of ['{', 'null', '[]']) {
-    put('config/roadmap.json', bad)
-    assert.equal(docsAndRoadmapSync(root), false)
+  for (const doc of ['config/roadmap.json', 'docs/new.md', 'README.md', 'AGENTS.md']) {
+    put(doc, 'changed')
+    assert.equal(docsAndRoadmapSync(root), true, doc)
+    if (doc === 'README.md') put(doc, 'initial')
+    else rmSync(join(root, doc))
   }
+
+  git('add', 'src/sub/a.ts')
+  put('docs/new.md', 'unstaged documentation')
+  assert.equal(docsAndRoadmapSync(root), false)
+  git('add', 'docs/new.md')
+  assert.equal(docsAndRoadmapSync(root), true)
+  git('commit', '-qm', 'documented')
+  assert.equal(docsAndRoadmapSync(root), true)
+
+  git('mv', 'src/sub/a.ts', 'tests/a.ts')
+  assert.equal(docsAndRoadmapSync(root), false)
+  git('commit', '-qm', 'undocumented move')
+  assert.equal(docsAndRoadmapSync(root), false)
+  put('src/sub/new.ts', 'untracked')
+  assert.equal(docsAndRoadmapSync(root), false)
+  put('docs/new.md', 'another change')
+  assert.equal(docsAndRoadmapSync(root), true)
+  rmSync(join(root, 'src/sub/new.ts'))
+  put('docs/new.md', 'unstaged documentation')
+  put('tests/a.ts', 'test only')
+  git('add', '.')
+  process.env.ARB_CHECK_STAGED = '1'
+  assert.equal(docsAndRoadmapSync(root), true)
+  put('src/sub/staged.ts', 'new')
+  git('add', 'src')
+  assert.equal(docsAndRoadmapSync(root), false)
 })
 
 test('source size boundaries and exceptions', t => {

@@ -255,7 +255,6 @@ test('runWatchLoop dispatches stepped-down optimal size and logs bestUsd + depth
     depthSafetyMultiplier: 1.5,
     depthBandBps: 150,
     live: false,
-    confirmOverLimit: false,
     disableCircuitBreaker: false,
   }
   const d: WatchDeps = {

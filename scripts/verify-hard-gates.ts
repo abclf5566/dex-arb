@@ -5,7 +5,7 @@ import { corridors } from '../src/core/corridors.ts'
 import { loopPolicy, MIN_LIVE_LOOP_USD } from '../src/core/closedLoopCaps.ts'
 import { primary, validateAdapters } from '../src/adapters/index.ts'
 import { validateStrategyModule } from '../src/strategies/contract.ts'
-import { maintenanceGates } from './maintenance-gates.ts'
+import { docsAndRoadmapSync, maintenanceGates } from './maintenance-gates.ts'
 
 const rules: [string, RegExp][] = [
   ['api-key', /sk-(?:proj|live)-/g],
@@ -135,17 +135,6 @@ export async function strategies(root = '.') {
   return ok
 }
 
-export function docsAndRoadmapSync(root = '.') {
-  const read = (path: string) => readFileSync(join(root, path), 'utf8')
-  try {
-    const roadmap: unknown = JSON.parse(read('config/roadmap.json'))
-    return roadmap !== null && typeof roadmap === 'object' && !Array.isArray(roadmap) &&
-      ['AGENTS.md', 'docs/adding-a-cex.md', 'docs/execution-lifecycle.md', 'docs/incident-playbook.md',
-        'docs/deploy.md', 'docs/REVIEW_CHECKLIST.md'].every(path => read(path).trim().length > 0) &&
-      !/\.mjs\b|dry-run\s+only/i.test(read('README.md'))
-  } catch { return false }
-}
-
 function inspect(root: string, dirs: string[], suffix: string, valid: (text: string) => boolean) {
   try {
     for (const dir of dirs) {
@@ -184,7 +173,7 @@ export function liveConfigIndependentTests(root = '.') {
 
 function checkRules() {
   const r = config('rules')
-  return r.matchByTokenNameAllowed === false && r.maxAutoExecuteUsdt === 20 &&
+  return r.matchByTokenNameAllowed === false &&
     r.forbidPrivateKeyLogging === true && r.blockUnapprovedExternalTransfers === true
 }
 

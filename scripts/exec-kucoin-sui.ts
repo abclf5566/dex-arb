@@ -6,7 +6,7 @@ import { runWatchLoop, type WatchDeps, loadPolicy, redactErrorMessage, simulateR
 import {pathToFileURL} from 'node:url'
 import { resumeProduction } from '../src/cli/resumeProduction.ts'
 import { corridorFor } from '../src/adapters/index.ts'
-import { warnDeprecatedDepositFlag } from '../src/cli/deprecatedDepositFlag.ts'
+import { warnDeprecatedDepositFlag, warnDeprecatedConfirmOverLimitFlag } from '../src/cli/deprecatedDepositFlag.ts'
 export async function runCli(args:string[], deps: WatchDeps = {}) {
     try {
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
@@ -18,6 +18,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
             }
         });
         if (v['atomic-deposit-ptb']) warnDeprecatedDepositFlag()
+        if (v['confirm-over-limit']) warnDeprecatedConfirmOverLimitFlag()
         if (v.preflight && !v.watch) throw Error('invalid_watch_option')
         const resuming = v['resume-trade-id'] !== undefined
         if (v.venue !== undefined && !resuming) throw Error('invalid_arguments')
@@ -42,7 +43,7 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
             if (simulations) throw Error('invalid_arguments')
             const paths = v.paths ?? '1,2'
             if (!['1','2','1,2'].includes(paths)) throw Error('invalid_paths')
-            return await runWatchLoop({ ...config, preflight:v.preflight, live: !!v.live, confirmOverLimit: v['confirm-over-limit'] === true,
+            return await runWatchLoop({ ...config, preflight:v.preflight, live: !!v.live,
                 usd: Number(v.usd), paths: paths.split(',').map(Number) as (1|2)[],
                 symbols: ! (v.symbols === undefined || v.symbols === 'ALL') ? v.symbols.split(',') : 'ALL',
                 concurrency:Number(v.concurrency??6),tickTimeoutMs:Number(v['tick-timeout-sec']??30)*1000,
@@ -53,10 +54,10 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         }
         if (v['simulate-transfer']) return await simulateTransferPtb(Number(v.usd ?? 1))
         if (resuming) return await resumeProduction({ id: v['resume-trade-id']!, venue: v.venue, symbol: v.symbol, usd: v.usd,
-            confirmed: v['confirm-over-limit'], config, deps: { ...deps, corridor } })
+            config, deps: { ...deps, corridor } })
         if (!v.symbol || !v.usd || !simulations && !['1','2'].includes(v.path ?? '')) throw Error('invalid_arguments')
         if (v['simulate-roundtrip']) return await simulateRoundTripPtb(v.symbol, Number(v.usd), config.maxSlippageBps)
-        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps):await (v.path === '1' ? deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],confirmed:v['confirm-over-limit'],dryRun: !v.live }, { config,corridor:deps.corridor,sui:deps.createSuiAdapter?.(v.live ?? false) });
+        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps):await (v.path === '1' ? deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],dryRun: !v.live }, { config,corridor:deps.corridor,sui:deps.createSuiAdapter?.(v.live ?? false) });
         return result
     } catch (err) {
         throw Error(redactErrorMessage(err))

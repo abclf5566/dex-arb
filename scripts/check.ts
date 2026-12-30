@@ -1,3 +1,4 @@
+import { docsSyncChangedFiles } from './maintenance-gates.ts'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -23,12 +24,13 @@ function linuxCheck() {
             git('-c', 'core.safecrlf=false', 'add', '--', 'src/**/*.ts', 'scripts/*.ts', 'tests/*.ts', 'config/corridors/*.json')
             tree = git('write-tree').toString().trim()
         }
+        const changed = JSON.stringify(docsSyncChangedFiles())
         const protectedFiles = ['config/rules.json', 'src/bots/executor/bot.config.json']
         if (git('diff', '--name-only', 'HEAD', tree, '--', ...protectedFiles).length) throw Error('protected_config_changed')
         const tar = git('-c', 'core.autocrlf=false', 'archive', '--format=tar', tree, '--', '.',
             ':(exclude)ledger', ':(exclude).env*', ':(exclude)config/wallets.json')
         // Exercise release-directory version detection on the archived snapshot without copying .git.
-        run('docker', ['run', '--rm', '-i', '-w', '/repo/' + tree, 'node:24-bookworm', 'bash', '-ec',
+        run('docker', ['run', '--rm', '-i', '-e', 'ARB_CHECK_CHANGED_FILES=' + changed, '-w', '/repo/' + tree, 'node:24-bookworm', 'bash', '-ec',
             'tar xf - && npm ci --no-audit --no-fund && npm run check'], tar)
     } finally {
         rmSync(tmp, { recursive: true, force: true })

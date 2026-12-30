@@ -17,10 +17,13 @@
 範本在 `deploy/`，watch 預設為預演。看板 deploy key 在 `/opt/dex-arb/shared/dashboard_deploy_key`。線上 `/opt/dex-arb/shared/watch.env` 的參數：
 
 ```sh
-WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1,2 --usd 50 --min-edge-bps 50 --live --confirm-live --confirm-over-limit --disable-circuit-breaker --proxy direct"
+WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1,2 --usd 50 --min-edge-bps 50 --live --confirm-live --disable-circuit-breaker --proxy direct"
 ```
 
 修改 CLI 參數解析時須保持這組參數可用。上線 Path 2 兩段交易版本時，執行官從 `/opt/dex-arb/shared/watch.env` 的 `WATCH_ARGS` 移除 `--atomic-deposit-ptb`。若舊參數仍存在，嚴格模式的 CLI 不會因它啟動失敗：每個程序忽略該參數並發出一次 `deprecated_option_ignored` 警告。Path 2 一律分兩筆交易；多所 watch 與 Gate、Bybit、Bitget 單所 watch 的 Path 1 回充行為不變。若單獨執行 KuCoin watch 或手動指令原本靠舊旗標回充 Path 1，改用 `--return-sui-to-cex`。
+
+部署移除 20 USDT 確認規則的版本後，執行官從 `/opt/dex-arb/shared/watch.env` 的 `WATCH_ARGS` 移除 `--confirm-over-limit`。舊旗標仍會被接受並忽略，每個程序警告一次。實盤仍須 `--live --confirm-live`；單筆金額由 `--usd`、資金配置、深度動態 sizing 與 100 USDT 硬上限控制。
+程式不再讀取 `maxAutoExecuteUsdt` 與 `overThresholdPolicy`，東京 `shared` 設定檔保留這兩個舊欄位不影響執行。
 
 ## 指令
 
@@ -53,7 +56,7 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]   # 省略 SHA 時回到 prev
 判斷邏輯在 `src/ops/deployPlan.ts`，讀取在 `src/ops/deployHost.ts`，切換在 `src/ops/deployRemote.ts`，隨每次部署或回滾上傳。
 
 1. **驗版本**：確認工作區乾淨、目標是 `origin/master`，在本機跑 `npm run rollout -- local-checks`（內含完整 `npm run check`），產出綁定 SHA 的證明。
-2. **建 release**：把 `git archive <sha>` 解到暫存目錄，逐檔比對 sha256，再移入 `/opt/dex-arb/releases/<短sha>/`，並自動寫入 `RELEASE_SHA`（完整 SHA）與 `CHECK_PROOF.json`。證明缺少或 SHA 不符就中止。若 release 目錄已存在且 `RELEASE_SHA` 相同，沿用該目錄；該版本已在執行時不重啟。`RELEASE_SHA` 不同或缺少就中止。
+2. **建 release**：把 `git archive <sha>` 解到暫存目錄，逐檔比對 sha256，再移入 `/opt/dex-arb/releases/<短sha>/`，並自動寫入 `RELEASE_SHA`（完整 SHA）與 `CHECK_PROOF.json`。證明缺少或 SHA 不符就中止。若 release 目錄已存在且 `RELEASE_SHA` 相同，依本次上傳的 `manifest.sha256` 重新驗證檔案雜湊，並檢查全部共用 symlink 與 `node_modules`；驗證通過才以本次證明覆寫 `CHECK_PROOF.json` 並沿用該目錄，失敗就中止。該版本已在執行時不重啟。`RELEASE_SHA` 不同或缺少就中止。
 3. **node_modules**：只比對 `dependencies`、`devDependencies` 與 `package-lock.json`。三者與線上版相同就共用線上版的 `node_modules`，否則在新 release 內執行 `npm ci --omit=dev`。`description`、`scripts` 的變動不影響。
 4. **smoke check**：在 VPS 只載入 `watch`、看板與閉環入口，不執行。
 5. **symlink**（先移除同名的版控檔）：

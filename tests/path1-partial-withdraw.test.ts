@@ -32,7 +32,7 @@ test('Path 1 partial fill below the withdrawal minimum is recorded, sold back, a
     }
     const result = await executePath1({ ...first, usd: 2.5, returnSuiToCex: true }, {
         
-        ...f.deps, testPolicy: { enabled: true, owner: f.deps.testPolicy.owner, reserve: 500_000_000n, cap: 100 },
+        ...f.deps, testPolicy: { enabled: true, owner: f.deps.testPolicy.owner, reserve: 500_000_000n },
     })
     const rows = loadRecords(f.ledgerPath).filter(r => r.tradeId === first.tradeId)
     const states = rows.map(r => r.state)

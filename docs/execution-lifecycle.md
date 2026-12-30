@@ -11,7 +11,7 @@
 - `watchScanner.ts` 搭配 `src/core/dynamicSizing.ts`：依可用上限切 25/50/75/100% 檔位，要求最優價 150 bps 內深度至少為下單額 1.5 倍，挑符合 `minEdgeBps` 且 `netUsd` 最高者。
 - Path 2 淨利已扣 SUI 買回手續費與 SUI 提幣費。
 - 多所模式由 `coordinator.ts` 與 `src/core/routing.ts` 比較單所與 Path 2 跨所拆單。每所同時只跑一筆，拆單逐腿執行，任一腿未結算即停止。
-- 額度（`liveLimits.ts`）：未設 `ARB_TOTAL_USD_CENTS` 時每條走廊以 `--usd` 為在途上限，否則依 `allocationBps` 分配。
+- 額度（`liveLimits.ts`）：未設 `ARB_TOTAL_USD_CENTS` 時每條走廊以 `--usd` 為在途上限，否則依 `allocationBps` 分配。單筆不超過 100 USDT；超過 20 USDT 不需額外確認。
 - 簽名、資產、資金與 SUI 預留鎖都在程序內，同一帳戶或錢包只能有一個程序。
 
 ## Path 1：CEX 買入 → 鏈上換回 SUI

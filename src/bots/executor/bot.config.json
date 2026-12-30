@@ -10,8 +10,6 @@
     "user explicitly enables live mode",
     "per-trade rules pass"
   ],
-  "maxAutoExecuteUsdt": 20,
-  "overThresholdPolicy": "require_explicit_user_confirmation",
   "signingKeys": {
     "storedInProject": false,
     "logged": false,

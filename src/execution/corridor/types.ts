@@ -29,7 +29,6 @@ export interface Path1Request {
     coinType?: string;
     dryRun?: boolean;
     tradeId?: string;
-    confirmed?: boolean;
 }
 
 export type Path1Result = LedgerRecord & {
