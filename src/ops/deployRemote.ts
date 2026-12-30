@@ -1,10 +1,37 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync,
+    readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { corridorsOf, host, links, manifest, real, type Env, type Io } from './deployHost.ts'
 import { checkRelease, reuseNodeModules, rollbackGate } from './deployPlan.ts'
 import { verifyReusedRelease } from './deployReuse.ts'
 
 const smokeEntries = ['scripts/watch.ts', 'scripts/export-dashboard.ts', 'src/cli/closedLoopTest.ts']
+
+export function refreshDashboardTracking(shared: string, io: Pick<Io, 'log' | 'run'>) {
+    const pages = join(shared, 'dashboard-pages')
+    const key = join(shared, 'dashboard_deploy_key')
+    if (!existsSync(join(pages, '.git')) || !existsSync(key)) return
+    try {
+        accessSync(key, constants.R_OK)
+        let repo = ''
+        for (const name of ['dashboard.env', '.env']) {
+            const config = join(shared, name)
+            if (!existsSync(config)) continue
+            for (const line of readFileSync(config, 'utf8').split(/\r?\n/)) {
+                const entry = /^\s*DASHBOARD_REPO\s*=(.*)$/.exec(line)
+                if (entry) repo = entry[1].replace(/(^|\s)#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2').trim()
+            }
+            if (repo) break
+        }
+        if (!repo) return
+        const quotedKey = "'" + key.replaceAll("'", "'\\''") + "'"
+        const ssh = 'ssh -o BatchMode=yes -o ConnectTimeout=8 -o IdentitiesOnly=yes -i ' + quotedKey
+        const result = io.run('timeout', ['-k', '3', '20', 'env', 'GIT_SSH_COMMAND=' + ssh,
+            'git', '-C', pages, 'fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
+        if (result.status === 0) return io.log('dashboard_legacy_tracking_refreshed')
+    } catch { /* Rollback must remain available even if the dashboard is offline. */ }
+    io.log('WARNING dashboard_legacy_tracking_refresh_failed')
+}
 
 export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env, io: Io) {
     const file = (name: string) => existsSync(join(bundle, name)) ? readFileSync(join(bundle, name), 'utf8') : ''
@@ -86,6 +113,7 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
             if (gate.skipped) io.log('WARNING rolling back without waiting (' + gate.skipped + ')')
             return gate.wait
         }
+        if (mode === 'rollback') refreshDashboardTracking(shared, io)
         const watched = prev ? liveCorridors : corridorsOf(target)
         const blockers = waitIdle(mode === 'deploy' ? () => h.blockers(watched).blockers : beforeRollback(watched, undefined, env.ROLLBACK_FORCE === '1'))
         if (blockers.length) {
@@ -133,6 +161,7 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
             throw Error('Verification failed and no previous release')
         }
         // Give a trade opened by the failed release time to finish; parked trades must not block the way back.
+        refreshDashboardTracking(shared, io)
         let busy: string[]
         try { busy = waitIdle(beforeRollback(corridorsOf(target), true)) } catch (e) { busy = [String(e)] }
         if (busy.length) io.log('WARNING rolling back while busy: ' + busy.join(' '))

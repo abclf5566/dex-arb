@@ -4,6 +4,7 @@ export const DIRECT = 'direct'
 export const LOCAL_SOCKS = 'socks5h://127.0.0.1:10808'
 export type RawResponse = { code?: unknown; msg?: unknown; label?: unknown; retCode?: unknown; retMsg?: unknown }
 type Policy = {
+    ipv4Only?: boolean
     proxy: string
     passphrase: boolean
     options: object
@@ -30,6 +31,7 @@ const publicFees = { trade: 'public', withdrawal: 'missing_or_estimated' } as co
 // Lazy imports keep the dashboard and CLI independent of exchange clients.
 export const venues = Object.freeze({
     kucoin: {
+        ipv4Only: true,
         proxy: LOCAL_SOCKS, passphrase: true, options: spot, separator: '-',
         orderParams: o => ({ clientOrderId: o.clientOid, hf: true }),
         success: (s, d) => s === 200 && d?.code === '200000',

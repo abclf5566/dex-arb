@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { corridors, ledgerFor, supervise, type Corridor } from '../src/core/corridors.ts'
@@ -46,6 +47,10 @@ export function selectWatchCorridors(selector: string | undefined, env: Record<s
     return { profiles, skipped: [] as { corridor: string; reason: string }[] }
 }
 
+export function startupDelayMs(index: number) {
+    return index * 3000
+}
+
 async function main() {
     const argv = process.argv.slice(2)
     const selector = argv.find(arg => arg.startsWith('--venue='))
@@ -69,6 +74,8 @@ async function main() {
     const returnSuiToCex = !!(router || profiles.some(c=>policyFor(c.exchange).returnSuiToCex))
     const results = await supervise(profiles, async corridor => {
         try {
+            const delay = startupDelayMs(profiles.indexOf(corridor))
+            if (delay) await sleep(delay)
             const result = await runCli(args, { corridor, router, returnSuiToCex })
             if (result.state === 'stopped') return true
             if (result.state === 'preflight_ok') {

@@ -10,14 +10,15 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
 - `src/core/`：走廊設定、交易生命週期、帳本、跨所路由、動態選額、滑點、併發鎖與驗收。
 - `src/cex/`：交易所註冊表（`registry.ts`）、各所轉接器、共用下單、費率、限流與錯誤；新增交易所見 [adding-a-cex.md](docs/adding-a-cex.md)。
 - `src/adapters/`：把走廊綁定到 CEX 與 Sui 轉接器。
-- `src/execution/corridor/`：所有交易所共用的監控、兩條交易路徑、風控、Path 2 充值轉帳與結算。
+- `src/execution/corridor/`：所有交易所共用的監控、兩條交易路徑、風控、Path 2 充值轉帳與結算。多走廊依序間隔 3 秒啟動，每輪預設逾時 60 秒。
 - `src/execution/sui/`：Sui 交易建置、送出與錢包金鑰載入。
 - `src/strategies/`：策略外掛介面，以及共用的淨利計算、代幣正規化與 Aftermath 客戶端。
 - `src/rules/`：代幣身分、轉帳目的地驗證與機密遮罩。
 - `src/cli/`：閉環驗收與正式帳本 Path 2 續跑。
 - `src/ops/`：部署、回滾與對帳；事故見 [incident-playbook.md](docs/incident-playbook.md)，部署見 [deploy.md](docs/deploy.md)。
 - `src/bots/`：執行官的實盤開關設定。
-- `src/dashboard/`、`dashboard/`：看板只讀引擎快照與帳本。新交易所沿用共用取樣流程，匯出端禁止建立交易所客戶端或補查遠端餘額。看板快取不得用於風控或對帳。共用 `signalDashboard` 合併事件，時間戳、耗時、記憶體與心跳不得單獨觸發發布。新增欄位須同步檢查快照與匯出兩層的變動判斷。
+- `src/dashboard/`、`dashboard/`：看板只讀引擎快照與帳本。新交易所沿用共用取樣流程，匯出端禁止建立交易所客戶端或補查遠端餘額。看板快取不得用於風控或對帳。
+  共用 `signalDashboard` 合併事件，時間戳、耗時、記憶體與心跳不得單獨觸發發布。新增欄位須同步檢查快照與匯出兩層的變動判斷。
 - `scripts/`：監控、執行、驗收、部署與檢查的命令入口。
 - `config/`：共用規則、交易所與走廊設定；`deploy/`：systemd 單元與部署預設值。
 
@@ -28,4 +29,5 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
 - 結果不確定的寫入（下單、提幣、內轉、建址、簽送）禁止重送，保留本金待對帳。Path 2 續跑先確認第二筆 digest 未上鏈，只重送同一筆已記錄交易；僅鏈上確定失敗時才建立新轉帳。失敗結果只經 `src/core/outcome.ts` 寫入帳本。
 - 不輸出或提交金鑰、`.env`、`config/wallets.json`、`ledger/`。未經老闆確認，不改 `config/rules.json` 與 `src/bots/executor/bot.config.json`。
 - 沒有明確授權不得動用資金、建立真實地址或部署。部署只由套利錢包執行官執行。
-- 協定或資金語意改變時提升 `adapterRevision` 並重跑三關。禁止手填、複製驗收紀錄或用 mock 解鎖。豁免須經 PM／老闆確認，並在 `config/roadmap.json` 寫明理由、適用的 commit、上線後驗證方式與異常處置。`c437008`：PM 2026-12-30 核准豁免，只適用該 commit。
+- 協定或資金語意改變時提升 `adapterRevision` 並重跑三關。禁止手填、複製驗收紀錄或用 mock 解鎖。
+  豁免須經 PM／老闆確認，並在 `config/roadmap.json` 寫明理由、適用的 commit、上線後驗證方式與異常處置。`c437008`：PM 2026-12-30 核准豁免，只適用該 commit。

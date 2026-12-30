@@ -33,6 +33,34 @@ function credentials(venue:Venue,env:Env,override?:Credentials) {
 }
 type Auth=ReturnType<typeof credentials>
 const pool=new Map<string,Promise<Clients[Venue]>>()
+let publicIPv4: import('undici').Agent | undefined
+async function useIPv4(api: Clients[Venue]) {
+    const { Agent } = await import('undici')
+    const defaults = api.getDispatcherOptions(true)
+    const options = { ...defaults, autoSelectFamily: false, connect: { ...defaults.connect, family: 4, autoSelectFamily: false } }
+    if (api.fetchImplementation) {
+        // Node's built-in Undici fetch accepts a dispatcher even when CCXT skips its own.
+        const dispatcher = publicIPv4 ??= new Agent(options)
+        api.fetchImplementation = (url: string, init: RequestInit) => {
+            const params = { ...init, dispatcher, redirect: 'error' as const }
+            return fetch(url, params)
+        }
+        return
+    }
+    const dispatcher = new Agent(options)
+    const load = api.loadFetchImplementation.bind(api)
+    api.loadFetchImplementation = async () => {
+        await load()
+        api.fetchDispatcher = dispatcher
+    }
+    // CCXT skips the loader on subsequent requests.
+    const setProxy = api.setFetchProxyOptions.bind(api)
+    api.setFetchProxyOptions = (...args) => {
+        api.fetchDispatcher = dispatcher
+        setProxy(...args)
+    }
+}
+
 async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:typeof fetch) {
     const ccxt=await import('ccxt')
     const opts = { ...venues[venue].options, maxRetriesOnFailure: 0 }
@@ -48,6 +76,7 @@ async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:
         api.fetchMarkets = (params = {}) => loadMarketsFromExchange({ ...params, uta: false })
     }
     if(request || !auth)api.fetchImplementation=(url:string,init:RequestInit)=>(request??fetch)(url,{...init,redirect:'error'})
+    if (!request && proxy === DIRECT && policyFor(venue).ipv4Only) await useIPv4(api)
     const secrets=auth?[auth.apiKey,auth.secret,auth.password??'']:[]
     api.handleErrors=(status,_reason,_url,_method,headers,_body,response)=>{
         const data=response as RawResponse|undefined

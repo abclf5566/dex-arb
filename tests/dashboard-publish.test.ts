@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { appendFileSync, closeSync, openSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -11,10 +11,29 @@ test('dashboard publish recovers from a lost acknowledgement, preserves concurre
     const remote = join(home, 'remote.git'), pages = join(home, 'pages'), key = join(home, 'dummy')
     const env = { PATH: home + ':' + process.env.PATH, HOME: home, DASHBOARD_REPO: remote, DASHBOARD_DIR: pages,
         APP_DIR: resolve('.'), LEDGER_DIR: join(home, 'ledger'), DASHBOARD_SSH_KEY: key, GIT_CONFIG_NOSYSTEM: '1' }
-    const git = (...args: string[]) => execFileSync('/usr/bin/git', args, { encoding: 'utf8', env, cwd: home }).trim()
+    // File-backed output also works in sandboxes that restrict socket pairs.
+    const runLocal = (cmd: string, args: string[], MODE = '') => {
+        const output = [join(home, 'stdout'), join(home, 'stderr')]
+        const [out, err] = output.map(file => openSync(file, 'w'))
+        try {
+            const result = spawnSync(cmd, args, { env: { ...env, MODE }, cwd: home, stdio: ['ignore', out, err], timeout: 20000 })
+            if (result.error) throw result.error
+            return { status: result.status, stdout: readFileSync(output[0], 'utf8'), stderr: readFileSync(output[1], 'utf8') }
+        } finally {
+            closeSync(out)
+            closeSync(err)
+        }
+    }
+    const git = (...args: string[]) => {
+        const result = runLocal('/usr/bin/git', args)
+        assert.equal(result.status, 0, result.stderr)
+        return result.stdout.trim()
+    }
     const head = () => git('--git-dir', remote, 'rev-parse', 'main')
     git('init', '-q', '--bare', '-b', 'main', remote)
     git('init', '-q', '-b', 'main', pages)
+    git('-C', pages, 'remote', 'add', 'origin', remote)
+    const tracking = () => git('-C', pages, 'rev-parse', 'origin/main')
     mkdirSync(env.LEDGER_DIR)
     writeFileSync(key, '')
     writeFileSync(join(pages, 'extra'), 'must stay local')
@@ -34,8 +53,7 @@ test('dashboard publish recovers from a lost acknowledgement, preserves concurre
         'fi',
         'exec /usr/bin/git "$@"',
     ].join('\n'), { mode: 0o755 })
-    const run = (MODE: string) => spawnSync('bash', [resolve('scripts/publish-dashboard.sh')],
-        { env: { ...env, MODE }, cwd: home, encoding: 'utf8', timeout: 20000 })
+    const run = (mode: string) => runLocal('bash', [resolve('scripts/publish-dashboard.sh')], mode)
     const pending = join(env.LEDGER_DIR, 'dashboard.pending')
     writeFileSync(pending, '')
     const lost = run('lost')
@@ -48,6 +66,8 @@ test('dashboard publish recovers from a lost acknowledgement, preserves concurre
     const retry = run('normal')
     assert.equal(retry.status, 0, retry.stderr)
     assert.equal(head(), accepted, 'the identical accepted tree only needs acknowledgement')
+    assert.match(retry.stdout, /dashboard_tracking_adopted/)
+    assert.equal(tracking(), accepted)
     assert.ok(existsSync(join(pages, '.published')))
     const unchanged = run('offline')
     assert.equal(unchanged.status, 0, unchanged.stderr)
@@ -60,13 +80,22 @@ test('dashboard publish recovers from a lost acknowledgement, preserves concurre
     assert.equal(existsSync(pending), true, 'events arriving during a push survive')
     assert.equal(existsSync(join(pages, '.published')), false)
     assert.equal(git('--git-dir', remote, 'log', '-1', '--format=%s', 'main'), 'rival')
+    const rival = head()
+    const refusal = run('normal')
+    assert.equal(refusal.status, 1)
+    assert.ok(refusal.stderr.includes('dashboard_remote_unknown ' + rival))
+    assert.equal(head(), rival)
+    assert.equal(tracking(), accepted)
+    appendFileSync(join(pages, '.published-commits'), rival + '\n')
     const recover = run('normal')
+    assert.match(recover.stdout, /dashboard_tracking_adopted/)
+    assert.equal(tracking(), head())
     assert.equal(recover.status, 0, recover.stderr)
     assert.equal(existsSync(pending), false)
     assert.equal(JSON.parse(git('--git-dir', remote, 'show', 'main:status.json')).operations.inFlightCount, 1)
     assert.equal(git('--git-dir', remote, 'rev-list', '--count', 'main'), '1')
     assert.deepEqual(git('--git-dir', remote, 'ls-tree', '--name-only', 'main').split('\n'), ['.nojekyll', 'index.html', 'status.json'])
-    assert.equal(readFileSync(join(home, 'events'), 'utf8'), 'fetched\npushed\nfetched\nfetched\nfetched\npushed\nfetched\npushed\n')
+    assert.equal(readFileSync(join(home, 'events'), 'utf8'), 'fetched\npushed\nfetched\nfetched\nfetched\npushed\nfetched\nfetched\npushed\n')
     assert.equal(readFileSync(join(pages, '.git', 'index.lock'), 'utf8'), 'abandoned')
     const history = join(pages, '.delivery.json')
     const plan = JSON.parse(readFileSync(history, 'utf8'))
@@ -80,4 +109,48 @@ test('dashboard publish recovers from a lost acknowledgement, preserves concurre
     writeFileSync(history, JSON.stringify({ ...plan, times: [] }))
     assert.equal(run('normal').status, 0)
     assert.equal(JSON.parse(git('--git-dir', remote, 'show', 'main:status.json')).operations.settledCount, 1)
+    assert.equal(tracking(), head())
+    assert.equal(git('-C', pages, 'ls-files'), 'extra')
+    git('-C', pages, 'update-ref', 'refs/heads/main', accepted)
+    git('-C', pages, 'push', '-q', '--force-with-lease', 'origin', 'main')
+    assert.equal(head(), accepted)
+})
+
+test('rollback refresh only fetches tracking when configured and tolerates failure', async t => {
+    const { refreshDashboardTracking } = await import('../src/ops/deployRemote.ts')
+    const shared = mkdtempSync(join(tmpdir(), "rollback's files-"))
+    t.after(() => rmSync(shared, { recursive: true, force: true }))
+    const pages = join(shared, 'dashboard-pages')
+    mkdirSync(join(pages, '.git'), { recursive: true })
+    writeFileSync(join(shared, 'dashboard_deploy_key'), '')
+    const config = join(shared, 'dashboard.env')
+    const calls: string[][] = [], logs: string[] = []
+    const io = {
+        log: (message: string) => { logs.push(message) },
+        run: (cmd: string, args: string[]) => { calls.push([cmd, ...args]); return { status: calls.length - 1, out: '' } }
+    }
+    writeFileSync(config, '# DASHBOARD_REPO=ignored\nDASHBOARD_REPO=""\n')
+    refreshDashboardTracking(shared, io)
+    assert.equal(calls.length, 0)
+    writeFileSync(config, 'DASHBOARD_REPO=pages\n')
+    refreshDashboardTracking(shared, io)
+    const fallback = join(shared, '.env')
+    writeFileSync(fallback, 'DASHBOARD_REPO = "pages" # fallback\n')
+    writeFileSync(config, 'DASHBOARD_REPO=""\n')
+    refreshDashboardTracking(shared, io)
+    rmSync(config)
+    refreshDashboardTracking(shared, io)
+    assert.equal(calls.length, 3)
+    assert.deepEqual(calls[1], calls[0])
+    assert.deepEqual(calls[2], calls[0])
+    const ssh = calls[0].find(arg => arg.startsWith('GIT_SSH_COMMAND='))
+    assert.ok(ssh)
+    const key = join(shared.replace("rollback's", "rollback'\\''s"), 'dashboard_deploy_key')
+    assert.ok(ssh.includes(" -i '" + key + "'"))
+    assert.doesNotMatch(ssh, /\$/)
+    assert.ok(!calls[0].some(arg => arg.startsWith('DASHBOARD_SSH_KEY=')))
+    assert.deepEqual(calls[0].slice(-7), ['git', '-C', pages, 'fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
+    assert.equal(logs[0], 'dashboard_legacy_tracking_refreshed')
+    assert.match(logs[1], /WARNING/)
+    assert.match(logs[2], /WARNING/)
 })
