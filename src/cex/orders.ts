@@ -177,6 +177,10 @@ function belowSellMinimum(amount: bigint, market: SellMarket & { limitPrice?: nu
 
 // Account for actual fills. Stop at dust, or report exact proceeds and unsold inventory at the limit.
 export async function sellCredited(context: OrderContext, market: SellMarket, credited: bigint) {
+    return (await sellCreditedDetailed(context, market, credited)).netUsdtRaw
+}
+
+export async function sellCreditedDetailed(context: OrderContext, market: SellMarket, credited: bigint) {
     const { decimals, lot } = market
     const seen = new Set<string>()
     let remaining = credited, total = 0n, batches = 0
@@ -200,5 +204,5 @@ export async function sellCredited(context: OrderContext, market: SellMarket, cr
     }
     if (!belowSellMinimum(floorToLot(remaining, lot), market) || total <= 0n)
         throw new SellIncompleteError(remaining, total, decimals)
-    return total
+    return { netUsdtRaw: total, remainingRaw: remaining }
 }

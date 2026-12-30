@@ -45,7 +45,7 @@ export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecor
 }
 
 export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: Path1Request, c: KucoinSuiExecConfig,
-            rows: LedgerRecord[], overrides: Partial<typeof clients> = {}, allowNegativeEdge = false) {
+            rows: LedgerRecord[], overrides: Partial<typeof clients> = {}, allowNegativeEdge = false, skipEntryEdge = false) {
     const { target: t, owner } = guard(r, c, rows,path);
     const api = { ...clients, ...overrides };
     const depositSui = path === 1 && (r.atomicDepositPtb ?? c.atomicDepositPtb)
@@ -78,7 +78,7 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     const market = planMarketQuote({
         path, input, target: t, outputRaw: quote.coinOutRaw, rules, chain, sui,
         replenish,
-        minEdge: allowNegativeEdge === true ? -Infinity : c.minEdgeBps,
+        minEdge: allowNegativeEdge === true || skipEntryEdge === true ? -Infinity : c.minEdgeBps,
         floor: allowNegativeEdge === true ? c.maxSlippageBps : 0
     })
     return { withdrawUnit, takerFeeBps: gate.takerFeeBps, t, owner, mid, min, fee, amount, coinIn, coinOut, quote, replenish, ...market }

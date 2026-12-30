@@ -16,6 +16,12 @@ type Lifecycle<T extends Plan> = {
     acquireAsset: (plan: T) => () => void
 }
 
+const RESUMABLE = new Set([
+    'sui_deposit_submitted', 'kucoin_deposit_credited', 'kucoin_sell_transfer_pending', 'kucoin_sell_submitted',
+    'sell_slice_filled', 'kucoin_sui_buy_submitted', 'kucoin_sui_bought', 'kucoin_sui_transfer_pending',
+    'withdrawal_submitted', 'withdrawal_confirmed_onchain',
+])
+
 export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
     const { trade, corridor, file } = o
     const { tradeId: id, path, dryRun } = trade
@@ -28,8 +34,12 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
         if (last?.corridorId && last.corridorId !== corridor.id) throw Error('ledger_corridor_mismatch')
         const resume = !dryRun && o.retry && last?.state === 'planned' && !last.dryRun &&
             last.path === path && last.symbol === trade.symbol && last.usd === trade.usd
-        const resumeDeposit = !dryRun && o.resumeDeposit === true && path === 2 && last?.state === 'sui_deposit_submitted' &&
-            !last.dryRun && last.path === 2 && last.symbol === trade.symbol && last.usd === trade.usd
+        const progress = history.filter(row => row.tradeId === id)
+        const anchor = last?.state === 'manual_reconcile_required'
+            ? [...progress].reverse().find(row => row.state !== 'manual_reconcile_required')
+            : last
+        const resumeDeposit = !dryRun && o.resumeDeposit === true && path === 2 && !!anchor && RESUMABLE.has(anchor.state) &&
+            !anchor.dryRun && anchor.path === 2 && anchor.symbol === trade.symbol && anchor.usd === trade.usd
         const rows = resume || resumeDeposit ? history.filter(row => row.tradeId !== id) : history
         const state = exposure(rows, corridor.id)
         if (hasManualReconcile(state.riskRows)) throw Error('manual_reconcile_required')

@@ -92,3 +92,15 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
 `npm run test:closed-loop -- --venue bitget --mode path2 --path2-symbol AIA --usd <原腿金額> --atomic-deposit-ptb --execute --resume-trade-id cl2-5e292f18aefc6773181b`
 
 只接受該 trade 最後狀態為 `sui_deposit_submitted`，沿用原 tradeId 與既有 clientOid。不重送鏈上交易。充值紀錄的 recordId 對上 digest 後，以該筆數量賣出。
+
+## Path 1 部分成交低於最低提幣量
+
+下單前以 IOC 限價內的預期成交量扣掉提幣費，若低於最低提幣量則不下單並 aborted，原因 `below_withdraw_after_fee`。已成交但扣費後不足時，先寫 `kucoin_order_filled`，再用新的 clientOid 在原交易所賣回，結案 `aborted` 並寫入實際損益。賣不掉的殘餘寫入 `remainingSize` 並發出 `partial_fill_residual_inventory` 警示。
+
+## 分路徑閉環與 Path 2 中間狀態續跑
+
+實盤可單獨執行 `--mode path1` 或 `--mode path2`。單一路徑通過後記入 `ledger/rollout/<corridor>.paths.json`，兩條都通過才寫入既有格式的 `loop` 收據。`unresolved_loop` 只檢查本次要跑的路徑。
+
+`--resume-trade-id` 可從 `sui_deposit_submitted`、已入帳、已劃轉、賣單已成交、買單已成交或其後的 `manual_reconcile_required` 續跑。續跑跳過進場 edge，保留賣出與買回滑點保護。已存在的 clientOid 先查單，不重下。
+
+單獨跑 Path 1：`npm run test:closed-loop -- --venue bitget --mode path1 --path1-symbol DEEP --usd <金額> --atomic-deposit-ptb --execute`

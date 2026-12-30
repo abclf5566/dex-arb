@@ -32,7 +32,7 @@
 
 共用元件：
 
-- 新交易所預設使用 ccxt 統一方法，用原始端點必須註明理由。連線用 `ccxtFactory.ts`，優先走 `unified.ts`。統一方法拿不到實盤必要欄位（例如手續費內扣或外扣、提幣最小額、充提紀錄的 txId）時，才呼叫原始端點，並在 `src/cex/*Api.ts` 的呼叫處或上一行寫 `// raw-endpoint: <reason>`。第 16 道防線會擋下沒有這則註記的原始端點。帳戶模式交給 CCXT 偵測；Bitget 會探測 `/api/v3/account/settings`，統一帳戶走 v3。探測失敗時 CCXT 會把 `options.uta` 記成 Classic；若後續回 `40085`，這一輪失敗並刪除 `options.uta`，下一輪重新探測。Bitget 市場清單只載入現貨，並在同一個 CCXT 實例上快取 markets 與 currencies 10 分鐘。
+- 新交易所預設使用 ccxt 統一方法，用原始端點必須註明理由。連線用 `ccxtFactory.ts`，優先走 `unified.ts`。統一方法拿不到實盤必要欄位（例如手續費內扣或外扣、提幣最小額、充提紀錄的 txId）時，才呼叫原始端點，並在 `src/cex/*Api.ts` 的呼叫處或上一行寫 `// raw-endpoint: <reason>`。第 16 道防線會擋下沒有這則註記的原始端點。帳戶模式交給 CCXT 偵測；Bitget 會探測 `/api/v3/account/settings`，統一帳戶走 v3。探測失敗時 CCXT 會把 `options.uta` 記成 Classic；若後續回 `40085`，這一輪失敗並刪除 `options.uta`，下一輪重新探測。Bitget 市場清單只載入現貨，並在同一個 CCXT 實例上快取 markets 與 currencies 10 分鐘。UTA 市價買單的 `qty` 可能是 `0`，委託金額在 `amount`；市價賣與限價單的數量仍在 `qty`。
 - 交易所若只給小數位數（Bitget `pricePrecision` 等），要先換算成步進值再填 `MarketRules`。
 - 精度與查單用 `orderRules` 或 `contextualOrders`、`precision.ts`。
 - 充幣地址與提幣目的地檢查用 `src/adapters/sui.ts` 的 `suiTransfers`。

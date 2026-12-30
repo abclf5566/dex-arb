@@ -11,6 +11,7 @@ import { decimal, raw, floorToLot } from './amounts.ts'
 import { PATH2_SUI_BUYBACK_SPIKE_CAP_BPS, unwindSlippageBps } from './unwindSlippage.ts'
 import { exitPath1Unwind } from './unwindExit.ts'
 import { executeIocBuy } from '../../cex/orders.ts'
+import { belowWithdrawMinimum, expectedBuyBaseRaw, partialFillPnl, sellBackPartialFill } from './path1PartialFill.ts'
 import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
 import { acquireAssetLock, reserveSuiCapacity } from './concurrencyGuards.ts'
 import { assertClosedLoopPlan } from './closedLoopCapability.ts'
@@ -21,6 +22,7 @@ import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts
 import { SUI_GAS_BUFFER_MIST, swapMinOut, path2GasBuffer, assertGasReserve, guard, verify } from './riskGuard.ts';
 import { loadRecords, clientOid, inFlight } from '../../core/ledger.ts';
 import { executeSui, pollReceipt, readTxReceipt } from './suiSwapAdapter.ts';
+import { resumeChainSpend } from './resumeSpend.ts'
 import type { Path1Request, Path1Result, Path2Result, LedgerRecord, SuiAdapter } from './types.ts';
 export type { Dependencies }
 
@@ -40,7 +42,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         acquireAsset: plan => acquireAssetLock(plan.owner, plan.t.coinType),
         quote: async rows => {
             if (!dryRun && path === 1 && atomicDepositPtb && await ctx.retain()) atomicDepositPtb = false
-            const plan = await verify(path, { ...r, atomicDepositPtb }, c, rows, ctx.marketData, cap?.allowLossTest === true)
+            const plan = await verify(path, { ...r, atomicDepositPtb }, c, rows, ctx.marketData,
+                cap?.allowLossTest === true, deps.resumeDeposit === true)
             if (cap) assertClosedLoopPlan(cap, plan)
             return plan
         }
@@ -119,6 +122,10 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             releaseCapacity = reserveSuiCapacity(owner, required, await balance(owner, SUI_TOKEN.coinType), floor)
             if (path === 1) {
                 let suiRecipient = atomicDepositPtb ? await k.depositAddress('SUI', owner) : owner
+                const book = await k.orderbook(tokenMarket.symbol)
+                const expected = expectedBuyBaseRaw(book, r.usd, tokenMarket.limitPrice, d)
+                if (belowWithdrawMinimum(expected, plan.withdrawUnit, fee, min, d))
+                    return record('aborted', { reason: 'below_withdraw_after_fee', outcome: 'aborted' })
                 const buy = await serializeFunds(async () => {
                     await checkTransfers()
                     const funded = await fundUsdtTrade(k, r.usd, id, interval, () => {
@@ -136,10 +143,16 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 known.boughtRaw=String(inventoryRaw=filled)
                 const bought = floorToLot(filled,plan.withdrawUnit)
                 const net = bought - toRawUnits(fee, d);
-                if (net <= 0n || net < toRawUnits(min, d))
-                    throw Error();
-                const quantity = decimal(bought, d);
                 record('kucoin_order_filled', { reference: fill.id });
+                if (net <= 0n || net < toRawUnits(min, d)) {
+                    const sold = await sellBackPartialFill(orders, tokenMarket, filled)
+                    return record('aborted', {
+                        reason: 'partial_fill_below_withdraw_min', outcome: 'aborted',
+                        realizedUsd: partialFillPnl(sold.netUsdtRaw, known.spentUsdt ?? '0'),
+                        remainingSize: decimal(sold.remainingRaw, d),
+                    })
+                }
+                const quantity = decimal(bought, d);
                 record('kucoin_withdraw_transfer_pending');
                 await move({ clientOid: clientOid(id, 'out-tok'), currency, from: 'trade', to: 'main', amount: quantity });
                 const read = () => balance(owner, t.coinType);
@@ -196,7 +209,12 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const confirmed = [...prior].reverse().find(row => row.state === 'sui_swap_confirmed')
             const resumeDigest = submitted?.reference || confirmed?.reference
             if (resumeDeposit && !resumeDigest) throw Error('resume_digest_missing')
-            const result = resumeDeposit ? { digest: resumeDigest, output: 0n, gas: 0n } : await swap(amount,atomicDepositPtb?recipient:owner);
+            const chainSpend = resumeDeposit ? await resumeChainSpend(txReader, resumeDigest, owner) : undefined
+            const resumeSpent = chainSpend?.spent ?? amount
+            const resumeGas = chainSpend?.gas ?? 0n
+            const result = resumeDeposit
+                ? { digest: resumeDigest, output: 0n, gas: resumeGas }
+                : await swap(amount,atomicDepositPtb?recipient:owner);
             if (!resumeDeposit) {
             transferredInput=true
             known.spentSuiMist=String(amount); known.receivedRaw=String(inventoryRaw=result.output)
@@ -226,19 +244,40 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             // Hold the funds mutex from the token sale through the SUI withdrawal so Path 1 cannot spend the intermediate USDT.
             const replenish = {
                 orders, k, market: plan.replenish, owner, overlap: overlapping, unwindBps: PATH2_SUI_BUYBACK_SPIKE_CAP_BPS,
-                publicClients: ctx.marketData, balance, readTx: txReader, start, assertLock, move,
+                publicClients: ctx.marketData, balance, readTx: txReader,
+                start: resumeDeposit && submittedAt ? submittedAt - 3_600_000 : start, assertLock, move,
                 poll: <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval),
                 record: (state: LedgerRecord['state'], extra?: { reference: string }) => { record(state, extra) }
             }
-            const sell = await prepareSale(deposit.creditedRaw, tokenMarket)
+            const priorSell = resumeDeposit ? await k.getOrderByClientOid(clientOid(id, 'sell'), tokenMarket.symbol) : null
+            const sell = priorSell && priorSell.isActive === false && raw(priorSell.dealSize, d) > 0n
+                ? undefined : await prepareSale(deposit.creditedRaw, tokenMarket)
             const sent = await serializeFunds(async () => {
                 inventoryRaw=undefined
-                const sold = await sell()
-                known.proceedsUsdt=decimal(sold.netUsdtRaw,18)
-                return submitSuiReplenishment(replenish, sold.netUsdtRaw)
+                let netUsdtRaw: bigint
+                if (!sell) {
+                    let total = 0n
+                    for (let n = 1; n <= 6; n++) {
+                        const step = n === 1 ? 'sell' : 'sell' + n
+                        const found = n === 1 ? priorSell : await k.getOrderByClientOid(clientOid(id, step), tokenMarket.symbol)
+                        if (!found || found.isActive !== false) break
+                        if (found.feeCurrency !== 'USDT') throw Error('sell_fill_mismatch')
+                        total += raw(found.dealFunds, 18) - raw(found.fee, 18)
+                    }
+                    if (total <= 0n) throw Error('resume_sell_missing')
+                    netUsdtRaw = total
+                } else {
+                    const sold = await sell()
+                    netUsdtRaw = sold.netUsdtRaw
+                    if (sold.dust > 0n) record('sell_slice_filled', {
+                        reference: clientOid(id, 'sell'), remainingSize: decimal(sold.dust, d),
+                    })
+                }
+                known.proceedsUsdt=decimal(netUsdtRaw,18)
+                return submitSuiReplenishment(replenish, netUsdtRaw)
             })
             const received = await confirmSuiReturn(replenish, sent)
-            return await settle(transfer.digest!, gasPaid, 0, 0n, received - amount - gasPaid)
+            return await settle(transfer.digest!, gasPaid, 0, 0n, received - (resumeDeposit ? resumeSpent : amount) - gasPaid)
         }
         catch(error) {
             const info = executionFailureInfo(error)

@@ -5,7 +5,7 @@ import type { Corridor } from './corridors.ts'
 import { exposure } from './corridors.ts'
 import { credentialEnv, policyFor, verifiedMiss } from '../cex/registry.ts'
 import { loopPolicy, MIN_LIVE_LOOP_USD } from './closedLoopCaps.ts'
-import type { LedgerRecord } from './ledger.ts'
+import { openTrades, type LedgerRecord } from './ledger.ts'
 
 type Stage = 'checks' | 'contract' | 'loop'
 type Receipt = { stage: Stage; revision: string; binding?: string; at: number; evidence: object }
@@ -101,4 +101,35 @@ export function verifyLoop(c: Corridor, rows: LedgerRecord[], ids: string[]) {
         if (cursor !== flow[path].length) throw Error('incomplete_loop')
     }
     return { ids }
+}
+
+export function verifyLoopPath(c: Corridor, rows: LedgerRecord[], id: string, path: 1 | 2) {
+    if (openTrades(rows.filter(r => (r.corridorId ?? c.id) === c.id)).some(r => r.path === path && r.tradeId !== id))
+        throw Error('unresolved_loop')
+    const { legUsd } = loopPolicy(c.id)
+    const events = rows.filter(r => r.tradeId === id)
+    const final = events.at(-1)
+    if (!final || final.state !== 'settled' || !final.before || !final.after || !final.reference || !Number.isFinite(final.realizedUsd) ||
+        !final.assetId || !(final.usd >= MIN_LIVE_LOOP_USD && final.usd <= legUsd) ||
+        events.some(r => r.dryRun !== false || r.corridorId !== c.id || r.path !== path || r.assetId !== final.assetId || r.usd !== final.usd))
+        throw Error('incomplete_loop')
+    let cursor = 0
+    for (const event of events) if (event.state === flow[path][cursor]) cursor++
+    if (cursor !== flow[path].length) throw Error('incomplete_loop')
+    if (path === 1 && final.disposition !== 'return_to_cex') throw Error('incomplete_loop')
+    return { id, path }
+}
+
+export function mergeLoopPaths(c: Corridor, path: 1 | 2, id: string, root = dir) {
+    const file = join(root, c.id + '.paths.json')
+    let saved: { path1?: string; path2?: string } = {}
+    try { saved = JSON.parse(readFileSync(file, 'utf8')) } catch { saved = {} }
+    if (path === 1) saved.path1 = id
+    else saved.path2 = id
+    mkdirSync(root, { recursive: true, mode: 0o700 })
+    const tmp = join(root, randomUUID())
+    writeFileSync(tmp, JSON.stringify(saved), { flag: 'wx', mode: 0o600, flush: true })
+    renameSync(tmp, file)
+    if (saved.path1 && saved.path2 && saved.path1 !== saved.path2) return { ids: [saved.path1, saved.path2] }
+    return undefined
 }

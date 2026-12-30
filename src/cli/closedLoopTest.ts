@@ -1,6 +1,6 @@
-import { exposure, type Corridor } from '../core/corridors.ts'
+import { type Corridor } from '../core/corridors.ts'
 import { loadRecords, openTrades } from '../core/ledger.ts'
-import { advance, verifyLoop } from '../core/rollout.ts'
+import { advance, mergeLoopPaths, verifyLoop, verifyLoopPath } from '../core/rollout.ts'
 import { loopPolicy, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD } from '../core/closedLoopCaps.ts'
 import { corridorFor, primary, validateAdapters } from '../adapters/index.ts'
 import { loadPolicy } from '../execution/corridor/riskGuard.ts'
@@ -55,12 +55,14 @@ interface TestDependencies extends Omit<Dependencies, 'closedLoop'> {
     repoRoot?: string
 }
 
-export function assertLoopClear(c: Corridor, path: string, root?: string, read = loadRecords) {
-    if (exposure(read(path), c.id).used) throw Error('unresolved_loop')
+export function assertLoopClear(c: Corridor, path: string, root?: string, read = loadRecords, legs?: readonly (1 | 2)[]) {
+    const open = (rows: ReturnType<typeof loadRecords>) => openTrades(rows.filter(r => (r.corridorId ?? c.id) === c.id))
+        .some(r => !legs || legs.includes(r.path))
+    if (open(read(path))) throw Error('unresolved_loop')
     if (!loopPolicy(c.id).checkLegacy || path === DEFAULT_CLOSED_LOOP_LEDGER) return
     assertIsolatedTestLedgerPath(DEFAULT_CLOSED_LOOP_LEDGER, root)
     const prior = read(DEFAULT_CLOSED_LOOP_LEDGER).filter(r => r.corridorId === c.id)
-    if (exposure(prior, c.id).used) throw Error('unresolved_loop')
+    if (open(prior)) throw Error('unresolved_loop')
 }
 
 export async function runClosedLoopTest(argv: string[], deps: TestDependencies = {}) {
@@ -72,16 +74,24 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
     if (resumeTradeId !== undefined && (mode !== 'path2' || !execute || !atomicDepositPtb || !/^cl2-[0-9a-f]{20}$/.test(resumeTradeId)))
         throw Error('invalid_resume')
     if (execute && !deps.testPolicy && resumeTradeId === undefined &&
-        (mode !== 'both' || !atomicDepositPtb || legs.some(l => l.usd < MIN_LIVE_LOOP_USD))) throw Error('invalid_live_loop')
+        (!atomicDepositPtb || legs.some(l => l.usd < MIN_LIVE_LOOP_USD))) throw Error('invalid_live_loop')
     if (execute && resumeTradeId !== undefined && legs.some(l => l.usd < MIN_LIVE_LOOP_USD)) throw Error('invalid_live_loop')
     if (resumeTradeId !== undefined) {
         const rows = loadRecords(ledgerPath).filter(row => row.tradeId === resumeTradeId)
         const last = rows.at(-1)
-        if (!last || last.state !== 'sui_deposit_submitted' || last.path !== 2 || last.dryRun || last.symbol !== legs[0].symbol ||
-            last.usd !== legs[0].usd) throw Error('resume_state_mismatch')
+        const anchor = last?.state === 'manual_reconcile_required'
+            ? [...rows].reverse().find(row => row.state !== 'manual_reconcile_required')
+            : last
+        const resumable = new Set([
+            'sui_deposit_submitted', 'kucoin_deposit_credited', 'kucoin_sell_transfer_pending', 'kucoin_sell_submitted',
+            'sell_slice_filled', 'kucoin_sui_buy_submitted', 'kucoin_sui_bought', 'kucoin_sui_transfer_pending',
+            'withdrawal_submitted', 'withdrawal_confirmed_onchain',
+        ])
+        if (!anchor || !resumable.has(anchor.state) || anchor.path !== 2 || anchor.dryRun || anchor.symbol !== legs[0].symbol ||
+            anchor.usd !== legs[0].usd) throw Error('resume_state_mismatch')
         const open = openTrades(loadRecords(ledgerPath).filter(row => (row.corridorId ?? corridor.id) === corridor.id))
-        if (open.some(row => row.tradeId !== resumeTradeId)) throw Error('unresolved_loop')
-    } else if (execute && !deps.testPolicy) assertLoopClear(corridor, ledgerPath, repoRoot)
+        if (open.some(row => row.tradeId !== resumeTradeId && row.path === 2)) throw Error('unresolved_loop')
+    } else if (execute && !deps.testPolicy) assertLoopClear(corridor, ledgerPath, repoRoot, loadRecords, legs.map(l => l.path))
     const config = { ...engine.config, ledgerPath, proxyUrl, atomicDepositPtb, liveTradingEnabled: execute }
     const targets = await discoverTargets({ symbols: legs.map(leg => leg.symbol), live: execute && !deps.testPolicy, proxyUrl })
     // Resolve the whole run before dispatching either leg.
@@ -117,8 +127,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
         const result = await runClosedLoopTest(process.argv.slice(2))
         if (!result.dryRun && result.exitCode === 0) {
             const corridor = corridorFor(result.venue)
-            const evidence = verifyLoop(corridor, loadRecords(result.ledgerPath), result.results.map(r => r.tradeId))
-            advance(corridor, 'loop', evidence, loadPolicy().owner)
+            const rows = loadRecords(result.ledgerPath)
+            if (result.results.length === 1) {
+                const only = result.results[0]
+                verifyLoopPath(corridor, rows, only.tradeId, only.path)
+                const evidence = mergeLoopPaths(corridor, only.path, only.tradeId)
+                if (evidence) advance(corridor, 'loop', evidence, loadPolicy().owner)
+            } else {
+                const evidence = verifyLoop(corridor, rows, result.results.map(r => r.tradeId))
+                advance(corridor, 'loop', evidence, loadPolicy().owner)
+            }
         }
         console.log(JSON.stringify(result))
         process.exitCode = result.exitCode

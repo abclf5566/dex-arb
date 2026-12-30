@@ -10,7 +10,7 @@ import { spotSymbol } from './unified.ts'
 
 type UtaOrder = {
     orderId: string; clientOid: string; symbol: string; side: string; orderType: string; orderStatus?: string; status?: string
-    qty: string; cumExecQty: string; cumExecValue: string; feeDetail?: { feeCoin?: string; fee?: string }[] | string
+    qty: string; amount?: string; cumExecQty: string; cumExecValue: string; feeDetail?: { feeCoin?: string; fee?: string }[] | string
 }
 type Asset = { coin: string; available: string; balance?: string; equity?: string; frozen?: string; locked?: string }
 type DepositAddress = { address?: string; chain?: string; coin?: string; tag?: string | null }
@@ -77,10 +77,12 @@ export function bitget(profile: Corridor, options: AddressOptions, injected?: Bi
             (!OPEN_STATUSES.has(state) && !CLOSED_STATUSES.has(state))) throw Error('bitget_order_mismatch')
         const side = x.side.toLowerCase(), type = x.orderType.toLowerCase()
         const byFunds = type === 'market' && side === 'buy'
+        // UTA market buys report qty "0" and put the quote amount in amount. Sells and limits keep the base size in qty.
+        const funds = byFunds && Number(x.amount) > 0 ? x.amount : x.qty
         const { fee, feeCurrency } = parseFee(x.feeDetail, side === 'buy' ? symbol.split('-')[0] : 'USDT')
         return {
             id: x.orderId, symbol, clientOid: oid, side, type, isActive: OPEN_STATUSES.has(state),
-            ...(byFunds ? { funds: x.qty } : { size: x.qty }),
+            ...(byFunds ? { funds } : { size: x.qty }),
             dealSize: x.cumExecQty, dealFunds: x.cumExecValue, fee, feeCurrency,
         }
     }

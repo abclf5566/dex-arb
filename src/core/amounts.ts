@@ -5,9 +5,9 @@ export function decimal(n: bigint, d: number) {
 }
 export const isDecimal = (value: unknown): value is string => typeof value === 'string' && /^\d+(\.\d+)?$/.test(value)
 export function raw(value: string, d: number) {
-    if (!isDecimal(value)) throw Error()
+    if (!isDecimal(value)) throw Error('invalid_decimal')
     const [whole, f = ''] = value.split('.')
-    if (/[1-9]/.test(f.slice(d))) throw Error()
+    if (/[1-9]/.test(f.slice(d))) throw Error('decimal_precision_exceeded')
     return BigInt(whole + f.padEnd(d, '0').slice(0, d))
 }
 

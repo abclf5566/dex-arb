@@ -98,9 +98,9 @@ export function createSuiAdapter(live=false):SuiAdapter{
         },
         async signAndExecute(transaction){
             try{
-                if(!live||!loadPolicy().enabled)throw Error()
+                if(!live||!loadPolicy().enabled)throw Error('live_switches_disabled')
                 const wallet=loadWalletsConfig().wallets.find(x=>x.walletId==='sui-test-01')
-                if(!wallet||!verifyWalletAddressMatch(wallet).ok)throw Error()
+                if(!wallet||!verifyWalletAddressMatch(wallet).ok)throw Error('wallet_mismatch')
                 const {signature}=await loadSuiKeypairFromEnv(wallet).signTransaction(transaction)
                 return parseEffects(await client.executeTransaction({transaction,signatures:[signature],include}))
             }catch{throw Error('sui_execution_failed')}
