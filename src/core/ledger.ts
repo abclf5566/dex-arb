@@ -6,7 +6,8 @@ type DepositSale = 'sell_slice_filled' |
     'sui_swap_confirmed' | 'sui_deposit_submitted' | 'kucoin_deposit_credited' | 'kucoin_sell_transfer_pending' | 'kucoin_sell_submitted'
 export type Path1State = Common | DepositSale | 'kucoin_transfer_pending'
      | 'kucoin_order_placed' | 'kucoin_order_filled' | 'kucoin_withdraw_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
-export type Path2State = Common | DepositSale | 'kucoin_sui_buy_submitted' | 'kucoin_sui_bought' |
+export type Path2State = Common | DepositSale | 'sui_swap_settled' | 'deposit_transfer_pending' | 'deposit_transfer_failed'
+    | 'kucoin_sui_buy_submitted' | 'kucoin_sui_bought' |
     'kucoin_sui_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
 
 export interface LedgerRecord {

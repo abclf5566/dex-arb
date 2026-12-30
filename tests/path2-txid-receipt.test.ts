@@ -190,6 +190,6 @@ test('executePath2 settles via readTx when concurrent Path 1 outflow makes SUI b
             balanceChanges: [{ owner: deps.testPolicy!.owner, coinType: FULL_SUI, amount: 11_000_000_000n }],
         }
     }
-    const result = await executePath2({ ...request, atomicDepositPtb: true }, deps)
+    const result = await executePath2({ ...request, returnSuiToCex: true }, deps)
     assert.equal(result.state, 'settled')
 })

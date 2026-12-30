@@ -6,7 +6,7 @@ import { fixture, first, sui, address } from './closedLoopFixture.ts'
 
 const entryOut = 3_056_950_444n
 const planAmount = 1_998_000_000n
-const atomic = { ...first, atomicDepositPtb: true }
+const atomic = { ...first, returnSuiToCex: true }
 type Mode = 'retry-once' | 'split' | 'dead' | 'lock-on-retry'
 
 // Path 1 fixture: swap output follows the fresh quote scaled by input; failures are injected per swap attempt.

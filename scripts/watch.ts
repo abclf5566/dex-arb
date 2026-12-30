@@ -66,11 +66,10 @@ async function main() {
         }
     }
     const router=profiles.length>1 ? coordinator(profiles.length) : undefined
-    if ((router || profiles.some(c=>policyFor(c.exchange).atomicDeposit)) && !args.includes('--atomic-deposit-ptb'))
-        args.push('--atomic-deposit-ptb')
+    const returnSuiToCex = !!(router || profiles.some(c=>policyFor(c.exchange).returnSuiToCex))
     const results = await supervise(profiles, async corridor => {
         try {
-            const result = await runCli(args, { corridor, router })
+            const result = await runCli(args, { corridor, router, returnSuiToCex })
             if (result.state === 'stopped') return true
             if (result.state === 'preflight_ok') {
                 console.log(JSON.stringify({ event: 'watch_preflight', corridor: corridor.id, ...result }))

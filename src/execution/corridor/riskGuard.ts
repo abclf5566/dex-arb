@@ -11,7 +11,7 @@ import { defaultLedger, hasManualReconcile,riskStats } from '../../core/ledger.t
 import { DEFAULT_SIZING_CONFIG } from '../../core/dynamicSizing.ts';
 import type { KucoinSuiExecConfig, LedgerRecord, Path1Request } from './types.ts';
 export const DEFAULT_KUCOIN_SUI_EXEC_CONFIG: KucoinSuiExecConfig = Object.freeze({
-    atomicDepositPtb:false, disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50,
+    returnSuiToCex:false, disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50,
             maxSlippageBps: 50, maxDailyLossUsd: 5, maxConsecutiveFailures: 2,
             depthSafetyMultiplier: DEFAULT_SIZING_CONFIG.depthSafetyMultiplier, depthBandBps: DEFAULT_SIZING_CONFIG.depthBandBps,
     whitelistedSuiAddress: normalizeSuiHexAddress('0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07'),
@@ -48,7 +48,7 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
             rows: LedgerRecord[], overrides: Partial<typeof clients> = {}, allowNegativeEdge = false, skipEntryEdge = false) {
     const { target: t, owner } = guard(r, c, rows,path);
     const api = { ...clients, ...overrides };
-    const depositSui = path === 1 && (r.atomicDepositPtb ?? c.atomicDepositPtb)
+    const depositSui = path === 1 && (r.returnSuiToCex ?? c.returnSuiToCex)
     const [chain, info, book, mid, sui, replenish] = await Promise.all([
         api.fetchKucoinCurrencySui(t.kucoinCurrency), api.fetchKucoinSymbol(t.kucoinSymbol),
         api.fetchKucoinOrderbook(t.kucoinSymbol), api.fetchKucoinMidPrice('SUI-USDT'),
@@ -117,10 +117,10 @@ export function assertValidLiveDepositAddress(address:string, owner:string){
 }
 
 export const SUI_GAS_BUFFER_MIST = 100_000_000n
-export function path2GasBuffer(atomic: boolean) {
-    return atomic ? SUI_GAS_BUFFER_MIST : 2n * SUI_GAS_BUFFER_MIST
+export function path2GasBuffer() {
+    return 2n * SUI_GAS_BUFFER_MIST
 }
-export function availableSuiSwapMist(balanceMist: bigint, reserveMist: bigint, atomic = true): bigint {
-    const available = balanceMist - reserveMist - path2GasBuffer(atomic)
+export function availableSuiSwapMist(balanceMist: bigint, reserveMist: bigint): bigint {
+    const available = balanceMist - reserveMist - path2GasBuffer()
     return available > 0n ? available : 0n
 }

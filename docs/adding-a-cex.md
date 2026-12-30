@@ -14,7 +14,7 @@
 | `missCodes`、`numericCode`、`emptyLookup`、`missMessage` | 查無訂單的證據 |
 | `addressProof` | `created`（須新建地址）或 `addressVerified`（讀回比對） |
 | `requiresCredentials` | 為 `true` 時缺憑證即跳過該所 |
-| `atomicDeposit` | 單所啟動時是否預設加 `--atomic-deposit-ptb` |
+| `returnSuiToCex` | 單所啟動 watch 時，Path 1 是否預設把 SUI 回充交易所 |
 | `preview` | 沒有 API 憑證時，預演使用的公開費率來源 |
 
 每家交易所只需一組憑證，名稱由 `src/cex/registry.ts` 推導：`<VENUE>_API_KEY`、`<VENUE>_API_SECRET`，registry 的 `passphrase` 為 `true` 時再加 `<VENUE>_API_PASSPHRASE`，另有 `<VENUE>_PROXY`。Bitget 只需 `BITGET_API_KEY`、`BITGET_API_SECRET`、`BITGET_API_PASSPHRASE`。其他程式不得寫死這些變數名。CCXT 交易所 ID 必須與鍵名相同（例如 `bitget`）。
@@ -90,7 +90,7 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 | 1a 本機 | `npm run rollout -- local-checks --proof /tmp/proof.json` | 不寫收據。在乾淨的 checkout 跑完整 `npm run check`，產出綁定 commit SHA 的證明 |
 | 1b `checks`（VPS） | `npm run rollout -- checks --venue <venue> [--proof <file>]` | `passed`、`sha`、`adapterRevision`。會重設該走廊進度，例行發版不要執行 |
 | 2 `contract` | `npm run rollout -- contract --venue <venue> --symbol TOKEN --create-address` | `miss`、`lot`、`tick`、`balances`、`created`／`addressVerified` |
-| 3 `loop` | `npm run test:closed-loop -- --venue <venue> --mode both --path1-symbol A --path2-symbol B --usd N --atomic-deposit-ptb --execute` | 兩筆已結算的 tradeId |
+| 3 `loop` | `npm run test:closed-loop -- --venue <venue> --mode both --path1-symbol A --path2-symbol B --usd N --execute` | 兩筆已結算的 tradeId |
 
 - 第 2、3 關須先取得授權。`addressProof: 'created'` 要選尚未建址的代幣。
 - 第 3 關先不加 `--execute` 預演。每腿至少 1 USDT。允許虧損的驗收可加 `--allow-loss-test`。

@@ -22,14 +22,15 @@ import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts
 import { SUI_GAS_BUFFER_MIST, swapMinOut, path2GasBuffer, assertGasReserve, guard, verify } from './riskGuard.ts';
 import { loadRecords, clientOid, inFlight } from '../../core/ledger.ts';
 import { executeSui, pollReceipt, readTxReceipt } from './suiSwapAdapter.ts';
-import { resumeChainSpend } from './resumeSpend.ts'
+import { legacyPath2Resume } from './resumeSpend.ts'
+import { assertSwapExcludesDeposit, path2Deposit, splitMetadata } from './path2Deposit.ts'
 import type { Path1Request, Path1Result, Path2Result, LedgerRecord, SuiAdapter } from './types.ts';
 export type { Dependencies }
 
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
     const setup = engineSetup(path, r, deps)
     const { c, dryRun, start, file, cap, policy, id } = setup
-    let { atomicDepositPtb } = setup
+    let { returnSuiToCex } = setup
     const ctx = session(c, deps, path, r, dryRun, policy)
     const { profile, exchange: k, backend, chain, floor } = ctx
     const balance = chain.balance
@@ -41,8 +42,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         validate: rows => chain.canonical(guard(r, c, rows, path).target.coinType),
         acquireAsset: plan => acquireAssetLock(plan.owner, plan.t.coinType),
         quote: async rows => {
-            if (!dryRun && path === 1 && atomicDepositPtb && await ctx.retain()) atomicDepositPtb = false
-            const plan = await verify(path, { ...r, atomicDepositPtb }, c, rows, ctx.marketData,
+            if (!dryRun && path === 1 && returnSuiToCex && await ctx.retain()) returnSuiToCex = false
+            const plan = await verify(path, { ...r, returnSuiToCex }, c, rows, ctx.marketData,
                 cap?.allowLossTest === true, deps.resumeDeposit === true)
             if (cap) assertClosedLoopPlan(cap, plan)
             return plan
@@ -54,11 +55,17 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const { quote: plan, history, planned, resumeDeposit } = await action.plan()
         if (dryRun || !policy) return planned
         const { t, owner, mid, min, fee, coinIn, coinOut, amount, quote } = plan
-        const checkTransfers = transferRecheck(path, plan, ctx.marketData, () => atomicDepositPtb)
+        if (resumeDeposit && splitMetadata(history.filter(row => row.tradeId === id))) markPending()
+        const checkTransfers = transferRecheck(path, plan, ctx.marketData, () => returnSuiToCex)
         let transferredInput = false
         let submittedDigest: string | undefined
+        let path2: ReturnType<typeof path2Deposit> | undefined
         const adapter:SuiAdapter={
-            build:chain.buildAtomic,
+            build:async intent=>{
+                const built=await chain.buildAtomic(intent)
+                if(path===2&&intent.kind==='swap'&&path2)assertSwapExcludesDeposit(built.bytes,path2.recipient())
+                return built
+            },
             onSubmitted: digest => { submittedDigest = digest },
             waitForTransaction: backend.waitForTransaction?.bind(backend),
             simulateTransaction:bytes=>backend.simulateTransaction(bytes),
@@ -66,16 +73,19 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 assertLock()
                 await gas()
                 if (path === 2) await checkTransfers()
-                else if (atomicDepositPtb && (await k.network('SUI'))?.isDepositEnabled!==true) throw Error('sui_deposit_disabled')
+                else if (returnSuiToCex && (await k.network('SUI'))?.isDepositEnabled!==true) throw Error('sui_deposit_disabled')
                 assertCanCommit()
                 // Re-simulate right before signing: the checks above take network time, and a PTB that would now abort
                 // (e.g. Aftermath min-out balance::split) must never be signed. Failure here is pre-sign, so not pending.
-                if ((await backend.simulateTransaction(bytes.slice())).success !== true) throw Error('simulation_failed_before_sign')
+                const finalSim = await backend.simulateTransaction(bytes.slice())
+                if (finalSim.success !== true) throw Error('simulation_failed_before_sign')
+                path2?.beforeSignCheck(finalSim)
                 assertCanCommit()
                 if (!transferredInput) {
                     markPending();
                     record('sui_swap_submitted');
                 }
+                path2?.beforeSign()
                 return backend.signAndExecute(bytes)
             }
         }
@@ -97,13 +107,15 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             }, adapter, true);
         }
         // Path 1 returning to the CEX sends a swap and a separate SUI deposit transfer.
-        const required = path === 1 ? (atomicDepositPtb ? 2n : 1n) * SUI_GAS_BUFFER_MIST : amount + path2GasBuffer(atomicDepositPtb)
+        const required = path === 1 ? (returnSuiToCex ? 2n : 1n) * SUI_GAS_BUFFER_MIST : amount + path2GasBuffer()
         const gas = async () => assertGasReserve(await balance(owner, SUI_TOKEN.coinType), transferredInput ? SUI_GAS_BUFFER_MIST : required, floor)
         const move = (x: Parameters<typeof moveFunds>[3]) => moveFunds(k, assertLock, interval, x, deps.spotCredit)
-        const submittedAt = history.filter(row => row.tradeId === id && row.state === 'sui_deposit_submitted').at(-1)?.at
+        const submittedAt = (path === 2
+            ? history.find(row => row.tradeId === id && (row.state === 'sui_deposit_submitted' || row.state === 'deposit_transfer_pending'))
+            : history.filter(row => row.tradeId === id && row.state === 'sui_deposit_submitted').at(-1))?.at
         const depositSince = resumeDeposit && submittedAt ? submittedAt - 3_600_000 : start
         const { credit, prepareSale } = depositSale({ path, k, id, start, depositSince, orders, plan, poll, record, move })
-        const trackCexSui = path === 1 && !!atomicDepositPtb
+        const trackCexSui = path === 1 && !!returnSuiToCex
         const snapshot = () => takeSnapshot(k, balance, owner, currency, t.coinType, trackCexSui)
         let before:Awaited<ReturnType<typeof snapshot>>
         const overlapping = () => deps.sharedWallet || inFlight(history).length > 0 ||
@@ -115,13 +127,16 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const overlap = overlapping()
             const pnl=settlementPnl(overlap,before,after,mid,gasPaid,usdtDelta,suiDelta,loopSuiDelta)
             if(Number.isFinite(pnl))known.unsettledPnlUsd=String(pnl)
-            return record(...settledRecord(path,r.usd,atomicDepositPtb,before,after,pnl,reference,loopSuiDelta))
+            const settled = settledRecord(path,r.usd,returnSuiToCex,before,after,pnl,reference,loopSuiDelta)
+            if (path === 2 && path2?.isSplit) settled[1].knownMovements = {
+                swapDigest: known.swapDigest!, depositTransferDigest: known.depositTransferDigest!, gasPaidMist: String(gasPaid) }
+            return record(...settled)
         }
         try {
             before=await snapshot()
             releaseCapacity = reserveSuiCapacity(owner, required, await balance(owner, SUI_TOKEN.coinType), floor)
             if (path === 1) {
-                let suiRecipient = atomicDepositPtb ? await k.depositAddress('SUI', owner) : owner
+                let suiRecipient = returnSuiToCex ? await k.depositAddress('SUI', owner) : owner
                 const book = await k.orderbook(tokenMarket.symbol)
                 const expected = expectedBuyBaseRaw(book, r.usd, tokenMarket.limitPrice, d)
                 if (belowWithdrawMinimum(expected, plan.withdrawUnit, fee, min, d))
@@ -170,8 +185,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 const delta = await pollReceipt(read, baseline, minAcceptedNet || 1n, timeout, interval);
                 record('withdrawal_confirmed_onchain');
                 known.receivedRaw=String(inventoryRaw=delta>bought?bought:delta)
-                if (atomicDepositPtb && await ctx.retain()) {
-                    atomicDepositPtb = false
+                if (returnSuiToCex && await ctx.retain()) {
+                    returnSuiToCex = false
                     suiRecipient = owner
                 }
                 // Path 1 always swaps back to the bot wallet; a CEX return is a separate clean SUI transfer.
@@ -181,7 +196,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                     readTx: txReader, lastDigest: () => submittedDigest })
                 inventoryRaw=0n; known.suiReceivedRaw=String(result.output)
                 const spent = Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0)
-                if (!atomicDepositPtb) return await settle(result.digest!, result.gas, -spent, result.output)
+                if (!returnSuiToCex) return await settle(result.digest!, result.gas, -spent, result.output)
                 record('sui_swap_confirmed', { reference: result.digest })
                 transferredInput = true
                 submittedDigest = undefined // A later transfer failure must not inherit the confirmed swap digest.
@@ -205,32 +220,19 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             }
             const recipient = await k.depositAddress(currency, owner)
             const prior = history.filter(row => row.tradeId === id)
-            const submitted = [...prior].reverse().find(row => row.state === 'sui_deposit_submitted')
-            const confirmed = [...prior].reverse().find(row => row.state === 'sui_swap_confirmed')
-            const resumeDigest = submitted?.reference || confirmed?.reference
-            if (resumeDeposit && !resumeDigest) throw Error('resume_digest_missing')
-            const chainSpend = resumeDeposit ? await resumeChainSpend(txReader, resumeDigest, owner) : undefined
-            const resumeSpent = chainSpend?.spent ?? amount
-            const resumeGas = chainSpend?.gas ?? 0n
-            const result = resumeDeposit
-                ? { digest: resumeDigest, output: 0n, gas: resumeGas }
-                : await swap(amount,atomicDepositPtb?recipient:owner);
-            if (!resumeDeposit) {
-            transferredInput=true
-            known.spentSuiMist=String(amount); known.receivedRaw=String(inventoryRaw=result.output)
-            record('sui_swap_confirmed', { reference: result.digest });
-            if (!atomicDepositPtb && result.output < plan.requiredOutputRaw) throw Error('swap_output_below_minimum')
-            submittedDigest = undefined // A later transfer failure must not inherit the confirmed swap digest.
-            if(!atomicDepositPtb)await gas()
-            record('sui_deposit_submitted',atomicDepositPtb?{reference:result.digest}:{})
-            }
-            const transfer = resumeDeposit ? { digest: resumeDigest, gas: 0n } : atomicDepositPtb?{digest:result.digest,gas:0n}:await executeSui({
-                kind: 'transfer', owner, recipient, coinIn: coinOut, coinOut, amountRaw: result.output,
-                minOutRaw: result.output, protocols: [], funding: 'addressBalance'
-            }, adapter, true);
+            path2 = path2Deposit({
+                owner, coin: coinOut, recipient, decimals: d, spent: amount,
+                adapter, build: chain.buildAtomic, record, readTx: deps.readTx ?? (txReader && ((d: string) => readTxReceipt(d, true))), known,
+                setInventory: n => { inventoryRaw = n }, markPending,
+            }, prior, resumeDeposit)
+            const startTransfer = () => { transferredInput = true; submittedDigest = undefined }
+            const { result, transfer, spent: resumeSpent } = resumeDeposit && !path2.isSplit
+                ? await legacyPath2Resume(prior, txReader, owner)
+                : resumeDeposit ? await path2.resume(startTransfer)
+                    : await path2.initial(await swap(amount, owner), startTransfer)
             releaseCapacity?.()
             let expectedOutput = result.output
-            if (resumeDeposit) {
+            if (resumeDeposit && !path2.isSplit) {
                 const found = (await k.listDeposits(currency, submittedAt ? submittedAt - 3_600_000 : start)).items
                     .find(x => x.currency === currency && matchesDepositDigest(x.walletTxId, transfer.digest!))
                 if (!found) throw Error('resume_deposit_missing')
@@ -280,6 +282,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             return await settle(transfer.digest!, gasPaid, 0, 0n, received - (resumeDeposit ? resumeSpent : amount) - gasPaid)
         }
         catch(error) {
+            const depositFailure = path2?.failure(error)
+            if (depositFailure) return record(...depositFailure)
             const info = executionFailureInfo(error)
             const outcome = action.isPending()
                 ? await failureOutcome(error, { path, usd: r.usd, mid, owner, decimals: d, info, digest: submittedDigest,

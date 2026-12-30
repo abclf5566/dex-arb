@@ -1,5 +1,6 @@
 import { type Corridor } from '../core/corridors.ts'
 import { loadRecords, openTrades } from '../core/ledger.ts'
+import { path2ResumableSwap } from '../execution/corridor/path2Deposit.ts'
 import { advance, mergeLoopPaths, verifyLoop, verifyLoopPath } from '../core/rollout.ts'
 import { loopPolicy, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD } from '../core/closedLoopCaps.ts'
 import { corridorFor, primary, validateAdapters } from '../adapters/index.ts'
@@ -15,6 +16,7 @@ import { discoverKucoinSuiTargets, validate } from '../execution/corridor/discov
 import { executePath1, executePath2, type Dependencies } from '../execution/corridor/engine.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
 import { proxyFor } from '../cex/ccxtFactory.ts'
+import { warnDeprecatedDepositFlag } from './deprecatedDepositFlag.ts'
 
 const str = { type: 'string' } as const
 const flag = { type: 'boolean' } as const
@@ -27,6 +29,7 @@ export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
             'atomic-deposit-ptb': flag, 'allow-loss-test': flag, execute: flag, 'resume-trade-id': str
         }
     })
+    if (v['atomic-deposit-ptb']) warnDeprecatedDepositFlag()
     const corridor = corridorFor(v.venue ?? primary.exchange)
     const { sequential, ledger } = loopPolicy(corridor.id)
     const mode = v.mode ?? 'both'
@@ -46,7 +49,7 @@ export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
     const proxyUrl = proxyFor(corridor.exchange, v.proxy)
     return {
         corridor, sequential, mode, legs, totalUsd, ledgerPath, proxyUrl, execute: v.execute === true,
-        allowLossTest: v['allow-loss-test'] === true, atomicDepositPtb: v['atomic-deposit-ptb'] === true, resumeTradeId: v['resume-trade-id']
+        allowLossTest: v['allow-loss-test'] === true, returnSuiToCex: true, resumeTradeId: v['resume-trade-id']
     }
 }
 
@@ -69,12 +72,12 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
     const options = parseClosedLoopArgs(argv, deps.repoRoot)
     const {corridor,sequential} = options
     const {discoverTargets = validateAdapters(corridor).discover,repoRoot,...engine} = deps
-    const { mode, legs, totalUsd, ledgerPath, proxyUrl, execute, allowLossTest, atomicDepositPtb, resumeTradeId } = options
+    const { mode, legs, totalUsd, ledgerPath, proxyUrl, execute, allowLossTest, returnSuiToCex, resumeTradeId } = options
     const dryRun = !execute
-    if (resumeTradeId !== undefined && (mode !== 'path2' || !execute || !atomicDepositPtb || !/^cl2-[0-9a-f]{20}$/.test(resumeTradeId)))
+    if (resumeTradeId !== undefined && (mode !== 'path2' || !execute || !/^cl2-[0-9a-f]{20}$/.test(resumeTradeId)))
         throw Error('invalid_resume')
     if (execute && !deps.testPolicy && resumeTradeId === undefined &&
-        (!atomicDepositPtb || legs.some(l => l.usd < MIN_LIVE_LOOP_USD))) throw Error('invalid_live_loop')
+        legs.some(l => l.usd < MIN_LIVE_LOOP_USD)) throw Error('invalid_live_loop')
     if (execute && resumeTradeId !== undefined && legs.some(l => l.usd < MIN_LIVE_LOOP_USD)) throw Error('invalid_live_loop')
     if (resumeTradeId !== undefined) {
         const rows = loadRecords(ledgerPath).filter(row => row.tradeId === resumeTradeId)
@@ -83,16 +86,17 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
             ? [...rows].reverse().find(row => row.state !== 'manual_reconcile_required')
             : last
         const resumable = new Set([
+            'sui_swap_settled', 'deposit_transfer_pending', 'deposit_transfer_failed',
             'sui_deposit_submitted', 'kucoin_deposit_credited', 'kucoin_sell_transfer_pending', 'kucoin_sell_submitted',
             'sell_slice_filled', 'kucoin_sui_buy_submitted', 'kucoin_sui_bought', 'kucoin_sui_transfer_pending',
             'withdrawal_submitted', 'withdrawal_confirmed_onchain',
         ])
-        if (!anchor || !resumable.has(anchor.state) || anchor.path !== 2 || anchor.dryRun || anchor.symbol !== legs[0].symbol ||
+        if (!anchor || !(resumable.has(anchor.state) || path2ResumableSwap(anchor)) || anchor.path !== 2 || anchor.dryRun || anchor.symbol !== legs[0].symbol ||
             anchor.usd !== legs[0].usd) throw Error('resume_state_mismatch')
         const open = openTrades(loadRecords(ledgerPath).filter(row => (row.corridorId ?? corridor.id) === corridor.id))
         if (open.some(row => row.tradeId !== resumeTradeId && row.path === 2)) throw Error('unresolved_loop')
     } else if (execute && !deps.testPolicy) assertLoopClear(corridor, ledgerPath, repoRoot, loadRecords, legs.map(l => l.path))
-    const config = { ...engine.config, ledgerPath, proxyUrl, atomicDepositPtb, liveTradingEnabled: execute }
+    const config = { ...engine.config, ledgerPath, proxyUrl, returnSuiToCex, liveTradingEnabled: execute }
     const targets = await discoverTargets({ symbols: legs.map(leg => leg.symbol), live: execute && !deps.testPolicy, proxyUrl })
     // Resolve the whole run before dispatching either leg.
     const requests = legs.map(({ path, symbol, usd }) => {

@@ -30,7 +30,7 @@ test('Path 1 partial fill below the withdrawal minimum is recorded, sold back, a
         }
         return read(id)
     }
-    const result = await executePath1({ ...first, usd: 2.5, atomicDepositPtb: true }, {
+    const result = await executePath1({ ...first, usd: 2.5, returnSuiToCex: true }, {
         
         ...f.deps, testPolicy: { enabled: true, owner: f.deps.testPolicy.owner, reserve: 500_000_000n, cap: 100 },
     })
@@ -56,7 +56,7 @@ test('Path 1 skips the buy when the expected fill cannot cover the withdrawal mi
     })
     f.deps.publicClients.fetchKucoinOrderbook = async (symbol?: string) => symbol === 'SUI-USDT'
         ? { asks: [[2.01, 100000]], bids: [[2, 100000]] } : { asks: [[0.04, 80], [0.2, 100000]], bids: [[0.039, 100000]] }
-    await assert.rejects(executePath1({ ...first, usd: 2.5, atomicDepositPtb: true }, f.deps), /withdrawal_min/)
+    await assert.rejects(executePath1({ ...first, usd: 2.5, returnSuiToCex: true }, f.deps), /withdrawal_min/)
     assert.equal([...f.orders.values()].length, 0)
 })
 

@@ -5,8 +5,8 @@ import { reservedSui } from '../src/execution/corridor/concurrencyGuards.ts'
 import { executePath1, executePath2 } from '../src/execution/corridor/index.ts'
 import { fixture, first, second, owner, sui } from './closedLoopFixture.ts'
 
-for (const atomicDepositPtb of [true, false]) {
-    test('Path 2 releases reservedSui after on-chain spend so concurrent Path 1 does not double-deduct, atomic=' + atomicDepositPtb, async t => {
+for (const returnSuiToCex of [true, false]) {
+    test('Path 2 releases reservedSui after on-chain spend so concurrent Path 1 does not double-deduct, atomic=' + returnSuiToCex, async t => {
         const f = fixture(t)
         const baseBalance = f.deps.balance
         // Wallet starts at 3.5 SUI; Path 2 spends 1.0 SUI ($2 at mid=$2) -> 2.5 SUI left (free after Path 1 gas = 2.3 >= 2.0 SUI).
@@ -23,8 +23,8 @@ for (const atomicDepositPtb of [true, false]) {
                     await new Promise<void>(r => { releaseP2Credit = r })
                 }
                 const res = await origListDeposits(currency, start)
-                if (currency === 'DEEP' && atomicDepositPtb) {
-                    return { items: res.items.map(item => ({ ...item, walletTxId: 'p2' })) }
+                if (currency === 'DEEP' && returnSuiToCex) {
+                    return { items: res.items.map(item => ({ ...item, walletTxId: 'transfer' })) }
                 }
                 return res
             }
@@ -41,11 +41,11 @@ for (const atomicDepositPtb of [true, false]) {
             return rawBal - 6_500_000_000n - (p2Spent ? 1_000_000_000n : 0n)
         }
 
-        const p2Promise = executePath2({ ...second, atomicDepositPtb }, f.deps)
+        const p2Promise = executePath2({ ...second, returnSuiToCex }, f.deps)
         await p2InCredit
         assert.equal(reservedSui(owner), 0n, 'reservedSui must be released once Path 2 on-chain spend is confirmed')
 
-        const p1Result = await executePath1({ ...first, atomicDepositPtb: true }, f.deps)
+        const p1Result = await executePath1({ ...first, returnSuiToCex: true }, f.deps)
         releaseP2Credit()
         const p2Result = await p2Promise
 
@@ -63,7 +63,7 @@ test('Path 2 holds reservedSui before on-chain spend and releases on pre-spend f
         observedReserved = reservedSui(owner)
         throw Error('deposit_address_unavailable')
     }
-    const result = await executePath2({ ...second, atomicDepositPtb: true }, f.deps)
+    const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
     assert.equal(result.state, 'aborted')
     assert.ok(observedReserved > 1_000_000_000n, 'Path 2 must hold reservedSui before on-chain spend')
     assert.equal(reservedSui(owner), 0n, 'Path 2 must release reservedSui on pre-spend abort')
@@ -76,7 +76,7 @@ test('closed-loop Path 1 forces return_to_cex even when wallet SUI is below refi
     const fLive = fixture(t)
     const liveBaseBalance = fLive.deps.balance
     fLive.deps.balance = async (a, coin) => coin === sui ? lowBalance : liveBaseBalance(a, coin)
-    const liveResult = await executePath1({ ...first, atomicDepositPtb: true }, fLive.deps)
+    const liveResult = await executePath1({ ...first, returnSuiToCex: true }, fLive.deps)
     assert.equal(liveResult.state, 'settled', liveResult.detail)
     assert.equal(liveResult.disposition, 'retain_native')
 
@@ -84,7 +84,7 @@ test('closed-loop Path 1 forces return_to_cex even when wallet SUI is below refi
     const loopBaseBalance = fLoop.deps.balance
     fLoop.deps.balance = async (a, coin) => coin === sui ? lowBalance : loopBaseBalance(a, coin)
     const loopRun = await runClosedLoopTest([
-        ...fLoop.args, '--mode', 'path1', '--symbol', 'CETUS', '--usd', '2', '--atomic-deposit-ptb', '--execute'
+        ...fLoop.args, '--mode', 'path1', '--symbol', 'CETUS', '--usd', '2', '--execute'
     ], fLoop.deps)
     assert.equal(loopRun.exitCode, 0, JSON.stringify(loopRun.results))
     assert.equal(loopRun.results[0].state, 'settled')

@@ -44,7 +44,7 @@ for (const mode of ['recovered','thin','partial','empty','lost','zero'] as const
             if (mode === 'partial' || mode === 'zero') return {...fill,dealSize:mode==='zero'?'0':'0.3'}
             return fill
         }
-        const result = await executePath2({...second,atomicDepositPtb:true},f.deps)
+        const result = await executePath2({...second,returnSuiToCex:true},f.deps)
         const orders = [...f.orders.values()]
         const sales = orders.filter(x=>x.side==='sell')
         const buys = orders.filter(x=>x.side==='buy')

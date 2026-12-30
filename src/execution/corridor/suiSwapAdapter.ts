@@ -41,7 +41,7 @@ export const executeSui = withRedactedErrors(async function executeSui(intent: S
     return live === true ? serializeSuiSign(intent.owner, run) : run();
 });
 
-import {Transaction} from '@mysten/sui/transactions'
+import {Transaction,TransactionDataBuilder} from '@mysten/sui/transactions'
 import {SuiGraphQLClient} from '@mysten/sui/graphql'
 import {loadWalletsConfig,loadSuiKeypairFromEnv,verifyWalletAddressMatch} from '../sui/walletKey.ts'
 import {loadPolicy} from './riskGuard.ts'
@@ -102,7 +102,8 @@ export function createSuiAdapter(live=false):SuiAdapter{
                 tx=await buildAggregatorSwapPtb({intent:i,coins,fromGas,completeRoute,buildPrefixKind:t=>t.build({client,onlyTransactionKind:true})})
             }
             const bytes=await tx.build({client})
-            return {bytes,onChainMinOutRaw:i.minOutRaw,funding:i.funding,...(usedRoute!==undefined?{completeRoute:usedRoute}:{})}
+            return {bytes,onChainMinOutRaw:i.minOutRaw,funding:i.funding,digest:TransactionDataBuilder.getDigestFromBytes(bytes),
+                ...(usedRoute!==undefined?{completeRoute:usedRoute}:{})}
         },
         async simulateTransaction(transaction){return parseEffects(await client.simulateTransaction({transaction,include}))},
         async waitForTransaction(digest) {

@@ -17,10 +17,10 @@
 範本在 `deploy/`，watch 預設為預演。看板 deploy key 在 `/opt/dex-arb/shared/dashboard_deploy_key`。線上 `/opt/dex-arb/shared/watch.env` 的參數：
 
 ```sh
-WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1,2 --usd 50 --min-edge-bps 50 --live --confirm-live --confirm-over-limit --disable-circuit-breaker --atomic-deposit-ptb --proxy direct"
+WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1,2 --usd 50 --min-edge-bps 50 --live --confirm-live --confirm-over-limit --disable-circuit-breaker --proxy direct"
 ```
 
-修改 CLI 參數解析時須保持這組參數可用。
+修改 CLI 參數解析時須保持這組參數可用。上線 Path 2 兩段交易版本時，執行官從 `/opt/dex-arb/shared/watch.env` 的 `WATCH_ARGS` 移除 `--atomic-deposit-ptb`。若舊參數仍存在，嚴格模式的 CLI 不會因它啟動失敗：每個程序忽略該參數並發出一次 `deprecated_option_ignored` 警告。Path 2 一律分兩筆交易；多所 watch 與 Gate、Bybit、Bitget 單所 watch 的 Path 1 回充行為不變。若單獨執行 KuCoin watch 或手動指令原本靠舊旗標回充 Path 1，改用 `--return-sui-to-cex`。
 
 ## 指令
 
@@ -75,6 +75,8 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]   # 省略 SHA 時回到 prev
 9. **看板**：`sudo systemctl start dex-arb-dashboard.service` 後 `Result=success`。到這裡就算上線成功。 `status.json` 的 `operations.corridors[]` 另有 `state` 與 `reason`：憑證未設定為 `skipped`（例如 `bitget_credentials_missing`），未達 `loop` 為 `paused`（`rollout_required_loop`），其餘為 `active`。只寫固定代碼，不寫任何機密或環境變數值。看板走廊表會顯示狀態欄。
 10. **事後確認**：每 15 秒讀一次 https://abclf5566.github.io/dex-arb-dashboard/status.json，看 `commit` 是否等於新短 SHA，最多 120 秒。GitHub Pages 快取最長 10 分鐘，所以沒對上只警告，不回滾，稍後人工再看一次。
 
+第一筆實盤 Path 2 要記錄換幣與充值轉帳兩個 txDigest、兩筆 gas，以及交易所入帳時間（UTC+8）。看板發布時帶 `--include-closed-loops`，合併四所的閉環驗收帳本；這些帳本預設位於 `/tmp`，重啟機器前應先備份。自訂閉環帳本可用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>` 合併。
+
 ## 回滾
 
 規則只有一條：`previous` 永遠指向剛離開的版本。
@@ -88,7 +90,7 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]   # 省略 SHA 時回到 prev
 - 服務不是 `active`，或所有走廊都沒有近期 `watch_tick`：立即回滾。帳本若有未終結交易只發出警告。
 - 服務運行中：只有部分走廊缺 `watch_tick` 不擋。有未終結交易、近期 `scan_deferred_active_trade` 或 `activeSlots` 大於 0 時最多等 5 分鐘，逾時中止。加 `--force` 可略過等待。
 
-不要刪舊 release；`9cdead7` 存放共用 `node_modules`，必須保留。若改過走廊設定或帳本格式，回滾前確認舊版能讀。
+回滾到不支援 Path 2 兩段交易的版本前，先處理所有 `sui_swap_settled`、`deposit_transfer_pending`、`deposit_transfer_failed`，並確認舊版能讀取這些狀態。不要刪舊 release；`9cdead7` 存放共用 `node_modules`，必須保留。若改過走廊設定或帳本格式，回滾前確認舊版能讀。
 
 ## 補寫手動部署的證明
 

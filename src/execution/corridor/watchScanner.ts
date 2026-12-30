@@ -15,7 +15,7 @@ type Candidate={target:Target;path:Path;edge:number;usd:number;profit:number}
 export type Route = Curve & {target:Target}
 type ScanOptions = Partial<SizingConfig> & {venue?:string;cash?:number;nativeMist?:bigint;compare?:boolean}
 export async function scan(targets:Target[],paths:Path[],usd:number,threshold:number,api:typeof clients,
-            signal:AbortSignal,cache:MetadataCache,concurrency:number,atomicDepositPtb=false,options:ScanOptions={}){
+            signal:AbortSignal,cache:MetadataCache,concurrency:number,returnSuiToCex=false,options:ScanOptions={}){
     const sizing=validateSizingConfig(options)
     // Bound simultaneous CEX reads per tick to `concurrency`, including metadata pairs fetched together.
     let active=0
@@ -39,13 +39,13 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         fetchKucoinSymbol: once(api.fetchKucoinSymbol), fetchKucoinOrderbook: once(api.fetchKucoinOrderbook) }
     const [suiPriceUsd, sui, replenish] = await Promise.all([
         limited(()=>api.fetchKucoinMidPrice('SUI-USDT')),
-        atomicDepositPtb && paths.includes(1) ? fetchSuiMarket(native).catch(() => undefined) : undefined,
+        returnSuiToCex && paths.includes(1) ? fetchSuiMarket(native).catch(() => undefined) : undefined,
         // Path 2 closes SUI -> SUI, so its edge needs the SUI buy-back book and CEX SUI withdrawal settings.
         paths.includes(2) ? fetchSuiReplenishMarket(native).catch(() => undefined) : undefined
     ])
     const suspended:string[]=[], reopened:string[]=[], missingFees:string[]=[], routes:Route[]=[], trials:Choice[]=[]
     const quotes=new Map<string,Promise<bigint>>()
-    const nativeBlocked = [...(atomicDepositPtb && paths.includes(1) && !sui ? ['SUI:deposit']:[]),
+    const nativeBlocked = [...(returnSuiToCex && paths.includes(1) && !sui ? ['SUI:deposit']:[]),
         ...(paths.includes(2) && !replenish ? ['SUI:withdraw']:[])]
     let best:Candidate|undefined, failedAssets=0, cacheHits=0,cacheMisses=0, skippedNoRoute=0, depthBlocked=0
     const bestByPath:Partial<Record<Path,Candidate>>={},winnerByPath:typeof bestByPath={}
@@ -80,7 +80,7 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         for(const path of paths){
             if(signal.aborted) break
             if (path === 1 && String(chain.withdrawalMinFee ?? '').trim()==='') continue
-            if (path === 1 && atomicDepositPtb && !sui) continue
+            if (path === 1 && returnSuiToCex && !sui) continue
             if (path === 2 && !replenish) continue
             let rules
             try { rules = marketRules(info, target.decimals, path === 2) }

@@ -67,8 +67,8 @@ function gateSpot(t: TestContext, path: 1 | 2, credited: string, creditAfterRead
 
 for (const path of [1, 2] as const) {
     const run = path === 1
-        ? (deps: Parameters<typeof executePath1>[1]) => executePath1({ ...first, atomicDepositPtb: true }, deps)
-        : (deps: Parameters<typeof executePath2>[1]) => executePath2({ ...second, atomicDepositPtb: true }, deps)
+        ? (deps: Parameters<typeof executePath1>[1]) => executePath1({ ...first, returnSuiToCex: true }, deps)
+        : (deps: Parameters<typeof executePath2>[1]) => executePath2({ ...second, returnSuiToCex: true }, deps)
     const sold = path === 1 ? 'SUI-USDT' : 'DEEP-USDT'
 
     test('Path ' + path + ': singleAccount waits for the delayed spot credit after deposit, then sells', async t => {

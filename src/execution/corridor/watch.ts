@@ -41,7 +41,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const { exchange, chain } = bound
     const publicApi = { ...clients, fetchKucoinOrderbook: exchange.orderbook, ...observeFees(exchange,log),
         fetchAftermathQuote: chain.quote, fetchKucoinMidPrice: exchange.mid, ...d.publicClients }
-    const levels=watchLevels(d,profile,funding,bound,config,log)
+    const levels=watchLevels(d,profile,funding,bound,log)
     const slots:Slot[]=[1,2].map(()=>({reservedUsd:0,cooldownUntil:0}))
     let haltReason:string|undefined,lastResult:Awaited<ReturnType<typeof executePath1>>|Awaited<ReturnType<typeof executePath2>>|undefined
     function halt(reason:string){haltReason??=reason;stop()}
@@ -105,7 +105,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     scanned = candidates.length
                     const size = Math.min(usd, remaining / 100)
                     if (size >= Math.min(5, usd) && scanned) report=await bounded(scan(candidates,paths,size,minEdgeBps,
-                        publicApi,abort,cache,workers,config.atomicDepositPtb && !funds?.native.retain,
+                        publicApi,abort,cache,workers,config.returnSuiToCex && !funds?.native.retain,
                         {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,...sizing}))
                 }
                 if (report) reportStatus(report,suspended,log,usd)
@@ -123,7 +123,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                             lock.pulse()
                             const execute=path===1?d.executePath1??executePath1:d.executePath2??executePath2
                             const request={symbol:target.symbol,target,usd:leg.usd,dryRun:!live,confirmed:o.confirmOverLimit,
-                                atomicDepositPtb:config.atomicDepositPtb && (path===2 || !funds?.native.retain),
+                                returnSuiToCex:config.returnSuiToCex && path===1 && !funds?.native.retain,
                                 tradeId:tradeId(path,profile.id+':'+choice.asset,leg.usd,Date.now())}
                             const result=await execute(request,{config,corridor:profile,sharedWallet:true,publicClients:d.publicClients})
                                 .catch(error=>{log('execution_error',{reason:redactErrorMessage(error)});return undefined})
@@ -152,8 +152,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     Object.assign(slot,{tradeId:id,symbol,reservedUsd:size})
                     const execute=path===1?d.executePath1??executePath1:d.executePath2??executePath2
                     slot.active=(async()=>{
-                        const atomicDepositPtb = config.atomicDepositPtb && (path === 2 || !funds?.native.retain)
-                        const request={tradeId:id,atomicDepositPtb,symbol,target,usd:size,confirmed:o.confirmOverLimit,dryRun:!live}
+                        const returnSuiToCex = config.returnSuiToCex && path === 1 && !funds?.native.retain
+                        const request={tradeId:id,returnSuiToCex,symbol,target,usd:size,confirmed:o.confirmOverLimit,dryRun:!live}
                         const result=await execute(request,{config,corridor:profile,
                             sui:d.createSuiAdapter?.(live),publicClients:d.publicClients})
                         trades++

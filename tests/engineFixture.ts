@@ -57,7 +57,7 @@ export function fixture(t: TestContext, path: 1 | 2, swapOutput = path === 1 ? 1
     };
     const deps: exec.Dependencies = {
         testPolicy: { enabled: true, owner: exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG.whitelistedSuiAddress, reserve: 500000000n, cap: 20 },
-        config: { ledgerPath, liveTradingEnabled: true, atomicDepositPtb: path === 2 },
+        config: { ledgerPath, liveTradingEnabled: true, returnSuiToCex: path === 2 },
         intervalMs: 0, timeoutMs: 1000, kucoin, sui,
         balance: async (_, type) => {
             if (type === SUI_TOKEN.coinType) return 100000000000n;

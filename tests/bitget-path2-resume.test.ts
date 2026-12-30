@@ -47,7 +47,7 @@ test('Path 2 resumes from sui_deposit_submitted without a chain send or a transf
         balanceChanges: [{ owner, coinType: sui, amount: -10_895_279_332n }],
     })
     const result = await runClosedLoopTest([
-        ...f.args, '--mode', 'path2', '--symbol', 'DEEP', '--usd', '2', '--atomic-deposit-ptb', '--execute',
+        ...f.args, '--mode', 'path2', '--symbol', 'DEEP', '--usd', '2', '--execute',
         '--resume-trade-id', tradeId,
     ], f.deps)
     assert.equal(result.results[0].tradeId, tradeId)
@@ -133,7 +133,7 @@ for (const state of [
             return null
         }
         const result = await runClosedLoopTest([
-            ...f.args, '--mode', 'path2', '--symbol', 'DEEP', '--usd', '2', '--atomic-deposit-ptb', '--execute',
+            ...f.args, '--mode', 'path2', '--symbol', 'DEEP', '--usd', '2', '--execute',
             '--resume-trade-id', tradeId,
         ], f.deps)
         assert.equal(f.events.some(event => event === 'p2' || event.startsWith('build-')), false)

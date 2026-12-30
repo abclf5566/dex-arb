@@ -13,7 +13,7 @@ export interface WatchOptions {
     proxyUrl?: string
     concurrency?:number
     tickTimeoutMs?:number
-    atomicDepositPtb?: boolean
+    returnSuiToCex?: boolean
     intervalSec?: number
     cooldownSec?: number
     refreshTokensMin?: number
@@ -32,6 +32,7 @@ export interface WatchOptions {
 }
 export interface WatchDeps {
     router?: ReturnType<typeof coordinator>
+    returnSuiToCex?: boolean
     corridor?: Corridor
     lockPath?:string
     getPoolAvailableUsd?:(path:Path,price:number)=>Promise<number>

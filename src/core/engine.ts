@@ -17,6 +17,7 @@ type Lifecycle<T extends Plan> = {
 }
 
 const RESUMABLE = new Set([
+    'sui_swap_settled', 'deposit_transfer_pending', 'deposit_transfer_failed',
     'sui_deposit_submitted', 'kucoin_deposit_credited', 'kucoin_sell_transfer_pending', 'kucoin_sell_submitted',
     'sell_slice_filled', 'kucoin_sui_buy_submitted', 'kucoin_sui_bought', 'kucoin_sui_transfer_pending',
     'withdrawal_submitted', 'withdrawal_confirmed_onchain',
@@ -38,13 +39,17 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
         const anchor = last?.state === 'manual_reconcile_required'
             ? [...progress].reverse().find(row => row.state !== 'manual_reconcile_required')
             : last
-        const resumeDeposit = !dryRun && o.resumeDeposit === true && path === 2 && !!anchor && RESUMABLE.has(anchor.state) &&
+        const resumeDeposit = !dryRun && o.resumeDeposit === true && path === 2 && !!anchor && (RESUMABLE.has(anchor.state) ||
+                (anchor.state === 'sui_swap_confirmed' && anchor.knownMovements?.path2Flow === 'split')) &&
             !anchor.dryRun && anchor.path === 2 && anchor.symbol === trade.symbol && anchor.usd === trade.usd
+        if (o.resumeDeposit && (!resumeDeposit || !anchor)) throw Error('resume_state_mismatch')
         const rows = resume || resumeDeposit ? history.filter(row => row.tradeId !== id) : history
         const state = exposure(rows, corridor.id)
         if (hasManualReconcile(state.riskRows)) throw Error('manual_reconcile_required')
         if (!/^[a-zA-Z0-9_-]{1,30}$/.test(id) || hasTrade(rows, id) || inFlight(state.riskRows, path).length) throw Error('duplicate_or_inflight')
         const asset = o.validate(state.riskRows)
+        if (resumeDeposit && anchor?.knownMovements && asset &&
+            progress.some(row => row.assetId && row.assetId !== asset)) throw Error('identity')
         if (!asset || (assetId && assetId !== asset) || (resume && last.assetId && last.assetId !== asset)) throw Error('identity')
         if (state.blocked.has(asset)) {
             if (inFlight(rows).some(row => row.assetId === asset && row.state === 'planned')) throw Error('asset_inflight')

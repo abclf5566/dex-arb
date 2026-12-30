@@ -17,7 +17,7 @@ export interface Dependencies {
 
 export function engineSetup(path: 1 | 2, r: Path1Request, deps: Dependencies) {
     const c = { ...defaults, ...deps.config };
-    const atomicDepositPtb=r.atomicDepositPtb??c.atomicDepositPtb===true
+    const returnSuiToCex=r.returnSuiToCex??c.returnSuiToCex===true
     const dryRun = c.liveTradingEnabled !== true || r.dryRun === true;
     const start = Date.now();
     const file = c.ledgerPath;
@@ -34,5 +34,5 @@ export function engineSetup(path: 1 | 2, r: Path1Request, deps: Dependencies) {
     const profileId = (deps.corridor ?? primary).id
     const bucketKey = profileId === primary.id ? r.symbol : profileId + ':' + r.symbol
     const id = cap?.tradeId ?? r.tradeId ?? tradeId(path, bucketKey, r.usd, Math.floor(start/60000))
-    return { c, atomicDepositPtb, dryRun, start, file, cap, policy, id }
+    return { c, returnSuiToCex, dryRun, start, file, cap, policy, id }
 }

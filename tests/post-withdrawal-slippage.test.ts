@@ -7,7 +7,7 @@ import { fixture, first, second, sui, address, owner } from './closedLoopFixture
 
 const entryOut = 3_056_950_444n
 const planAmount = 1_998_000_000n
-const atomic = { ...first, atomicDepositPtb: true }
+const atomic = { ...first, returnSuiToCex: true }
 const drift = (bps: number) => entryOut * BigInt(10000 - bps) / 10000n
 const route = (out: bigint) => ({ coinOut: { amount: out + 'n' }, tag: 'fresh-' + out })
 
@@ -153,7 +153,7 @@ for (const mode of ['partial', 'unknown'] as const) {
             return ack
         }
         f.kucoin.getOrder = async id => ({ ...await getOrder(id), dealSize: '0.25', dealFunds: '0.05' })
-        const request = { ...second, atomicDepositPtb: true }
+        const request = { ...second, returnSuiToCex: true }
         const result = await executePath2(request, f.deps)
         assert.equal(result.state, 'manual_reconcile_required')
         if (mode === 'partial') {
@@ -200,7 +200,7 @@ test('Path 2 post-deposit token sell fills with a market sell on a moderate fres
     api.fetchKucoinOrderbook = async (s?: string) => s === second.symbol + '-USDT' &&
         loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited') ? { bids: [[1.995, 100000]], asks: [[2.01, 100000]] }
         : book(s)
-    const result = await executePath2({ ...second, atomicDepositPtb: true }, f.deps)
+    const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
     assert.equal(result.state, 'settled', result.detail ?? result.reason)
     const sell = [...f.orders.values()].find(x => x.side === 'sell')!
     assert.deepEqual([sell.type, sell.price], ['market', undefined])

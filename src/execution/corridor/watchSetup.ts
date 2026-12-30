@@ -24,7 +24,7 @@ export function watchSetup(o:WatchOptions,d:WatchDeps){
     const limit = limits?.limit ?? Infinity
     const proxyUrl = proxyFor(profile.exchange,o.proxyUrl)
     const sizing=validateSizingConfig({depthSafetyMultiplier:o.depthSafetyMultiplier,depthBandBps:o.depthBandBps})
-    const config={...defaults,watchUsd:usd,proxyUrl,atomicDepositPtb:o.atomicDepositPtb===true,liveTradingEnabled:live,
+    const config={...defaults,watchUsd:usd,proxyUrl,returnSuiToCex:o.returnSuiToCex===true,liveTradingEnabled:live,
         minEdgeBps,maxSlippageBps,...sizing,ledgerPath,disableCircuitBreaker}
     return {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
         profile,adapter,funding,limits,limit,proxyUrl,sizing,config}

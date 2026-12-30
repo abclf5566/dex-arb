@@ -143,7 +143,8 @@ function loadDocs(root: string): Sources {
 
 const states: Record<LedgerRecord['state'], true> = {
   planned: true, sui_swap_submitted: true, settled: true, aborted: true, failed: true, manual_reconcile_required: true,
-  sell_slice_filled: true, sui_swap_confirmed: true, sui_deposit_submitted: true, kucoin_deposit_credited: true,
+  sell_slice_filled: true, sui_swap_confirmed: true, sui_swap_settled: true, deposit_transfer_pending: true,
+  deposit_transfer_failed: true, sui_deposit_submitted: true, kucoin_deposit_credited: true,
   kucoin_sell_transfer_pending: true, kucoin_sell_submitted: true, kucoin_transfer_pending: true, kucoin_order_placed: true,
   kucoin_order_filled: true, kucoin_withdraw_transfer_pending: true, withdrawal_submitted: true, withdrawal_confirmed_onchain: true,
   kucoin_sui_buy_submitted: true, kucoin_sui_bought: true, kucoin_sui_transfer_pending: true,

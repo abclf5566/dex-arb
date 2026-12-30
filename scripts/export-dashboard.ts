@@ -5,21 +5,28 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { accountTotal } from '../src/cex/baseExchange.ts'
 import { policyFor, supportedVenue } from '../src/cex/registry.ts'
 import { corridors } from '../src/core/corridors.ts'
-import { loadRecords } from '../src/core/ledger.ts'
+import { latestStates, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
+import { loopPolicy } from '../src/core/closedLoopCaps.ts'
 import { assertNoSecrets, buildDashboardStatus, type LiveBalances, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
 import { corridorRunState, corridorStages } from '../src/ops/deployStage.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 
-type Args = { out: string; ledgerDir: string; service?: string; live: boolean }
+type Args = { out: string; ledgerDir: string; service?: string; live: boolean; includeClosedLoops: boolean; closedLoopLedgers: string[] }
 function parseArgs(argv: string[]): Args {
-    const args: Args = { out: '', ledgerDir: 'ledger', live: false }
+    const args: Args = { out: '', ledgerDir: 'ledger', live: false, includeClosedLoops: false, closedLoopLedgers: [] }
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i]
         if (arg === '--out') args.out = argv[++i] ?? ''
         else if (arg === '--ledger-dir') args.ledgerDir = argv[++i] ?? ''
         else if (arg === '--service') args.service = argv[++i] ?? ''
         else if (arg === '--live-balances') args.live = true
+        else if (arg === '--include-closed-loops') args.includeClosedLoops = true
+        else if (arg === '--closed-loop-ledger') {
+            const file = argv[++i]
+            if (!file) throw Error('invalid_dashboard_option')
+            args.closedLoopLedgers.push(file)
+        }
         else throw Error('invalid_dashboard_option')
     }
     if (!args.out || !args.ledgerDir || args.service !== undefined && !/^[\w.@-]{1,64}$/.test(args.service))
@@ -93,11 +100,44 @@ function policyMissing(exchange: string) {
     return supportedVenue(exchange) && policyFor(exchange).requiresCredentials && !hasCredentials(exchange)
 }
 
+function prefers(candidate: LedgerRecord, current: LedgerRecord) {
+    if (candidate.dryRun !== current.dryRun) return !candidate.dryRun
+    return candidate.at > current.at
+}
+
 export async function exportDashboard(argv: string[]) {
     const args = parseArgs(argv)
     const { DEFAULT_KUCOIN_SUI_EXEC_CONFIG } = await import('../src/execution/corridor/riskGuard.ts')
     const walletAddress = DEFAULT_KUCOIN_SUI_EXEC_CONFIG.whitelistedSuiAddress
     const ledgers = corridors.map(c => ({ corridorId: c.id, rows: loadRecords(join(args.ledgerDir, c.id + '-exec.jsonl')) }))
+    // Closed-loop tests write separate ledgers. Merge them for reporting only.
+    const sources = [
+        ...(args.includeClosedLoops ? corridors.map(c => ({ corridorId: c.id, file: loopPolicy(c.id).ledger })) : []),
+        ...args.closedLoopLedgers.map(file => ({ corridorId: '', file })),
+    ]
+    const seenFiles = new Set<string>()
+    for (const source of sources) {
+        const file = resolve(source.file)
+        if (seenFiles.has(file)) continue
+        seenFiles.add(file)
+        const rows = loadRecords(file)
+        for (const ledger of ledgers) {
+            const selected = rows.filter(r => (r.corridorId ?? source.corridorId) === ledger.corridorId)
+            if (!selected.length) continue
+            const existing = latestStates(ledger.rows)
+            const replace = new Set<string>()
+            const keep = new Set<string>()
+            for (const [id, latest] of latestStates(selected)) {
+                const old = existing.get(id)
+                if (!old || prefers(latest, old)) replace.add(id)
+                else keep.add(id)
+            }
+            ledger.rows = [
+                ...ledger.rows.filter(r => !replace.has(r.tradeId)),
+                ...selected.filter(r => !keep.has(r.tradeId)),
+            ].sort((a, b) => a.at - b.at)
+        }
+    }
     // Same shared rollout receipts the deploy check reads: <ledgerDir>/rollout/<corridor>.json.
     const receipts = Object.fromEntries(corridors.map(c => {
         try { return [c.id, readFileSync(join(args.ledgerDir, 'rollout', c.id + '.json'), 'utf8')] } catch { return [c.id, undefined] }

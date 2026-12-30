@@ -11,11 +11,11 @@ export function settlementPnl(overlap:boolean,before:Snapshot,after:Snapshot,mid
     return pnl
 }
 
-export function settledRecord(path:1|2,usd:number,atomicDepositPtb:boolean,before:Snapshot,after:Snapshot,pnl:number,reference:string,
+export function settledRecord(path:1|2,usd:number,returnSuiToCex:boolean,before:Snapshot,after:Snapshot,pnl:number,reference:string,
     loopSuiDelta?:bigint){
     if(!Number.isFinite(pnl)||after.target<before.target||after.token<before.token) throw Error('settlement_invariant_failed')
     return outcomeRecord({kind:'settled',realizedUsd:pnl,
-        fields:{disposition: path === 2 ? 'replenish_native' : atomicDepositPtb ? 'return_to_cex' : 'retain_native',
+        fields:{disposition: path === 2 ? 'replenish_native' : returnSuiToCex ? 'return_to_cex' : 'retain_native',
         before:serialize(before),after:serialize(after),reference,
         ...(loopSuiDelta!==undefined?{suiDeltaRaw:String(loopSuiDelta)}:{})}},usd)
 

@@ -22,7 +22,7 @@ async function setup(t: TestContext, suiAsk = 1.85) {
 
 test('loss-test P2 keeps the full DEX slippage budget below the quoted lot boundary', async t => {
     const api = await setup(t)
-    const plan = await verify(2, { ...request, atomicDepositPtb: true }, config, [], api, true)
+    const plan = await verify(2, { ...request, returnSuiToCex: true }, config, [], api, true)
     assert.equal(plan.lot, lot)
     assert.equal(plan.sellableRaw, 10_000_000_000n)
     assert.equal(plan.dexSlippageBps, config.maxSlippageBps)
@@ -35,7 +35,7 @@ test('loss-test P2 keeps the full DEX slippage budget below the quoted lot bound
 test('production P2 keeps the quoted lot boundary when losing one lot breaks the edge threshold', async t => {
     // A cheaper SUI buy-back keeps the loop edge positive while losing one lot still drops it below the threshold.
     const api = await setup(t, 1.8)
-    const plan = await verify(2, { ...request, atomicDepositPtb: true }, config, [], api, false)
+    const plan = await verify(2, { ...request, returnSuiToCex: true }, config, [], api, false)
     assert.ok(plan.edge > 0)
     assert.equal(plan.requiredOutputRaw, 10_000_000_000n)
     // The quoted lot boundary is stricter than the DEX slippage floor, so the swap minimum stays at the boundary.

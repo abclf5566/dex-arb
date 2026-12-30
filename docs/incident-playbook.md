@@ -69,6 +69,10 @@ node scripts/reconcile.ts --trade-id <id> --confirm  # 取得授權後追加終�
 | `deposit_amount_mismatch` | `amounts.ts` | 充幣入帳量 |
 | `deposit_address_missing`、`invalid_deposit_address` | `src/adapters/sui.ts`、`src/cex/kucoin.ts`、`riskGuard.ts` | 充幣地址 |
 
+### Path 2 充值轉帳未完成
+
+`sui_swap_settled`、`deposit_transfer_pending`、`deposit_transfer_failed` 都不是已充值。先看帳本中的 `swapDigest`、`receivedRaw`、`depositTransferDigest`，分別查兩筆鏈上 receipt，並以第二筆 digest 查交易所充值紀錄。若第二筆尚未上鏈，代幣留在我方錢包。不要手動另送一筆，依 [Path 2 續跑](execution-lifecycle.md#path-2-續跑) 執行 `--resume-trade-id <id>`；正式帳本續跑前先停止 watch。無法續跑時（例如原轉帳過期）用 `scripts/reconcile.ts` 預覽證據，再交負責人決定。
+
 ## CEX 委託
 
 | 代碼 | 位置 | 查什麼 |

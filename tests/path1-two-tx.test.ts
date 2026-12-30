@@ -3,7 +3,7 @@ import test from 'node:test'
 import { executePath1, loadRecords, verifyEffects, buildPtb, type Swap } from '../src/execution/corridor/index.ts'
 import { fixture, first, cetus, sui, address, owner } from './closedLoopFixture.ts'
 
-const atomic = { ...first, atomicDepositPtb: true }
+const atomic = { ...first, returnSuiToCex: true }
 const states = (ledgerPath: string) => loadRecords(ledgerPath).filter(r => r.tradeId === 'first')
 
 test('Path 1 return_to_cex swaps to the wallet, then sends a clean SUI transfer credited by its own digest', async t => {

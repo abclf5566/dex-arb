@@ -150,6 +150,10 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
         const d = normalizeSuiTxDigest(r.reference)
         if (d) digests.add(d)
     }
+    if (path === 2) for (const r of rows) {
+        const d = normalizeSuiTxDigest(r.knownMovements?.depositTransferDigest)
+        if (d) digests.add(d)
+    }
     for (const t of ev.txs ?? []) {
         const d = normalizeSuiTxDigest(t)
         if (!d) throw Error('invalid_tx:' + t)

@@ -4,7 +4,7 @@
 
 ## 帳本
 
-`ledger/<id>-exec.jsonl` 是唯一真相。只能追加，每個 `tradeId` 以最後一筆為準（`src/core/ledger.ts` 的 `latestStates`）。封鎖、額度、熔斷與看板都讀它。沒有其他會計檔。
+`ledger/<id>-exec.jsonl` 是唯一真相。只能追加，每個 `tradeId` 以最後一筆為準（`src/core/ledger.ts` 的 `latestStates`）。封鎖、額度、熔斷與看板都讀它。閉環驗收另寫入 `src/core/closedLoopCaps.ts` 指定的獨立帳本，看板發布時一併合併。沒有其他會計檔。
 
 ## 掃描與派單
 
@@ -27,18 +27,20 @@ planned → [kucoin_transfer_pending] → kucoin_order_placed → kucoin_order_f
 1. 限價 IOC 買入，扣費後提幣到錢包。
 2. `unwindExit.ts` 換回 SUI：整筆 → 放寬 DEX 滑點（300–500 bps）重試一次 → 拆 2/4/8 份，最多 12 次。只在報價比進場跌逾 50% 時擋下。
 3. 另送一筆單純的 SUI 轉帳到交易所，避免交易所漏認複雜 PTB。轉帳確認後釋放 SUI 預留。
-4. 未啟用 `--atomic-deposit-ptb` 或 SUI 低於 `refillBelowRaw` 時，換回後直接 `settled (retain_native)`，損益含持有 SUI 的估值。
+4. watch 在多所模式或 `returnSuiToCex` 為 true 的交易所會回充 SUI；閉環驗收一律回充；手動執行 `scripts/exec-kucoin-sui.ts` 需加 `--return-sui-to-cex`。未回充或 SUI 低於 `refillBelowRaw` 時，換回後直接 `settled (retain_native)`，損益含持有 SUI 的估值。
 
 ## Path 2：鏈上換幣 → CEX 賣出 → 買回 SUI
 
 ```text
-planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
+planned → sui_swap_submitted → sui_swap_confirmed → sui_swap_settled → deposit_transfer_pending → sui_deposit_submitted
 → kucoin_deposit_credited → kucoin_sell_transfer_pending → kucoin_sell_submitted → [sell_slice_filled]
 → kucoin_sui_buy_submitted → kucoin_sui_bought → kucoin_sui_transfer_pending
 → withdrawal_submitted → withdrawal_confirmed_onchain → settled (replenish_native)
 ```
 
-1. 啟用 `--atomic-deposit-ptb` 時換幣直接送到充幣地址，否則再送一筆轉帳。確認後立即釋放 SUI 預留。
+1. 四所一律分兩筆交易（`path2Deposit.ts`）。第一筆只把 SUI 換成目標代幣並送回 `sui-test-01`，交易位元組與 effects 都不得含交易所充幣地址。第一筆成功且通過 `verifyEffects` 後，記入 `sui_swap_settled`。
+   第二筆只做轉帳：以第一筆 effects 中錢包實際收到的該代幣 `balanceChanges` 數量，透過 `transferObjects` 送到交易所充幣地址。送出前模擬並驗證只有一個收款方且為該充幣地址、數量相符、gas 合理；簽名前記錄 `deposit_transfer_pending`、預先算出的 digest 與未簽章交易。轉帳確認為 `sui_deposit_submitted` 後釋放 SUI 預留。
+   第二筆失敗記入 `deposit_transfer_failed`，不是終態，也不視為已充值。交易所入帳（`walletTxId`／recordId）只比對第二筆 digest。結算損益與 `gasPaidMist` 包含兩筆以及先前鏈上失敗轉帳的 gas。
 2. 從賣出到提交 SUI 提幣全程持有該帳戶資金鎖。
 3. `path2Replenish.ts` 用扣費後所得買回 SUI 並提回錢包。SUI 賣價比進場漲逾 50% 時停止。
 
@@ -54,7 +56,7 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
 | Path 1 換回 SUI | 該筆 digest 的 receipt `balanceChanges`；`verifyEffects` 拒絕但鏈上成功時仍認列 | 無 digest 或 receipt 時用執行結果與錢包餘額差 |
 | Path 2 SUI 提回 | 提幣 `SUCCESS` 後，以 `walletTxId` 查 receipt，要求 `SUCCESS` 且錢包 SUI 入帳達標 | 無 `walletTxId` 時用錢包餘額差，有重疊交易時以預期量為上限 |
 | Path 1 代幣提幣 | 仍只用錢包餘額差（`pollReceipt`，至少預期量的 99.9%） | — |
-| CEX 充幣 | 充幣紀錄的 `walletTxId`、地址、幣種相符且 `SUCCESS` | 無 |
+| CEX 充幣 | 充幣紀錄的 `walletTxId` 對上獨立充值轉帳的 digest，地址、幣種相符且 `SUCCESS` | 無 |
 
 `verifyEffects`（`suiChecks.ts`）在模擬與執行後各核對一次。換幣允許官方 Aftermath 收費地址收取最多 100 bps，轉帳不允許。簽名前會再模擬一次。
 
@@ -75,6 +77,7 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
 | 送出任何資金動作前失敗 | `aborted` / `aborted` | 不記 |
 | USDT 不足、IOC 未成交 | `aborted`（`insufficient_kucoin_usdt`、`ioc_unfilled`） | 不記 |
 | **僅 Path 2**：進場換幣 `FAILURE` 且只有錢包 SUI gas 變動 | `aborted` / `gas_only`（`onchain_tx_failed_gas_only`） | gas 變動，另記 `suiDeltaRaw` |
+| Path 2 換幣後、確認充值轉帳前失敗 | `deposit_transfer_failed` | 不記損益；可續跑或對帳，`remainingSize` 記第一筆實得數量 |
 | 續賣 6 筆後仍有餘量 | `manual_reconcile_required` / `partial` | 實際所得 − 本金，另記 `netUsdt`、`remainingSize` |
 | 其他已送出後的失敗，含 Path 1 換回交易失敗 | `manual_reconcile_required` / `manual` | 不記損益。`knownMovements` 記已知資金流，`remainingSize` 記已知餘量 |
 | 對帳工具結案 | `settled` 或 `aborted` / `reconciled` | 依證據算出的損益 |
@@ -93,11 +96,20 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
 - 對帳先用 `scripts/reconcile.ts`（見 [incident-playbook.md](incident-playbook.md)）。工具無法結案時才人工處理：核對委託、充提與鏈上 receipt，經授權後以同一 `tradeId` 追加一筆終態與實際 `realizedUsd`，沿用原 `corridorId`、`assetId`、`path`、`symbol`、`usd`。手動出清的 `disposition` 可填 `manual_reconcile_liquidated`。每個 `tradeId` 只能有一筆終態，之後不得再追加。不刪帳、不重送。
 - 預演只寫 `dryRun: true` 的 `planned`，不影響實盤狀態。
 
-## Bitget Path 2 從 sui_deposit_submitted 續跑
+## Path 2 續跑
 
-`npm run test:closed-loop -- --venue bitget --mode path2 --path2-symbol AIA --usd <原腿金額> --atomic-deposit-ptb --execute --resume-trade-id cl2-5e292f18aefc6773181b`
+閉環驗收：
+`npm run test:closed-loop -- --venue bitget --mode path2 --path2-symbol AIA --usd <原腿金額> --execute --resume-trade-id <id>`
 
-只接受該 trade 最後狀態為 `sui_deposit_submitted`，沿用原 tradeId 與既有 clientOid。不重送鏈上交易。充值紀錄的 recordId 對上 digest 後，以該筆數量賣出。
+正式帳本（先停止 watch，續跑會取得所有走廊的 watch 鎖）：
+`npm run exec:kucoin-sui -- --venue <venue> --path 2 --resume-trade-id <id> --live --confirm-live`
+
+續跑沿用原 tradeId 與既有 clientOid，不重送第一筆。先查第一筆成功 receipt，再查帳本中所有第二筆 digest：
+- 第二筆已成功：驗證轉帳內容後繼續查交易所入帳。
+- 確認不存在：重新模擬並送出帳本保存的同一筆未簽章交易，digest 相同，鏈上最多執行一次。之前尚未送出轉帳時，建立新的轉帳。
+- 第二筆鏈上確定失敗：計入該筆 gas，建立新的轉帳。
+- 查詢失敗、缺少 digest、存在多筆不明轉帳，或儲存的交易已過期而模擬失敗：停止並保留待對帳。
+- 升級前的舊版 Path 2 只讀原交易並查交易所入帳，不送出新的充值轉帳。
 
 ## Path 1 部分成交低於最低提幣量
 
@@ -107,6 +119,6 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
 
 實盤可單獨執行 `--mode path1` 或 `--mode path2`。單一路徑通過後記入 `ledger/rollout/<corridor>.paths.json`，兩條都通過才寫入既有格式的 `loop` 收據。`unresolved_loop` 只檢查本次要跑的路徑。
 
-`--resume-trade-id` 可從 `sui_deposit_submitted`、已入帳、已劃轉、賣單已成交、買單已成交或其後的 `manual_reconcile_required` 續跑。續跑跳過進場 edge，保留賣出與買回滑點保護。已存在的 clientOid 先查單，不重下。
+`--resume-trade-id` 可從 `sui_swap_settled`、`deposit_transfer_pending`、`deposit_transfer_failed`、`sui_deposit_submitted`、已入帳、已劃轉、賣單已成交、買單已成交或其後的 `manual_reconcile_required` 續跑。續跑跳過進場 edge，保留賣出與買回滑點保護。已存在的 clientOid 先查單，不重下。
 
-單獨跑 Path 1：`npm run test:closed-loop -- --venue bitget --mode path1 --path1-symbol DEEP --usd <金額> --atomic-deposit-ptb --execute`
+單獨跑 Path 1：`npm run test:closed-loop -- --venue bitget --mode path1 --path1-symbol DEEP --usd <金額> --execute`

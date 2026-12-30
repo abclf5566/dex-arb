@@ -35,7 +35,7 @@ test('Path 2 on-chain FAILURE that moved only gas is aborted with the gas delta,
         assert.equal(d, FAILED)
         return { status: 'FAILURE', balanceChanges: [{ owner, coinType: sui, amount: 1_872_851n }] }
     }
-    const result = await executePath2({ ...second, atomicDepositPtb: true }, { ...f.deps, readTx })
+    const result = await executePath2({ ...second, returnSuiToCex: true }, { ...f.deps, readTx })
     assert.equal(result.state, 'aborted', JSON.stringify(result))
     assert.equal(result.reason, 'onchain_tx_failed_gas_only')
     assert.equal(result.reference, FAILED)
@@ -54,7 +54,7 @@ test('Path 2 re-simulation failure right before signing blocks the signature and
     }
     const sign = f.adapter.signAndExecute
     f.adapter.signAndExecute = async b => { signs++; return sign(b) }
-    const result = await executePath2({ ...second, atomicDepositPtb: true }, f.deps)
+    const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
     assert.equal(sims, 2)
     assert.equal(signs, 0)
     assert.equal(result.state, 'aborted', JSON.stringify(result))
@@ -86,7 +86,7 @@ test('Gate Path 1 unwind measures the swap from its own receipt despite fee reje
             { owner, coinType: first.target.coinType, amount: -1_900_000_000n },
             { owner, coinType: sui, amount: 3_056_950_444n }] }
     } }
-    const result = await executePath1({ ...first, atomicDepositPtb: true }, deps)
+    const result = await executePath1({ ...first, returnSuiToCex: true }, deps)
     assert.equal(result.state, 'settled', JSON.stringify(result))
     assert.ok(reads.includes(GATE_UNWIND))
     assert.ok(f.events.includes('transfer'), 'continues with the SUI return transfer to the CEX')
@@ -122,7 +122,7 @@ function turbosSales(f: ReturnType<typeof fixture>, partialFirst: boolean, alway
 test('Path 2 partial market sell keeps the fill and resells the remainder with fresh clientOids, then buys back SUI', async t => {
     const f = fixture(t)
     const sells = turbosSales(f, true, false)
-    const result = await executePath2({ ...second, atomicDepositPtb: true }, f.deps)
+    const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
     assert.equal(result.state, 'settled', JSON.stringify(result))
     assert.ok(sells.length >= 2, JSON.stringify(sells))
     assert.equal(new Set(sells.map(s => s.oid)).size, sells.length, 'each resell uses a fresh clientOid')
@@ -134,7 +134,7 @@ test('Path 2 partial market sell keeps the fill and resells the remainder with f
 test('Path 2 partial sells that never complete stop after the bounded resells and record remainder plus proceeds', async t => {
     const f = fixture(t)
     const sells = turbosSales(f, true, true)
-    const request = { ...second, atomicDepositPtb: true }
+    const request = { ...second, returnSuiToCex: true }
     const result = await executePath2(request, f.deps)
     assert.equal(result.state, 'manual_reconcile_required', JSON.stringify(result))
     assert.equal(sells.length, MAX_SELL_ORDERS)

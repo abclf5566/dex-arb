@@ -36,6 +36,11 @@
       "id": "RM-038",
       "title": "部署 SUI 中轉幣手續費與殘塵核對修正後，對 3467ecc313fd015be4ed3a85 做唯讀出場模擬；滯留的 CETUS 等負責人決定才出清",
       "status": "in_progress"
+    },
+    {
+      "id": "RM-039",
+      "title": "部署四所 Path 2 兩段交易與看板合併閉環帳本；從東京 WATCH_ARGS 移除 --atomic-deposit-ptb，記錄第一筆實盤 Path 2 的兩個 txDigest 與入帳時間",
+      "status": "in_progress"
     }
   ],
   "backlog": [
@@ -52,6 +57,16 @@
     {
       "id": "RM-036",
       "title": "Path 1 代幣提幣改用 walletTxId 查 receipt 認定到帳",
+      "status": "planned"
+    },
+    {
+      "id": "RM-040",
+      "title": "觀察：AIA、MAGMA 的 Aftermath 收費比例偏高（約 96 bps 和 65 bps）；僅記錄，暫不改程式",
+      "status": "planned"
+    },
+    {
+      "id": "RM-041",
+      "title": "觀察：錢包內 6825 raw USDC 的來源不明；僅記錄，暫不改程式",
       "status": "planned"
     }
   ]

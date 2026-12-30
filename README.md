@@ -5,7 +5,8 @@ CEX 現貨與 Sui 鏈上之間的雙向套利機器人。Node.js 24 + TypeScript
 ## 狀態
 
 - KuCoin、Gate、Bybit 三所皆已通過三關驗收，在東京 VPS 以單一 `watch` 程序實盤運行。
-- Bitget（`bitget-sui`）已改走 Bitget UTA（CCXT 統一方法），第 1、2 關已通過，收據在 contract；第 3 關因私有客戶端缺精度、以及 UTA 自動把充值從資金帳戶轉入統一帳戶而停在 `sui_deposit_submitted`。私有下單前會載入現貨精度。pending 充值只有在該筆數量已出現在資金帳戶流水、且 trade 或 main 可用餘額不少於該筆數量時才視為入帳。資金已在 trade 且 main 不足時，main→trade 劃轉為 no-op。停在 `sui_deposit_submitted` 的 Path 2 用 `--mode path2 --resume-trade-id <id> --execute --atomic-deposit-ptb` 續跑，不會重送鏈上交易；續跑跳過進場 edge 閘門，損益改讀原鏈上交易的 balanceChanges 與 gas。第 3 關可單獨跑 Path 1 或 Path 2，兩條路徑收據都通過才晉升 loop；unresolved_loop 只擋同一路徑。Path 1 部分成交且扣提幣費後低於最低提幣量時，先記 fill，再賣回並 aborted。Bitget 市價買的委託金額讀 amount；對帳把 `<tradeId>-buy-sui` 的 `kucoin_order_placed` 視為 SUI 回補單；缺 `BITGET_API_*` 時自動跳過，不影響其他走廊。
+- Bitget（`bitget-sui`）已改走 Bitget UTA（CCXT 統一方法），第 1、2 關已通過，收據在 contract；第 3 關因私有客戶端缺精度、以及 UTA 自動把充值從資金帳戶轉入統一帳戶而停在 `sui_deposit_submitted`。私有下單前會載入現貨精度。pending 充值只有在該筆數量已出現在資金帳戶流水、且 trade 或 main 可用餘額不少於該筆數量時才視為入帳。資金已在 trade 且 main 不足時，main→trade 劃轉為 no-op。停在 `sui_deposit_submitted` 的 Path 2 用 `--mode path2 --resume-trade-id <id> --execute` 續跑。新交易的續跑規則見[交易生命週期](docs/execution-lifecycle.md)；續跑跳過進場 edge 閘門，損益改讀原鏈上交易的 balanceChanges 與 gas。第 3 關可單獨跑 Path 1 或 Path 2，兩條路徑收據都通過才晉升 loop；unresolved_loop 只擋同一路徑。Path 1 部分成交且扣提幣費後低於最低提幣量時，先記 fill，再賣回並 aborted。Bitget 市價買的委託金額讀 amount；對帳把 `<tradeId>-buy-sui` 的 `kucoin_order_placed` 視為 SUI 回補單；缺 `BITGET_API_*` 時自動跳過，不影響其他走廊。
+- 四所 Path 2 都先把 SUI 換成代幣送回 `sui-test-01`，再以獨立轉帳充值到交易所；入帳以第二筆 digest 認定。
 - SUI 換幣允許本次路由內、限額內的中轉幣手續費與退回自己錢包的殘塵，詳見 [交易生命週期](docs/execution-lifecycle.md)。
 - Bitget Path 1 CETUS `3467ecc313fd015be4ed3a85` 停在 `manual_reconcile_required`，待部署後唯讀模擬確認，出清由負責人決定。
 - 公開看板已上線：https://abclf5566.github.io/dex-arb-dashboard/
@@ -23,8 +24,8 @@ npm run check
 
 ```sh
 npm run watch -- --venue=all --dry-run --usd 10 --symbols CETUS,DEEP --max-ticks 1
-npm run test:closed-loop -- --atomic-deposit-ptb
-node scripts/export-dashboard.ts --out /tmp/status.json --ledger-dir ledger
+npm run test:closed-loop
+node scripts/export-dashboard.ts --out /tmp/status.json --ledger-dir ledger --include-closed-loops
 node scripts/reconcile.ts --trade-id <id>
 ```
 

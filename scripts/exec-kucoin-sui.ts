@@ -4,28 +4,38 @@ import { proxyFor } from '../src/cex/ccxtFactory.ts'
 import { parseArgs } from 'node:util';
 import { runWatchLoop, type WatchDeps, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, executePath1, executePath2, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/corridor/index.ts';
 import {pathToFileURL} from 'node:url'
+import { resumeProduction } from '../src/cli/resumeProduction.ts'
+import { corridorFor } from '../src/adapters/index.ts'
+import { warnDeprecatedDepositFlag } from '../src/cli/deprecatedDepositFlag.ts'
 export async function runCli(args:string[], deps: WatchDeps = {}) {
     try {
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
         const { values: v } = parseArgs({
             args, options: {
                 preflight:flag, proxy:str, concurrency:str,'tick-timeout-sec':str,'depth-safety-multiplier':str,'depth-band-bps':str,
-                'atomic-deposit-ptb': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str, 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
-                'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'trade-id': str, 'confirm-over-limit': flag, path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag, live: flag, 'confirm-live': flag
+                'return-sui-to-cex': flag, 'atomic-deposit-ptb': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str, 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
+                'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'resume-trade-id': str, venue: str, 'trade-id': str, 'confirm-over-limit': flag, path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag, live: flag, 'confirm-live': flag
             }
         });
+        if (v['atomic-deposit-ptb']) warnDeprecatedDepositFlag()
         if (v.preflight && !v.watch) throw Error('invalid_watch_option')
-        const proxyUrl = proxyFor(deps.corridor?.exchange ?? 'kucoin', v.proxy)
-        const ledger = deps.corridor ? ledgerFor(deps.corridor) : defaults.ledgerPath
+        const resuming = v['resume-trade-id'] !== undefined
+        if (v.venue !== undefined && !resuming) throw Error('invalid_arguments')
+        const corridor = resuming && v.venue !== undefined ? corridorFor(v.venue) : deps.corridor
+        if (resuming && v.venue !== undefined && deps.corridor && deps.corridor.id !== corridor?.id) throw Error('invalid_arguments')
+        const proxyUrl = proxyFor(corridor?.exchange ?? 'kucoin', v.proxy)
+        const ledger = corridor ? ledgerFor(corridor) : defaults.ledgerPath
         if(v.live && v.ledger!==undefined && v.ledger!==ledger)throw Error('live_ledger_override_forbidden')
         const simulations = [v['simulate-ptb'], v['simulate-transfer'], v['simulate-roundtrip']].filter(Boolean).length
         if (simulations > 1 || (simulations && v.live)) throw Error('invalid_arguments')
+        if (resuming && (!v.live || !v['resume-trade-id'] || v.watch || simulations || v['trade-id'] !== undefined ||
+            (v.path !== undefined && v.path !== '2') || v.recipient !== undefined)) throw Error('invalid_resume')
         if (v.live) {
             if (!v['confirm-live'] || v['dry-run']) throw Error('confirmation_required')
             if (!v.watch && (deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
         }
         const config = {
-            ...defaults, proxyUrl, atomicDepositPtb:v['atomic-deposit-ptb']===true, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? ledger
+            ...defaults, proxyUrl, returnSuiToCex:v['return-sui-to-cex']===true || deps.returnSuiToCex===true, disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true, minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? ledger
         };
         if(!Number.isFinite(config.minEdgeBps)||config.minEdgeBps < 10||config.minEdgeBps>10000||!Number.isInteger(config.maxSlippageBps)||config.maxSlippageBps < 1||config.maxSlippageBps > 200)throw Error('invalid_limits')
         if (v.watch) {
@@ -42,9 +52,11 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
                 maxTicks: v['max-ticks'] === undefined ? undefined : Number(v['max-ticks']) }, deps)
         }
         if (v['simulate-transfer']) return await simulateTransferPtb(Number(v.usd ?? 1))
+        if (resuming) return await resumeProduction({ id: v['resume-trade-id']!, venue: v.venue, symbol: v.symbol, usd: v.usd,
+            confirmed: v['confirm-over-limit'], config, deps: { ...deps, corridor } })
         if (!v.symbol || !v.usd || !simulations && !['1','2'].includes(v.path ?? '')) throw Error('invalid_arguments')
         if (v['simulate-roundtrip']) return await simulateRoundTripPtb(v.symbol, Number(v.usd), config.maxSlippageBps)
-        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps,{atomicDepositPtb:config.atomicDepositPtb,recipient:v.recipient}):await (v.path === '1' ? deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],confirmed:v['confirm-over-limit'],dryRun: !v.live }, { config,corridor:deps.corridor,sui:deps.createSuiAdapter?.(v.live ?? false) });
+        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps):await (v.path === '1' ? deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],confirmed:v['confirm-over-limit'],dryRun: !v.live }, { config,corridor:deps.corridor,sui:deps.createSuiAdapter?.(v.live ?? false) });
         return result
     } catch (err) {
         throw Error(redactErrorMessage(err))

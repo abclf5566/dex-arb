@@ -221,7 +221,7 @@ for (const failure of ['signAndExecute', 'verifyEffects']) {
 
 test('non-atomic Path 2 signs twice but records one swap submission', async t => {
     const { deps, states, events } = fixture(t, 2);
-    assert.equal((await exec.executePath2({ ...request, atomicDepositPtb: false }, deps)).state, 'settled');
+    assert.equal((await exec.executePath2({ ...request, returnSuiToCex: false }, deps)).state, 'settled');
     assert.ok(events.includes('swap') && events.includes('transfer'));
     assert.equal(states().filter(state => state === 'sui_swap_submitted').length, 1);
 });
@@ -285,5 +285,5 @@ test('Path 2 settles after two transient getOrder misses', async t => {
     };
     assert.equal((await exec.executePath2(request, deps)).state, 'settled');
     assert.deepEqual(ids.slice(0, 3), [order.id, order.id, order.id]);
-    assert.deepEqual(events, ['simulate', 'simulate', 'swap', 'transferFunds', 'sell', 'buy', 'buy-sui', 'xfer-sui', 'transferFunds', 'withdraw', 'withdraw-sui']);
+    assert.deepEqual(events, ['simulate', 'simulate', 'swap', 'simulate', 'simulate', 'transfer', 'transferFunds', 'sell', 'buy', 'buy-sui', 'xfer-sui', 'transferFunds', 'withdraw', 'withdraw-sui']);
 });

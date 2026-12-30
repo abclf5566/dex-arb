@@ -64,7 +64,7 @@ for (const midTrade of [false, true]) test('atomic Path 1 retains SUI when low, 
     const build = t.mock.method(f.adapter, 'build')
     const deposits = t.mock.method(f.kucoin, 'getDepositAddress')
     f.deps.balance = async (a, coin) => coin === sui && (!midTrade || f.events.includes('withdraw')) ? 950_000_000n : balance(a, coin)
-    const result = await executePath1({ ...first, atomicDepositPtb: true }, f.deps)
+    const result = await executePath1({ ...first, returnSuiToCex: true }, f.deps)
     assert.equal(result.state, 'settled', result.detail)
     assert.equal(result.disposition, 'retain_native')
     assert.equal(build.mock.calls[0].arguments[0].recipient, owner)
@@ -127,7 +127,7 @@ test('rollout receipts bind to the corridor, revision and account, in order', t 
 })
 test('only both fully accounted paths with real deposit and sale transitions qualify', async t => {
     const f = fixture(t)
-    const result = await runClosedLoopTest([...f.args, '--atomic-deposit-ptb', '--execute'], f.deps)
+    const result = await runClosedLoopTest([...f.args, '--execute'], f.deps)
     const ids = result.results.map(r => r.tradeId)
     const rows = loadRecords(f.ledgerPath)
     assert.deepEqual(verifyLoop(primary, rows, ids), { ids })

@@ -29,7 +29,7 @@ async function setup(t: TestContext, path: 1 | 2, actual = ten) {
 }
 
 test('P2 at +997 bps after SUI replenishment costs rejects a one-raw-unit simulation shortfall that would lose an entire lot', async t => {
-    for (const atomicDepositPtb of [false, true]) {
+    for (const returnSuiToCex of [false, true]) {
         const { deps, api, events, build, assertAborted } = await setup(t, 2, ten - 1n)
         const plan = await verify(2, request, config, [], api)
         assert.equal(Math.round(plan.edge), 997)
@@ -39,7 +39,7 @@ test('P2 at +997 bps after SUI replenishment costs rejects a one-raw-unit simula
         const credited = expectedDepositRaw(ten - 1n, target.decimals, plan.depositPrecision)
         assert.equal(credited, 9_999_999_990n)
         assert.equal(floorToLot(credited, plan.lot), 9_000_000_000n)
-        const result = await executePath2({ ...request, atomicDepositPtb }, deps)
+        const result = await executePath2({ ...request, returnSuiToCex }, deps)
         assertAborted(result)
         assert.equal(build.mock.calls[0].arguments[0].minOutRaw, ten)
         assert.equal(result.reason, 'swap_output_below_minimum')
@@ -68,7 +68,7 @@ test('P2 confirmed output below the approved boundary stays in the wallet, with 
             effects.balanceChanges.at(-1)!.amount = received
             return effects
         }
-        const result = await executePath2({ ...request, atomicDepositPtb: false }, deps)
+        const result = await executePath2({ ...request, returnSuiToCex: false }, deps)
         assertManual(result)
         assert.equal(result.reference, 'digest')
         assert.equal(result.reason, 'swap_output_below_minimum')
@@ -79,7 +79,7 @@ test('P2 confirmed output below the approved boundary stays in the wallet, with 
 })
 
 test('atomic P1 scales the SUI minimum to a full IOC fill sized at the limit price', async t => {
-    const atomic = { ...request, atomicDepositPtb: true }
+    const atomic = { ...request, returnSuiToCex: true }
     const boundary = 10_127_580_000n
     for (const output of [boundary, boundary - 1n]) {
         const { deps, api, chain, order, kucoin, address, events, build, assertManual } = await setup(t, 1, output)
@@ -127,7 +127,7 @@ test('atomic P1 rounds the scaled credit up even when input exceeds the planned 
     const { api, deps } = await setup(t, 1)
     api.fetchAftermathQuote = quote(11_123_456_789n)
     withSuiSell(deps, '0.00000001')
-    const plan = await verify(1, { ...request, atomicDepositPtb: true }, config, [], deps.publicClients!)
+    const plan = await verify(1, { ...request, returnSuiToCex: true }, config, [], deps.publicClients!)
     assert.equal(swapMinOut(plan, plan.amount - 1n), 11_123_456_780n)
     assert.equal(swapMinOut(plan, plan.amount), 11_123_456_780n)
     assert.equal(swapMinOut(plan, plan.amount + 1n), 11_123_456_781n)
@@ -146,7 +146,7 @@ for (const path of [1, 2] as const) {
     const run = path === 1 ? executePath1 : executePath2
     test('P' + path + ' checks the receiving chain minimum against the boundary before funding', async t => {
         const { deps, api, events, chain, suiChain, states } = await setup(t, path)
-        const atomic = { ...request, atomicDepositPtb: path === 1 }
+        const atomic = { ...request, returnSuiToCex: path === 1 }
         const boundary = path === 1 ? 11_000_000_000n : ten
         api.fetchAftermathQuote = quote(boundary + (path === 1 ? 9n : 10_000_000n))
         for (const depositMinSize of [null, undefined, Number(boundary) / 1e9, String(boundary / 10n ** 9n) + '.0000000001', '100']) {

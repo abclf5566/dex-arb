@@ -6,21 +6,19 @@ import {SuiGraphQLClient} from '@mysten/sui/graphql'
 import {loadPolicy,guard,DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults} from './riskGuard.ts'
 import {fetchAftermathQuote,fetchKucoinMidPrice} from '../../strategies/kucoin-sui-arb/clients.ts'
 import {discoverKucoinSuiTargets} from './discovery.ts'
-import {assertValidLiveDepositAddress} from './riskGuard.ts'
 import { parseEffects, executeSui, createSuiAdapter } from './suiSwapAdapter.ts'
 import { normalizeSuiId, trade, type Route, checkedBalance, buildPrefixCoinInTx, appendMinOutAndDeliver } from './suiPtbBuilder.ts'
-export const simulatePtb = withRedactedErrors(async function simulatePtb(symbol:string,usd:number,slippage:number=50,
-            options?:{atomicDepositPtb?:boolean;recipient?:string}){
+export const simulatePtb = withRedactedErrors(async function simulatePtb(symbol:string,usd:number,slippage:number=50){
     const {owner,target}=guard({symbol,usd,target:await resolveTarget(symbol)},{...defaults,maxSlippageBps:slippage},[])
     const amountRaw=BigInt(Math.floor(usd*1e9/await fetchKucoinMidPrice('SUI-USDT')))
     const coinIn=SUI_TOKEN.coinType,coinOut=target.coinType
     const quote=await fetchAftermathQuote(coinIn,coinOut,amountRaw)
     const minOutRaw=quote.coinOutRaw*BigInt(10000-slippage)/10000n
     if(!quote.completeRoute||quote.coinOutRaw<=0n||!quote.protocols.length)throw Error('invalid_aggregator_quote')
-    const recipient=options?.atomicDepositPtb?assertValidLiveDepositAddress(options.recipient??'0x'+'0'.repeat(60)+'dead',owner):owner
+    const recipient=owner
     const result=await executeSui({kind:'swap',owner,recipient,completeRoute:quote.completeRoute,coinIn,coinOut,
             amountRaw,minOutRaw,poolId:quote.poolId,protocols:quote.protocols,funding:'addressBalance'},createSuiAdapter(),false)
-    return {state:'simulated',...(options?.atomicDepositPtb?{mode:'atomic-swap-transfer',recipient}:{}),
+    return {state:'simulated',
             protocols:quote.protocols,symbol,usd,owner,coinIn,coinOut,amountRaw,minOutRaw,poolId:quote.poolId,
         simulation:{success:true,digest:result.digest,gasEffects:result.gasEffects,balanceChanges:result.balanceChanges,
             funding:"addressBalance",protocols:quote.protocols,outputRaw:result.output,gasMist:result.gas,quotedOutRaw:quote.coinOutRaw,slippageBps:slippage}}

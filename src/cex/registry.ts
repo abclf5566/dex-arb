@@ -19,7 +19,7 @@ type Policy = {
     missMessage?: (msg: unknown) => boolean
     addressProof: 'created' | 'addressVerified'
     requiresCredentials: boolean
-    atomicDeposit: boolean
+    returnSuiToCex: boolean
     preview: { trade: 'public' | 'category'; withdrawal: 'public' | 'missing_or_estimated' }
     spotMarketsOnly?: boolean
     classicUnsupportedCode?: string
@@ -38,7 +38,7 @@ export const venues = Object.freeze({
         missCodes: ['400100'], emptyLookup: '200000',
         missMessage: msg => typeof msg === 'string' && (/^(?:the\s+)?order\s+(?:does\s+)?not\s+exist\.?$/i.test(msg.trim()) ||
             /^(?:order_not_exist|(?:validation\.queryOrder\.)?orderNotExist)$/i.test(msg.trim())),
-        addressProof: 'created', requiresCredentials: false, atomicDeposit: false,
+        addressProof: 'created', requiresCredentials: false, returnSuiToCex: false,
         preview: { trade: 'category', withdrawal: 'public' },
     },
     gate: {
@@ -50,7 +50,7 @@ export const venues = Object.freeze({
         success: (s, d) => s >= 200 && s < 300 && d != null && d.label === undefined,
         code: d => d?.label, msg: d => d?.msg, failure: code => 'gate_' + code,
         missCodes: ['ORDER_NOT_FOUND', 'CLIENT_ID_NOT_FOUND'],
-        addressProof: 'addressVerified', requiresCredentials: false, atomicDeposit: true,
+        addressProof: 'addressVerified', requiresCredentials: false, returnSuiToCex: true,
         preview: publicFees,
     },
     bybit: {
@@ -59,7 +59,7 @@ export const venues = Object.freeze({
         code: d => d?.retCode, msg: d => d?.retMsg,
         failure: (code, reason) => 'bybit_' + code + ' (' + reason + ')',
         missCodes: ['110001'], numericCode: true, emptyLookup: '0',
-        addressProof: 'addressVerified', requiresCredentials: true, atomicDeposit: true,
+        addressProof: 'addressVerified', requiresCredentials: true, returnSuiToCex: true,
         preview: publicFees,
     },
     bitget: {
@@ -68,7 +68,7 @@ export const venues = Object.freeze({
         code: d => d?.code, msg: d => d?.msg,
         failure: (code, reason) => 'bitget_' + code + ' (' + reason + ')',
         missCodes: ['25204'], emptyLookup: '00000', spotMarketsOnly: true, classicUnsupportedCode: '40085',
-        addressProof: 'addressVerified', requiresCredentials: true, atomicDeposit: true,
+        addressProof: 'addressVerified', requiresCredentials: true, returnSuiToCex: true,
         preview: publicFees,
     },
 } satisfies Record<string, Policy>)

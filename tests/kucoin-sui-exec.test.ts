@@ -392,7 +392,7 @@ for(const first of [true,false]){
     for(const create of [false,true]) test('atomic credit and settlement '+run.name+' create='+create,async()=>{
         const {deps,events}=fixture(first)
         const k=deps.kucoin!,build=deps.sui!.build
-        deps.sui!.build=async i=>{assert.equal(i.recipient,!first||i.kind==='transfer'?remote:i.owner);return build(i)}
+        deps.sui!.build=async i=>{assert.equal(i.recipient,i.kind==='transfer'?remote:i.owner);return build(i)}
         k.getDepositAddress=async currency=>{
             events.push('destination')
             return [{currency,chain:'sui',address:remote,memo:''}]
@@ -417,19 +417,19 @@ for(const first of [true,false]){
                 return {items:[{walletTxId:'digest:1',currency:'SUI',status:'SUCCESS',address:remote,amount:'11'}]}
             }
         }
-        const result=await run({...request,atomicDepositPtb:true},deps)
+        const result=await run({...request,returnSuiToCex:true},deps)
         assert.equal(result.state,'settled')
         assert.equal(result.reference,'digest')
         assert.deepEqual(events.filter(e=>e!=='balance'),first?
             ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1968','withdraw','simulate','simulate','swap','simulate','simulate','transfer','credit','test-p1-in-sui 11','lookup','sell']:
-            ['destination','simulate','simulate','swap','credit','test-p2-in-tok 2200','lookup','sell','lookup', 'buy', 'buy-sui', 'xfer-sui', 'test-xfer-sui 10.88', 'withdraw', 'withdraw-sui'])
+            ['destination','simulate','simulate','swap','simulate','simulate','transfer','credit','test-p2-in-tok 2200','lookup','sell','lookup', 'buy', 'buy-sui', 'xfer-sui', 'test-xfer-sui 10.88', 'withdraw', 'withdraw-sui'])
         if(first)assert.equal(result.realizedUsd,2.058)
     })
     test('invalid atomic destination aborts before mutation '+run.name,async()=>{
         const {deps,events}=fixture(first)
         if(first)withSuiSell(deps)
         deps.kucoin!.getDepositAddress=async()=>[]
-        const result=await run({...request,atomicDepositPtb:true},deps)
+        const result=await run({...request,returnSuiToCex:true},deps)
         assert.equal(result.state,'aborted')
         assert.deepEqual(events.filter(e=>e!=='balance'),[])
     })
@@ -441,7 +441,7 @@ test('atomic path 1 rechecks reserve after withdrawal',async()=>{
     withSuiSell(deps)
     deps.kucoin!.getDepositAddress=async()=>[{currency:'SUI',chain:'sui',address:remote,memo:''}]
     deps.balance=async(a,t)=>events.includes('withdraw')&&t===SUI_TOKEN.coinType?500000000n:balance(a,t)
-    const result=await exec.executePath1({...request,atomicDepositPtb:true},deps)
+    const result=await exec.executePath1({...request,returnSuiToCex:true},deps)
     assert.equal(result.state,'manual_reconcile_required')
     assert.equal(result.reason,'insufficient_sui_gas_reserve')
     assert.ok(events.includes('withdraw')&&!events.includes('simulate'))
@@ -500,21 +500,21 @@ test('non-atomic Path 2 creates a missing deposit address and settles',async()=>
     const {deps}=fixture(false)
     deps.kucoin!.getDepositAddress=async()=>[]
     deps.kucoin!.createDepositAddress=async()=>({address:remote})
-    assert.equal((await exec.executePath2({...request,atomicDepositPtb:false},deps)).state,'settled')
+    assert.equal((await exec.executePath2({...request,returnSuiToCex:false},deps)).state,'settled')
 })
 
-for (const atomicDepositPtb of [true, false]) test('Path 2 settles at the full available SUI balance, atomic=' + atomicDepositPtb,async()=>{
+for (const returnSuiToCex of [true, false]) test('Path 2 settles at the full available SUI balance, atomic=' + returnSuiToCex,async()=>{
     const {deps}=fixture(false)
     const reserve=1_000_000_000n
-    const balance=reserve+(atomicDepositPtb ? 1n : 2n)*SUI_GAS_BUFFER_MIST+10_000_000_000n
-    const input=availableSuiSwapMist(balance,reserve,atomicDepositPtb)
+    const balance=reserve+2n*SUI_GAS_BUFFER_MIST+10_000_000_000n
+    const input=availableSuiSwapMist(balance,reserve)
     assert.equal(input,10_000_000_000n)
     assert.equal(availableSuiSwapMist(reserve,reserve),0n)
     assertGasReserve(balance,input+SUI_GAS_BUFFER_MIST,reserve)
     const read=deps.balance!
     deps.balance=async(owner,type)=>type===SUI_TOKEN.coinType?balance+(await read(owner,type))-100_000_000_000n:read(owner,type)
     const usd=Number(input)/1e9*await publicClients.fetchKucoinMidPrice()
-    assert.equal((await exec.executePath2({...request,usd,atomicDepositPtb},deps)).state,'settled')
+    assert.equal((await exec.executePath2({...request,usd,returnSuiToCex},deps)).state,'settled')
 })
 
 test('live SUI calls serialize from build through signing completion',async()=>{

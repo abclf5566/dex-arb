@@ -34,7 +34,7 @@ test('Path 2 SUI buy-back tolerates normal ask spikes and blocks only empty book
         api.fetchKucoinOrderbook = async (s?: string) => s === 'SUI-USDT' &&
             loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited')
             ? (spiked = true, { bids: [[askAfter, 1e6]], asks: [[askAfter + 0.1, 1e6]] }) : source(s)
-        const result = await executePath2({ ...second, atomicDepositPtb: true }, f.deps)
+        const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
         assert.ok(spiked)
         if (settles) assert.equal(result.state, 'settled', result.detail ?? result.reason)
         else assert.deepEqual([result.state, result.detail], ['manual_reconcile_required', 'unwind_price_crash'])
@@ -44,14 +44,14 @@ test('Path 2 SUI buy-back tolerates normal ask spikes and blocks only empty book
 
 test('HF13 Path 1 SUI-USDT sell-back places one market sell after credit', async t => {
     const f = loopFixture(t, 3_056_950_444n, '3.05695044', 0.7)
-    const result = await executePath1({ ...first, atomicDepositPtb: true }, f.deps)
+    const result = await executePath1({ ...first, returnSuiToCex: true }, f.deps)
     assert.equal(result.state, 'settled', result.detail ?? result.reason)
     assert.deepEqual(sells(f.orders).map(x => [x.symbol, x.type, x.price]), [['SUI-USDT', 'market', undefined]])
 })
 
 test('HF13 Path 2 target sell places one market sell for the credited lots', async t => {
     const f = loopFixture(t, 1_100_000_000n, '1.1', 2)
-    const result = await executePath2({ ...second, atomicDepositPtb: true }, f.deps)
+    const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
     assert.equal(result.state, 'settled', result.detail ?? result.reason)
     const placed = sells(f.orders)
     assert.deepEqual(placed.map(x => [x.symbol, x.type, x.timeInForce]), [['DEEP-USDT', 'market', undefined]])
@@ -73,7 +73,7 @@ for (const path of [1, 2] as const) {
             api.fetchKucoinOrderbook = async (s?: string) => s === symbol &&
                 loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited') ? { bids: bids.map(b => [...b]), asks: [] } : book(s)
             const run = path === 1 ? executePath1 : executePath2
-            const result = await run({ ...(path === 1 ? first : second), atomicDepositPtb: true }, f.deps)
+            const result = await run({ ...(path === 1 ? first : second), returnSuiToCex: true }, f.deps)
             if (canSell) {
                 assert.equal(result.state, 'settled', result.detail ?? result.reason)
                 const count = label === 'high impact' || label === 'only one tiny bid' && path === 2 ? 3 : 1
@@ -153,11 +153,11 @@ test('HF14 Path 2 closes SUI -> TOKEN -> USDT -> SUI buy-back -> withdrawal to s
     assert.ok(submitted.reference?.includes('withdraw'))
     assert.ok(rows.indexOf(submitted) < rows.findIndex(r => r.state === 'withdrawal_confirmed_onchain'))
     // The shared engine fixture credits the withdrawn SUI without deducting the fee, so the SUI -> SUI delta is
-    // withdrawn SUI minus the 10 SUI spent and the 1 mist swap gas; the 0.5 SUI fee is priced by the entry gate above.
+    // withdrawn SUI minus the 10 SUI spent and the 1 mist swap gas and 1 mist transfer gas; the 0.5 SUI fee is priced by the entry gate above.
     const withdrawnMist = BigInt(Math.round(Number(withdrawals[0].amount) * 1e9))
     assert.equal(withdrawnMist, 10_880_000_000n)
-    assert.equal(result.suiDeltaRaw, String(withdrawnMist - 10_000_000_000n - 1n))
-    assert.ok(Math.abs(result.realizedUsd! - Number(withdrawnMist - 10_000_000_000n - 1n) * 2 / 1e9) < 1e-12)
+    assert.equal(result.suiDeltaRaw, String(withdrawnMist - 10_000_000_000n - 2n))
+    assert.ok(Math.abs(result.realizedUsd! - Number(withdrawnMist - 10_000_000_000n - 2n) * 2 / 1e9) < 1e-12)
 })
 
 test('HF14 withdrawal failure after the SUI buy-back fails closed to manual reconciliation', async t => {

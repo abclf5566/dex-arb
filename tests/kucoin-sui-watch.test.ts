@@ -167,12 +167,12 @@ test('atomic watch forwards CLI options and always stops on execution conflicts'
         const {o,d}=fixture()
         let forwarded=false
         d.executePath1=async(r,deps)=>{
-            forwarded=r.atomicDepositPtb===true&&deps?.config?.atomicDepositPtb===true&&deps.config.proxyUrl==='direct'
+            forwarded=r.returnSuiToCex===true&&deps?.config?.returnSuiToCex===true&&deps.config.proxyUrl==='direct'
             if(throws)throw Error('duplicate_or_inflight')
             return {...record,path:1,state:'manual_reconcile_required',reason:'execution_failed'}
         }
         const result=await runCli(['--watch','--paths','1','--usd','100','--max-ticks','1','--ledger',o.ledgerPath,
-            '--proxy','direct','--atomic-deposit-ptb','--disable-circuit-breaker'],d)
+            '--proxy','direct','--return-sui-to-cex','--disable-circuit-breaker'],d)
         assert.ok(forwarded)
         assert.ok('exitCode' in result&&result.exitCode===2)
     }

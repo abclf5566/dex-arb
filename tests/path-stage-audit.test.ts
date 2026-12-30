@@ -181,7 +181,7 @@ test('Both paths credit only digest or digest with a numeric index', async t => 
         };
         if (path === 1) withSuiSell(deps);
         const run = path === 1 ? exec.executePath1 : exec.executePath2;
-        const result = await run({ ...request, atomicDepositPtb: true }, deps);
+        const result = await run({ ...request, returnSuiToCex: true }, deps);
         assert.equal(result.state, 'settled', result.detail);
         assert.equal(result.reference, 'digest');
     }
@@ -194,7 +194,7 @@ test('Created deposit addresses reject invalid currency before submission', asyn
         kucoin.createDepositAddress = async () => ({ address, currency: value as string, chain: 'sui' });
         if (path === 1) withSuiSell(deps);
         const run = path === 1 ? exec.executePath1 : exec.executePath2;
-        const result = await run({ ...request, atomicDepositPtb: true }, deps);
+        const result = await run({ ...request, returnSuiToCex: true }, deps);
         assertAborted(result);
         assert.equal(result.reason, 'deposit_address_missing');
         assert.deepEqual(events, []);
@@ -223,8 +223,8 @@ test('P1 skips SUI metadata without atomic deposit, including a request override
     const api = deps.publicClients!;
     const read = t.mock.fn(api.fetchKucoinCurrencySui!);
     api.fetchKucoinCurrencySui = read;
-    const config = { ...exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG, atomicDepositPtb: true };
-    const plan = await exec.verify(1, { ...request, atomicDepositPtb: false }, config, [], api);
+    const config = { ...exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG, returnSuiToCex: true };
+    const plan = await exec.verify(1, { ...request, returnSuiToCex: false }, config, [], api);
     assert.equal(plan.depositPrecision, undefined);
     assert.deepEqual(read.mock.calls.map(call => call.arguments), [[currency]]);
 });
@@ -235,7 +235,7 @@ test('P1 atomic deposit requires an enabled SUI chain even without precision met
     const chain = (await api.fetchKucoinCurrencySui!(currency))!;
     for (const sui of [null, { ...chain, isDepositEnabled: false }]) {
         api.fetchKucoinCurrencySui = async asset => asset === 'SUI' ? sui : chain;
-        await assert.rejects(exec.executePath1({ ...request, atomicDepositPtb: true }, deps), /sui_deposit_disabled/);
+        await assert.rejects(exec.executePath1({ ...request, returnSuiToCex: true }, deps), /sui_deposit_disabled/);
         await exec.verify(1, request, exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG, [], api);
     }
     assert.deepEqual(events, []);
@@ -249,7 +249,7 @@ for (const path of [1, 2] as const) {
         const { deps } = fixture(t, path);
         const api = deps.publicClients!;
         const token = KUCOIN_SUI_TARGETS.find(t => t.decimals === 8)!;
-        const depositRequest = { ...request, symbol: token.symbol, target: token, atomicDepositPtb: path === 1 };
+        const depositRequest = { ...request, symbol: token.symbol, target: token, returnSuiToCex: path === 1 };
         const chain = { ...(await api.fetchKucoinCurrencySui!(currency))!, contractAddress: token.coinType };
         api.fetchKucoinCurrencySui = async () => chain;
         // 5.125 at 3.94 covers the $20 trade and fees, but a credit of 5 does not.
@@ -278,7 +278,7 @@ for (const path of [1, 2] as const) {
         assert.ok(truncated.edge < 0);
         assert.equal(truncated.quote.coinOutRaw, coinOutRaw);
         if (path === 1) {
-            const retained = await exec.verify(1, { ...depositRequest, atomicDepositPtb: false }, config, [], api);
+            const retained = await exec.verify(1, { ...depositRequest, returnSuiToCex: false }, config, [], api);
             assert.equal(retained.edge, ((5.125 - 0.0035) * 3.94 * 0.999 - 20) / 20 * 10000);
             assert.equal(full.edge, (5.125 * 3.94 * 0.999 - 0.0035 * 3.94 - 20) / 20 * 10000);
         }
@@ -292,7 +292,7 @@ for (const path of [1, 2] as const) {
         api.fetchKucoinMidPrice = async () => 24;
         api.fetchKucoinOrderbook = async () => ({ asks: [[.01, 100000]], bids: [[24, 100000]] });
         api.fetchAftermathQuote = async () => ({ coinOutRaw: 900_000_000n, protocols: ['Cetus'] });
-        const atomic = { ...request, atomicDepositPtb: true };
+        const atomic = { ...request, returnSuiToCex: true };
         await assert.rejects(run(atomic, deps), /deposit_amount_mismatch/);
         await assert.rejects(exec.verify(path, atomic, config, [], api, true), /deposit_amount_mismatch/);
         assert.deepEqual(events, []);
@@ -319,7 +319,7 @@ test('P1 atomic SUI credit accepts full or floored credit and uses it for overla
         kucoin.getDepositAddress = async () => [{ currency: 'SUI', address, chain: 'sui' }];
         kucoin.listDeposits = async () => ({ items: [{ currency: 'SUI', address, amount, status: 'SUCCESS', walletTxId: 'digest' }] });
         exec.appendTransition({ ...request, tradeId: 'overlap', path: 2, corridorId: 'kucoin-sui', assetId: '0x2::other::TOKEN', state: 'planned', at: Date.now() }, ledgerPath);
-        const result = await exec.executePath1({ ...request, atomicDepositPtb: true }, deps);
+        const result = await exec.executePath1({ ...request, returnSuiToCex: true }, deps);
         if (amount === '11.12345678' || amount === '11.123456789') {
             assert.equal(result.state, 'settled', result.detail);
             assert.equal(result.realizedUsd, (22.2 - 0.022) - (19.9 + 0.02) + (Number(raw(amount, 9)) - 11_100_000_000 - 2) * 2 / 1e9);
@@ -350,7 +350,7 @@ test('P2 moves and sells full or 8-place credit and rejects under- and over-cred
         } else {
             assertManual(result);
             assert.equal(result.detail, 'deposit_amount_mismatch');
-            assert.deepEqual(events, ['simulate', 'simulate', 'swap']);
+            assert.deepEqual(events, ['simulate', 'simulate', 'swap', 'simulate', 'simulate', 'transfer']);
         }
     }
 });
@@ -408,7 +408,7 @@ test('P2 rejects a one-unit credit mismatch and sub-unit precision before moving
         kucoin.listDeposits = async () => ({ items: [{ currency, address, amount, status: 'SUCCESS', walletTxId: 'digest' }] });
         const result = await exec.executePath2(request, deps);
         assertManual(result);
-        assert.deepEqual(events, ['simulate', 'simulate', 'swap']);
+        assert.deepEqual(events, ['simulate', 'simulate', 'swap', 'simulate', 'simulate', 'transfer']);
     }
 });
 

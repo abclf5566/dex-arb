@@ -11,7 +11,7 @@ import * as clients from '../src/strategies/kucoin-sui-arb/clients.ts'
 import { fixture, first, second, cetus, sui, address, owner } from './closedLoopFixture.ts'
 import { suiMarket } from './suiSellFixture.ts'
 
-const atomic = { ...first, atomicDepositPtb: true }
+const atomic = { ...first, returnSuiToCex: true }
 const closedLoop = (t: TestContext, bid = 0.7) => fixture(t, 3_056_950_444n, '3.05695044', bid)
 
 test('atomic CETUS settles recovered USDT, leaving only the credited sub-lot in main', async t => {
@@ -75,7 +75,7 @@ test('simultaneous SUI and DEEP sells serialize lookup through final poll and ac
         }
         return getOrder(id)
     }
-    const [a, b] = await Promise.all([executePath1(atomic, deps), executePath2({ ...second, atomicDepositPtb: true }, deps)])
+    const [a, b] = await Promise.all([executePath1(atomic, deps), executePath2({ ...second, returnSuiToCex: true }, deps)])
     assert.deepEqual([a.state, b.state], ['settled', 'settled'])
     assert.deepEqual([...orders.values()].filter(x => x.side === 'sell').map(x => x.symbol).sort(), ['DEEP-USDT', 'SUI-USDT'])
     const ids = trace[0] === 'lookup first-sell' ? ['first-sell', 'second-sell'] : ['second-sell', 'first-sell']
@@ -83,7 +83,7 @@ test('simultaneous SUI and DEEP sells serialize lookup through final poll and ac
     ids.splice(ids.indexOf('second-sell') + 1, 0, 'second-buy-sui')
     assert.deepEqual(trace, ids.flatMap(id => ['lookup ' + id, 'filled ' + id]))
     assert.ok(Math.abs(a.realizedUsd! - ((2.1 - 0.002) - (1.9 + 0.002) + 56_950_438 * 2 / 1e9)) < 1e-12)
-    assert.ok(Math.abs(b.realizedUsd! - (2.2 - 0.002 - 1_000_000_001 * 2 / 1e9)) < 1e-12)
+    assert.ok(Math.abs(b.realizedUsd! - (2.2 - 0.002 - 1_000_000_002 * 2 / 1e9)) < 1e-12)
 })
 
 for (const failure of ['zero', 'partial', 'fee', 'transfer', 'place', 'poll', '400100']) {
@@ -199,7 +199,7 @@ test('a positive edge below the production threshold is ranked but never funded'
 
 test('only authorized loss test sells 3 of 3.05695044 SUI with a market order after checking for a valid bid', async t => {
     const f = closedLoop(t, 0.651)
-    const args = [...f.args, '--mode', 'path1', '--symbol', 'CETUS', '--usd', '2', '--atomic-deposit-ptb', '--execute']
+    const args = [...f.args, '--mode', 'path1', '--symbol', 'CETUS', '--usd', '2', '--execute']
     const blocked = await runClosedLoopTest(args, f.deps)
     assert.notEqual(blocked.exitCode, 0)
     assert.deepEqual(f.events, [])

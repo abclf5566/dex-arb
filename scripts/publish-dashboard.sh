@@ -21,7 +21,7 @@ fi
 git -C "$DASHBOARD_DIR" remote set-url origin "$DASHBOARD_REPO"
 
 node "$APP_DIR/scripts/export-dashboard.ts" --out "$DASHBOARD_DIR/status.json" --ledger-dir "$LEDGER_DIR" \
-  --live-balances --service dex-arb-watch.service
+  --live-balances --service dex-arb-watch.service --include-closed-loops
 cp "$APP_DIR/dashboard/index.html" "$DASHBOARD_DIR/index.html"
 touch "$DASHBOARD_DIR/.nojekyll"
 

@@ -52,18 +52,18 @@ test('normalization and idempotent releases preserve subsequent locks and reserv
     b()
 })
 
-for (const atomicDepositPtb of [false, true]) test('shared SUI reserve blocks one leg before commitment, atomic=' + atomicDepositPtb, async t => {
+for (const returnSuiToCex of [false, true]) test('shared SUI reserve blocks one leg before commitment, atomic=' + returnSuiToCex, async t => {
     const f = fixture(t)
     const balance = f.deps.balance
-    const tight = atomicDepositPtb ? 2_199_999_999n : 2_299_999_999n
+    const tight = 2_299_999_999n
     const deps = { ...f.deps, balance: async (a: string, c: string) => c === sui ? tight + await balance(a, c) - 10_000_000_000n : balance(a, c) }
-    const [a, b] = await Promise.all([executePath1(first, deps), executePath2({ ...second, atomicDepositPtb }, deps)])
+    const [a, b] = await Promise.all([executePath1(first, deps), executePath2({ ...second, returnSuiToCex }, deps)])
     assert.equal(a.state, 'settled')
     assert.equal(b.state, 'aborted')
     assert.equal(b.reason, 'insufficient_sui_gas_reserve')
     assert.ok(!f.events.includes('build-p2'))
     assert.ok(!hasManualReconcile(loadRecords(f.ledgerPath)))
-    assert.equal((await executePath2({ ...second, tradeId: 'retry', atomicDepositPtb }, deps)).state, 'settled')
+    assert.equal((await executePath2({ ...second, tradeId: 'retry', returnSuiToCex }, deps)).state, 'settled')
 })
 
 test('visibility barrier holds the signing mutex until the prior digest is visible', async t => {
@@ -170,7 +170,7 @@ test('closed-loop parsing and hard caps reject before discovery', async t => {
     const options = parseClosedLoopArgs(['--proxy', 'direct'])
     assert.equal(options.ledgerPath, DEFAULT_CLOSED_LOOP_LEDGER)
     assert.equal(options.totalUsd, 4)
-    assert.ok(!options.execute && !options.allowLossTest && !options.atomicDepositPtb)
+    assert.ok(!options.execute && !options.allowLossTest)
     assert.deepEqual(options.legs.map(x => x.symbol), ['CETUS', 'DEEP'])
     const single = parseClosedLoopArgs(['--mode', 'path2', '--symbol', 'CETUS', '--usd', '2.5', '--proxy', defaults.proxyUrl])
     assert.deepEqual(single.legs, [{ path: 2, symbol: 'CETUS', usd: 2.5 }])
@@ -291,7 +291,7 @@ test('loss opt-in permits negative edge with independent results per leg', async
     clients.fetchKucoinOrderbook = async () => ({ asks: [[1, 0.01], [2, 10]], bids: [[1, 10]] })
     assert.match((await runClosedLoopTest(args, f.deps)).results[0].reason!, /edge_or_slippage/)
     clients.fetchKucoinSymbol = async () => ({ enableTrading: false, feeCategory: 1, baseIncrement: '0.000001' })
-    assert.equal((await runClosedLoopTest(args, f.deps)).results[0].reason, 'token_gate')
+    assert.equal((await runClosedLoopTest(args, f.deps)).results[0].reason, 'sui_trading_disabled')
     assert.equal(f.events.length, 0)
 })
 
@@ -345,7 +345,7 @@ test('transfer visibility failure records the transfer digest separately from th
         if (digest === 'transfer') throw Error('visibility_timeout')
     }
     const result = await executePath2(second, f.deps)
-    assert.equal(result.state, 'manual_reconcile_required')
+    assert.equal(result.state, 'deposit_transfer_failed')
     assert.equal(loadRecords(f.ledgerPath).at(-1)?.reference, 'transfer')
     assert.ok(!f.events.includes('sell'))
 })

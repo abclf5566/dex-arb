@@ -175,21 +175,27 @@ export function receivedFromTxReceipt(receipt: TxReceipt, owner: string, coinTyp
     return received;
 }
 
-export const readTxReceipt = withRedactedErrors(async function readTxReceipt(digest: string): Promise<TxReceipt | null> {
+export const readTxReceipt = withRedactedErrors(async function readTxReceipt(digest: string, strict = false): Promise<TxReceipt | null> {
     const query = 'query($digest:String!){transaction(digest:$digest){digest effects{status ' +
         'balanceChanges{nodes{owner{address} coinType{repr} amount}} gasEffects{gasSummary{computationCost storageCost storageRebate}}}}}';
     const res = await fetch('https://graphql.mainnet.sui.io/graphql', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, variables: { digest } }), signal: AbortSignal.timeout(10000)
     });
-    if (res.status === 429 || res.status >= 500) return null;
+    if (res.status === 429 || res.status >= 500) {
+        if (strict) throw Error('tx receipt unavailable (status=' + res.status + ')');
+        return null;
+    }
     const json = await res.json();
     if (!res.ok || json?.errors) {
         const code = json?.errors?.[0]?.extensions?.code ?? json?.errors?.[0]?.message?.slice(0, 60);
         throw Error('tx receipt unavailable (status=' + res.status + (code ? ', code=' + String(code).slice(0, 60) : '') + ')');
     }
     const effects = json?.data?.transaction?.effects;
-    if (!effects || typeof effects.status !== 'string') return null;
+    if (!effects || typeof effects.status !== 'string') {
+        if (strict && (!json?.data || json.data.transaction !== null)) throw Error('tx receipt unavailable');
+        return null;
+    }
     const nodes = Array.isArray(effects.balanceChanges?.nodes) ? effects.balanceChanges.nodes : [];
     const balanceChanges: TxReceipt['balanceChanges'] = [];
     for (const node of nodes) {

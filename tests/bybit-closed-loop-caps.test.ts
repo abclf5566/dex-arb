@@ -11,7 +11,7 @@ const bybit = ['--venue', 'bybit', '--mode', 'both', '--path1-symbol', 'DEEP', '
 
 test('Bybit closed-loop allows 6 USDT per leg and 12 USDT for mode both', () => {
     for (const usd of ['5.5', '6']) {
-        const parsed = parseClosedLoopArgs([...bybit, '--usd', usd, '--atomic-deposit-ptb'])
+        const parsed = parseClosedLoopArgs([...bybit, '--usd', usd])
         assert.equal(parsed.corridor.id, 'bybit-sui')
         assert.ok(!parsed.sequential)
         assert.deepEqual(parsed.legs.map(l => l.usd), [Number(usd), Number(usd)])

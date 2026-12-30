@@ -1,7 +1,7 @@
 
 export interface KucoinSuiExecConfig {
     watchUsd?: number // original watch amount before balance or exposure resizing
-    atomicDepositPtb?: boolean
+    returnSuiToCex?: boolean
     disableCircuitBreaker?: boolean;
     liveTradingEnabled: boolean;
     maxTradeUsd: number;
@@ -21,7 +21,7 @@ export type { LedgerRecord, Path1State, Path2State }
 
 export interface ResolvedSuiTarget { symbol: string; coinType: string; decimals: number; kucoinCurrency: string; kucoinSymbol: string }
 export interface Path1Request {
-    atomicDepositPtb?: boolean
+    returnSuiToCex?: boolean
     target?: ResolvedSuiTarget;
     symbol: string;
     usd: number;
@@ -67,6 +67,7 @@ export interface SuiAdapter {
         bytes: Uint8Array;
         onChainMinOutRaw: bigint;
         completeRoute?: unknown;
+        digest?: string;
         funding: 'addressBalance';
     }>;
     simulateTransaction: (bytes: Uint8Array) => Promise<Effects>;
