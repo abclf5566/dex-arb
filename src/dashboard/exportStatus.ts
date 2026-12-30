@@ -3,6 +3,7 @@ import { credentialNames, policyFor, venueIds, type Venue } from '../cex/registr
 import { hasManualReconcile, inFlight, latestStates, type LedgerRecord } from '../core/ledger.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
 
+type WatchSummary = ReturnType<typeof import('./watchSnapshot.ts').readSnapshots>['watch']
 interface CorridorLedger { corridorId: string; rows: LedgerRecord[] }
 interface VenueBalance { usdt: number | null; sui: number | null }
 export interface LiveBalances {
@@ -19,6 +20,7 @@ export interface DashboardInput {
     commit?: string | null
     service?: Partial<ServiceStatus>
     live?: LiveBalances
+    watch?: WatchSummary
     walletAddress?: string | null
     // Per-corridor run state from corridorRunState; codes only, never credential values.
     states?: Record<string, { state: string; reason: string | null }>
@@ -39,9 +41,10 @@ interface DashboardStatus {
     generatedAt: number
     generatedAtTaipei: string
     commit: string | null
+    watch?: WatchSummary
     service: ServiceStatus
     capital: {
-        totalUsd: number | null; suiPriceUsd: number | null; balanceSource: 'live' | 'mixed' | 'ledger'
+        totalUsd: number | null; suiPriceUsd: number | null; balanceSource: 'live' | 'mixed' | 'ledger' | 'unavailable'
         wallet: { sui: number | null; address: string | null }
         venues: Partial<Record<Venue, VenueBalance>>
     }
@@ -135,9 +138,16 @@ function summarize(corridorId: string, rows: LedgerRecord[], trades: LedgerRecor
 
 function dailySeries(trades: LedgerRecord[], now: number): DailyPoint[] {
     const today = Math.floor((now + OFFSET) / DAY)
+    const groups = new Map<number, LedgerRecord[]>()
+    for (const r of trades) {
+        const day = Math.floor((r.at + OFFSET) / DAY)
+        if (day < today - 13 || day > today) continue
+        if (!groups.has(day)) groups.set(day, [])
+        groups.get(day)!.push(r)
+    }
     return Array.from({ length: 14 }, (_, i) => {
         const date = new Date((today - 13 + i) * DAY).toISOString().slice(0, 10)
-        const day = trades.filter(r => taipeiDate(r.at) === date)
+        const day = groups.get(today - 13 + i) ?? []
         return {
             date, trades: day.length, settled: day.filter(r => r.state === 'settled').length,
             realizedUsd: round(day.reduce((s, r) => s + (r.realizedUsd ?? 0), 0)),
@@ -177,13 +187,20 @@ export function buildDashboardStatus(input: DashboardInput): DashboardStatus {
         avgRealizedBps: bps.length ? round(bps.reduce((a, b) => a + b, 0) / bps.length, 2) : null,
     }
     const s = input.service ?? {}
+    const watch = input.watch && corridors.some(c => c.inFlightCount > 0)
+        ? { ...input.watch, complete: false } : input.watch
+    // Snapshot mode never substitutes a historic ledger balance for a missing live sample.
+    const funds = capital(input.watch ? [] : input.ledgers, input.live, input.walletAddress)
     return {
         schemaVersion: 1, generatedAt: now, generatedAtTaipei: taipeiTime(now), commit: text(input.commit, 40),
         service: {
             active: text(s.active, 32), subState: text(s.subState, 32), uptimeSec: num(s.uptimeSec),
             rssMb: num(s.rssMb), unit: text(s.unit, 64),
         },
-        capital: capital(input.ledgers, input.live, input.walletAddress),
+        ...(watch && { watch }),
+        capital: watch && !watch.complete
+            ? { ...funds, totalUsd: null, balanceSource: funds.balanceSource === 'ledger' ? 'unavailable' : funds.balanceSource }
+            : funds,
         operations: {
             ...totals, manualReconcileRequired: corridors.some(c => c.manualReconcileRequired),
             inFlightCount: corridors.reduce((n, c) => n + c.inFlightCount, 0), corridors,

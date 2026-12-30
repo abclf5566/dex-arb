@@ -1,9 +1,9 @@
 [Unit]
-Description=Publish dex-arb GitHub Pages dashboard every 2 minutes
+Description=Publish dex-arb GitHub Pages dashboard every 5 minutes
 
 [Timer]
 OnBootSec=1min
-OnUnitActiveSec=2min
+OnUnitActiveSec=5min
 RandomizedDelaySec=15s
 Persistent=true
 

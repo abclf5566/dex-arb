@@ -56,6 +56,9 @@ svg{width:100%;height:200px;display:block}
   'use strict';
   var FILTERS = [['all', '全部'], ['p1', 'Path 1'], ['p2', 'Path 2'], ['settled', 'Settled'], ['bad', '異常']];
   var filter = 'all', latest = null;
+  var local = ['127.0.0.1', 'localhost', '[::1]'].indexOf(location.hostname) >= 0;
+  var staleMs = local ? 30000 : 600000;
+  if (local) document.getElementById('stale').textContent = '資料已超過 30 秒未更新';
   var $ = function (id) { return document.getElementById(id); };
   function el(tag, text, cls) { var e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = String(text); if (cls) e.className = cls; return e; }
   function svgEl(tag, attrs) { var e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
@@ -112,10 +115,13 @@ svg{width:100%;height:200px;display:block}
     kpi(box, '在途交易', fmt(o.inFlightCount, 0));
     kpi(box, 'Settled / Failed / Aborted', fmt(o.settledCount, 0) + ' / ' + fmt(o.failedCount, 0) + ' / ' + fmt(o.abortedCount, 0));
     kpi(box, '需人工對帳', o.manualReconcileRequired ? '是' : '否', o.manualReconcileRequired ? 'neg' : 'pos');
-    table($('corridors'), ['走廊', '狀態', '今日損益', '累計損益', 'Settled', 'Failed', 'Aborted', '勝率', '平均 bps', '在途', '需對帳'],
+    table($('corridors'), ['走廊', '狀態', '最近一輪 (台北)', '耗時', '掃描幣數', '今日損益', '累計損益', 'Settled', 'Failed', 'Aborted', '勝率', '平均 bps', '在途', '需對帳'],
       (o.corridors || []).map(function (c) {
         var run = (c.state || 'active') + (c.reason ? ' (' + c.reason + ')' : '');
-        return [td(c.corridorId, 'l'), td(run, 'l'), td(sign(c.dailyPnlUsd, 4), pnlCls(c.dailyPnlUsd)),
+        var tick = s.watch && s.watch.scans && s.watch.scans[c.corridorId];
+        return [td(c.corridorId, 'l'), td(run, 'l'), td(tick ? taipei(tick.at).slice(11) + (tick.ready ? '' : ' 未完成') : '—', tick && !tick.ready ? 'neg' : ''),
+          tick ? fmt(tick.durationMs / 1000, 1) + ' 秒' : '—', tick ? fmt(tick.scanned, 0) : '—',
+          td(sign(c.dailyPnlUsd, 4), pnlCls(c.dailyPnlUsd)),
           td(sign(c.totalRealizedUsd, 4), pnlCls(c.totalRealizedUsd)),
           fmt(c.settledCount, 0), fmt(c.failedCount, 0), fmt(c.abortedCount, 0), isNum(c.winRatePct) ? fmt(c.winRatePct, 1) + '%' : '—',
           sign(c.avgRealizedBps, 1), fmt(c.inFlightCount, 0), td(c.manualReconcileRequired ? '是' : '否', c.manualReconcileRequired ? 'neg' : '')];
@@ -175,9 +181,13 @@ svg{width:100%;height:200px;display:block}
     latest = s;
     $('alert').style.display = s.operations && s.operations.manualReconcileRequired === true ? 'block' : 'none';
     $('updated').textContent = '更新時間：' + (s.generatedAtTaipei || taipei(s.generatedAt));
-    $('stale').hidden = !(isNum(s.generatedAt) && Date.now() - s.generatedAt > 600000);
+    $('stale').hidden = !(isNum(s.generatedAt) && Date.now() - s.generatedAt > staleMs);
     var src = { live: '餘額：即時', mixed: '餘額：即時＋帳本', ledger: '餘額：帳本快照' };
-    $('source').textContent = src[s.capital && s.capital.balanceSource] || '';
+    var w = s.watch, source = $('source');
+    source.className = 'badge' + (w && !w.complete ? ' bad' : '');
+    source.textContent = w ? '引擎快照' + (w.oldest ? ' · 最早取樣 ' + taipei(w.oldest) : '') +
+      (w.complete ? '' : s.operations && s.operations.inFlightCount ? ' · 交易在途，暫停估值' :
+        ' · 資料過期或不足，暫停估值 ' + w.missing.join('、')) : src[s.capital && s.capital.balanceSource] || '';
     renderCapital(s.capital); renderOps(s); renderTrades(s.recentTrades || []);
   }
   function load() {
@@ -185,10 +195,10 @@ svg{width:100%;height:200px;display:block}
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function (s) { $('error').hidden = true; render(s); })
-      .catch(function (e) { $('error').hidden = false; $('error').textContent = '讀取失敗：' + e.message; if (latest) $('stale').hidden = !(Date.now() - latest.generatedAt > 600000); });
+      .catch(function (e) { $('error').hidden = false; $('error').textContent = '讀取失敗：' + e.message; if (latest) $('stale').hidden = !(Date.now() - latest.generatedAt > staleMs); });
   }
   $('refresh').addEventListener('click', load);
-  renderFilters(); load(); setInterval(load, 60000);
+  renderFilters(); load(); setInterval(load, local ? 5000 : 60000);
 })();
 </script>
 </body>

@@ -1,3 +1,4 @@
+import { SUI_DESTINATION } from '../../core/walletAddress.ts'
 import { LOCAL_SOCKS } from '../../cex/ccxtFactory.ts'
 import { fetchSuiMarket, marketRules, planMarketQuote } from './marketPlan.ts'
 import { fetchSuiReplenishMarket } from './suiReplenishPlan.ts'
@@ -14,7 +15,7 @@ export const DEFAULT_KUCOIN_SUI_EXEC_CONFIG: KucoinSuiExecConfig = Object.freeze
     returnSuiToCex:false, disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50,
             maxSlippageBps: 50, maxDailyLossUsd: 5, maxConsecutiveFailures: 2,
             depthSafetyMultiplier: DEFAULT_SIZING_CONFIG.depthSafetyMultiplier, depthBandBps: DEFAULT_SIZING_CONFIG.depthBandBps,
-    whitelistedSuiAddress: normalizeSuiHexAddress('0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07'),
+    whitelistedSuiAddress: normalizeSuiHexAddress(SUI_DESTINATION),
     proxyUrl: LOCAL_SOCKS, ledgerPath: defaultLedger
 });
 

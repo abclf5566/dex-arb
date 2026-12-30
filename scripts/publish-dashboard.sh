@@ -6,24 +6,21 @@ DASHBOARD_DIR="${DASHBOARD_DIR:-/opt/dex-arb/shared/dashboard-pages}"
 DASHBOARD_REPO="${DASHBOARD_REPO:-}"
 DASHBOARD_SSH_KEY="${DASHBOARD_SSH_KEY:-/opt/dex-arb/shared/dashboard_deploy_key}"
 APP_DIR="${APP_DIR:-/opt/dex-arb/current}"
-LEDGER_DIR="/opt/dex-arb/shared/ledger"
+LEDGER_DIR="${LEDGER_DIR:-/opt/dex-arb/shared/ledger}"
 
 [[ -n "$DASHBOARD_REPO" ]] || { echo "dashboard_repo_missing" >&2; exit 1; }
 [[ -r "$DASHBOARD_SSH_KEY" ]] || { echo "dashboard_deploy_key_missing" >&2; exit 1; }
-export GIT_SSH_COMMAND="ssh -i $DASHBOARD_SSH_KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=8 -i $DASHBOARD_SSH_KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 
-if [[ ! -d "$DASHBOARD_DIR/.git" ]]; then
-  mkdir -p "$DASHBOARD_DIR"
-  git -C "$DASHBOARD_DIR" init -q -b main
-  git -C "$DASHBOARD_DIR" remote add origin "$DASHBOARD_REPO"
-  git -C "$DASHBOARD_DIR" fetch -q origin main && git -C "$DASHBOARD_DIR" reset -q --hard origin/main || true
-fi
-git -C "$DASHBOARD_DIR" remote set-url origin "$DASHBOARD_REPO"
-
-node "$APP_DIR/scripts/export-dashboard.ts" --out "$DASHBOARD_DIR/status.json" --ledger-dir "$LEDGER_DIR" \
-  --live-balances --service dex-arb-watch.service --include-closed-loops
+mkdir -p "$DASHBOARD_DIR"
+exec 9>"$DASHBOARD_DIR/.publish.lock"
+flock -n 9 || { echo "dashboard_busy" >&2; exit 1; }
+started=$SECONDS
+timeout -k 3 40 node "$APP_DIR/scripts/export-dashboard.ts" --out "$DASHBOARD_DIR/status.json" --ledger-dir "$LEDGER_DIR" \
+  --watch-snapshot --service dex-arb-watch.service --include-closed-loops
+echo "dashboard_export_seconds=$((SECONDS-started))"
 cp "$APP_DIR/dashboard/index.html" "$DASHBOARD_DIR/index.html"
-touch "$DASHBOARD_DIR/.nojekyll"
+: > "$DASHBOARD_DIR/.nojekyll"
 
 # Independent fail-closed secret scan before anything is staged.
 SECRET_RE='sui''privkey[1][a-z0-9]+|BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|KC-API-'
@@ -40,16 +37,27 @@ while IFS= read -r name; do
   fi
 done < <(compgen -e)
 
+# A killed push can leave both stale tracking refs and lockfiles. Use a disposable index and
+# create a single parentless commit containing exactly the approved public files.
 cd "$DASHBOARD_DIR"
-git add -- index.html status.json .nojekyll
-if git diff --cached --quiet; then echo "dashboard_unchanged"; exit 0; fi
+repo=$(mktemp -d)
+trap 'rm -rf -- "$repo"' EXIT
+export GIT_DIR="$repo" GIT_WORK_TREE="$PWD"
+git init -q -b main
+git remote add origin "$DASHBOARD_REPO"
+git add -f -- index.html status.json .nojekyll
+tree=$(git write-tree)
 export GIT_AUTHOR_NAME=dex-arb-dashboard GIT_AUTHOR_EMAIL=dashboard@localhost
 export GIT_COMMITTER_NAME=dex-arb-dashboard GIT_COMMITTER_EMAIL=dashboard@localhost
-if git rev-parse -q --verify HEAD >/dev/null; then
-  git commit -q --amend --no-edit
-  git push -q --force-with-lease origin main
-else
-  git commit -q -m "dashboard"
-  git push -q origin main
+commit=$(git commit-tree "$tree" -m dashboard)
+
+# Refresh even if a previous push timed out after the remote accepted it. Empty origin is valid.
+timeout -k 3 20 git fetch -q --no-tags origin
+echo "dashboard_fetch_finished_seconds=$((SECONDS-started))"
+base=$(git rev-parse --verify -q refs/remotes/origin/main || true)
+if [[ -n "$base" && "$(git rev-parse "$base^{tree}")" == "$tree" ]]; then
+  echo "dashboard_unchanged"
+  exit 0
 fi
-echo "dashboard_published $(git rev-parse --short HEAD)"
+timeout -k 3 25 git push -q --force-with-lease="refs/heads/main:$base" origin "$commit:refs/heads/main"
+echo "dashboard_published $(git rev-parse --short "$commit") total_seconds=$((SECONDS-started))"

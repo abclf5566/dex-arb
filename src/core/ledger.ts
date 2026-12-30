@@ -54,12 +54,15 @@ export function appendTransition(record: LedgerRecord, path = defaultLedger) {
     return record;
 }
 
+export function parseRecords(data: string): LedgerRecord[] {
+    if (data && !data.endsWith('\n'))
+        throw Error('incomplete ledger');
+    return data.trimEnd().split('\n').filter(Boolean).map(x => JSON.parse(x));
+}
+
 export function loadRecords(path = defaultLedger): LedgerRecord[] {
     try {
-        const data = readFileSync(path, 'utf8');
-        if (data && !data.endsWith('\n'))
-            throw Error('incomplete ledger');
-        return data.trimEnd().split('\n').filter(Boolean).map(x => JSON.parse(x));
+        return parseRecords(readFileSync(path, 'utf8'));
     }
     catch (e) {
         if ((e as NodeJS.ErrnoException).code === 'ENOENT')

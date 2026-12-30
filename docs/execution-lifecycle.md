@@ -4,7 +4,9 @@
 
 ## 帳本
 
-`ledger/<id>-exec.jsonl` 是唯一真相。只能追加，每個 `tradeId` 以最後一筆為準（`src/core/ledger.ts` 的 `latestStates`）。封鎖、額度、熔斷與看板都讀它。閉環驗收另寫入 `ledger/closed-loop/<venue>.jsonl`（`src/core/closedLoopCaps.ts`），看板發布時一併合併新帳本與仍存在的舊 `/tmp` 帳本。沒有其他會計檔。
+`ledger/<id>-exec.jsonl` 是唯一真相。只能追加，每個 `tradeId` 以最後一筆為準（`src/core/ledger.ts` 的 `latestStates`）。封鎖、額度、熔斷與看板都讀它。閉環驗收另寫入 `ledger/closed-loop/<venue>.jsonl`（`src/core/closedLoopCaps.ts`），看板發布時一併合併新帳本與仍存在的舊 `/tmp` 帳本。看板的 `ledger/.dashboard/` 僅存每條走廊的監控快照和可重建的交易摘要，交易引擎不依賴這些檔案。
+
+實盤 `watch` 在取得走廊鎖後啟用快照，每輪結束非同步寫入。交易預算仍採可用餘額，看板的 USDT 合計包含凍結額。掃描已讀到的 USDT、鏈上 SUI 和 SUI 參考價直接共用。同一轉接器在無在途交易且本輪成功時背景更新交易所 SUI，正常間隔 5 分鐘，失敗至少等 60 秒，單走廊最多一個在途查詢。交易開始或完成會讓該走廊的餘額樣本失效，丟棄較早發出的查詢結果，等下次空閒掃描補齊。取樣和寫檔失敗僅記 `dashboard_snapshot_unavailable`，不影響交易判斷。
 
 ## 掃描與派單
 

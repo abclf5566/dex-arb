@@ -15,7 +15,7 @@ export function watchLevels(d:WatchDeps,profile:Corridor,funding:ReturnType<type
         const cash = accounts.filter(a=>a.currency==='USDT'&&['main','trade'].includes(a.type))
             .reduce((n,a)=>n+Number(a.available),0)
         if (cash <= 0 || native.retain) log('low_inventory', {cashLow:cash <= 0, nativeLow:native.low, retainNative:native.retain})
-        return {cash, native, swap: availableSuiSwapMist(native.free,native.floor)}
+        return {cash, native, accounts, balance, swap: availableSuiSwapMist(native.free,native.floor)}
     }
     return levels
 }

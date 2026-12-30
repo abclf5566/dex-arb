@@ -43,8 +43,11 @@ export interface SpotExchange extends ExchangePort {
     findOrder?(symbol:string, oid:string, id:string):Promise<Order|null>
 }
 
-export async function accountTotal(k: ExchangePort, currency: string) {
-    return (await k.getAccounts(currency)).filter(a => a.currency === currency && ['main', 'trade'].includes(a.type))
+export async function accountTotal(k: Pick<ExchangePort, 'getAccounts'>, currency: string) {
+    return totalBalance(await k.getAccounts(currency), currency)
+}
+export function totalBalance(accounts: Awaited<ReturnType<ExchangePort['getAccounts']>>, currency: string) {
+    return accounts.filter(a => a.currency === currency && ['main', 'trade'].includes(a.type))
         .reduce((sum, a) => sum + raw(a.balance ?? a.available, 18), 0n)
 }
 

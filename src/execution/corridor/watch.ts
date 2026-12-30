@@ -1,3 +1,5 @@
+import { dirname } from 'node:path'
+import { watchSnapshot } from '../../dashboard/watchSnapshot.ts'
 import {feeTTL,observeFees} from '../../cex/feeManager.ts'
 import { bind } from '../../adapters/index.ts'
 import { cents, exposure } from '../../core/corridors.ts'
@@ -71,12 +73,15 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     }
     const lock=acquire(d.lockPath??ledgerPath+'.watch.lock')
     let unregister:void|(()=>void)=undefined
+    const snapshot = live && funding && !d.getPoolAvailableUsd
+        ? watchSnapshot(dirname(ledgerPath), profile, exchange, () => log('dashboard_snapshot_unavailable', {}), now)
+        : undefined
     const timer=setInterval(()=>{try{lock.pulse()}catch{halt('lock_lost')}},10000)
     try {
         unregister=(d.registerSignals??signals)(()=>{d.router?.stop();stop()})
         if (live) log('watch_start', startup)
         while(!signal.aborted&&ticks<(maxTicks??Infinity)){
-            const tickStart=now()
+            const tickStart=now(), beforeTrades=trades
             try{lock.pulse();check()}catch(e){halt(redactErrorMessage(e))}
             if(signal.aborted)break
             ticks++
@@ -190,8 +195,12 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             } finally {
                 clearTimeout(deadline)
                 timeout.abort()
-                log('watch_tick',tickReport({mode:startup.mode,ready:!errors&&!haltReason&&!signal.aborted,
-                    ticks,now,tickStart,scanned,report,slots}))
+                const tick = tickReport({mode:startup.mode,ready:!errors&&!haltReason&&!signal.aborted,
+                    ticks,now,tickStart,scanned,report,slots})
+                log('watch_tick', tick)
+                if (snapshot && !signal.aborted) void snapshot({ ...tick, started:tickStart,
+                    funds:beforeTrades===trades ? funds : undefined, price:report?.suiPriceUsd,
+                    idle: !tick.activeSlots && !d.router?.busy(profile.exchange), trades })
             }
             if(ticks<(maxTicks??Infinity))await sleep(Math.max(0,period*1000-(now()-tickStart))/1000)
         }

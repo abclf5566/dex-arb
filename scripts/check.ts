@@ -29,9 +29,10 @@ function linuxCheck() {
         if (git('diff', '--name-only', 'HEAD', tree, '--', ...protectedFiles).length) throw Error('protected_config_changed')
         const tar = git('-c', 'core.autocrlf=false', 'archive', '--format=tar', tree, '--', '.',
             ':(exclude)ledger', ':(exclude).env*', ':(exclude)config/wallets.json')
-        // Exercise release-directory version detection on the archived snapshot without copying .git.
+        // Git-dependent tests need a HEAD and check-ignore. Build both from the sanitized archive only.
         run('docker', ['run', '--rm', '-i', '-e', 'ARB_CHECK_CHANGED_FILES=' + changed, '-w', '/repo/' + tree, 'node:24-bookworm', 'bash', '-ec',
-            'tar xf - && npm ci --no-audit --no-fund && npm run check'], tar)
+            'tar xf - && git init -qb master && git add -f -- . && git -c user.name=test -c user.email=test@localhost commit -qm fixture' +
+            ' && npm ci --no-audit --no-fund && npm run check'], tar)
     } finally {
         rmSync(tmp, { recursive: true, force: true })
     }

@@ -11,7 +11,7 @@
 | 單元 | 內容 |
 | --- | --- |
 | `dex-arb-watch.service` | 執行 `scripts/watch.ts $WATCH_ARGS`，讀 `shared/.env` 與 `shared/watch.env` |
-| `dex-arb-dashboard.timer` | 每 2 分鐘觸發 `dex-arb-dashboard.service` |
+| `dex-arb-dashboard.timer` | 每 5 分鐘觸發 `dex-arb-dashboard.service` |
 | `dex-arb-dashboard.service` | 執行 `scripts/publish-dashboard.sh`，讀 `shared/dashboard.env`，推送到公開看板倉庫 |
 
 範本在 `deploy/`，watch 預設為預演。看板 deploy key 在 `/opt/dex-arb/shared/dashboard_deploy_key`。線上 `/opt/dex-arb/shared/watch.env` 的參數：
@@ -137,3 +137,24 @@ scp /tmp/CHECK_PROOF.json /tmp/RELEASE_SHA lightsail-kucoin-tokyo:/opt/dex-arb/r
 ## 預檢
 
 `node scripts/watch.ts --venue=all --preflight --live --confirm-live --usd 10` 只檢查設定、驗收收據與帳本，不連交易所。拿掉 `--preflight` 就會進入實盤。
+
+## 看板快照與發布
+
+- 由執行官依原流程在空檔部署並重啟 `watch` 才會開始產生快照。沒有新增必填變數或驗收門檻。版本 symlink 不會安裝 systemd 單元，套用 `deploy/dex-arb-dashboard.service` 與 `.timer` 時先核對主機現有 override，再 `daemon-reload` 並重啟看板 timer。保留五分鐘週期，確認 `systemctl list-timers` 的下一輪。若已在運行新版 watch，純看板排程調整不需重啟交易。
+- `--watch-snapshot` 與舊名 `--live-balances` 僅讀本機。`watch.scans` 顯示最近一輪時間戳記、是否完成、耗時與掃描幣數。快照心跳、USDT、鏈上 SUI、價格在匯出時有效 120 秒，交易所 SUI 有效 10 分鐘。共用錢包和參考價各取最新一筆。必跑走廊缺值、快照過期或有在途交易時，`capital.totalUsd` 為 `null`。看板顯示取樣時間與缺漏，不回退到舊餘額。兩個旗標都省略時保留原有的離線帳本檢視。
+- 在 `ledger/.dashboard/` 下按來源檔記錄已讀位移及每筆實盤交易的最新狀態。冷啟動分段讀取，追加時檢查舊末端與檔案身分，只解析新行。輪替、縮短、快取損壞時重建。若帳本末行不完整，沿用上次成功發布的檔案，下一輪重試。勿公開快取、帳本或工作目錄。
+- 公開端由 `scripts/publish-dashboard.sh` 加互斥鎖，匯出、抓取、推送分別限時 40、20、25 秒，保留 systemd 120 秒上限。每輪只使用暫存 Git 索引及三個公開檔案，抓取遠端後限定 `main` 仍為該版本才推送單一提交。若推送確認遺失、抓取失敗或有人並行推送，下一輪重新抓取。不要手動強推。Pages 仍有建置與快取延遲，公開頁每分鐘重讀，超過 10 分鐘未更新會提示。
+- 驗收時查看 `journalctl -u dex-arb-dashboard.service` 的 `dashboard_export_seconds`、`total_seconds` 與失敗訊息，核對公開 `status.json` 的版本、`watch.complete`、`oldest`、`missing` 及各走廊時間。至少比較前後各 30 分鐘的掃描逾時率、中位數、看板 CPU 與主機 CPU steal。若發布異常，先暫停看板 timer 排查，保留交易與對帳。
+
+### 本機近即時檢視
+
+選用 `--follow` 會每 5 秒重新匯出一次，開啟快照模式，不推送或開啟網路埠。只在需要觀察時使用。以有權讀取快照的帳戶在版本目錄執行，請用獨立的私有暫存目錄。瀏覽器透過本機回環位址讀取時每 5 秒刷新，30 秒沒有新匯出就警告。實際時效仍取決於各交易所掃描和採樣時間。
+
+```sh
+preview=$(mktemp -d)
+cp dashboard/index.html "$preview/"
+echo "$preview"
+node scripts/export-dashboard.ts --follow --ledger-dir ledger --include-closed-loops --out "$preview/status.json"
+```
+
+如要用瀏覽器檢視，在另一終端用 `python3 -m http.server 8787 --bind 127.0.0.1 --directory <上面輸出的目錄>`，僅提供該目錄。遠端僅經已授權的 SSH 隧道連入。停止觀察時結束兩個程序。版本切換後要重開預覽。東京預設維持單次匯出，不常駐預覽程序。
