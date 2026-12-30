@@ -5,7 +5,7 @@ CEX 現貨與 Sui 鏈上之間的雙向套利機器人。Node.js 24 + TypeScript
 ## 狀態
 
 - KuCoin、Gate、Bybit 三所皆已通過三關驗收，在東京 VPS 以單一 `watch` 程序實盤運行。
-- Bitget（`bitget-sui`）已改走 Bitget UTA（CCXT 統一方法），第 1、2 關已通過，收據在 contract；第 3 關因私有客戶端缺精度、以及 UTA 自動把充值從資金帳戶轉入統一帳戶而停在 `sui_deposit_submitted`。私有下單前會載入現貨精度。pending 充值只有在該筆數量已出現在資金帳戶流水、且 trade 或 main 可用餘額不少於該筆數量時才視為入帳。資金已在 trade 且 main 不足時，main→trade 劃轉為 no-op。停在 `sui_deposit_submitted` 的 Path 2 用 `--mode path2 --resume-trade-id <id> --execute --atomic-deposit-ptb` 續跑，不會重送鏈上交易；續跑跳過進場 edge 閘門，損益改讀原鏈上交易的 balanceChanges 與 gas。第 3 關可單獨跑 Path 1 或 Path 2，兩條路徑收據都通過才晉升 loop；unresolved_loop 只擋同一路徑。Path 1 部分成交且扣提幣費後低於最低提幣量時，先記 fill，再賣回並 aborted。Bitget 市價買的委託金額讀 amount；缺 `BITGET_API_*` 時自動跳過，不影響其他走廊。
+- Bitget（`bitget-sui`）已改走 Bitget UTA（CCXT 統一方法），第 1、2 關已通過，收據在 contract；第 3 關因私有客戶端缺精度、以及 UTA 自動把充值從資金帳戶轉入統一帳戶而停在 `sui_deposit_submitted`。私有下單前會載入現貨精度。pending 充值只有在該筆數量已出現在資金帳戶流水、且 trade 或 main 可用餘額不少於該筆數量時才視為入帳。資金已在 trade 且 main 不足時，main→trade 劃轉為 no-op。停在 `sui_deposit_submitted` 的 Path 2 用 `--mode path2 --resume-trade-id <id> --execute --atomic-deposit-ptb` 續跑，不會重送鏈上交易；續跑跳過進場 edge 閘門，損益改讀原鏈上交易的 balanceChanges 與 gas。第 3 關可單獨跑 Path 1 或 Path 2，兩條路徑收據都通過才晉升 loop；unresolved_loop 只擋同一路徑。Path 1 部分成交且扣提幣費後低於最低提幣量時，先記 fill，再賣回並 aborted。Bitget 市價買的委託金額讀 amount；對帳把 `<tradeId>-buy-sui` 的 `kucoin_order_placed` 視為 SUI 回補單；缺 `BITGET_API_*` 時自動跳過，不影響其他走廊。
 - 公開看板已上線：https://abclf5566.github.io/dex-arb-dashboard/
 - 小額閉環驗收上限：KuCoin 每腿 2.5／合計 5 USDT，Gate 每腿 5 USDT（依序執行），Bybit 每腿 6／合計 12 USDT，Bitget 每腿 6／合計 12 USDT。以 `src/core/closedLoopCaps.ts` 為準。
 

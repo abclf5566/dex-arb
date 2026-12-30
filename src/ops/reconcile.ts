@@ -60,8 +60,11 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
     for (const r of rows) {
         const side = orderStates[r.state]
         if (!side || !r.reference) continue
-        const native = r.state === 'kucoin_sui_buy_submitted' || (path === 1 && side === 'sell')
-        orders.set(r.reference, { a: native ? NATIVE : token, side, id: r.state === 'kucoin_order_placed' ? ref('kucoin_order_filled') : undefined })
+        // The SUI buyback is also recorded as kucoin_order_placed under the same clientOid. Keep that order on SUI-USDT.
+        const buyback = r.reference.endsWith('-buy-sui')
+        const native = buyback || r.state === 'kucoin_sui_buy_submitted' || (path === 1 && side === 'sell')
+        const filled = r.state === 'kucoin_order_placed' && !buyback ? ref('kucoin_order_filled') : undefined
+        orders.set(r.reference, { a: native ? NATIVE : token, side, id: filled })
     }
     for (const [key, id] of Object.entries(ev.orders ?? {})) {
         const [market, oid] = key.includes(':') ? key.split(':') : ['', key]

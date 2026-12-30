@@ -116,3 +116,5 @@ node scripts/reconcile.ts --trade-id <id> --confirm  # 取得授權後追加終�
 | `dirty_checkout`、`local_checkout_required`、`run_from_release_root` | `scripts/rollout.ts` |
 | `incomplete_loop`、`unresolved_loop`、`invalid_rollout_evidence` | `src/core/rollout.ts` |
 | `unresolved_production_trade`、`invalid_live_loop` | `session.ts`、`src/cli/closedLoopTest.ts` |
+
+Path 2 回補 SUI 會同時寫入 `kucoin_sui_buy_submitted` 與 `kucoin_order_placed`，兩者 reference 都是 `<tradeId>-buy-sui`。對帳以這個 clientOid 後綴認定該筆是 SUI-USDT 買單，不會拿到代幣市場查單。事件名稱維持舊的 `kucoin_*` 前綴，既有帳本不用改寫。
