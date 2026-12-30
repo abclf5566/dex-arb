@@ -269,15 +269,29 @@ export function docsSyncChangedFiles(root = '.'): string[] {
   }
 }
 
+// Each changed area needs at least one of its related documents, or config/roadmap.json.
+const docRules: { areas: string[]; docs: string[] }[] = [
+  { areas: ['src/cex/'], docs: ['docs/adding-a-cex.md', 'README.md'] },
+  { areas: ['src/execution/', 'src/core/'], docs: ['docs/execution-lifecycle.md', 'AGENTS.md'] },
+  { areas: ['src/ops/', 'scripts/deploy'], docs: ['docs/deploy.md'] },
+  { areas: ['src/'], docs: ['AGENTS.md', 'README.md'] },
+]
+
 function docsChangeAllowed(changed: string[]) {
-    if (!changed.some(f => f.startsWith('src/'))) return true
-    if (changed.some(f => f === 'config/roadmap.json' || f.startsWith('docs/') || f === 'README.md' ||
-      f === 'README' || f === 'AGENTS.md')) return true
-    console.error('Changes in src/ require a matching change in config/roadmap.json, docs/, README.md or AGENTS.md.')
-    return false
+  if (changed.includes('config/roadmap.json')) return true
+  let ok = true
+  for (const rule of docRules) {
+    const affected = changed.find(f => docRules.find(r => r.areas.some(a => f.startsWith(a))) === rule)
+    if (affected && !rule.docs.some(d => changed.includes(d))) {
+      console.error('Change in ' + affected + ' requires a matching change in ' +
+        [...rule.docs, 'config/roadmap.json'].join(', '))
+      ok = false
+    }
+  }
+  return ok
 }
 
-export function docsAndRoadmapSync(root = '.') {
+export function docsChangeSync(root = '.') {
   try { return docsChangeAllowed(docsSyncChangedFiles(root)) }
   catch (e) {
     console.error(e instanceof Error ? e.message : 'Cannot determine changed files for Docs & Roadmap sync.')

@@ -7,12 +7,19 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
   → watchScanner.ts → coordinator.ts → engine.ts → src/core/engine.ts（lifecycle）
 ```
 
-- `src/core/`：走廊、帳本、路由、選額、風控鎖與驗收。
-- `src/cex/`、`src/adapters/`：交易所註冊表、CCXT 與 CEX／Sui 轉接器。新增交易所見 [adding-a-cex.md](docs/adding-a-cex.md)。
-- `src/execution/corridor/`：共用監控與執行引擎（`watch.ts`、`engine.ts`、`path2Deposit.ts`）。`src/execution/sui/`：Sui 與金鑰載入。
-- `src/strategies/`、`src/rules/`：套利計算與代幣驗證。
-- `src/ops/`、`src/cli/`、`scripts/`：部署、對帳、驗收與續跑。事故見 [incident-playbook.md](docs/incident-playbook.md)，部署見 [deploy.md](docs/deploy.md)。
-- `config/corridors/`、`deploy/`：走廊與 systemd 設定。`src/dashboard/`：唯讀看板。
+- `src/core/`：走廊設定、交易生命週期、帳本、跨所路由、動態選額、滑點、併發鎖與驗收。
+- `src/cex/`：交易所註冊表（`registry.ts`）、各所轉接器、共用下單、費率、限流與錯誤；新增交易所見 [adding-a-cex.md](docs/adding-a-cex.md)。
+- `src/adapters/`：把走廊綁定到 CEX 與 Sui 轉接器。
+- `src/execution/corridor/`：所有交易所共用的監控、兩條交易路徑、風控、Path 2 充值轉帳與結算。
+- `src/execution/sui/`：Sui 交易建置、送出與錢包金鑰載入。
+- `src/strategies/`：策略外掛介面，以及共用的淨利計算、代幣正規化與 Aftermath 客戶端。
+- `src/rules/`：代幣身分、轉帳目的地驗證與機密遮罩。
+- `src/cli/`：閉環驗收與正式帳本 Path 2 續跑。
+- `src/ops/`：部署、回滾與對帳；事故見 [incident-playbook.md](docs/incident-playbook.md)，部署見 [deploy.md](docs/deploy.md)。
+- `src/bots/`：執行官的實盤開關設定。
+- `src/dashboard/`、`dashboard/`：唯讀看板，核心交易改動不必讀。
+- `scripts/`：監控、執行、驗收、部署與檢查的命令入口。
+- `config/`：共用規則、交易所與走廊設定；`deploy/`：systemd 單元與部署預設值。
 
 ## 安全與執行護欄
 

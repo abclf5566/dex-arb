@@ -5,7 +5,7 @@ import { corridors } from '../src/core/corridors.ts'
 import { loopPolicy, MIN_LIVE_LOOP_USD } from '../src/core/closedLoopCaps.ts'
 import { primary, validateAdapters } from '../src/adapters/index.ts'
 import { validateStrategyModule } from '../src/strategies/contract.ts'
-import { docsAndRoadmapSync, maintenanceGates } from './maintenance-gates.ts'
+import { docsChangeSync, maintenanceGates } from './maintenance-gates.ts'
 
 const rules: [string, RegExp][] = [
   ['api-key', /sk-(?:proj|live)-/g],
@@ -135,6 +135,25 @@ export async function strategies(root = '.') {
   return ok
 }
 
+export function docsAndRoadmapSync(root = '.') {
+  const read = (path: string) => readFileSync(join(root, path), 'utf8')
+  try {
+    const roadmap: unknown = JSON.parse(read('config/roadmap.json'))
+    return roadmap !== null && typeof roadmap === 'object' && !Array.isArray(roadmap) &&
+      ['AGENTS.md', 'docs/adding-a-cex.md', 'docs/execution-lifecycle.md', 'docs/incident-playbook.md',
+        'docs/deploy.md', 'docs/REVIEW_CHECKLIST.md'].every(path => read(path).trim().length > 0) &&
+      !/\.mjs\b|dry-run\s+only/i.test(read('README.md'))
+  } catch { return false }
+}
+
+export function docsGate(root = '.') {
+  const content = docsAndRoadmapSync(root)
+  if (!content) console.error('Required documents must exist and be non-empty; ' +
+    'config/roadmap.json must be a JSON object; README must not contain stale text.')
+  const sync = docsChangeSync(root)
+  return content && sync
+}
+
 function inspect(root: string, dirs: string[], suffix: string, valid: (text: string) => boolean) {
   try {
     for (const dir of dirs) {
@@ -181,7 +200,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   for (const [name, check] of [
     ['Secret hygiene', hygiene], ['Chain config integrity', chains],
     ['Strategy isolation', strategies], ['Rules config', checkRules],
-    ["Docs & Roadmap sync", docsAndRoadmapSync], ["Module size & readability", moduleSizeAndReadability],
+    ["Docs & Roadmap sync", docsGate], ["Module size & readability", moduleSizeAndReadability],
     ["Archive boundary", archiveBoundary], ["Live-config-independent tests", liveConfigIndependentTests],
   ] as const) {
     let ok = false

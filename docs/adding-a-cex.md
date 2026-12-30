@@ -6,7 +6,18 @@
 
 在 `src/cex/registry.ts` 的 `venues` 新增一筆，`Venue` 型別由此推導。鍵名同時是 CCXT 交易所 ID。
 
-依現有條目與 `Policy` 型別填寫能力。憑證環境變數由 `credentialEnv()` 推導；交易所要求 passphrase 時須設 `passphrase: true`。
+下列 registry 欄位都要填。憑證環境變數由 `credentialEnv()` 推導。
+
+| 欄位 | 填寫依據 |
+| --- | --- |
+| `proxy`、`passphrase`、`options` | 該所使用的代理、是否需要 passphrase、CCXT 初始化選項。需要 passphrase 卻未設 `true`，缺漏的憑證不會被擋下 |
+| `separator`、`orderParams` | 交易所的交易對分隔符；走 `unified.ts` 下單的參數，自訂下單填 `null` |
+| `success`、`code`、`msg`、`failure` | 依官方 API 判定回應成功與否，並擷取業務碼與錯誤訊息 |
+| `missCodes`、`emptyLookup` | 只有 API 明確證明訂單不存在時才算查無訂單 |
+| `addressProof` | 地址必須新建時用 `created`；讀回比對即可確認時用 `addressVerified` |
+| `requiresCredentials` | 缺憑證時是否跳過該所 |
+| `returnSuiToCex` | 單所啟動 watch 時，Path 1 是否預設把 SUI 回充交易所 |
+| `preview` | 沒有 API 憑證時，預演使用的公開費率來源 |
 
 先用官方文件核對端點與簽名。文件網址可能改版並轉址到別的產品頁（Bitget 舊 `api-doc` 網址會轉到 UTA 介紹頁），此時改讀目前的文件目錄，並用公開端點的實際回應核對欄位。代理只接受 `direct` 或 `socks5h://127.0.0.1:<port>`。
 
@@ -42,6 +53,8 @@
 走廊設定沒有交易對白名單。掃描標的由 `discover` 依交易所幣種資料、Sui 鏈合約地址與上線中的 USDT 交易對動態產生，再以鏈上 metadata 取得 decimals。交易所列出但沒有現貨交易對的幣不會被掃描。每個合約地址都要用 `https://graphql.mainnet.sui.io/graphql` 的 `coinMetadata` 核對，並與其他走廊已使用的 canonical coin type 比對，不可只比對 ticker。
 
 ### 走廊欄位（`src/core/corridors.ts`）
+
+以下欄位皆為必填。
 
 | 欄位 | 規則 |
 | --- | --- |

@@ -108,6 +108,11 @@ done
 - **手動回滾**：`scripts/deploy-vps.sh --rollback [<sha>]` 依下方回滾空檔規則等待，把 `previous` 指向目前版本，再切到目標並做第 8、9 步。失敗時同樣自動切回。
 - 回滾後再執行一次不帶 SHA 的 `--rollback` 會切回剛才離開的版本。要退到更早的版本請指定 SHA。
 
+回滾到 `9ae52f9` 之前的版本（例如 `41e4bab`）時，必須同時在 `/opt/dex-arb/shared/watch.env` 處理以下參數，並讓服務重新啟動後載入新參數。手動回滾請在執行回滾前先改好；自動回滾後立即補改並重啟。
+
+- `--confirm-over-limit`：加回 `WATCH_ARGS`，否則超過 20 USDT 的交易會被拒絕。若東京 `shared` 目錄的 `config/rules.json` 或 `config/bot.config.json` 已刪除舊欄位，也須經老闆授權後補回，舊版讀不到時會拒絕實盤。
+- `--atomic-deposit-ptb`：回滾到 `c437008` 之前、仍使用此旗標的版本（例如 `41e4bab`）時，必須同時把 `--atomic-deposit-ptb` 加回 `WATCH_ARGS`。舊版靠它把換幣結果直接送到交易所，並讓 Path 1 回充 SUI；不加時 Path 1 會保留 SUI。`c437008` 起到 `9ae52f9` 的版本會忽略此旗標，不需加回。
+
 回滾空檔規則：
 
 - 服務不是 `active`，或所有走廊都沒有近期 `watch_tick`：立即回滾。帳本若有未終結交易只發出警告。

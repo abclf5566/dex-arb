@@ -91,8 +91,10 @@ test('gate requires plugins, wallet coverage and TypeScript-only trees', async t
   assert.equal(await strategies(root), true)
 })
 
-import { moduleSizeAndReadability, archiveBoundary, liveConfigIndependentTests } from '../scripts/verify-hard-gates.ts'
-import { docsAndRoadmapSync } from '../scripts/maintenance-gates.ts'
+import { docsAndRoadmapSync, docsGate, moduleSizeAndReadability, archiveBoundary, liveConfigIndependentTests } from '../scripts/verify-hard-gates.ts'
+import { docsChangeSync } from '../scripts/maintenance-gates.ts'
+import { dirname } from 'node:path'
+import { readFileSync } from 'node:fs'
 
 function fixture(t: import('node:test').TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'gate-'))
@@ -103,63 +105,143 @@ function fixture(t: import('node:test').TestContext) {
 
 import { execFileSync } from 'node:child_process'
 
-test('source changes require synchronized documentation in staged, working and committed changes', t => {
+test('documentation and roadmap must be present and current', t => {
   const { root, put } = fixture(t)
+  assert.equal(docsAndRoadmapSync(root), false)
+  for (const doc of ['AGENTS.md', 'docs/adding-a-cex.md', 'docs/execution-lifecycle.md', 'docs/incident-playbook.md', 'docs/deploy.md']) put(doc, 'guide')
+  put('docs/REVIEW_CHECKLIST.md', 'review')
+  put('config/roadmap.json', '{}')
+  put('README.md', 'current')
+  assert.ok(docsAndRoadmapSync(root))
+  for (const bad of ['old.MJS', 'Dry-run  Only']) {
+    put('README.md', bad)
+    assert.equal(docsAndRoadmapSync(root), false)
+  }
+  put('README.md', 'current')
+  put('docs/execution-lifecycle.md', '  ')
+  assert.equal(docsAndRoadmapSync(root), false)
+  put('docs/execution-lifecycle.md', 'guide')
+  for (const bad of ['{', 'null', '[]']) {
+    put('config/roadmap.json', bad)
+    assert.equal(docsAndRoadmapSync(root), false)
+  }
+})
+
+const requiredDocs = ['AGENTS.md', 'docs/adding-a-cex.md', 'docs/execution-lifecycle.md', 'docs/incident-playbook.md',
+  'docs/deploy.md', 'docs/REVIEW_CHECKLIST.md']
+
+function syncedRepo(t: import('node:test').TestContext) {
+  const f = fixture(t)
   // Pre-commit hooks can export repository-specific Git variables; isolate the fixture repository.
-  const keys = Object.keys(process.env).filter(k => k.startsWith('GIT_') || k === 'ARB_CHECK_STAGED' || k === 'ARB_CHECK_CHANGED_FILES')
-  const saved = Object.fromEntries(keys.map(k => [k, process.env[k]!]))
-  for (const k of keys) delete process.env[k]
+  const relevant = (k: string) => k.startsWith('GIT_') || k === 'ARB_CHECK_STAGED' || k === 'ARB_CHECK_CHANGED_FILES'
+  const saved = Object.fromEntries(Object.keys(process.env).filter(relevant).map(k => [k, process.env[k]!]))
+  for (const k of Object.keys(saved)) delete process.env[k]
   t.after(() => {
-    for (const k of Object.keys(process.env))
-      if (k.startsWith('GIT_') || k === 'ARB_CHECK_STAGED' || k === 'ARB_CHECK_CHANGED_FILES') delete process.env[k]
+    for (const k of Object.keys(process.env)) if (relevant(k)) delete process.env[k]
     Object.assign(process.env, saved)
   })
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
-    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, stdio: 'pipe' })
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: f.root, stdio: 'pipe' })
+  const put = (path: string, data: string) => {
+    mkdirSync(dirname(join(f.root, path)), { recursive: true })
+    f.put(path, data)
+  }
   t.mock.method(console, 'error', () => {})
-  assert.equal(docsAndRoadmapSync(root), false)
   git('init', '-q')
-  put('src/sub/a.ts', 'initial')
-  put('README.md', 'initial')
+  for (const doc of [...requiredDocs, 'README.md', 'docs/unrelated.md']) put(doc, 'initial')
+  put('config/roadmap.json', '{}')
+  for (const file of ['src/sub/a.ts', 'src/cex/a.ts', 'src/execution/a.ts', 'src/core/a.ts', 'src/ops/a.ts', 'scripts/deploy-vps.sh'])
+    put(file, 'initial')
   git('add', '.')
-  assert.equal(docsAndRoadmapSync(root), true)
   git('commit', '-qm', 'initial')
-  assert.equal(docsAndRoadmapSync(root), true)
+  return { ...f, put, git }
+}
+
+test('combined documentation gate rejects broken roadmap, stale README and missing required documents', t => {
+  const { root, put } = syncedRepo(t)
+  const cases: [string, string, () => void][] = []
+  for (const bad of ['{', 'null', '[]'])
+    cases.push(['bad roadmap ' + bad, 'config/roadmap.json', () => put('config/roadmap.json', bad)])
+  cases.push(['stale README', 'README.md', () => put('README.md', 'Dry-run only')])
+  for (const doc of [...requiredDocs, 'README.md', 'config/roadmap.json'])
+    cases.push(['missing ' + doc, doc, () => rmSync(join(root, doc))])
+  for (const [name, path, breakIt] of cases) {
+    assert.equal(docsGate(root), true, 'positive before ' + name)
+    const original = readFileSync(join(root, path), 'utf8')
+    breakIt()
+    assert.equal(docsGate(root), false, name)
+    put(path, original)
+    assert.equal(docsGate(root), true, 'positive after ' + name)
+  }
+})
+
+test('each changed code area requires one of its related documents or the roadmap', t => {
+  const { root, put, git } = syncedRepo(t)
+  const all = [...requiredDocs, 'README.md', 'docs/unrelated.md', 'config/roadmap.json']
+  const cases: [string, string[]][] = [
+    ['src/cex/a.ts', ['docs/adding-a-cex.md', 'README.md', 'config/roadmap.json']],
+    ['src/execution/a.ts', ['docs/execution-lifecycle.md', 'AGENTS.md', 'config/roadmap.json']],
+    ['src/core/a.ts', ['docs/execution-lifecycle.md', 'AGENTS.md', 'config/roadmap.json']],
+    ['src/ops/a.ts', ['docs/deploy.md', 'config/roadmap.json']],
+    ['scripts/deploy-vps.sh', ['docs/deploy.md', 'config/roadmap.json']],
+    ['src/sub/a.ts', ['AGENTS.md', 'README.md', 'config/roadmap.json']],
+  ]
+  for (const [file, allowed] of cases) {
+    put(file, 'changed')
+    for (const doc of all) {
+      put(doc, doc === 'config/roadmap.json' ? '{"updated":true}' : 'changed')
+      assert.equal(docsGate(root), allowed.includes(doc), file + ' with ' + doc)
+      git('restore', '--', doc)
+    }
+    assert.equal(docsGate(root), false, file + ' without docs')
+    git('restore', '--', file)
+  }
+  put('src/cex/a.ts', 'changed')
+  put('src/ops/a.ts', 'changed')
+  put('docs/adding-a-cex.md', 'changed')
+  assert.equal(docsGate(root), false)
+  put('config/roadmap.json', '{"updated":true}')
+  assert.equal(docsGate(root), true)
+});
+
+test('source changes require synchronized documentation in staged, working and committed changes', t => {
+  const { root, put, git } = syncedRepo(t)
+  assert.equal(docsGate(root), true)
 
   put('src/sub/a.ts', 'working')
-  assert.equal(docsAndRoadmapSync(root), false)
-  for (const doc of ['config/roadmap.json', 'docs/new.md', 'README.md', 'AGENTS.md']) {
-    put(doc, 'changed')
-    assert.equal(docsAndRoadmapSync(root), true, doc)
-    if (doc === 'README.md') put(doc, 'initial')
-    else rmSync(join(root, doc))
-  }
+  assert.equal(docsGate(root), false)
+  put('README.md', 'changed')
+  assert.equal(docsGate(root), true)
+  put('README.md', 'initial')
 
   git('add', 'src/sub/a.ts')
-  put('docs/new.md', 'unstaged documentation')
-  assert.equal(docsAndRoadmapSync(root), false)
-  git('add', 'docs/new.md')
-  assert.equal(docsAndRoadmapSync(root), true)
+  put('AGENTS.md', 'unstaged documentation')
+  assert.equal(docsGate(root), false)
+  git('add', 'AGENTS.md')
+  assert.equal(docsGate(root), true)
   git('commit', '-qm', 'documented')
-  assert.equal(docsAndRoadmapSync(root), true)
+  assert.equal(docsGate(root), true)
 
   git('mv', 'src/sub/a.ts', 'tests/a.ts')
-  assert.equal(docsAndRoadmapSync(root), false)
+  assert.equal(docsGate(root), false)
   git('commit', '-qm', 'undocumented move')
-  assert.equal(docsAndRoadmapSync(root), false)
+  assert.equal(docsGate(root), false)
   put('src/sub/new.ts', 'untracked')
-  assert.equal(docsAndRoadmapSync(root), false)
-  put('docs/new.md', 'another change')
-  assert.equal(docsAndRoadmapSync(root), true)
+  assert.equal(docsGate(root), false)
+  put('AGENTS.md', 'another change')
+  assert.equal(docsGate(root), true)
   rmSync(join(root, 'src/sub/new.ts'))
-  put('docs/new.md', 'unstaged documentation')
+  put('AGENTS.md', 'unstaged documentation')
   put('tests/a.ts', 'test only')
   git('add', '.')
   process.env.ARB_CHECK_STAGED = '1'
-  assert.equal(docsAndRoadmapSync(root), true)
+  assert.equal(docsGate(root), true)
   put('src/sub/staged.ts', 'new')
   git('add', 'src')
-  assert.equal(docsAndRoadmapSync(root), false)
+  assert.equal(docsGate(root), false)
+
+  const empty = fixture(t).root
+  assert.equal(docsChangeSync(empty), false)
 })
 
 test('source size boundaries and exceptions', t => {
