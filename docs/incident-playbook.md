@@ -104,7 +104,10 @@ node scripts/reconcile.ts --trade-id <id> --confirm  # 取得授權後追加終�
 | `owner_output_mismatch` | 收款人是他人時輸出留在錢包 |
 | `unexpected_owner_debit` | 錢包被扣其他幣 |
 | `unexpected_recipient_coin` | 收款人收到其他幣 |
-| `unexpected_credit` | 非官方地址收款、轉帳被收費，或 Aftermath 費用超過 100 bps |
+| `unexpected_credit` | 非官方地址收款、轉帳被收費、Aftermath 收到不在路由內的幣，或 Aftermath 費用超過 100 bps |
+| `unexpected_owner_credit` | sender 收到的其他幣不是本次路由的中轉幣，或殘塵合計超過上限 |
+
+遇到上述兩種錯誤時，用 `createSuiAdapter(false)` 以錢包公開地址建構同樣的換幣，只做模擬並以建構時使用的路由呼叫 `verifyEffects`。檢查 `balanceChanges` 中每個地址的 canonical coin type 與數量，區分 sender 收到的殘塵和 Aftermath 收費地址收到的中轉幣手續費；規則見 [交易生命週期](execution-lifecycle.md)。不要只憑錢包現有的殘塵判斷原因。處於 `manual_reconcile_required` 的交易維持不動，等負責人決定後才出清。
 
 ## 驗收
 

@@ -18,7 +18,17 @@ export const executeSui = withRedactedErrors(async function executeSui(intent: S
         if (tx.onChainMinOutRaw !== intent.minOutRaw || tx.funding !== intent.funding || !tx.bytes.length)
             throw Error('unsafe transaction');
         const bytes = Uint8Array.from(tx.bytes);
-        const simulated = verifyEffects(intent, await adapter.simulateTransaction(bytes.slice()));
+        // Verify against the route actually used to build this transaction, including a fallback quote.
+        const verified = tx.completeRoute !== undefined ? { ...intent, completeRoute: tx.completeRoute } : intent;
+        const verify = (effects: Effects, phase: 'simulation' | 'executed') => {
+            const checked = verifyEffects(verified, effects);
+            if (checked.intermediateDust || checked.intermediateFees)
+                console.error(JSON.stringify({ timestamp: Date.now(), event: 'sui_intermediate_credits', phase,
+                    owner: intent.owner, digest: effects.digest ?? null,
+                    intermediateDust: checked.intermediateDust ?? [], intermediateFees: checked.intermediateFees ?? [] }));
+            return checked;
+        };
+        const simulated = verify(await adapter.simulateTransaction(bytes.slice()), 'simulation');
         if (live !== true)
             return simulated;
         const result = await adapter.signAndExecute(bytes);
@@ -26,7 +36,7 @@ export const executeSui = withRedactedErrors(async function executeSui(intent: S
             throw Error('missing digest');
         adapter.onSubmitted?.(result.digest);
         await adapter.waitForTransaction?.(result.digest);
-        return verifyEffects(intent, result);
+        return verify(result, 'executed');
     };
     return live === true ? serializeSuiSign(intent.owner, run) : run();
 });
@@ -83,14 +93,16 @@ export function createSuiAdapter(live=false):SuiAdapter{
                 }
             }
             let tx:Transaction
+            let usedRoute:Route|undefined
             if(i.kind==='transfer')tx=buildPtb(i,coins,'','',fromGas)
             else {
                 const route=i.completeRoute as Route|undefined
                 const completeRoute=route?.coinOut?.amount?route:(await fetchAftermathQuote(i.coinIn,i.coinOut,i.amountRaw)).completeRoute as Route
+                usedRoute=completeRoute
                 tx=await buildAggregatorSwapPtb({intent:i,coins,fromGas,completeRoute,buildPrefixKind:t=>t.build({client,onlyTransactionKind:true})})
             }
             const bytes=await tx.build({client})
-            return {bytes,onChainMinOutRaw:i.minOutRaw,funding:i.funding}
+            return {bytes,onChainMinOutRaw:i.minOutRaw,funding:i.funding,...(usedRoute!==undefined?{completeRoute:usedRoute}:{})}
         },
         async simulateTransaction(transaction){return parseEffects(await client.simulateTransaction({transaction,include}))},
         async waitForTransaction(digest) {

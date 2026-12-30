@@ -66,6 +66,7 @@ export interface SuiAdapter {
     build: (intent: Swap) => Promise<{
         bytes: Uint8Array;
         onChainMinOutRaw: bigint;
+        completeRoute?: unknown;
         funding: 'addressBalance';
     }>;
     simulateTransaction: (bytes: Uint8Array) => Promise<Effects>;

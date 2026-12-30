@@ -58,6 +58,12 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
 
 `verifyEffects`（`suiChecks.ts`）在模擬與執行後各核對一次。換幣允許官方 Aftermath 收費地址收取最多 100 bps，轉帳不允許。簽名前會再模擬一次。
 
+四所的 Path 1 出場與 Path 2 進場共用以下規則。中轉幣是建構該交易時實際使用的 Aftermath 路由中，除輸入與輸出以外的 canonical coin type；以該路由各分支的 SUI 金額估算價值。
+
+- 官方 Aftermath 收費地址可收取中轉幣手續費。只要含有中轉幣手續費，所有幣別的手續費合計不得超過 `AFTERMATH_FEE_CAP_BPS`（100 bps）。轉帳不允許付費給該地址。
+- sender 自己收到的中轉幣殘塵，合計不得超過交易額 10 bps；超過上限、沒有路由或不屬於該路由的幣會被擋下。其他第三方地址收款、低於 minOut 的輸出仍會被擋下。
+- 放行的中轉幣殘塵與手續費寫入 stderr 的 `sui_intermediate_credits` JSON 事件，分為 `simulation` 與 `executed`，包含 `coinType`、`amountRaw`、`estimatedBps`，以及可從路由內 USDC 估算時的 `estimatedUsd`。
+
 ## 結果對照
 
 結算損益在 `settlement.ts` 計算。

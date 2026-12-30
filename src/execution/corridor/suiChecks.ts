@@ -48,6 +48,8 @@ export const pollReceipt = withRedactedErrors(async function pollReceipt(read: (
 });
 
 import {normalizeCoinType,normalizeSuiId} from './suiPtbBuilder.ts'
+import { describeIntermediate, fraction, FRACTION_SCALE, INTERMEDIATE_DUST_CAP_BPS, intermediateFraction,
+    intermediateValues, type IntermediateCredit } from './suiIntermediate.ts';
 export const MAX_GAS_MIST = 100_000_000n;
 export function selectSuiFunding(b: BalanceBreakdown, amountRaw: bigint): 'addressBalance' | 'gas' {
     if (b.addressBalance >= amountRaw) return 'addressBalance';
@@ -101,6 +103,12 @@ export function verifyEffects(intent: Swap, e: Effects, feeCapBps = AFTERMATH_FE
         throw Error(intent.kind === 'swap' ? 'swap_output_below_minimum' : 'invalid effects: output_below_min');
 
     // The minimum check above makes output the larger fee basis.
+    let route: ReturnType<typeof intermediateValues> | undefined;
+    const routed = () => route ??= intermediateValues(intent);
+    const intermediateDust: IntermediateCredit[] = [];
+    const intermediateFees: IntermediateCredit[] = [];
+    let dustTotal = 0n, feeTotal = 0n;
+    const feeLimit = BigInt(feeCapBps) * FRACTION_SCALE / 10_000n;
     for (const [address, coins] of balances) {
         for (const [coin, amount] of coins) {
             const isInput = canonicalCoinTypeMatches(coin, intent.coinIn);
@@ -109,18 +117,38 @@ export function verifyEffects(intent: Swap, e: Effects, feeCapBps = AFTERMATH_FE
             if (address === owner) {
                 if (amount < 0n && !isOutput && !isSui && !isInput)
                     throw Error('invalid effects: unexpected_owner_debit');
+                if (amount > 0n && !isOutput && !isSui && !isInput) {
+                    const f = intermediateFraction(routed(), coin, amount);
+                    if (f === undefined) throw Error('invalid effects: unexpected_owner_credit');
+                    dustTotal += f;
+                    if (dustTotal * 10_000n > BigInt(INTERMEDIATE_DUST_CAP_BPS) * FRACTION_SCALE)
+                        throw Error('invalid effects: unexpected_owner_credit');
+                    intermediateDust.push(describeIntermediate(routed(), coin, amount, f));
+                }
             } else if (amount > 0n) {
                 if (address === recipient) {
                     if (!isOutput) throw Error('invalid effects: unexpected_recipient_coin');
                     continue;
                 }
                 const basis = isInput ? intent.amountRaw : output;
+                if (intent.kind === 'swap' && address === aftermathFeeReceiver && !isInput && !isOutput) {
+                    const f = intermediateFraction(routed(), coin, amount);
+                    if (f === undefined || f > feeLimit) throw Error('invalid effects: unexpected_credit');
+                    feeTotal += f;
+                    intermediateFees.push(describeIntermediate(routed(), coin, amount, f));
+                    continue;
+                }
                 if (intent.kind !== 'swap' || address !== aftermathFeeReceiver || !(isOutput || isInput) || amount * 10_000n > basis * BigInt(feeCapBps))
                     throw Error('invalid effects: unexpected_credit');
+                feeTotal += fraction(amount, basis);
             }
         }
     }
-    return { output, gas, digest: e.digest, gasEffects: e.gasEffects, balanceChanges: e.balanceChanges };
+    // When fees include intermediate coins, all Aftermath fees together must stay within the same cap.
+    if (intermediateFees.length && feeTotal > feeLimit) throw Error('invalid effects: unexpected_credit');
+    return { output, gas, digest: e.digest, gasEffects: e.gasEffects, balanceChanges: e.balanceChanges,
+        ...(intermediateDust.length ? { intermediateDust } : {}),
+        ...(intermediateFees.length ? { intermediateFees } : {}) };
 }
 
 export type TxReceipt = {

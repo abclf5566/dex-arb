@@ -25,6 +25,7 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
 - `src/execution/corridor/`：所有交易所共用的監控與執行引擎。
   - 監控：`watch.ts`（主迴圈與派單）、`watchSetup.ts`、`watchTiming.ts`、`watchFunding.ts`、`watchReport.ts`、`watchTypes.ts`。
   - 執行：`engine.ts`（兩條路徑）、`engineSetup.ts`、`transferRecheck.ts`、`depositSale.ts`、`settlement.ts`。
+  - SUI 換幣核對：`suiChecks.ts`、`suiIntermediate.ts`、`suiSwapAdapter.ts`。
 - `src/execution/sui/`：Sui 代幣清單與錢包金鑰載入。
 - `src/strategies/kucoin-sui-arb/`：共用的淨利計算、代幣正規化、Aftermath 客戶端。
 - `src/rules/validation.ts`：Sui 代幣身分驗證與機密遮罩。

@@ -1,0 +1,150 @@
+{
+  "cetus": {
+    "intent": {
+      "kind": "swap",
+      "owner": "0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07",
+      "recipient": "0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07",
+      "coinIn": "0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b::cetus::CETUS",
+      "coinOut": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+      "amountRaw": "4412029280000",
+      "minOutRaw": "137616315728",
+      "protocols": [
+        "Cetus",
+        "Bluefin",
+        "Momentum",
+        "Aftermath"
+      ],
+      "funding": "addressBalance",
+      "completeRoute": {
+        "coinIn": {
+          "type": "0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b::cetus::CETUS",
+          "amount": "4412029280000n"
+        },
+        "coinOut": {
+          "type": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+          "amount": "139588069659n"
+        },
+        "routes": [
+          {
+            "coinIn": {
+              "type": "0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b::cetus::CETUS",
+              "amount": "2298564182548n"
+            },
+            "coinOut": {
+              "type": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+              "amount": "72725474053n"
+            },
+            "paths": [
+              {
+                "coinIn": {
+                  "type": "0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b::cetus::CETUS",
+                  "amount": "2298564182548n"
+                },
+                "coinOut": {
+                  "type": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+                  "amount": "40701584n"
+                }
+              },
+              {
+                "coinIn": {
+                  "type": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+                  "amount": "40701584n"
+                },
+                "coinOut": {
+                  "type": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+                  "amount": "72725474053n"
+                }
+              }
+            ]
+          },
+          {
+            "coinIn": {
+              "type": "0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b::cetus::CETUS",
+              "amount": "1943285123424n"
+            },
+            "coinOut": {
+              "type": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+              "amount": "61474786654n"
+            },
+            "paths": [
+              {
+                "coinIn": {
+                  "type": "0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b::cetus::CETUS",
+                  "amount": "1943285123424n"
+                },
+                "coinOut": {
+                  "type": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+                  "amount": "61474786654n"
+                }
+              }
+            ]
+          },
+          {
+            "coinIn": {
+              "type": "0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b::cetus::CETUS",
+              "amount": "170179974028n"
+            },
+            "coinOut": {
+              "type": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+              "amount": "5387808952n"
+            },
+            "paths": [
+              {
+                "coinIn": {
+                  "type": "0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b::cetus::CETUS",
+                  "amount": "170179974028n"
+                },
+                "coinOut": {
+                  "type": "0x5145494a5f5100e645e4b0aa950fa6b68f614e8c59e17bc5ded3495123a79178::ns::NS",
+                  "amount": "1227947329n"
+                }
+              },
+              {
+                "coinIn": {
+                  "type": "0x5145494a5f5100e645e4b0aa950fa6b68f614e8c59e17bc5ded3495123a79178::ns::NS",
+                  "amount": "1227947329n"
+                },
+                "coinOut": {
+                  "type": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+                  "amount": "5387808952n"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "effects": {
+      "success": true,
+      "digest": "3hWG2G75DdECk5n1j86fUjiZQpnRqTmKMfKPZtMpK2e8",
+      "gasEffects": {
+        "computationCost": "118000",
+        "storageCost": "57737200",
+        "storageRebate": "56439555",
+        "netRaw": "1415645"
+      },
+      "balanceChanges": [
+        {
+          "owner": "0x1fb0c0a6790860fc83c8f26f6fa089868ad94de9468348f98dfb4cdf89a53777",
+          "coinType": "0x5145494a5f5100e645e4b0aa950fa6b68f614e8c59e17bc5ded3495123a79178::ns::NS",
+          "amount": "122794"
+        },
+        {
+          "owner": "0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07",
+          "coinType": "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+          "amount": "139710580018"
+        },
+        {
+          "owner": "0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07",
+          "coinType": "0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b::cetus::CETUS",
+          "amount": "-4412029280000"
+        }
+      ]
+    }
+  },
+  "observedMmtOwnerDust": {
+    "owner": "0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07",
+    "coinType": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+    "amount": "3021"
+  }
+}
