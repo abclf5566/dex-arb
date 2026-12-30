@@ -53,7 +53,7 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]   # 省略 SHA 時回到 prev
 判斷邏輯在 `src/ops/deployPlan.ts`，讀取在 `src/ops/deployHost.ts`，切換在 `src/ops/deployRemote.ts`，隨每次部署或回滾上傳。
 
 1. **驗版本**：確認工作區乾淨、目標是 `origin/master`，在本機跑 `npm run rollout -- local-checks`（內含完整 `npm run check`），產出綁定 SHA 的證明。
-2. **建 release**：把 `git archive <sha>` 解到暫存目錄，逐檔比對 sha256，再移入 `/opt/dex-arb/releases/<短sha>/`，並自動寫入 `RELEASE_SHA`（完整 SHA）與 `CHECK_PROOF.json`。證明缺少或 SHA 不符就中止。
+2. **建 release**：把 `git archive <sha>` 解到暫存目錄，逐檔比對 sha256，再移入 `/opt/dex-arb/releases/<短sha>/`，並自動寫入 `RELEASE_SHA`（完整 SHA）與 `CHECK_PROOF.json`。證明缺少或 SHA 不符就中止。若 release 目錄已存在且 `RELEASE_SHA` 相同，沿用該目錄；該版本已在執行時不重啟。`RELEASE_SHA` 不同或缺少就中止。
 3. **node_modules**：只比對 `dependencies`、`devDependencies` 與 `package-lock.json`。三者與線上版相同就共用線上版的 `node_modules`，否則在新 release 內執行 `npm ci --omit=dev`。`description`、`scripts` 的變動不影響。
 4. **smoke check**：在 VPS 只載入 `watch`、看板與閉環入口，不執行。
 5. **symlink**（先移除同名的版控檔）：
@@ -75,7 +75,27 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]   # 省略 SHA 時回到 prev
 9. **看板**：`sudo systemctl start dex-arb-dashboard.service` 後 `Result=success`。到這裡就算上線成功。 `status.json` 的 `operations.corridors[]` 另有 `state` 與 `reason`：憑證未設定為 `skipped`（例如 `bitget_credentials_missing`），未達 `loop` 為 `paused`（`rollout_required_loop`），其餘為 `active`。只寫固定代碼，不寫任何機密或環境變數值。看板走廊表會顯示狀態欄。
 10. **事後確認**：每 15 秒讀一次 https://abclf5566.github.io/dex-arb-dashboard/status.json，看 `commit` 是否等於新短 SHA，最多 120 秒。GitHub Pages 快取最長 10 分鐘，所以沒對上只警告，不回滾，稍後人工再看一次。
 
-第一筆實盤 Path 2 要記錄換幣與充值轉帳兩個 txDigest、兩筆 gas，以及交易所入帳時間（UTC+8）。看板發布時帶 `--include-closed-loops`，合併四所的閉環驗收帳本；這些帳本預設位於 `/tmp`，重啟機器前應先備份。自訂閉環帳本可用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>` 合併。
+每所第一筆實盤 Path 2 要記錄兩段交易的 txDigest、兩筆 gas，確認第二筆 txDigest 等於交易所的 walletTxId／recordId，並記錄入帳時間（UTC+8）。任何一所異常，先停用該所 Path 2 並回報，見 [事故排查](incident-playbook.md)。
+
+## 閉環帳本
+
+預設為 `ledger/closed-loop/<venue>.jsonl`，東京機上即 `/opt/dex-arb/shared/ledger/closed-loop/<venue>.jsonl`。可用環境變數 `CLOSED_LOOP_LEDGER_DIR`（絕對目錄）或 CLI `--ledger <絕對路徑>` 覆寫，CLI 優先；看板也要設定相同的環境變數。看板發布時帶 `--include-closed-loops`，合併新目錄與仍存在的舊 `/tmp` 帳本，同一筆交易只算一次。自訂帳本可用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>` 合併。帳本不進 git。
+
+搬遷時先確認沒有閉環測試在執行，以 `ubuntu` 身分：
+
+```sh
+umask 077
+install -d -m 700 /opt/dex-arb/shared/ledger/closed-loop
+cd /opt/dex-arb/shared/ledger/closed-loop
+for pair in kucoin:dex-arb-closed-loop-test gate:dex-arb-gate-loop bybit:dex-arb-bybit-sui-loop bitget:dex-arb-bitget-sui-loop; do
+  venue=${pair%%:*}; old=/tmp/${pair#*:}.jsonl
+  [ -e "$old" ] || continue
+  if [ -e "$venue.jsonl" ]; then echo "目標已存在，停止：$venue.jsonl"; break; fi
+  cp -p "$old" "$venue.jsonl" && cmp "$old" "$venue.jsonl"
+done
+```
+
+其他用 `--ledger` 建立的自訂 `/tmp/*.jsonl` 另存到備份目錄，不要直接併入；需要時用 `--closed-loop-ledger` 個別檢查。確認看板與對帳無誤後，保留舊檔直到重開機自然清除。舊檔若有未決交易而新帳本沒有，執行閉環測試會回報 `closed_loop_legacy_ledger_migration_required`。回滾到舊版前，舊版仍讀寫 `/tmp`，要先核對新目錄中後來新增的紀錄。
 
 ## 回滾
 

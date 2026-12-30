@@ -33,17 +33,41 @@
       "status": "in_progress"
     },
     {
-      "id": "RM-038",
-      "title": "部署 SUI 中轉幣手續費與殘塵核對修正後，對 3467ecc313fd015be4ed3a85 做唯讀出場模擬；滯留的 CETUS 等負責人決定才出清",
-      "status": "in_progress"
-    },
-    {
       "id": "RM-039",
-      "title": "部署四所 Path 2 兩段交易與看板合併閉環帳本；從東京 WATCH_ARGS 移除 --atomic-deposit-ptb，記錄第一筆實盤 Path 2 的兩個 txDigest 與入帳時間",
-      "status": "in_progress"
+      "title": "部署四所 Path 2 兩段交易，將 closed-loop 帳本由 /tmp 複製到 /opt/dex-arb/shared/ledger/closed-loop/；從東京 WATCH_ARGS 移除 --atomic-deposit-ptb，並完成每所第一筆實盤 Path 2 的驗證",
+      "status": "in_progress",
+      "adapterRevisionExemptions": [
+        {
+          "commit": "c437008",
+          "change": "Path 2 拆成兩筆交易",
+          "status": "PM 2026-12-30 核准豁免",
+          "scope": "只適用 c437008",
+          "reason": "升級 adapterRevision 會讓四所的 loop 收據失效、實盤暫停，須等四所重跑三關，代價太高。這次只是把同一個轉帳動作拆成兩筆，每一筆都有 simulate、verifyEffects、冪等續跑和測試保護。",
+          "postDeployVerification": "每所第一筆實盤 Path 2 都要記錄兩段交易的 digest，確認第二筆 digest 等於 walletTxId／recordId，並記錄入帳時間。",
+          "onAnomaly": "任何一所出現異常，先停用該所的 Path 2 並回報。"
+        }
+      ],
+      "adapterRevisionNotes": [
+        {
+          "commit": "8bb2c55",
+          "change": "Path 1 拆成兩筆交易",
+          "status": "事後發現漏升級，已由第一筆實盤 Path 1 驗證",
+          "isExemptionPrecedent": false
+        }
+      ]
     }
   ],
   "backlog": [
+    {
+      "id": "RM-042",
+      "title": "下一輪：新增 gate，資金流程相關檔案有改、但 adapterRevision 沒動時就失敗，除非有明確的豁免標記",
+      "status": "planned"
+    },
+    {
+      "id": "RM-043",
+      "title": "下一輪：東京 WATCH_ARGS 清乾淨之後，整個刪除 --atomic-deposit-ptb 及其相容處理",
+      "status": "planned"
+    },
     {
       "id": "RM-016",
       "title": "擴充下一條鏈的資產探索、費率、原子建構和最終確認",

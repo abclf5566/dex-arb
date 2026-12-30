@@ -35,9 +35,22 @@ export function assertIsolatedTestLedgerPath(ledgerPath: string, repoRoot = root
         const directories = new Set([root, repoRoot, process.cwd()].map(dir => resolve(dir, 'ledger')))
         // Never let filesystem traversal through a symlink followed by ".." change the checked destination.
         if (ledgerPath.split(sep).includes('..')) throw forbidden
-        for (const directory of directories) if (inside(path, directory)) throw forbidden
+        // Only direct .jsonl children of ledger/closed-loop are isolated from production ledgers.
+        const allowed = (candidate: string, directory: string) =>
+            dirname(candidate) === directory && /^[A-Za-z0-9_-]+\.jsonl$/.test(basename(candidate))
+        const closedDirs = new Set([...directories].map(dir => resolve(dir, 'closed-loop')))
+        const physicalClosed = new Set([...closedDirs].map(dir => {
+            const ledgerDir = resolve(dir, '..')
+            return resolve(physicalPath(ledgerDir), 'closed-loop')
+        }))
         const physical = physicalPath(path)
-        for (const directory of directories) if (inside(physical, physicalPath(directory))) throw forbidden
+        for (const directory of directories) {
+            if (inside(path, directory) && !allowed(path, resolve(directory, 'closed-loop'))) throw forbidden
+            if (inside(path, directory) && !physicalClosed.has(dirname(physical))) throw forbidden
+        }
+        for (const directory of directories) {
+            if (inside(physical, physicalPath(directory)) && ![...physicalClosed].some(dir => allowed(physical, dir))) throw forbidden
+        }
         const existing = lstatSync(path, { throwIfNoEntry: false })
         if (existing && (!existing.isFile() || existing.nlink !== 1)) throw forbidden
     } catch {

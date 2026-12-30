@@ -23,6 +23,19 @@ node scripts/reconcile.ts --trade-id <id> --confirm  # 取得授權後追加終�
 - 有 `blockers` 就不寫入（`--confirm` 時結束碼 2）。寫入時持有該路徑的鎖；已終結的交易回 `already_closed`，不重複寫。
 - 委託或提幣確定沒送出、紀錄已過保存期、代幣已下架時工具無法結案，改走人工對帳。
 
+閉環帳本中 `manual_reconcile_required` 的交易若無法自動對帳（例如舊紀錄缺 `assetId`，工具回報 `asset_unknown`），先核實資金與實際損益並取得授權，再追加人工結案紀錄：
+
+```sh
+node scripts/reconcile.ts --trade-id <id> --ledger /opt/dex-arb/shared/ledger/closed-loop/<venue>.jsonl --manual-realized-usd=<實際損益> --note "<核對依據>"
+# 確認預覽後，加上 --confirm 寫入；不要手動編輯帳本
+```
+
+此選項只用於閉環帳本，已結案的交易不會重複寫入。
+
+### Path 2 上線後驗證異常
+
+每所第一筆實盤 Path 2 的兩段 digest、第二筆 digest 與 walletTxId／recordId 的比對，或入帳時間若有異常，依 `c437008` 的豁免條件先停用該所 Path 2 並回報 PM／老闆。目前 `--paths` 是所有交易所共用的參數，corridor 設定也沒有單一所的 Path 2 開關。最小做法：等到該筆交易不再執行中或按緊急程度立即停止 `dex-arb-watch.service`，把 `/opt/dex-arb/shared/watch.env` 的 `WATCH_ARGS` 中 `--paths 1,2` 改成 `--paths 1`，再啟動服務並確認四所只跑 Path 1；同時不要對該所執行閉環 Path 2 或續跑。這會一併停止其他所的 Path 2。完成核對並取得授權後才恢復。
+
 ## 啟動與監控
 
 | 代碼 | 位置 | 查什麼 |

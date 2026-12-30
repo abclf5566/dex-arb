@@ -4,7 +4,7 @@
 
 ## 帳本
 
-`ledger/<id>-exec.jsonl` 是唯一真相。只能追加，每個 `tradeId` 以最後一筆為準（`src/core/ledger.ts` 的 `latestStates`）。封鎖、額度、熔斷與看板都讀它。閉環驗收另寫入 `src/core/closedLoopCaps.ts` 指定的獨立帳本，看板發布時一併合併。沒有其他會計檔。
+`ledger/<id>-exec.jsonl` 是唯一真相。只能追加，每個 `tradeId` 以最後一筆為準（`src/core/ledger.ts` 的 `latestStates`）。封鎖、額度、熔斷與看板都讀它。閉環驗收另寫入 `ledger/closed-loop/<venue>.jsonl`（`src/core/closedLoopCaps.ts`），看板發布時一併合併新帳本與仍存在的舊 `/tmp` 帳本。沒有其他會計檔。
 
 ## 掃描與派單
 

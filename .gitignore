@@ -6,6 +6,7 @@
 ledger/rollout/
 ledger/*.json
 ledger/*.jsonl
+ledger/closed-loop/
 node_modules/
 wallet*.json
 !config/wallets.example.json

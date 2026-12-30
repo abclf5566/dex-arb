@@ -6,7 +6,7 @@ import { accountTotal } from '../src/cex/baseExchange.ts'
 import { policyFor, supportedVenue } from '../src/cex/registry.ts'
 import { corridors } from '../src/core/corridors.ts'
 import { latestStates, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
-import { loopPolicy } from '../src/core/closedLoopCaps.ts'
+import { loopPolicy, legacyLoopLedger } from '../src/core/closedLoopCaps.ts'
 import { assertNoSecrets, buildDashboardStatus, type LiveBalances, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
 import { corridorRunState, corridorStages } from '../src/ops/deployStage.ts'
@@ -112,7 +112,10 @@ export async function exportDashboard(argv: string[]) {
     const ledgers = corridors.map(c => ({ corridorId: c.id, rows: loadRecords(join(args.ledgerDir, c.id + '-exec.jsonl')) }))
     // Closed-loop tests write separate ledgers. Merge them for reporting only.
     const sources = [
-        ...(args.includeClosedLoops ? corridors.map(c => ({ corridorId: c.id, file: loopPolicy(c.id).ledger })) : []),
+        ...(args.includeClosedLoops ? [
+            ...corridors.map(c => ({ corridorId: c.id, file: legacyLoopLedger(c.id) })),
+            ...corridors.map(c => ({ corridorId: c.id, file: loopPolicy(c.id, args.ledgerDir).ledger })),
+        ] : []),
         ...args.closedLoopLedgers.map(file => ({ corridorId: '', file })),
     ]
     const seenFiles = new Set<string>()

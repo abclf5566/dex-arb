@@ -8,6 +8,8 @@ import { corridors, ledgerFor } from '../src/core/corridors.ts'
 import { loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import { loadPolicy } from '../src/execution/corridor/riskGuard.ts'
 import { readTxReceipt } from '../src/execution/corridor/suiChecks.ts'
+import { manualClosedLoopReconcile } from '../src/ops/manualClosedLoopReconcile.ts'
+import { loopPolicy } from '../src/core/closedLoopCaps.ts'
 import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
 
 const corridorOf = (r: LedgerRecord) => {
@@ -41,6 +43,7 @@ async function main(argv: string[]) {
     const { values: v } = parseArgs({ args: argv, options: {
         'trade-id': { type: 'string' }, ledger: { type: 'string' }, confirm: { type: 'boolean' }, proxy: { type: 'string' },
         order: many, tx: many, withdrawal: many, 'max-dust-usd': { type: 'string' },
+        'manual-realized-usd': { type: 'string' }, note: { type: 'string' },
     } })
     const id = v['trade-id']
     if (!id) throw Error('usage: reconcile --trade-id <id> [--ledger f] [--order [CUR:]oid=id] [--tx d] [--withdrawal w] [--confirm]')
@@ -52,8 +55,15 @@ async function main(argv: string[]) {
     }
     const maxDustUsd = v['max-dust-usd'] === undefined ? undefined : Number(v['max-dust-usd'])
     if (maxDustUsd !== undefined && !(maxDustUsd >= 0 && maxDustUsd <= 1)) throw Error('invalid_max_dust_usd')
-    const file = v.ledger ?? corridors.map(ledgerFor).find(f => loadRecords(f).some(r => r.tradeId === id))
+    const file = v.ledger ?? [...corridors.map(ledgerFor), ...corridors.map(c => loopPolicy(c.id).ledger)]
+        .find(f => loadRecords(f).some(r => r.tradeId === id))
     if (!file) throw Error('trade_not_found')
+    if (v['manual-realized-usd'] !== undefined || v.note !== undefined) {
+        if (!v.ledger || v['manual-realized-usd'] === undefined || v.note === undefined ||
+            v.order || v.tx || v.withdrawal || v['max-dust-usd'] !== undefined) throw Error('invalid_manual_reconciliation')
+        console.log(JSON.stringify(manualClosedLoopReconcile(file, id, v['manual-realized-usd'], v.note, v.confirm === true), null, 2))
+        return
+    }
     const result = await reconcile(file, id, r => connect(r, v.proxy), { orders, txs: v.tx, withdrawals: v.withdrawal, maxDustUsd }, v.confirm === true)
     console.log(JSON.stringify(result, null, 2))
     if (result.status === 'blocked') process.exitCode = 2

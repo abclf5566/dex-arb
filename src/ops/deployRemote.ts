@@ -22,37 +22,51 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
     }
     try {
         let target = join(releases, ref)
+        let reused = false
         if (mode === 'deploy') {
-            if (existsSync(target)) throw Error('Release exists. Use --rollback ' + ref)
             const sha = file('sha').trim(), proof = file('CHECK_PROOF.json')
             checkRelease(sha, proof, ref)
-            const app = join(stage, 'app')
-            mkdirSync(app)
-            must('tar', ['-xzf', join(bundle, 'release.tgz'), '-C', app])
-            must('sha256sum', ['--quiet', '-c', join(bundle, 'manifest.sha256')], app)
-            for (const f of ['config/chains.json', 'config/roadmap.json']) if (!existsSync(join(app, f))) throw Error('Missing release file: ' + f)
-            const next = manifest(app)
-            if (!next) throw Error('Missing package manifest')
-            const modules = prev && real(join(prev, 'node_modules'))
-            if (modules && reuseNodeModules(manifest(prev), next)) {
-                symlinkSync(modules, join(app, 'node_modules'))
-                io.log('node_modules reused from ' + modules)
-            } else must('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], app)
-            must(process.execPath, ['--check', 'scripts/rollout.ts'], app)
-            must(process.execPath, ['--input-type=module', '-e', smokeEntries.map(f => "await import('./" + f + "')").join(';') + ';process.exit(0)'], app)
-            mkdirSync(join(app, 'src/bots/executor'), { recursive: true })
-            for (const [from, to] of links) {
-                rmSync(join(app, from), { recursive: true, force: true })
-                symlinkSync(join(shared, to), join(app, from))
+            const existing = lstatSync(target, { throwIfNoEntry: false })
+            if (existing) {
+                const marker = join(target, 'RELEASE_SHA')
+                const markerStat = lstatSync(marker, { throwIfNoEntry: false })
+                const actual = existing.isDirectory() && markerStat?.isFile() ? readFileSync(marker, 'utf8').trim() : ''
+                if (actual !== sha) throw Error('Release exists with different or missing RELEASE_SHA: ' + ref)
+                reused = true
+                io.log('Reusing existing release ' + target)
+            } else {
+                const app = join(stage, 'app')
+                mkdirSync(app)
+                must('tar', ['-xzf', join(bundle, 'release.tgz'), '-C', app])
+                must('sha256sum', ['--quiet', '-c', join(bundle, 'manifest.sha256')], app)
+                for (const f of ['config/chains.json', 'config/roadmap.json']) if (!existsSync(join(app, f))) throw Error('Missing release file: ' + f)
+                const next = manifest(app)
+                if (!next) throw Error('Missing package manifest')
+                const modules = prev && real(join(prev, 'node_modules'))
+                if (modules && reuseNodeModules(manifest(prev), next)) {
+                    symlinkSync(modules, join(app, 'node_modules'))
+                    io.log('node_modules reused from ' + modules)
+                } else must('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], app)
+                must(process.execPath, ['--check', 'scripts/rollout.ts'], app)
+                must(process.execPath, ['--input-type=module', '-e', smokeEntries.map(f => "await import('./" + f + "')").join(';') + ';process.exit(0)'], app)
+                mkdirSync(join(app, 'src/bots/executor'), { recursive: true })
+                for (const [from, to] of links) {
+                    rmSync(join(app, from), { recursive: true, force: true })
+                    symlinkSync(join(shared, to), join(app, from))
             }
             writeFileSync(join(app, 'RELEASE_SHA'), sha + '\n')
             writeFileSync(join(app, 'CHECK_PROOF.json'), proof)
             renameSync(app, target)
+            }
         } else if (!ref) target = real(previous)
         else {
             const hits = readdirSync(releases).filter(d => d.startsWith(ref) || ref.startsWith(d))
             if (hits.length !== 1) throw Error('Release not found: ' + ref)
             target = join(releases, hits[0])
+        }
+        if (reused && target && target.startsWith(releases + '/') && real(target) === prev) {
+            io.log('Already active ' + target)
+            return
         }
         if (!target || !existsSync(target) || lstatSync(target).isSymbolicLink() || !target.startsWith(releases + '/') || target === prev)
             throw Error('Invalid target release')
@@ -73,7 +87,7 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
         const watched = prev ? liveCorridors : corridorsOf(target)
         const blockers = waitIdle(mode === 'deploy' ? () => h.blockers(watched).blockers : beforeRollback(watched, undefined, env.ROLLBACK_FORCE === '1'))
         if (blockers.length) {
-            if (mode === 'deploy') rmSync(target, { recursive: true, force: true })
+            if (mode === 'deploy' && !reused) rmSync(target, { recursive: true, force: true })
             throw Error('Not idle, aborted without switching: ' + blockers.join(' ') + (mode === 'deploy' ? '' : ' (use --force to override)'))
         }
 

@@ -36,7 +36,7 @@ test('Bitget needs key, secret and passphrase, and uses the direct proxy by defa
     assert.equal(proxyFor('bitget', undefined, {}), 'direct')
     assert.equal(profile.account, 'spot')
     assert.equal(profile.adapterRevision, 2)
-    assert.deepEqual(loopPolicy('bitget-sui'), { legUsd: 6, totalUsd: 12, sequential: false, ledger: '/tmp/dex-arb-bitget-sui-loop.jsonl' })
+    assert.deepEqual(loopPolicy('bitget-sui'), { legUsd: 6, totalUsd: 12, sequential: false, ledger: new URL('../ledger/closed-loop/bitget.jsonl', import.meta.url).pathname })
 })
 
 test('Bitget is skipped without credentials while the other corridors stay selected', () => {

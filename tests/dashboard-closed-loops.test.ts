@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { exportDashboard } from '../scripts/export-dashboard.ts'
-import { loopPolicy } from '../src/core/closedLoopCaps.ts'
+import { loopPolicy, legacyLoopLedger } from '../src/core/closedLoopCaps.ts'
 
 test('dashboard merges closed-loop ledgers for every exchange without counting duplicates', async t => {
     const dir = fs.mkdtempSync(join(tmpdir(), 'dashboard-loops-'))
@@ -19,10 +19,17 @@ test('dashboard merges closed-loop ledgers for every exchange without counting d
         trade('bitget-sui', 'dry', 100, 1, true),
     ]
     const files = new Map<string, string>()
+    fs.mkdirSync(join(dir, 'closed-loop'))
     for (const id of ['kucoin-sui', 'gate-sui', 'bybit-sui', 'bitget-sui']) {
         const rows = id === 'bitget-sui' ? bitget : [trade(id, id + '-loop', 0.5)]
-        files.set(loopPolicy(id).ledger, rows.map(r => JSON.stringify(r)).join('\n') + '\n')
+        fs.writeFileSync(join(dir, 'closed-loop', id.replace('-sui', '') + '.jsonl'),
+            rows.map(r => JSON.stringify(r)).join('\n') + '\n')
     }
+    files.set(legacyLoopLedger('bitget-sui'), [bitget[0], trade('bitget-sui', 'legacy-only', 0.2)]
+        .map(r => JSON.stringify(r)).join('\n') + '\n')
+    const legacyKucoin: Partial<ReturnType<typeof trade>> = trade('kucoin-sui', 'legacy-kucoin', 0);
+    delete legacyKucoin.corridorId;
+    files.set(legacyLoopLedger('kucoin-sui'), JSON.stringify(legacyKucoin) + '\n');
     fs.writeFileSync(join(dir, 'bitget-sui-exec.jsonl'), JSON.stringify(bitget[0]) + '\n')
     const original = fs.readFileSync
     const mock = t.mock.method(fs, 'readFileSync', function (...args: Parameters<typeof fs.readFileSync>) {
@@ -42,9 +49,10 @@ test('dashboard merges closed-loop ledgers for every exchange without counting d
     const s = await exportDashboard(['--out', out, '--ledger-dir', dir, '--include-closed-loops',
         '--closed-loop-ledger', custom, '--closed-loop-ledger', loopPolicy('bitget-sui').ledger])
     const b = s.operations.corridors.find(c => c.corridorId === 'bitget-sui')!
-    assert.equal(b.settledCount, 3)
-    assert.ok(Math.abs(b.totalRealizedUsd - (-0.2144 - 0.2108 + 0.1)) < 1e-6)
-    for (const id of ['kucoin-sui', 'gate-sui', 'bybit-sui']) {
+    assert.equal(b.settledCount, 4)
+    assert.ok(Math.abs(b.totalRealizedUsd - (-0.2144 - 0.2108 + 0.1 + 0.2)) < 1e-6)
+    assert.equal(s.operations.corridors.find(c => c.corridorId === 'kucoin-sui')?.settledCount, 2);
+    for (const id of ['gate-sui', 'bybit-sui']) {
         const c = s.operations.corridors.find(c => c.corridorId === id)!
         assert.equal(c.settledCount, 1, id)
         assert.equal(c.totalRealizedUsd, 0.5, id)

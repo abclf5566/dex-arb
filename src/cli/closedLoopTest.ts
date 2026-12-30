@@ -1,8 +1,8 @@
 import { type Corridor } from '../core/corridors.ts'
-import { loadRecords, openTrades } from '../core/ledger.ts'
+import { latestStates, loadRecords, openTrades, isTerminal } from '../core/ledger.ts'
 import { path2ResumableSwap } from '../execution/corridor/path2Deposit.ts'
 import { advance, mergeLoopPaths, verifyLoop, verifyLoopPath } from '../core/rollout.ts'
-import { loopPolicy, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD } from '../core/closedLoopCaps.ts'
+import { loopPolicy, legacyLoopLedger, LEGACY_LOOP_CORRIDOR, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD } from '../core/closedLoopCaps.ts'
 import { corridorFor, primary, validateAdapters } from '../adapters/index.ts'
 import { loadPolicy } from '../execution/corridor/riskGuard.ts'
 import { randomBytes } from 'node:crypto'
@@ -10,7 +10,7 @@ import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import {
-    assertIsolatedTestLedgerPath, checkClosedLoopLimits, createClosedLoopCapability, DEFAULT_CLOSED_LOOP_LEDGER
+    assertIsolatedTestLedgerPath, checkClosedLoopLimits, createClosedLoopCapability
 } from '../execution/corridor/closedLoopCapability.ts'
 import { discoverKucoinSuiTargets, validate } from '../execution/corridor/discovery.ts'
 import { executePath1, executePath2, type Dependencies } from '../execution/corridor/engine.ts'
@@ -59,13 +59,29 @@ interface TestDependencies extends Omit<Dependencies, 'closedLoop'> {
 }
 
 export function assertLoopClear(c: Corridor, path: string, root?: string, read = loadRecords, legs?: readonly (1 | 2)[]) {
+    const matches = (r: ReturnType<typeof loadRecords>[number]) => !legs || legs.includes(r.path)
     const open = (rows: ReturnType<typeof loadRecords>) => openTrades(rows.filter(r => (r.corridorId ?? c.id) === c.id))
-        .some(r => !legs || legs.includes(r.path))
-    if (open(read(path))) throw Error('unresolved_loop')
-    if (!loopPolicy(c.id).checkLegacy || path === DEFAULT_CLOSED_LOOP_LEDGER) return
-    assertIsolatedTestLedgerPath(DEFAULT_CLOSED_LOOP_LEDGER, root)
-    const prior = read(DEFAULT_CLOSED_LOOP_LEDGER).filter(r => r.corridorId === c.id)
-    if (open(prior)) throw Error('unresolved_loop')
+    const current = read(path)
+    if (open(current).some(matches)) throw Error('unresolved_loop')
+    const policy = loopPolicy(c.id)
+    const sources = new Map<string, boolean>([[legacyLoopLedger(c.id), false]])
+    if (policy.checkLegacy) {
+        const shared = loopPolicy(LEGACY_LOOP_CORRIDOR).ledger
+        assertIsolatedTestLedgerPath(shared, root)
+        sources.set(shared, true)
+        sources.set(legacyLoopLedger(LEGACY_LOOP_CORRIDOR), true)
+    }
+    const latest = latestStates(current.filter(r => (r.corridorId ?? c.id) === c.id))
+    for (const [source, explicitOnly] of sources) {
+        if (source === path) continue
+        const rows = read(source).filter(r => !explicitOnly || r.corridorId === c.id)
+        for (const row of open(rows).filter(matches)) {
+            const migrated = latest.get(row.tradeId)
+            if (migrated && isTerminal(migrated) && migrated.at >= row.at) continue
+            throw Error(!migrated && source !== loopPolicy(LEGACY_LOOP_CORRIDOR).ledger
+                ? 'closed_loop_legacy_ledger_migration_required' : 'unresolved_loop')
+        }
+    }
 }
 
 export async function runClosedLoopTest(argv: string[], deps: TestDependencies = {}) {

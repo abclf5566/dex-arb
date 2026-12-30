@@ -42,6 +42,7 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
 3. 成交與到帳優先用該筆交易的 receipt 或交易所紀錄認定，不用共用錢包的餘額差。換幣 PTB 只把資金送回我方錢包，交易所充值使用獨立轉帳。
 4. 結果不確定的寫入（下單、提幣、內轉、建址、簽送）禁止重送，保留本金待對帳。Path 2 續跑先確認第二筆 digest 未上鏈，只重送同一筆已記錄交易；僅鏈上確定失敗時才建立新轉帳。失敗結果只經 `src/core/outcome.ts` 寫入帳本。
 5. 協定或資金語意改變時提升 `adapterRevision` 並重跑三關。禁止手填、複製驗收紀錄或用 mock 解鎖。
+   - 豁免條件與上線後驗證：須在 `config/roadmap.json` 對應項目寫明豁免理由、適用的 commit、上線後驗證方式與異常處置，並經 PM／老闆確認。`c437008`：PM 2026-12-30 核准豁免，只適用該 commit。
 6. 不輸出或提交金鑰、`.env`、`config/wallets.json`、`ledger/`。不改 `config/rules.json` 與 `src/bots/executor/bot.config.json`。
 7. 沒有明確授權不得動用資金、建立真實地址或部署。部署只由套利錢包執行官執行。
 8. 測試用隔離 fixture，不依賴正式設定的開關值。

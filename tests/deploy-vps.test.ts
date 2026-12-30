@@ -238,7 +238,39 @@ test('deploy validates shared inputs, links six paths and switches atomically',t
     assert.ok(existsSync(join(target,'CHECK_PROOF.json')))
     assert.ok(!state.calls.some(c=>c.startsWith('npm')||c.includes('enable')))
     assert.ok(state.calls.includes('sudo systemctl start dex-arb-dashboard.service'))
-    assert.throws(()=>deploy(),/Release exists/)
+    const calls=state.calls.length
+    deploy()
+    assert.equal(readlinkSync(current),target)
+    assert.equal(readlinkSync(join(root,'previous')),old)
+    assert.equal(state.calls.length,calls)
+});
+
+test('deploy reuses a matching inactive release and rejects a different or missing SHA',t=>{
+    const {root,current,old,target,shared,deploy}=host(t)
+    deploy()
+    rmSync(current); symlinkSync(old,current)
+    writeFileSync(join(target,'marker'),'keep')
+    writeFileSync(join(shared,'ledger/x-sui-exec.jsonl'),JSON.stringify({tradeId:'t1',state:'sui_swap_submitted',dryRun:false})+'\n')
+    assert.throws(()=>deploy(),/Not idle/)
+    assert.equal(readFileSync(join(target,'marker'),'utf8'),'keep')
+    rmSync(join(shared,'ledger/x-sui-exec.jsonl'))
+    deploy()
+    assert.equal(readlinkSync(current),target)
+    assert.equal(readFileSync(join(target,'marker'),'utf8'),'keep')
+    rmSync(current); symlinkSync(old,current)
+    writeFileSync(join(target,'RELEASE_SHA'),'d'.repeat(40)+'\n')
+    assert.throws(()=>deploy(),/different or missing RELEASE_SHA/)
+    assert.equal(readlinkSync(current),old)
+    rmSync(join(target,'RELEASE_SHA'))
+    assert.throws(()=>deploy(),/different or missing RELEASE_SHA/)
+    assert.equal(readFileSync(join(target,'marker'),'utf8'),'keep')
+    assert.equal(readlinkSync(join(root,'previous')),old)
+});
+test('deploy rejects a symlink at the release directory',t=>{
+    const {old,current,target,deploy}=host(t)
+    symlinkSync(old,target)
+    assert.throws(()=>deploy(),/different or missing RELEASE_SHA/)
+    assert.equal(readlinkSync(current),old)
 })
 
 test('changed lockfile reinstalls modules and a corrupt file aborts',t=>{
