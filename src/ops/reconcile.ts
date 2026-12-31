@@ -77,6 +77,7 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
             manual = true
         }
     }
+    let sellBackFilled = false
     const seen = new Set<string>()
     for (const [oid, { a, side, id }] of orders) {
         const o = await p.order(a.market, oid, id)
@@ -87,6 +88,7 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
         if (o.isActive !== false) { blockers.push('order_active:' + oid); continue }
         const size = units(o.dealSize, a.decimals), funds = units(o.dealFunds, 18)
         evidence.push(['order', o.id, o.side, o.dealSize, a.currency, 'for', o.dealFunds, 'USDT fee', o.fee, o.feeCurrency].join(' '))
+        if (a === NATIVE && o.side === 'sell' && size > 0n && funds > 0n) sellBackFilled = true
         if (size === 0n && funds === 0n) continue
         moved = true
         const sign = o.side === 'buy' ? 1n : -1n
@@ -199,9 +201,6 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
     if (path === 1 && sold && BigInt(sold[1]) > 0n && !ev.txs?.length) blockers.push('unwind_slices_missing')
 
     const left = held.cex + held.wallet
-    const price = await p.price('SUI', last.at)
-    if (!(price > 0) || !Number.isFinite(price)) throw Error('historical_price_unavailable')
-    const realizedUsd = value(usdt, 18) + value(sui, 9) * price
     const remaining = { currency: token.currency, total: signed(left, token.decimals), cex: signed(held.cex, token.decimals),
         wallet: signed(held.wallet, token.decimals) }
     if (held.cex < 0n || held.wallet < 0n) blockers.push('negative_inventory')
@@ -209,18 +208,29 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
         const dust = value(left, token.decimals) * await p.price(token.currency, last.at)
         if (!(dust <= (ev.maxDustUsd ?? 0.05))) blockers.push('inventory_remaining')
     }
+    const report = { tradeId, path, symbol: first.symbol, lastState: last.state, events: rows.length, evidence, remaining, blockers }
+    const pendingSell = () => ({
+        ...report, blockers: [...blockers, 'sell_back_pending'], proposal: null, estimateUsd: null,
+        recovery: 'Path 1 cannot use --resume-trade-id (Path 2 only). After selling SUI on the exchange, ' +
+            'rerun reconcile with --order SUI:<clientOid>=<orderId>.',
+    })
+    const returned = path === 1 && deposits > 0
+    if (returned && !sellBackFilled) return pendingSell()
+    const price = await p.price('SUI', last.at)
+    if (!(price > 0) || !Number.isFinite(price)) throw Error('historical_price_unavailable')
+    if (returned && cexSui.n > 0n && value(cexSui.n, 9) * price > (ev.maxDustUsd ?? 0.05)) return pendingSell()
+    const realizedUsd = returned ? value(usdt, 18) : value(usdt, 18) + value(sui, 9) * price
     const knownMovements = { usdtDelta: signed(usdt, 18), suiPriceUsd: String(price), pricedAt: String(last.at), cexSui: signed(cexSui.n, 9) }
     const aborted = !moved
-    const disposition = manual ? 'manual_reconcile_liquidated' : path === 2 ? (withdrawalDigests.size ? 'replenish_native' : 'manual_reconcile_liquidated')
-        : deposits ? 'return_to_cex' : 'retain_native'
+    const disposition = returned ? 'return_to_cex' : manual ? 'manual_reconcile_liquidated'
+        : path === 2 ? (withdrawalDigests.size ? 'replenish_native' : 'manual_reconcile_liquidated') : 'retain_native'
     const proposal: Proposal = {
         state: aborted ? 'aborted' : 'settled', outcome: 'reconciled', reason: aborted && gasOnly ? 'onchain_tx_failed_gas_only' : 'reconciled',
         detail: 'reconciled from ' + last.state + (last.detail ? ': ' + last.detail : ''),
         ...(reference ? { reference } : {}), ...(aborted ? {} : { disposition }),
         realizedUsd, realizedBps: realizedUsd / usd * 10000, suiDeltaRaw: String(sui), remainingSize: remaining.total, knownMovements,
     }
-    return { tradeId, path, symbol: first.symbol, lastState: last.state, events: rows.length, evidence, remaining, blockers,
-        proposal: blockers.length ? null : proposal, estimateUsd: realizedUsd }
+    return { ...report, proposal: blockers.length ? null : proposal, estimateUsd: realizedUsd }
 }
 
 export async function reconcile(file: string, tradeId: string, connect: (row: LedgerRecord) => ReconcilePorts | Promise<ReconcilePorts>,

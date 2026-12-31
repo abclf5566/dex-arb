@@ -28,6 +28,11 @@
   },
   "inProgress": [
     {
+      "id": "RM-046",
+      "title": "修正 CHIRP Path 1 回充對帳，缺 SUI 賣回成交或餘額超過粉塵時以 sell_back_pending 阻擋結案",
+      "status": "in_progress"
+    },
+    {
       "id": "RM-045",
       "title": "事件驅動看板：696e814 部署已回滾。修正多走廊 tick 逾時預算與錯開啟動、看板發布與回滾追蹤分支同步、KuCoin 直連限 IPv4。待東京驗證發布恢復、掃描超時率及 CPU steal。",
       "status": "in_progress"

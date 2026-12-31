@@ -4,18 +4,26 @@
 
 ## 帳本
 
-`ledger/<id>-exec.jsonl` 是唯一真相。只能追加，每個 `tradeId` 以最後一筆為準（`src/core/ledger.ts` 的 `latestStates`）。封鎖、額度、熔斷與看板都讀它。閉環驗收另寫入 `ledger/closed-loop/<venue>.jsonl`（`src/core/closedLoopCaps.ts`），看板發布時一併合併新帳本與仍存在的舊 `/tmp` 帳本。看板的 `ledger/.dashboard/` 僅存每條走廊的監控快照和可重建的交易摘要，交易引擎不依賴這些檔案。
+`ledger/<id>-exec.jsonl` 是唯一真相。只能追加，每個 `tradeId` 以最後一筆為準（`src/core/ledger.ts` 的 `latestStates`）。封鎖、額度、熔斷與看板都讀它。
+閉環驗收另寫入 `ledger/closed-loop/<venue>.jsonl`（`src/core/closedLoopCaps.ts`），看板發布時一併合併新帳本與仍存在的舊 `/tmp` 帳本。
+看板的 `ledger/.dashboard/` 僅存每條走廊的監控快照和可重建的交易摘要，交易引擎不依賴這些檔案。
 
-實盤 `watch` 在取得走廊鎖後啟用快照，每輪結束比較餘額、掃描狀態、掃描幣數、充提限制及 SUI 參考價。變動才非同步寫入並通知，價格以最近觸發事件的價格為基準，累積漲跌達 0.5% 觸發。平時每 60 秒只在本機刷新快照，保留 120 秒時效。交易預算仍採可用餘額，看板的 USDT 合計包含凍結額。掃描已讀到的 USDT、鏈上 SUI 和 SUI 參考價直接共用。同一轉接器在無在途交易且本輪成功時背景更新交易所 SUI，正常間隔 5 分鐘，失敗至少等 60 秒，單走廊最多一個在途查詢。交易開始或完成會讓該走廊的餘額樣本失效，丟棄較早發出的查詢結果，等下次空閒掃描補齊。取樣和寫檔失敗僅記 `dashboard_snapshot_unavailable`，不影響交易判斷。
+實盤 `watch` 在取得走廊鎖後啟用快照，每輪結束比較餘額、掃描狀態、掃描幣數、充提限制及 SUI 參考價。變動才非同步寫入並通知，價格以最近觸發事件的價格為基準，
+累積漲跌達 0.5% 觸發。平時每 60 秒只在本機刷新快照，保留 120 秒時效。交易預算仍採可用餘額，看板的 USDT 合計包含凍結額。掃描已讀到的 USDT、
+鏈上 SUI 和 SUI 參考價直接共用。同一轉接器在無在途交易且本輪成功時背景更新交易所 SUI，正常間隔 5 分鐘，失敗至少等 60 秒，單走廊最多一個在途查詢。
+交易開始或完成會讓該走廊的餘額樣本失效，丟棄較早發出的查詢結果，等下次空閒掃描補齊。取樣和寫檔失敗僅記 `dashboard_snapshot_unavailable`，不影響交易判斷。
 
-正式帳本與預設閉環帳本在實盤紀錄成功 `fsync` 並關檔後，與快照共用一個空的 `ledger/dashboard.pending`。標記只負責喚醒發布程序，狀態仍依帳本和快照重建。多筆事件共用既有標記，通知失敗由低頻檢查補回，沒有額外交易重試。預演不發事件。自訂帳本路徑及舊版 `/tmp` 帳本由補查涵蓋。
+正式帳本與預設閉環帳本在實盤紀錄成功 `fsync` 並關檔後，與快照共用一個空的 `ledger/dashboard.pending`。標記只負責喚醒發布程序，狀態仍依帳本和快照重建。
+多筆事件共用既有標記，通知失敗由低頻檢查補回，沒有額外交易重試。預演不發事件。自訂帳本路徑及舊版 `/tmp` 帳本由補查涵蓋。
 
 ## 掃描與派單
 
-- `watchScanner.ts` 搭配 `src/core/dynamicSizing.ts`：依可用上限切 25/50/75/100% 檔位，要求最優價 150 bps 內深度至少為下單額 1.5 倍，挑符合 `minEdgeBps` 且 `netUsd` 最高者。
+- `watchScanner.ts` 搭配 `src/core/dynamicSizing.ts`：依可用上限切 25/50/75/100% 檔位，要求最優價 150 bps 內深度至少為下單額 1.5 倍，
+  挑符合 `minEdgeBps` 且 `netUsd` 最高者。
 - Path 2 淨利已扣 SUI 買回手續費與 SUI 提幣費。
 - 多所模式由 `coordinator.ts` 與 `src/core/routing.ts` 比較單所與 Path 2 跨所拆單。每所同時只跑一筆，拆單逐腿執行，任一腿未結算即停止。
-- 額度（`liveLimits.ts`）：未設 `ARB_TOTAL_USD_CENTS` 時每條走廊以 `--usd` 為在途上限，否則依 `allocationBps` 分配。單筆不超過 100 USDT；超過 20 USDT 不需額外確認。
+- 額度（`liveLimits.ts`）：未設 `ARB_TOTAL_USD_CENTS` 時每條走廊以 `--usd` 為在途上限，否則依 `allocationBps` 分配。單筆不超過 100 USDT；
+  超過 20 USDT 不需額外確認。
 - 簽名、資產、資金與 SUI 預留鎖都在程序內，同一帳戶或錢包只能有一個程序。
 
 ## Path 1：CEX 買入 → 鏈上換回 SUI
@@ -31,7 +39,8 @@ planned → [kucoin_transfer_pending] → kucoin_order_placed → kucoin_order_f
 1. 限價 IOC 買入，扣費後提幣到錢包。
 2. `unwindExit.ts` 換回 SUI：整筆 → 放寬 DEX 滑點（300–500 bps）重試一次 → 拆 2/4/8 份，最多 12 次。只在報價比進場跌逾 50% 時擋下。
 3. 另送一筆單純的 SUI 轉帳到交易所，避免交易所漏認複雜 PTB。轉帳確認後釋放 SUI 預留。
-4. watch 在多所模式或 `returnSuiToCex` 為 true 的交易所會回充 SUI；閉環驗收一律回充；手動執行 `scripts/exec-kucoin-sui.ts` 需加 `--return-sui-to-cex`。未回充或 SUI 低於 `refillBelowRaw` 時，換回後直接 `settled (retain_native)`，損益含持有 SUI 的估值。
+4. watch 在多所模式或 `returnSuiToCex` 為 true 的交易所會回充 SUI；閉環驗收一律回充；手動執行 `scripts/exec-kucoin-sui.ts` 需加 `--return-sui-to-cex`。
+   未回充或 SUI 低於 `refillBelowRaw` 時，換回後直接 `settled (retain_native)`，損益含持有 SUI 的估值。
 
 ## Path 2：鏈上換幣 → CEX 賣出 → 買回 SUI
 
@@ -42,15 +51,20 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_swap_settled → d
 → withdrawal_submitted → withdrawal_confirmed_onchain → settled (replenish_native)
 ```
 
-1. 四所一律分兩筆交易（`path2Deposit.ts`）。第一筆只把 SUI 換成目標代幣並送回 `sui-test-01`，交易位元組與 effects 都不得含交易所充幣地址。第一筆成功且通過 `verifyEffects` 後，記入 `sui_swap_settled`。
-   第二筆只做轉帳：以第一筆 effects 中錢包實際收到的該代幣 `balanceChanges` 數量，透過 `transferObjects` 送到交易所充幣地址。送出前模擬並驗證只有一個收款方且為該充幣地址、數量相符、gas 合理；簽名前記錄 `deposit_transfer_pending`、預先算出的 digest 與未簽章交易。轉帳確認為 `sui_deposit_submitted` 後釋放 SUI 預留。
-   第二筆失敗記入 `deposit_transfer_failed`，不是終態，也不視為已充值。交易所入帳（`walletTxId`／recordId）只比對第二筆 digest。結算損益與 `gasPaidMist` 包含兩筆以及先前鏈上失敗轉帳的 gas。
+1. 四所一律分兩筆交易（`path2Deposit.ts`）。第一筆只把 SUI 換成目標代幣並送回 `sui-test-01`，交易位元組與 effects 都不得含交易所充幣地址。
+   第一筆成功且通過 `verifyEffects` 後，記入 `sui_swap_settled`。
+   第二筆只做轉帳：以第一筆 effects 中錢包實際收到的該代幣 `balanceChanges` 數量，透過 `transferObjects` 送到交易所充幣地址。
+   送出前模擬並驗證只有一個收款方且為該充幣地址、數量相符、gas 合理；簽名前記錄 `deposit_transfer_pending`、預先算出的 digest 與未簽章交易。
+   轉帳確認為 `sui_deposit_submitted` 後釋放 SUI 預留。
+   第二筆失敗記入 `deposit_transfer_failed`，不是終態，也不視為已充值。交易所入帳（`walletTxId`／recordId）只比對第二筆 digest。
+   結算損益與 `gasPaidMist` 包含兩筆以及先前鏈上失敗轉帳的 gas。
 2. 從賣出到提交 SUI 提幣全程持有該帳戶資金鎖。
 3. `path2Replenish.ts` 用扣費後所得買回 SUI 並提回錢包。SUI 賣價比進場漲逾 50% 時停止。
 
 ## 入帳後市價賣出（兩路共用）
 
-`src/cex/orders.ts` 的 `sellCredited` 與 `src/core/exitPlanner.ts`：剩餘量均價比最佳買價低逾 2% 或深度不足時分批，最多三批。部分或零成交時以新 clientOid 續賣，總計最多 6 筆。**沒有最低賣價。** 低於最小下單量的餘量視為粉塵。
+`src/cex/orders.ts` 的 `sellCredited` 與 `src/core/exitPlanner.ts`：剩餘量均價比最佳買價低逾 2% 或深度不足時分批，最多三批。部分或零成交時以新 clientOid 續賣，
+總計最多 6 筆。**沒有最低賣價。** 低於最小下單量的餘量視為粉塵。
 
 ## 成交與到帳認定
 
@@ -64,11 +78,13 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_swap_settled → d
 
 `verifyEffects`（`suiChecks.ts`）在模擬與執行後各核對一次。換幣允許官方 Aftermath 收費地址收取最多 100 bps，轉帳不允許。簽名前會再模擬一次。
 
-四所的 Path 1 出場與 Path 2 進場共用以下規則。中轉幣是建構該交易時實際使用的 Aftermath 路由中，除輸入與輸出以外的 canonical coin type；以該路由各分支的 SUI 金額估算價值。
+四所的 Path 1 出場與 Path 2 進場共用以下規則。中轉幣是建構該交易時實際使用的 Aftermath 路由中，除輸入與輸出以外的 canonical coin type；
+以該路由各分支的 SUI 金額估算價值。
 
 - 官方 Aftermath 收費地址可收取中轉幣手續費。只要含有中轉幣手續費，所有幣別的手續費合計不得超過 `AFTERMATH_FEE_CAP_BPS`（100 bps）。轉帳不允許付費給該地址。
 - sender 自己收到的中轉幣殘塵，合計不得超過交易額 10 bps；超過上限、沒有路由或不屬於該路由的幣會被擋下。其他第三方地址收款、低於 minOut 的輸出仍會被擋下。
-- 放行的中轉幣殘塵與手續費寫入 stderr 的 `sui_intermediate_credits` JSON 事件，分為 `simulation` 與 `executed`，包含 `coinType`、`amountRaw`、`estimatedBps`，以及可從路由內 USDC 估算時的 `estimatedUsd`。
+- 放行的中轉幣殘塵與手續費寫入 stderr 的 `sui_intermediate_credits` JSON 事件，分為 `simulation` 與 `executed`，包含 `coinType`、`amountRaw`、`estimatedBps`，
+  以及可從路由內 USDC 估算時的 `estimatedUsd`。
 
 ## 結果對照
 
@@ -97,7 +113,13 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_swap_settled → d
 | `manual_reconcile_required`、無損益的 `failed`、重啟後殘留的中間狀態 | 否 | 占用本金。有 `assetId` 與 `corridorId` 時只封鎖該資產（`asset_paused`），否則停整條走廊 |
 
 - 熔斷：當日（UTC+8）虧損達 5 USD 或連續 2 次失敗即停走廊；`--disable-circuit-breaker` 可關閉。
-- 對帳先用 `scripts/reconcile.ts`（見 [incident-playbook.md](incident-playbook.md)）。工具無法結案時才人工處理：核對委託、充提與鏈上 receipt，經授權後以同一 `tradeId` 追加一筆終態與實際 `realizedUsd`，沿用原 `corridorId`、`assetId`、`path`、`symbol`、`usd`。手動出清的 `disposition` 可填 `manual_reconcile_liquidated`。每個 `tradeId` 只能有一筆終態，之後不得再追加。不刪帳、不重送。
+- Path 1 回充 SUI 後，`reconcile` 只在查到已結束且成交量與成交金額均大於零的 SUI-USDT 賣單，
+  且交易所剩餘 SUI 未超過粉塵上限時，才可按 `return_to_cex` 結案。損益只計成交後扣費的 USDT 淨流量。
+  缺少成交證據或餘額超限時回報 `sell_back_pending`，`estimateUsd` 為 `null`，`--confirm` 也無法寫入。
+  Path 1 不支援 `--resume-trade-id`。
+- 對帳先用 `scripts/reconcile.ts`（見 [incident-playbook.md](incident-playbook.md)）。工具無法結案時才人工處理：核對委託、充提與鏈上 receipt，
+  經授權後以同一 `tradeId` 追加一筆終態與實際 `realizedUsd`，沿用原 `corridorId`、`assetId`、`path`、`symbol`、`usd`。
+  手動出清的 `disposition` 可填 `manual_reconcile_liquidated`。每個 `tradeId` 只能有一筆終態，之後不得再追加。不刪帳、不重送。
 - 預演只寫 `dryRun: true` 的 `planned`，不影響實盤狀態。
 
 ## Path 2 續跑
@@ -117,12 +139,16 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_swap_settled → d
 
 ## Path 1 部分成交低於最低提幣量
 
-下單前以 IOC 限價內的預期成交量扣掉提幣費，若低於最低提幣量則不下單並 aborted，原因 `below_withdraw_after_fee`。已成交但扣費後不足時，先寫 `kucoin_order_filled`，再用新的 clientOid 在原交易所賣回，結案 `aborted` 並寫入實際損益。賣不掉的殘餘寫入 `remainingSize` 並發出 `partial_fill_residual_inventory` 警示。
+下單前以 IOC 限價內的預期成交量扣掉提幣費，若低於最低提幣量則不下單並 aborted，原因 `below_withdraw_after_fee`。已成交但扣費後不足時，
+先寫 `kucoin_order_filled`，再用新的 clientOid 在原交易所賣回，結案 `aborted` 並寫入實際損益。
+賣不掉的殘餘寫入 `remainingSize` 並發出 `partial_fill_residual_inventory` 警示。
 
 ## 分路徑閉環與 Path 2 中間狀態續跑
 
-實盤可單獨執行 `--mode path1` 或 `--mode path2`。單一路徑通過後記入 `ledger/rollout/<corridor>.paths.json`，兩條都通過才寫入既有格式的 `loop` 收據。`unresolved_loop` 只檢查本次要跑的路徑。
+實盤可單獨執行 `--mode path1` 或 `--mode path2`。單一路徑通過後記入 `ledger/rollout/<corridor>.paths.json`，兩條都通過才寫入既有格式的 `loop` 收據。
+`unresolved_loop` 只檢查本次要跑的路徑。
 
-`--resume-trade-id` 可從 `sui_swap_settled`、`deposit_transfer_pending`、`deposit_transfer_failed`、`sui_deposit_submitted`、已入帳、已劃轉、賣單已成交、買單已成交或其後的 `manual_reconcile_required` 續跑。續跑跳過進場 edge，保留賣出與買回滑點保護。已存在的 clientOid 先查單，不重下。
+`--resume-trade-id` 可從 `sui_swap_settled`、`deposit_transfer_pending`、`deposit_transfer_failed`、`sui_deposit_submitted`、已入帳、已劃轉、賣單已成交、
+買單已成交或其後的 `manual_reconcile_required` 續跑。續跑跳過進場 edge，保留賣出與買回滑點保護。已存在的 clientOid 先查單，不重下。
 
 單獨跑 Path 1：`npm run test:closed-loop -- --venue bitget --mode path1 --path1-symbol DEEP --usd <金額> --execute`

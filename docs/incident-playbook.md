@@ -2,7 +2,8 @@
 
 1. 從 journal 找 `watch_trade`、`watch_warning`、`execution_error`、`watch_error`、`corridor_paused`。
 2. 到 `ledger/<id>-exec.jsonl` 取出該 `tradeId` 全部紀錄。`reason` 多半是 `execution_failed`，真正的錯誤在 `detail`。
-3. 用 `scripts/reconcile.ts` 預覽證據，或用各步的 `reference` 查交易所委託、充提與鏈上 receipt。狀態語意與對帳方式見 [execution-lifecycle.md](execution-lifecycle.md)。
+3. 用 `scripts/reconcile.ts` 預覽證據，或用各步的 `reference` 查交易所委託、充提與鏈上 receipt。
+   狀態語意與對帳方式見 [execution-lifecycle.md](execution-lifecycle.md)。
 4. 先寫重現問題的隔離測試，再修根因。
 
 未標目錄的檔案在 `src/execution/corridor/`。
@@ -16,14 +17,18 @@ node scripts/reconcile.ts --trade-id <id>            # 預覽，不寫入
 node scripts/reconcile.ts --trade-id <id> --confirm  # 取得授權後追加終態
 ```
 
-- 損益 = USDT 淨流 + SUI 淨流 × 當時價格。粉塵不計價，上限預設 0.05 USD，`--max-dust-usd` 最多 1。
+- Path 1 回充 SUI 後只計扣費後的 USDT 淨流量。缺少已結束的 SUI-USDT 賣單成交證據或剩餘 SUI 超過粉塵上限時，
+  `sell_back_pending` 阻擋結案且不估價。先核對原單，勿重送。確認賣出後可用 `--order SUI:<clientOid>=<orderId>` 補查。
+  `--resume-trade-id` 僅限 Path 2。
+- 其他情況的損益 = USDT 淨流 + SUI 淨流 × 當時價格。粉塵不計價，上限預設 0.05 USD，`--max-dust-usd` 最多 1。
 - `--order <clientOid>=<訂單ID>`：補查不到的委託，例如 Gate 已結束的賣單。
 - `--order <幣種>:<clientOid>=<訂單ID>`、`--withdrawal <ID>`：納入人工出清的委託與提幣。
 - `--tx <digest>`：補帳本沒記的交易，例如 `unwind_slice` 事件裡較早的分批。
 - 有 `blockers` 就不寫入（`--confirm` 時結束碼 2）。寫入時持有該路徑的鎖；已終結的交易回 `already_closed`，不重複寫。
 - 委託或提幣確定沒送出、紀錄已過保存期、代幣已下架時工具無法結案，改走人工對帳。
 
-閉環帳本中 `manual_reconcile_required` 的交易若無法自動對帳（例如舊紀錄缺 `assetId`，工具回報 `asset_unknown`），先核實資金與實際損益並取得授權，再追加人工結案紀錄：
+閉環帳本中 `manual_reconcile_required` 的交易若無法自動對帳（例如舊紀錄缺 `assetId`，工具回報 `asset_unknown`），先核實資金與實際損益並取得授權，
+再追加人工結案紀錄：
 
 ```sh
 node scripts/reconcile.ts --trade-id <id> --ledger /opt/dex-arb/shared/ledger/closed-loop/<venue>.jsonl --manual-realized-usd=<實際損益> --note "<核對依據>"
@@ -34,7 +39,11 @@ node scripts/reconcile.ts --trade-id <id> --ledger /opt/dex-arb/shared/ledger/cl
 
 ### Path 2 上線後驗證異常
 
-每所第一筆實盤 Path 2 的兩段 digest、第二筆 digest 與 walletTxId／recordId 的比對，或入帳時間若有異常，依 `c437008` 的豁免條件先停用該所 Path 2 並回報 PM／老闆。目前 `--paths` 是所有交易所共用的參數，corridor 設定也沒有單一所的 Path 2 開關。最小做法：等到該筆交易不再執行中或按緊急程度立即停止 `dex-arb-watch.service`，把 `/opt/dex-arb/shared/watch.env` 的 `WATCH_ARGS` 中 `--paths 1,2` 改成 `--paths 1`，再啟動服務並確認四所只跑 Path 1；同時不要對該所執行閉環 Path 2 或續跑。這會一併停止其他所的 Path 2。完成核對並取得授權後才恢復。
+每所第一筆實盤 Path 2 的兩段 digest、第二筆 digest 與 walletTxId／recordId 的比對，或入帳時間若有異常，
+依 `c437008` 的豁免條件先停用該所 Path 2 並回報 PM／老闆。目前 `--paths` 是所有交易所共用的參數，corridor 設定也沒有單一所的 Path 2 開關。
+最小做法：等到該筆交易不再執行中或按緊急程度立即停止 `dex-arb-watch.service`，
+把 `/opt/dex-arb/shared/watch.env` 的 `WATCH_ARGS` 中 `--paths 1,2` 改成 `--paths 1`，再啟動服務並確認四所只跑 Path 1；同時不要對該所執行閉環 Path 2 或續跑。
+這會一併停止其他所的 Path 2。完成核對並取得授權後才恢復。
 
 ## 啟動與監控
 
@@ -84,7 +93,10 @@ node scripts/reconcile.ts --trade-id <id> --ledger /opt/dex-arb/shared/ledger/cl
 
 ### Path 2 充值轉帳未完成
 
-`sui_swap_settled`、`deposit_transfer_pending`、`deposit_transfer_failed` 都不是已充值。先看帳本中的 `swapDigest`、`receivedRaw`、`depositTransferDigest`，分別查兩筆鏈上 receipt，並以第二筆 digest 查交易所充值紀錄。若第二筆尚未上鏈，代幣留在我方錢包。不要手動另送一筆，依 [Path 2 續跑](execution-lifecycle.md#path-2-續跑) 執行 `--resume-trade-id <id>`；正式帳本續跑前先停止 watch。無法續跑時（例如原轉帳過期）用 `scripts/reconcile.ts` 預覽證據，再交負責人決定。
+`sui_swap_settled`、`deposit_transfer_pending`、`deposit_transfer_failed` 都不是已充值。先看帳本中的 `swapDigest`、`receivedRaw`、`depositTransferDigest`，
+分別查兩筆鏈上 receipt，並以第二筆 digest 查交易所充值紀錄。若第二筆尚未上鏈，代幣留在我方錢包。不要手動另送一筆，
+依 [Path 2 續跑](execution-lifecycle.md#path-2-續跑) 執行 `--resume-trade-id <id>`；正式帳本續跑前先停止 watch。
+無法續跑時（例如原轉帳過期）用 `scripts/reconcile.ts` 預覽證據，再交負責人決定。
 
 ## CEX 委託
 
@@ -124,7 +136,9 @@ node scripts/reconcile.ts --trade-id <id> --ledger /opt/dex-arb/shared/ledger/cl
 | `unexpected_credit` | 非官方地址收款、轉帳被收費、Aftermath 收到不在路由內的幣，或 Aftermath 費用超過 100 bps |
 | `unexpected_owner_credit` | sender 收到的其他幣不是本次路由的中轉幣，或殘塵合計超過上限 |
 
-遇到上述兩種錯誤時，用 `createSuiAdapter(false)` 以錢包公開地址建構同樣的換幣，只做模擬並以建構時使用的路由呼叫 `verifyEffects`。檢查 `balanceChanges` 中每個地址的 canonical coin type 與數量，區分 sender 收到的殘塵和 Aftermath 收費地址收到的中轉幣手續費；規則見 [交易生命週期](execution-lifecycle.md)。不要只憑錢包現有的殘塵判斷原因。處於 `manual_reconcile_required` 的交易維持不動，等負責人決定後才出清。
+遇到上述兩種錯誤時，用 `createSuiAdapter(false)` 以錢包公開地址建構同樣的換幣，只做模擬並以建構時使用的路由呼叫 `verifyEffects`。
+檢查 `balanceChanges` 中每個地址的 canonical coin type 與數量，區分 sender 收到的殘塵和 Aftermath 收費地址收到的中轉幣手續費；
+規則見 [交易生命週期](execution-lifecycle.md)。不要只憑錢包現有的殘塵判斷原因。處於 `manual_reconcile_required` 的交易維持不動，等負責人決定後才出清。
 
 ## 驗收
 
@@ -137,4 +151,5 @@ node scripts/reconcile.ts --trade-id <id> --ledger /opt/dex-arb/shared/ledger/cl
 | `incomplete_loop`、`unresolved_loop`、`invalid_rollout_evidence` | `src/core/rollout.ts` |
 | `unresolved_production_trade`、`invalid_live_loop` | `session.ts`、`src/cli/closedLoopTest.ts` |
 
-Path 2 回補 SUI 會同時寫入 `kucoin_sui_buy_submitted` 與 `kucoin_order_placed`，兩者 reference 都是 `<tradeId>-buy-sui`。對帳以這個 clientOid 後綴認定該筆是 SUI-USDT 買單，不會拿到代幣市場查單。事件名稱維持舊的 `kucoin_*` 前綴，既有帳本不用改寫。
+Path 2 回補 SUI 會同時寫入 `kucoin_sui_buy_submitted` 與 `kucoin_order_placed`，兩者 reference 都是 `<tradeId>-buy-sui`。
+對帳以這個 clientOid 後綴認定該筆是 SUI-USDT 買單，不會拿到代幣市場查單。事件名稱維持舊的 `kucoin_*` 前綴，既有帳本不用改寫。
