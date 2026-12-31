@@ -1,3 +1,4 @@
+import { TransactionDataBuilder } from '@mysten/sui/transactions'
 import { transferRecheck } from './transferRecheck.ts'
 import { depositSale } from './depositSale.ts'
 import { settledRecord, settlementPnl } from './settlement.ts'
@@ -61,11 +62,12 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         if (resumeDeposit && splitMetadata(history.filter(row => row.tradeId === id))) markPending()
         const checkTransfers = transferRecheck(path, plan, ctx.marketData, () => returnSuiToCex)
         let transferredInput = false, signed = false
-        let submittedDigest: string | undefined
+        let submittedDigest: string | undefined, depositDigest: string | undefined
         let path2: ReturnType<typeof path2Deposit> | undefined
         const adapter:SuiAdapter={
             build:async intent=>{
                 const built=await chain.buildAtomic(intent)
+                if (path === 1 && intent.kind === 'transfer') depositDigest = built.digest || TransactionDataBuilder.getDigestFromBytes(built.bytes)
                 if(path===2&&intent.kind==='swap'&&path2)assertSwapExcludesDeposit(built.bytes,path2.recipient())
                 return built
             },
@@ -84,10 +86,11 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 path2?.beforeSignCheck(finalSim)
                 assertCanCommit()
                 if (!transferredInput) {
-                    markPending();
-                    record('sui_swap_submitted');
+                    markPending()
+                    record('sui_swap_submitted')
                 }
                 path2?.beforeSign()
+                if (depositDigest) record('deposit_transfer_pending', { reference: depositDigest })
                 signed = true
                 return backend.signAndExecute(bytes)
             }
@@ -158,7 +161,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 const { orderId, fill } = buy
                 if (!fill) return record('aborted', { reason: 'ioc_unfilled', reference: orderId });
                 const filled = raw(fill.dealSize, d) - (fill.feeCurrency === currency ? raw(fill.fee, d) : 0n)
-                known.spentUsdt=String(Number(fill.dealFunds)+(fill.feeCurrency==='USDT'?Number(fill.fee):0))
+                const spent = Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0)
+                known.spentUsdt = String(spent)
                 known.boughtRaw=String(inventoryRaw=filled)
                 const bought = floorToLot(filled,plan.withdrawUnit)
                 const net = bought - toRawUnits(fee, d);
@@ -196,24 +200,22 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                     isSigned: () => signed, retryDelayMs: deps.preSignRetryDelayMs,
                     readTx: txReader, lastDigest: () => submittedDigest })
                 inventoryRaw=0n; known.suiReceivedRaw=String(result.output)
-                const spent = Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0)
                 if (!returnSuiToCex) return await settle(result.digest!, result.gas, -spent, result.output)
-                record('sui_swap_confirmed', { reference: result.digest })
+                record('sui_swap_confirmed', { reference: result.digest, knownMovements: { suiReceivedRaw: String(result.output) } })
                 transferredInput = true
                 submittedDigest = undefined // A later transfer failure must not inherit the confirmed swap digest.
                 await gas()
-                record('sui_deposit_submitted')
                 const transfer = await executeSui({
                     kind: 'transfer', owner, recipient: suiRecipient, coinIn: SUI_TOKEN.coinType, coinOut: SUI_TOKEN.coinType,
                     amountRaw: result.output, minOutRaw: result.output, protocols: [], funding: 'addressBalance'
                 }, adapter, true)
+                record('sui_deposit_submitted', { reference: transfer.digest, knownMovements: { suiTransferredRaw: String(result.output) } })
                 releaseCapacity?.()
                 const deposit = await credit('SUI', suiRecipient, transfer.digest!, result.output, SUI_TOKEN.decimals)
                 record('kucoin_deposit_credited', { reference: transfer.digest })
-                const suiSell = plan.suiSell
-                if (!suiSell) throw Error('missing_sui_sell_plan')
+                if (!plan.suiSell) throw Error('missing_sui_sell_plan')
                 const sell = await prepareSale(deposit.creditedRaw, {
-                    ...suiSell, currency: 'SUI', symbol: 'SUI-USDT', decimals: SUI_TOKEN.decimals
+                    ...plan.suiSell, currency: 'SUI', symbol: 'SUI-USDT', decimals: SUI_TOKEN.decimals
                 })
                 const { recovered, dust } = await serializeFunds(sell)
                 known.proceedsUsdt=String(recovered)

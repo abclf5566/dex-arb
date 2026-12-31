@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { TransactionDataBuilder } from '@mysten/sui/transactions'
 import { bindWithMocks, corridorFor, primary, validateAdapters, type Connection } from '../adapters/index.ts'
 import { sui } from '../adapters/sui.ts'
 import type { SpotExchange } from '../cex/baseExchange.ts'
@@ -17,17 +18,19 @@ import type { WatchDeps } from '../execution/corridor/watchTypes.ts'
 import * as clients from '../strategies/kucoin-sui-arb/clients.ts'
 import { canonicalCoinTypeMatches, SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
 import { buyCost, sellAndSettle } from './exitPath1Helpers.ts'
+import { checkPath1Deposit, type ListTransactions } from './exitPath1DepositCheck.ts'
 
 const MIN_GAS_RESERVE_MIST = 500_000_000n
 const allowed = new Set([
     'manual_reconcile_required', 'withdrawal_confirmed_onchain', 'sui_swap_confirmed', 'sui_deposit_submitted',
-    'kucoin_deposit_credited', 'kucoin_sell_transfer_pending', 'kucoin_sell_submitted'
+    'unreferenced_deposit_cleared', 'kucoin_deposit_credited', 'kucoin_sell_transfer_pending', 'kucoin_sell_submitted'
 ])
 
 type ExitDeps = WatchDeps & {
     createExchange?: SpotExchange | ((corridor: Corridor, options: Connection) => SpotExchange)
     balance?: (owner: string, coinType: string) => Promise<bigint>
     readTx?: (digest: string) => Promise<TxReceipt | null>
+    listTransactions?: ListTransactions
     intervalMs?: number
     timeoutMs?: number
     preSignRetryDelayMs?: number
@@ -74,7 +77,7 @@ export async function exitPath1Production(o: {
         const last = latestStates(rows).get(id)!
         if (last.path !== 1) throw Error('exit_path1_only')
         if (isTerminal(last)) throw Error('already_closed')
-        if (!allowed.has(last.state)) throw Error('exit_state_mismatch')
+        if (!allowed.has(last.state) && !(last.state === 'deposit_transfer_pending' && !last.reference)) throw Error('exit_state_mismatch')
         const loop = loopPolicy(corridor.id)
         if (!(last.usd > 0 && last.usd <= Math.min(100, config.maxTradeUsd)) ||
             (resolve(file) === resolve(loop.ledger) && last.usd > loop.legUsd)) throw Error('exit_cap_exceeded')
@@ -96,27 +99,33 @@ export async function exitPath1Production(o: {
         }
         // A read-only KuCoin client cannot create an address when lookup misses.
         const addresses = live && corridor === primary ? validateAdapters(corridor).create(corridor, { owner, proxyUrl, live: false }) : exchange
-        const disabled = Symbol()
-        let address: string | typeof disabled
+        let suiRecipient: string | null = null, addressError: unknown
         try {
-            address = await addresses.depositAddress('SUI', owner)
+            suiRecipient = assertValidLiveDepositAddress(await addresses.depositAddress('SUI', owner), owner)
         } catch (error) {
-            if (o.confirm === true || !(error instanceof Error) || !error.message.endsWith('_private_disabled')) throw error
-            address = disabled
+            addressError = error
         }
-        const suiRecipient = address === disabled ? null : assertValidLiveDepositAddress(address, owner)
         const reserveMist = policy.reserve > MIN_GAS_RESERVE_MIST ? policy.reserve : MIN_GAS_RESERVE_MIST
-        let swapRow = rows.find(r => r.state === 'sui_swap_confirmed' && r.reference)
-        let depositRow = rows.find(r => r.state === 'sui_deposit_submitted' && r.reference)
-        const creditRow = rows.find(r => r.state === 'kucoin_deposit_credited' && r.reference)
-        if ((depositRow && !swapRow) || (creditRow && !depositRow)) throw Error('exit_state_mismatch')
-        const spentUsdt = await buyCost(exchange, rows, token.kucoinSymbol)
         const assertLock = () => {
             if (!pathLock) throw Error('lock_lost')
             pathLock.assertLock()
             for (const lock of locks) lock.pulse()
         }
         const retry = { assertLock: pathLock && assertLock, baseDelayMs: deps.preSignRetryDelayMs }
+        const check = await checkPath1Deposit({
+            rows, owner, recipient: suiRecipient, addressError, exchange, retry,
+            listTransactions: deps.listTransactions, test: !!deps.testPolicy, timeoutMs: deps.timeoutMs
+        })
+        const { unreferencedDeposit } = check
+        const { blockers } = unreferencedDeposit
+        if (o.confirm && blockers.length) throw Error(blockers.join(', '))
+        const disabled = !o.confirm && addressError instanceof Error && addressError.message.endsWith('_private_disabled')
+        if (!suiRecipient && !blockers.length && !disabled) throw addressError
+        let swapRow = rows.find(r => r.state === 'sui_swap_confirmed' && r.reference)
+        let depositRow = check.depositRow
+        const creditRow = rows.find(r => r.state === 'kucoin_deposit_credited' && r.reference)
+        if ((depositRow && !swapRow) || (creditRow && !depositRow)) throw Error('exit_state_mismatch')
+        const spentUsdt = blockers.length ? undefined : await buyCost(exchange, rows, token.kucoinSymbol)
         const native = SUI_TOKEN.coinType
         const readSui = () => withPreSignRetry(() => chain.balance(owner, native), retry)
         const readToken = () => chain.balance(owner, token.coinType)
@@ -131,7 +140,9 @@ export async function exitPath1Production(o: {
             quote = await withPreSignRetry(() => marketData.fetchAftermathQuote(token.coinType, native, inputRaw), retry)
         }
         if (o.confirm !== true) return {
-            status: 'preview' as const, tradeId: id, corridorId: corridor.id, path: 1, symbol: last.symbol, assetId: token.coinType,
+            status: blockers.length ? 'blocked' as const : 'preview' as const, unreferencedDeposit,
+            ...(blockers.length ? { blockers } : {}),
+            tradeId: id, corridorId: corridor.id, path: 1, symbol: last.symbol, assetId: token.coinType,
             decimals: token.decimals, lastState: last.state,
             nextStage: !swapRow ? 'swap' : !depositRow ? 'transfer' : !creditRow ? 'credit' : 'sell_and_settle',
             stagesCompleted: { swap: !!swapRow, transfer: !!depositRow, credit: !!creditRow },
@@ -155,7 +166,7 @@ export async function exitPath1Production(o: {
         const adapter: SuiAdapter = {
             build: async intent => {
                 const built = await chain.buildAtomic(intent)
-                builtDigest = built.digest
+                builtDigest = built.digest || TransactionDataBuilder.getDigestFromBytes(built.bytes)
                 return built
             },
             simulateTransaction: bytes => backend.simulateTransaction(bytes),
@@ -190,13 +201,12 @@ export async function exitPath1Production(o: {
             } })
         }
         if (!depositRow) {
-            if (rows.some(r => r.state === 'sui_deposit_submitted' || r.state === 'deposit_transfer_pending'))
-                throw Error('manual_reconcile_required')
             const received = BigInt(swapRow.knownMovements?.suiReceivedRaw ?? positiveMovement(rows, 'suiReceivedRaw') ?? 0n)
             if (received <= 0n) throw Error('exit_state_mismatch')
             const maxSendable = await readSui() - gasFloor
             if (maxSendable <= 0n) throw Error('insufficient_gas_reserve')
             sendRaw = received <= maxSendable ? received : maxSendable
+            if (check.appendClearance) record('unreferenced_deposit_cleared', { knownMovements: unreferencedDeposit.evidence })
             signed = false
             const transfer = await executeSui({
                 kind: 'transfer', owner, recipient: suiRecipient, coinIn: native, coinOut: native,
@@ -208,7 +218,7 @@ export async function exitPath1Production(o: {
         }
         const settled = await sellAndSettle({
             k: exchange, corridor, rows, deps, marketData, record, assertLock, depositRow, creditRow,
-            suiRecipient, swapDigest: swapRow.reference!, spentUsdt
+            suiRecipient, swapDigest: swapRow.reference!, spentUsdt: spentUsdt!
         })
         return { status: 'settled' as const, tradeId: id, record: settled }
     } finally {

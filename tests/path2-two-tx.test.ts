@@ -198,7 +198,17 @@ for (const returnSuiToCex of [false, true]) {
         assert.equal(result.disposition, returnSuiToCex ? 'return_to_cex' : 'retain_native')
         assert.deepEqual(x.sent.map(i => [i.kind, i.recipient]), returnSuiToCex
             ? [['swap', owner], ['transfer', address]] : [['swap', owner]])
-        assert.equal(x.rows().some(r => ['sui_swap_settled', 'deposit_transfer_pending'].includes(r.state)), false)
+        const rows = x.rows()
+        assert.equal(rows.some(r => r.state === 'sui_swap_settled'), false)
+        const pending = rows.filter(r => r.state === 'deposit_transfer_pending')
+        assert.equal(pending.length, returnSuiToCex ? 1 : 0)
+        if (returnSuiToCex) {
+            const transfer = pending[0]!
+            assert.ok(transfer.reference)
+            const submitted = rows[rows.indexOf(transfer) + 1]
+            assert.equal(submitted?.state, 'sui_deposit_submitted')
+            assert.equal(submitted?.reference, transfer.reference)
+        }
     })
 }
 

@@ -8,7 +8,21 @@ const states = (ledgerPath: string) => loadRecords(ledgerPath).filter(r => r.tra
 
 test('Path 1 return_to_cex swaps to the wallet, then sends a clean SUI transfer credited by its own digest', async t => {
     const f = fixture(t, 3_056_950_444n, '3.05695044', 0.7)
-    const build = t.mock.method(f.adapter, 'build')
+    const original = f.adapter.build
+    const build = t.mock.method(f.adapter, 'build', async (intent: Swap) => ({
+        ...await original(intent), digest: intent.kind === 'transfer' ? 'transfer' : 'p1'
+    }))
+    const sign = f.adapter.signAndExecute, wait = f.adapter.waitForTransaction!
+    const before = () => {
+        const last = states(f.ledgerPath).at(-1)!
+        return [last.state, last.reference]
+    }
+    const signing: (string | undefined)[][] = []
+    f.adapter.signAndExecute = bytes => { signing.push(before()); return sign(bytes) }
+    f.adapter.waitForTransaction = digest => {
+        if (digest === 'transfer') assert.deepEqual(before(), ['deposit_transfer_pending', digest])
+        return wait(digest)
+    }
     const result = await executePath1(atomic, f.deps)
     assert.equal(result.state, 'settled', result.detail)
     assert.equal(result.disposition, 'return_to_cex')
@@ -18,10 +32,12 @@ test('Path 1 return_to_cex swaps to the wallet, then sends a clean SUI transfer 
     assert.equal(intents[1].minOutRaw, 3_056_950_444n)
     const rows = states(f.ledgerPath)
     assert.deepEqual(rows.map(r => r.state).slice(5), [
-        'withdrawal_confirmed_onchain', 'sui_swap_submitted', 'sui_swap_confirmed', 'sui_deposit_submitted',
+        'withdrawal_confirmed_onchain', 'sui_swap_submitted', 'sui_swap_confirmed', 'deposit_transfer_pending', 'sui_deposit_submitted',
         'kucoin_deposit_credited', 'kucoin_sell_transfer_pending', 'kucoin_sell_submitted', 'settled'
     ])
     assert.equal(rows.find(r => r.state === 'sui_swap_confirmed')?.reference, 'p1')
+    assert.deepEqual(signing[1], ['deposit_transfer_pending', 'transfer'])
+    assert.equal(rows.find(r => r.state === 'sui_deposit_submitted')?.reference, 'transfer')
     assert.equal(rows.find(r => r.state === 'kucoin_deposit_credited')?.reference, 'transfer')
     assert.equal(result.reference, 'transfer')
     // Both Sui transactions pay 1 mist of gas in the fixture.
@@ -65,8 +81,16 @@ for (const stage of ['pre-broadcast', 'post-broadcast'] as const) {
         assert.equal(result.state, 'manual_reconcile_required')
         assert.equal(result.reference, stage === 'pre-broadcast' ? undefined : 'transfer')
         assert.notEqual(result.reference, 'p1')
-        const rows = states(f.ledgerPath).map(r => r.state)
-        assert.deepEqual(rows.slice(-3), ['sui_swap_confirmed', 'sui_deposit_submitted', 'manual_reconcile_required'])
+        const rows = states(f.ledgerPath)
+        assert.ok(!rows.some(r => r.state === 'sui_deposit_submitted'))
+        const pending = rows.filter(r => r.state === 'deposit_transfer_pending')
+        if (stage === 'pre-broadcast') {
+            assert.equal(pending.length, 0)
+            assert.equal(rows.at(-2)?.state, 'sui_swap_confirmed')
+        } else {
+            assert.equal(pending.length, 1)
+            assert.ok(pending[0].reference)
+        }
         assert.equal(transfers, 1)
         assert.ok(!f.events.includes('sell'))
         // An unresolved transfer blocks any new trade instead of resending.

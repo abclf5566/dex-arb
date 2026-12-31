@@ -31,14 +31,17 @@
 ```text
 planned → [kucoin_transfer_pending] → kucoin_order_placed → kucoin_order_filled
 → kucoin_withdraw_transfer_pending → withdrawal_submitted → withdrawal_confirmed_onchain
-→ sui_swap_submitted → sui_swap_confirmed → sui_deposit_submitted
+→ sui_swap_submitted → sui_swap_confirmed → deposit_transfer_pending → sui_deposit_submitted
 → kucoin_deposit_credited → kucoin_sell_transfer_pending → kucoin_sell_submitted
 → [sell_slice_filled] → settled (return_to_cex)
 ```
 
 1. 限價 IOC 買入，扣費後提幣到錢包。
 2. `unwindExit.ts` 換回 SUI：整筆 → 放寬 DEX 滑點（300–500 bps）重試一次 → 拆 2/4/8 份，最多 12 次。只在報價比進場跌逾 50% 時擋下。
-3. 另送一筆單純的 SUI 轉帳到交易所，避免交易所漏認複雜 PTB。轉帳確認後釋放 SUI 預留。
+3. 另建一筆單純的 SUI 轉帳到交易所，避免交易所漏認複雜 PTB。建置失敗不寫充值標記。
+   模擬與簽名前檢查通過後，先以建好的交易 digest 為 `reference` 寫入 `deposit_transfer_pending`，再簽名送出。
+   轉帳成功並驗證交易結果後，才以回傳的 digest 寫入 `sui_deposit_submitted`，接著釋放 SUI 預留。
+   只有帶 digest 的待送紀錄且結果不明時，保留本金待對帳，禁止重送。
 4. watch 在多所模式或 `returnSuiToCex` 為 true 的交易所會回充 SUI；閉環驗收一律回充；手動執行 `scripts/exec-kucoin-sui.ts` 需加 `--return-sui-to-cex`。
    未回充或 SUI 低於 `refillBelowRaw` 時，換回後直接 `settled (retain_native)`，損益含持有 SUI 的估值。
 

@@ -181,3 +181,29 @@ Path 2 回補 SUI 會同時寫入 `kucoin_sui_buy_submitted` 與 `kucoin_order_p
   node scripts/exec-kucoin-sui.ts --exit-path1-trade-id 0263919ccb9f4e269b2dea19 --venue gate --confirm
   ```
 - 常見錯誤：`exit_path1_only`、`exit_state_mismatch`、`no_wallet_inventory`、`insufficient_gas_reserve`、`exit_cap_exceeded`、`already_closed`。
+
+### KuCoin US 舊版充值標記缺少 digest
+
+舊版可能在建置交易前就寫入 `sui_deposit_submitted`。若該筆交易有缺少 `reference` 的
+`sui_deposit_submitted` 或 `deposit_transfer_pending`，且後續沒有已確認的轉帳，預覽與確認共用同一套判斷。
+兩者都從標記時間往前 120 秒開始查核，含起點。先停監控，再預覽 US 交易。
+
+```sh
+node scripts/exec-kucoin-sui.ts --exit-path1-trade-id 91f54532c710b3c97a8a7298 --venue kucoin
+```
+
+查看 `unreferencedDeposit.decision`、`evidence` 與 `blockers`。若狀態為 `blocked`，保留本金待對帳，確認模式也會在寫帳或簽名前停止。
+
+- `unreferenced_deposit_onchain_match` 表示錢包送出的交易中，交易所充值地址有原生 SUI 正向餘額變動。
+- `unreferenced_deposit_cex_match` 表示交易所已有 SUI 充值紀錄，包含尚未入帳或失敗的紀錄。
+- `unreferenced_deposit_check_failed` 表示無法驗證充值地址、查詢失敗或逾時、時間戳不明、分頁不完整或資料無法判讀。依證據中的錯誤查明原因。
+
+兩邊查核完整且無匹配時才會顯示 `clear`。核對交易、充值地址與 gas 預留並取得執行授權後，才可確認。
+
+```sh
+node scripts/exec-kucoin-sui.ts --exit-path1-trade-id 91f54532c710b3c97a8a7298 --venue kucoin --confirm
+```
+
+確認會重新查核，並在轉帳前追加一次 `unreferenced_deposit_cleared`，保留原標記時間與兩側證據。
+若寫完此列就中斷，重跑仍須通過兩項查核，也不會重複寫入。已有 digest 的 `deposit_transfer_pending` 須先對帳，禁止重送。
+已有 digest 的 `sui_deposit_submitted` 直接接續入帳或賣出階段，此時舊標記查核為 `not_applicable`。

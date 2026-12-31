@@ -28,6 +28,11 @@
   },
   "inProgress": [
     {
+      "id": "RM-050",
+      "title": "Path 1 退出：缺少 digest 的舊版充值標記由預覽與確認共用判斷，鏈上與交易所查核皆無紀錄才允許重送轉帳並追加 unreferenced_deposit_cleared；引擎改為簽名前寫入帶 digest 的 deposit_transfer_pending。待東京預覽與處理 KuCoin US 91f54532c710b3c97a8a7298",
+      "status": "in_progress"
+    },
+    {
       "id": "RM-049",
       "title": "簽名前逾時指數退避重試（最多 3 次、約 60 秒內，含 ctx.retain() 與 Path 1/2 換幣重報價重模擬）及服務來源錯誤標記（sui-graphql、aggregator、交易所）；待東京部署驗證",
       "status": "in_progress"

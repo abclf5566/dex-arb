@@ -163,7 +163,8 @@ test('Gate ALKIMI previews read-only and exits through a separate verified depos
         status: 'preview', tradeId: id, corridorId: corridor.id, path: 1, symbol: token.symbol, assetId: token.coinType, decimals: 9,
         lastState: 'manual_reconcile_required', nextStage: 'swap', stagesCompleted: { swap: false, transfer: false, credit: false },
         walletTokenRaw: String(lot), inputRaw: String(lot), estimatedSuiOutRaw: String(output), depositAddress: f.recipient,
-        walletSuiRaw: '600000000', gasReserveMist: '500000000'
+        walletSuiRaw: '600000000', gasReserveMist: '500000000',
+        unreferencedDeposit: { decision: 'not_applicable', blockers: [], evidence: {} }
     })
     assert.deepEqual(f.events, [])
     assert.deepEqual(readFileSync(f.file), before)

@@ -44,7 +44,8 @@ test('atomic CETUS settles recovered USDT, leaving only the credited sub-lot in 
     assert.equal(orders.get('first-sell')?.size, '3')
     assert.deepEqual(loadRecords(ledgerPath).map(r => r.state), [
         'planned', 'kucoin_order_placed', 'kucoin_order_filled', 'kucoin_withdraw_transfer_pending', 'withdrawal_submitted',
-        'withdrawal_confirmed_onchain', 'sui_swap_submitted', 'sui_swap_confirmed', 'sui_deposit_submitted', 'kucoin_deposit_credited',
+        'withdrawal_confirmed_onchain', 'sui_swap_submitted', 'sui_swap_confirmed', 'deposit_transfer_pending',
+        'sui_deposit_submitted', 'kucoin_deposit_credited',
         'kucoin_sell_transfer_pending', 'kucoin_sell_submitted', 'settled'
     ])
 })
