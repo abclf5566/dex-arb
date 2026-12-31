@@ -152,3 +152,9 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_swap_settled → d
 買單已成交或其後的 `manual_reconcile_required` 續跑。續跑跳過進場 edge，保留賣出與買回滑點保護。已存在的 clientOid 先查單，不重下。
 
 單獨跑 Path 1：`npm run test:closed-loop -- --venue bitget --mode path1 --path1-symbol DEEP --usd <金額> --execute`
+
+## 簽名前逾時重試與服務來源標記
+
+- Path 1 換幣（含 `ctx.retain()` 餘額查詢與 `exitPath1Unwind`）及 Path 2 進場，凡**簽名前**發生報價、路由、RPC、GraphQL 或交易所暫時性逾時／網路錯誤，一律以指數退避自動重試（最多 3 次、總時間上限約 60 秒）；每次重試都會重新報價並重新模擬，全部失敗後才進入 `manual_reconcile_required`。
+- **簽名後**的錯誤維持原本處理方式，絕不重試。
+- 所有逾時與請求失敗錯誤均標明服務來源或主機，例如 `sui-graphql_timeout`、`sui-graphql_request_failed`、`aggregator(aftermath.finance)_timeout`、`aggregator(aftermath.finance)_request_failed`、`<venue>_timeout`、`<venue>_REQUEST_FAILED`。

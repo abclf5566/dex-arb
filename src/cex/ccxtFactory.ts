@@ -131,7 +131,12 @@ export function endpoint<V extends Venue>(venue: V, live: boolean, request: type
         try {
             return await runRequest(mode === 'write' ? 'write' : 'read', () => send(api), options) as T
         } catch (error) {
-            if (!(error instanceof ExchangeError)) throw Error(venue + '_REQUEST_FAILED')
+            if (!(error instanceof ExchangeError)) {
+                const message = error instanceof Error ? error.message : String(error)
+                const timeout = (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) ||
+                    /timeout|timed out|ETIMEDOUT/i.test(message)
+                throw Error(venue + (timeout ? '_timeout' : '_REQUEST_FAILED'))
+            }
             if (mode === 'lookup' && error.missing) throw new OrderNotFoundError(error)
             throw error
         }

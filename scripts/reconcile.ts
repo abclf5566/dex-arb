@@ -10,6 +10,7 @@ import { loadPolicy } from '../src/execution/corridor/riskGuard.ts'
 import { readTxReceipt } from '../src/execution/corridor/suiChecks.ts'
 import { manualClosedLoopReconcile } from '../src/ops/manualClosedLoopReconcile.ts'
 import { loopPolicy } from '../src/core/closedLoopCaps.ts'
+import { correctSettledTrade } from '../src/ops/reconcileCorrection.ts'
 import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
 
 const corridorOf = (r: LedgerRecord) => {
@@ -38,16 +39,24 @@ function connect(r: LedgerRecord, proxy?: string): ReconcilePorts {
     }
 }
 
-async function main(argv: string[]) {
+export async function main(argv: string[]) {
     const many = { type: 'string', multiple: true } as const
     const { values: v } = parseArgs({ args: argv, options: {
         'trade-id': { type: 'string' }, ledger: { type: 'string' }, confirm: { type: 'boolean' }, proxy: { type: 'string' },
         order: many, tx: many, withdrawal: many, 'max-dust-usd': { type: 'string' },
+        'correct-settled': { type: 'string' }, reason: { type: 'string' },
         'manual-realized-usd': { type: 'string' }, note: { type: 'string' },
     } })
-    const id = v['trade-id']
+    const correction = v['correct-settled'] !== undefined
+    const id = v['correct-settled'] ?? v['trade-id']
+    if (correction) {
+        if ([v['trade-id'], v['manual-realized-usd'], v.note, v.tx, v.withdrawal, v['max-dust-usd']].some(x => x !== undefined))
+            throw Error('invalid_correction_arguments')
+        if (!id || !v.reason?.trim() || !v.order?.length)
+            throw Error('usage: reconcile --correct-settled <tradeId> --order SUI:<clientOid>=<orderId> --reason "<text>" [--ledger f] [--confirm]')
+    }
     if (!id) throw Error('usage: reconcile --trade-id <id> [--ledger f] [--order [CUR:]oid=id] [--tx d] [--withdrawal w] [--confirm]')
-    const orders: Record<string, string> = {}
+    const orders: Record<string, string> = Object.create(null)
     for (const m of v.order ?? []) {
         const [key, value, ...rest] = m.split('=')
         if (!key || !value || rest.length) throw Error('invalid_order_mapping')
@@ -64,7 +73,9 @@ async function main(argv: string[]) {
         console.log(JSON.stringify(manualClosedLoopReconcile(file, id, v['manual-realized-usd'], v.note, v.confirm === true), null, 2))
         return
     }
-    const result = await reconcile(file, id, r => connect(r, v.proxy), { orders, txs: v.tx, withdrawals: v.withdrawal, maxDustUsd }, v.confirm === true)
+    const result = correction
+        ? await correctSettledTrade(file, id, r => connect(r, v.proxy), { orders, reason: v.reason! }, v.confirm === true)
+        : await reconcile(file, id, r => connect(r, v.proxy), { orders, txs: v.tx, withdrawals: v.withdrawal, maxDustUsd }, v.confirm === true)
     console.log(JSON.stringify(result, null, 2))
     if (result.status === 'blocked') process.exitCode = 2
 }

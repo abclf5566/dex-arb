@@ -217,3 +217,7 @@ node scripts/export-dashboard.ts --follow --ledger-dir ledger --include-closed-l
 ```
 
 如要用瀏覽器檢視，在另一終端用 `python3 -m http.server 8787 --bind 127.0.0.1 --directory <上面輸出的目錄>`，僅提供該目錄。遠端僅經已授權的 SSH 隧道連入。停止觀察時結束兩個程序。版本切換後要重開預覽。東京預設維持單次匯出，不常駐預覽程序。
+
+### 正式帳本更正與 Path 1 退出
+
+- 已結算 Path 1 交易之追加式更正使用 `scripts/reconcile.ts --correct-settled`，卡住庫存之 Path 1 退出使用 `scripts/exec-kucoin-sui.ts --exit-path1-trade-id`（均預設預覽、加 `--confirm` 才執行）；完整指令與錯誤代碼見 [incident-playbook.md](incident-playbook.md)。

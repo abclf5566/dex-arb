@@ -10,6 +10,7 @@ import { failureOutcome } from './failureOutcome.ts'
 import { decimal, raw, floorToLot } from './amounts.ts'
 import { PATH2_SUI_BUYBACK_SPIKE_CAP_BPS, unwindSlippageBps } from './unwindSlippage.ts'
 import { exitPath1Unwind } from './unwindExit.ts'
+import { withPreSignRetry } from './preSignRetry.ts'
 import { executeIocBuy } from '../../cex/orders.ts'
 import { belowWithdrawMinimum, expectedBuyBaseRaw, partialFillPnl, sellBackPartialFill } from './path1PartialFill.ts'
 import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
@@ -42,7 +43,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         validate: rows => chain.canonical(guard(r, c, rows, path).target.coinType),
         acquireAsset: plan => acquireAssetLock(plan.owner, plan.t.coinType),
         quote: async rows => {
-            if (!dryRun && path === 1 && returnSuiToCex && await ctx.retain()) returnSuiToCex = false
+            if (!dryRun && path === 1 && returnSuiToCex && await retain()) returnSuiToCex = false
             const plan = await verify(path, { ...r, returnSuiToCex }, c, rows, ctx.marketData,
                 cap?.allowLossTest === true, deps.resumeDeposit === true)
             if (cap) assertClosedLoopPlan(cap, plan)
@@ -50,6 +51,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         }
     })
     const { record, assertLock, assertCanCommit, markPending } = action
+    const retry = { assertLock, baseDelayMs: deps.preSignRetryDelayMs }
+    const retain = () => withPreSignRetry(() => ctx.retain(), retry)
     let releaseCapacity: (() => void) | undefined
     try {
         const { quote: plan, history, planned, resumeDeposit } = await action.plan()
@@ -57,7 +60,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const { t, owner, mid, min, fee, coinIn, coinOut, amount, quote } = plan
         if (resumeDeposit && splitMetadata(history.filter(row => row.tradeId === id))) markPending()
         const checkTransfers = transferRecheck(path, plan, ctx.marketData, () => returnSuiToCex)
-        let transferredInput = false
+        let transferredInput = false, signed = false
         let submittedDigest: string | undefined
         let path2: ReturnType<typeof path2Deposit> | undefined
         const adapter:SuiAdapter={
@@ -75,8 +78,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 if (path === 2) await checkTransfers()
                 else if (returnSuiToCex && (await k.network('SUI'))?.isDepositEnabled!==true) throw Error('sui_deposit_disabled')
                 assertCanCommit()
-                // Re-simulate right before signing: the checks above take network time, and a PTB that would now abort
-                // (e.g. Aftermath min-out balance::split) must never be signed. Failure here is pre-sign, so not pending.
+                // Re-simulate after network checks so a PTB that would now abort is never signed.
                 const finalSim = await backend.simulateTransaction(bytes.slice())
                 if (finalSim.success !== true) throw Error('simulation_failed_before_sign')
                 path2?.beforeSignCheck(finalSim)
@@ -86,6 +88,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                     record('sui_swap_submitted');
                 }
                 path2?.beforeSign()
+                signed = true
                 return backend.signAndExecute(bytes)
             }
         }
@@ -98,14 +101,15 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             currency, symbol: t.kucoinSymbol, decimals: d, limitPrice: plan.cexLimitPrice, tick: plan.tick,
             lot: plan.lot, minSize: plan.minSize, minFunds: plan.minFunds, takerFeeBps: plan.takerFeeBps
         }
-        async function swap(input: bigint, recipient:string=owner) {
+        const entrySwap = () => withPreSignRetry(async attempt => {
+            signed = false
+            const completeRoute = attempt === 0 ? quote.completeRoute : (await ctx.marketData.fetchAftermathQuote(coinIn, coinOut, amount)).completeRoute
             await gas()
             return executeSui({
-                kind: 'swap', owner, recipient, completeRoute: input === amount ? quote.completeRoute : undefined, coinIn,
-                coinOut, amountRaw: input, minOutRaw: swapMinOut(plan, input),
+                kind: 'swap', owner, recipient: owner, completeRoute, coinIn, coinOut, amountRaw: amount, minOutRaw: swapMinOut(plan, amount),
                 funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
-            }, adapter, true);
-        }
+            }, adapter, true)
+        }, { ...retry, shouldRetry: () => !signed })
         // Path 1 returning to the CEX sends a swap and a separate SUI deposit transfer.
         const required = path === 1 ? (returnSuiToCex ? 2n : 1n) * SUI_GAS_BUFFER_MIST : amount + path2GasBuffer()
         const gas = async () => assertGasReserve(await balance(owner, SUI_TOKEN.coinType), transferredInput ? SUI_GAS_BUFFER_MIST : required, floor)
@@ -136,7 +140,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             before=await snapshot()
             releaseCapacity = reserveSuiCapacity(owner, required, await balance(owner, SUI_TOKEN.coinType), floor)
             if (path === 1) {
-                let suiRecipient = returnSuiToCex ? await k.depositAddress('SUI', owner) : owner
+                const suiRecipient = returnSuiToCex ? await k.depositAddress('SUI', owner) : owner
                 const book = await k.orderbook(tokenMarket.symbol)
                 const expected = expectedBuyBaseRaw(book, r.usd, tokenMarket.limitPrice, d)
                 if (belowWithdrawMinimum(expected, plan.withdrawUnit, fee, min, d))
@@ -185,14 +189,11 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 const delta = await pollReceipt(read, baseline, minAcceptedNet || 1n, timeout, interval);
                 record('withdrawal_confirmed_onchain');
                 known.receivedRaw=String(inventoryRaw=delta>bought?bought:delta)
-                if (returnSuiToCex && await ctx.retain()) {
-                    returnSuiToCex = false
-                    suiRecipient = owner
-                }
-                // Path 1 always swaps back to the bot wallet; a CEX return is a separate clean SUI transfer.
-                // Path 1 sells tokens that already arrived on Sui: fresh route, one widened retry, then bounded slices.
-                const result=await exitPath1Unwind({ plan, input: delta>bought?bought:delta, unwindBps, owner, marketData: ctx.marketData,
-                    execute: intent => executeSui(intent, adapter, true), ensureGas: gas, assertLock, readToken: read, baseline,
+                if (returnSuiToCex && await retain()) returnSuiToCex = false
+                const result=await exitPath1Unwind({ plan, input: inventoryRaw, unwindBps, owner, marketData: ctx.marketData,
+                    execute: intent => executeSui(intent, adapter, true), assertLock, readToken: read, baseline,
+                    ensureGas: () => { signed = false; submittedDigest = undefined; return gas() },
+                    isSigned: () => signed, retryDelayMs: deps.preSignRetryDelayMs,
                     readTx: txReader, lastDigest: () => submittedDigest })
                 inventoryRaw=0n; known.suiReceivedRaw=String(result.output)
                 const spent = Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0)
@@ -229,7 +230,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const { result, transfer, spent: resumeSpent } = resumeDeposit && !path2.isSplit
                 ? await legacyPath2Resume(prior, txReader, owner)
                 : resumeDeposit ? await path2.resume(startTransfer)
-                    : await path2.initial(await swap(amount, owner), startTransfer)
+                    : await path2.initial(await entrySwap(), startTransfer)
             releaseCapacity?.()
             let expectedOutput = result.output
             if (resumeDeposit && !path2.isSplit) {
@@ -247,8 +248,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const replenish = {
                 orders, k, market: plan.replenish, owner, overlap: overlapping, unwindBps: PATH2_SUI_BUYBACK_SPIKE_CAP_BPS,
                 publicClients: ctx.marketData, balance, readTx: txReader,
-                start: resumeDeposit && submittedAt ? submittedAt - 3_600_000 : start, assertLock, move,
-                poll: <T>(read: () => Promise<T | undefined>) => pollUntil(read, timeout, interval),
+                start: depositSince, assertLock, move, poll,
                 record: (state: LedgerRecord['state'], extra?: { reference: string }) => { record(state, extra) }
             }
             const priorSell = resumeDeposit ? await k.getOrderByClientOid(clientOid(id, 'sell'), tokenMarket.symbol) : null
@@ -280,8 +280,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             })
             const received = await confirmSuiReturn(replenish, sent)
             return await settle(transfer.digest!, gasPaid, 0, 0n, received - (resumeDeposit ? resumeSpent : amount) - gasPaid)
-        }
-        catch(error) {
+        } catch(error) {
             const depositFailure = path2?.failure(error)
             if (depositFailure) return record(...depositFailure)
             const info = executionFailureInfo(error)

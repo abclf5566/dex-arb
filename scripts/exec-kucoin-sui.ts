@@ -2,16 +2,18 @@ import { ledgerFor } from '../src/core/corridors.ts'
 import { realpathSync } from 'node:fs'
 import { proxyFor } from '../src/cex/ccxtFactory.ts'
 import { parseArgs } from 'node:util';
-import { runWatchLoop, type WatchDeps, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, executePath1, executePath2,
+import { runWatchLoop, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, executePath1, executePath2,
     DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/corridor/index.ts';
 import {pathToFileURL} from 'node:url'
 import { resumeProduction } from '../src/cli/resumeProduction.ts'
+import { exitPath1Production } from '../src/cli/exitPath1Production.ts'
 import { corridorFor } from '../src/adapters/index.ts'
 import { warnDeprecatedDepositFlag, warnDeprecatedConfirmOverLimitFlag } from '../src/cli/deprecatedDepositFlag.ts'
+type ExitResult = Awaited<ReturnType<typeof exitPath1Production>> & { state?: never }
 export function tickTimeoutMs(seconds: string | undefined, routed: boolean) {
     return Number(seconds ?? (routed ? 60 : 30)) * 1000
 }
-export async function runCli(args:string[], deps: WatchDeps = {}) {
+export async function runCli(args:string[], deps: Parameters<typeof exitPath1Production>[0]['deps'] = {}) {
     try {
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
         const { values: v } = parseArgs({
@@ -21,24 +23,27 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
                 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
                 'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'resume-trade-id': str, venue: str, 'trade-id': str,
                 'confirm-over-limit': flag, path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag,
-                live: flag, 'confirm-live': flag
+                live: flag, 'confirm-live': flag, 'exit-path1-trade-id': str, confirm: flag
             }
         });
         if (v['atomic-deposit-ptb']) warnDeprecatedDepositFlag()
         if (v['confirm-over-limit']) warnDeprecatedConfirmOverLimitFlag()
-        if (v.preflight && !v.watch) throw Error('invalid_watch_option')
+        const exitId = v['exit-path1-trade-id']
+        const simulations = [v['simulate-ptb'], v['simulate-transfer'], v['simulate-roundtrip']].filter(Boolean).length
         const resuming = v['resume-trade-id'] !== undefined
-        if (v.venue !== undefined && !resuming) throw Error('invalid_arguments')
-        const corridor = resuming && v.venue !== undefined ? corridorFor(v.venue) : deps.corridor
-        if (resuming && v.venue !== undefined && deps.corridor && deps.corridor.id !== corridor?.id) throw Error('invalid_arguments')
+        if (exitId !== undefined && (v.watch || simulations || resuming || v['trade-id'] !== undefined ||
+            v.recipient !== undefined || (v.path !== undefined && v.path !== '1'))) throw Error('invalid_exit_arguments')
+        if (v.preflight && !v.watch) throw Error('invalid_watch_option')
+        if (exitId === undefined && (v.confirm || (v.venue !== undefined && !resuming))) throw Error('invalid_arguments')
+        const corridor = v.venue !== undefined ? corridorFor(v.venue) : deps.corridor
+        if (v.venue !== undefined && deps.corridor && deps.corridor.id !== corridor?.id) throw Error('invalid_arguments')
         const proxyUrl = proxyFor(corridor?.exchange ?? 'kucoin', v.proxy)
         const ledger = corridor ? ledgerFor(corridor) : defaults.ledgerPath
-        if(v.live && v.ledger!==undefined && v.ledger!==ledger)throw Error('live_ledger_override_forbidden')
-        const simulations = [v['simulate-ptb'], v['simulate-transfer'], v['simulate-roundtrip']].filter(Boolean).length
+        if(exitId === undefined && v.live && v.ledger!==undefined && v.ledger!==ledger)throw Error('live_ledger_override_forbidden')
         if (simulations > 1 || (simulations && v.live)) throw Error('invalid_arguments')
         if (resuming && (!v.live || !v['resume-trade-id'] || v.watch || simulations || v['trade-id'] !== undefined ||
             (v.path !== undefined && v.path !== '2') || v.recipient !== undefined)) throw Error('invalid_resume')
-        if (v.live) {
+        if (exitId === undefined && v.live) {
             if (!v['confirm-live'] || v['dry-run']) throw Error('confirmation_required')
             if (!v.watch && (deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
         }
@@ -49,6 +54,16 @@ export async function runCli(args:string[], deps: WatchDeps = {}) {
         };
         if(!Number.isFinite(config.minEdgeBps)||config.minEdgeBps < 10||config.minEdgeBps>10000||!Number.isInteger(config.maxSlippageBps)||
                 config.maxSlippageBps < 1||config.maxSlippageBps > 200)throw Error('invalid_limits')
+        if (exitId !== undefined) {
+            const confirm = v.confirm === true
+            if (confirm) {
+                if (v['dry-run']) throw Error('confirmation_required')
+                if ((deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
+                if (v.ledger !== undefined && v.ledger !== ledger && !deps.corridor) throw Error('live_ledger_override_forbidden')
+            }
+            const result: ExitResult = await exitPath1Production({ id: exitId, venue: v.venue, confirm, config, deps })
+            return result
+        }
         if (v.watch) {
             if (simulations) throw Error('invalid_arguments')
             const paths = v.paths ?? '1,2'
@@ -80,7 +95,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
     const result=await runCli(process.argv.slice(2))
     console.log(JSON.stringify(result,(_,x)=>typeof x==='bigint'?String(x):x));
     if ('exitCode' in result && typeof result.exitCode === 'number') process.exitCode = result.exitCode
-    else if (!['planned', 'settled','simulated'].includes(result.state))
+    else if ('status' in result && (result.status === 'preview' || result.status === 'settled')) process.exitCode = 0
+    else if (!['planned', 'settled','simulated'].includes(result.state ?? ''))
         process.exitCode = 1;
 }
 catch (err) {
@@ -88,7 +104,8 @@ catch (err) {
     console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_proxy','invalid_concurrency','invalid_tick_timeout',
                 'invalid_refresh_interval','invalid_deposit_address','invalid_interval','invalid_cooldown','invalid_symbols','invalid_paths',
                 'watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required',
-                'live_switches_disabled',
+                'live_switches_disabled', 'exit_path1_only', 'exit_state_mismatch', 'no_wallet_inventory', 'insufficient_gas_reserve',
+                'already_closed', 'trade_not_found', 'invalid_exit_arguments', 'exit_cap_exceeded',
         'invalid_watch_budget','rollout_required_loop','rollout_required_contract','capital_not_configured','corridor_cap_exceeded',
                 'missing_account_binding'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
     process.exitCode = 1;

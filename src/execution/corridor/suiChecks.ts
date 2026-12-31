@@ -1,19 +1,28 @@
 import { withRedactedErrors } from '../../cex/errors.ts';
 import { DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts';
+import { tagServiceError } from './preSignRetry.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import type { Swap, Effects } from './types.ts';
 
 type BalanceBreakdown = { totalBalance: bigint; coinBalance: bigint; addressBalance: bigint };
 
+async function graphqlRequest<T>(call: () => Promise<T>) {
+    try {
+        return await call();
+    } catch (error) {
+        throw tagServiceError('sui-graphql', error);
+    }
+}
+
 async function fetchBalance<K extends keyof BalanceBreakdown>(address: string, type: string, fields: K[]) {
     const query = `query($address:SuiAddress!,$type:String!){address(address:$address){balance(coinType:$type){${fields.join(' ')}}}}`;
-    const res = await fetch('https://graphql.mainnet.sui.io/graphql', {
+    const res = await graphqlRequest(() => fetch('https://graphql.mainnet.sui.io/graphql', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
             query, variables: { address, type }
         }), signal: AbortSignal.timeout(10000)
-    });
-    const json = await res.json();
+    }));
+    const json = await graphqlRequest(() => res.json());
     const balance = json?.data?.address?.balance;
     const result = {} as Record<K, bigint>;
     for (const field of fields) {
@@ -178,15 +187,15 @@ export function receivedFromTxReceipt(receipt: TxReceipt, owner: string, coinTyp
 export const readTxReceipt = withRedactedErrors(async function readTxReceipt(digest: string, strict = false): Promise<TxReceipt | null> {
     const query = 'query($digest:String!){transaction(digest:$digest){digest effects{status ' +
         'balanceChanges{nodes{owner{address} coinType{repr} amount}} gasEffects{gasSummary{computationCost storageCost storageRebate}}}}}';
-    const res = await fetch('https://graphql.mainnet.sui.io/graphql', {
+    const res = await graphqlRequest(() => fetch('https://graphql.mainnet.sui.io/graphql', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, variables: { digest } }), signal: AbortSignal.timeout(10000)
-    });
+    }));
     if (res.status === 429 || res.status >= 500) {
         if (strict) throw Error('tx receipt unavailable (status=' + res.status + ')');
         return null;
     }
-    const json = await res.json();
+    const json = await graphqlRequest(() => res.json());
     if (!res.ok || json?.errors) {
         const code = json?.errors?.[0]?.extensions?.code ?? json?.errors?.[0]?.message?.slice(0, 60);
         throw Error('tx receipt unavailable (status=' + res.status + (code ? ', code=' + String(code).slice(0, 60) : '') + ')');

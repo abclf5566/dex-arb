@@ -9,6 +9,7 @@ import type { readBalance, readTxReceipt } from './suiSwapAdapter.ts'
 import type { Path1Request, KucoinSuiExecConfig, SuiAdapter } from './types.ts'
 
 export interface Dependencies {
+    preSignRetryDelayMs?: number
     corridor?: Corridor; testCapitalCents?: number; sharedWallet?:boolean;
     closedLoop?: ClosedLoopCapability; resumeDeposit?: boolean; testPolicy?: ReturnType<typeof loadPolicy>; config?: Partial<KucoinSuiExecConfig>;
     publicClients?: Parameters<typeof verify>[4]; kucoin?: MockExchange; sui?: SuiAdapter; balance?: typeof readBalance;

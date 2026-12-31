@@ -1,10 +1,16 @@
 import type { AftermathQuote } from './types.ts'
+import { tagServiceError } from '../../execution/corridor/preSignRetry.ts'
 export { fetchKucoinCurrencySui, fetchKucoinSymbol, fetchKucoinOrderbook, fetchKucoinMidPrice } from '../../cex/kucoinMarkets.ts'
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(10000) })
-  if (!response.ok) throw Error('HTTP ' + response.status)
-  return response.json()
+  const service = 'aggregator(' + new URL(url).host + ')'
+  try {
+    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(10000) })
+    if (!response.ok) throw Error(service + '_request_failed: HTTP ' + response.status)
+    return await response.json()
+  } catch (error) {
+    throw tagServiceError(service, error)
+  }
 }
 export async function fetchAftermathQuote(coinInType: string, coinOutType: string, coinInRaw: bigint): Promise<AftermathQuote> {
   if (coinInRaw <= 0n) throw Error('Invalid input')

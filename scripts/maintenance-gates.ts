@@ -161,13 +161,19 @@ const required: Record<string, (v: unknown) => boolean> = {
 }
 const optional: Record<string, (v: unknown) => boolean> = {
   ...Object.fromEntries(['corridorId', 'assetId', 'reason', 'detail', 'suiDeltaRaw', 'reference', 'sellSize', 'netUsdt', 'remainingSize'].map(k => [k, isStr])),
+  recordType: v => v === 'settlement_correction', previousRealizedUsd: isNum, correctionOrderId: isStr, correctionReason: isStr,
+  supersedes: v => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+    const { at, state, realizedUsd, reference } = v as Record<string, unknown>
+    return isNum(at) && required.state(state) && isNum(realizedUsd) && (reference === undefined || isStr(reference))
+  },
   realizedUsd: isNum, realizedBps: isNum, edgeBps: isNum, before: isMap, after: isMap, knownMovements: isMap,
   outcome: v => ['settled', 'aborted', 'gas_only', 'partial', 'manual', 'reconciled'].includes(v as string),
   disposition: v => dispositions.includes(v as string),
 }
 
 export function lintLedger(text: string, corridorId?: string) {
-  const out: string[] = [], closed = new Set<string>()
+  const out: string[] = [], closed = new Map<string, string>()
   if (text && !text.endsWith('\n')) out.push('missing trailing newline')
   text.split('\n').forEach((line, i) => {
     if (!line) return
@@ -180,9 +186,11 @@ export function lintLedger(text: string, corridorId?: string) {
     if (corridorId && (r.corridorId ?? 'kucoin-sui') !== corridorId) bad('corridor mismatch')
     if (r.dryRun !== false) return
     const id = String(r.tradeId)
-    if (closed.has(id)) bad('record after terminal state for ' + id)
+    const correction = closed.get(id) === 'settled' && r.recordType === 'settlement_correction' && r.state === 'settled' &&
+      isNum(r.realizedUsd) && r.supersedes !== undefined && isStr(r.correctionOrderId) && isStr(r.correctionReason)
+    if (closed.has(id) && !correction) bad('record after terminal state for ' + id)
     if (r.state === 'settled' && !isNum(r.realizedUsd)) bad('settled without realizedUsd')
-    if (isTerminal(r as unknown as LedgerRecord)) closed.add(id)
+    if (isTerminal(r as unknown as LedgerRecord)) closed.set(id, String(r.state))
   })
   return out
 }

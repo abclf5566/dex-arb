@@ -46,6 +46,7 @@ import {SuiGraphQLClient} from '@mysten/sui/graphql'
 import {loadWalletsConfig,loadSuiKeypairFromEnv,verifyWalletAddressMatch} from '../sui/walletKey.ts'
 import {loadPolicy} from './riskGuard.ts'
 import {fetchAftermathQuote} from '../../strategies/kucoin-sui-arb/clients.ts'
+import { isTransientPreSignError, tagServiceError } from './preSignRetry.ts'
 
 type Change={address?:string;owner?:string|{AddressOwner:string};coinType:string;amount:string}
 type ResultTx={digest?:string;status?:{success:boolean};effects?:{gasUsed?:{computationCost:string;storageCost:string;
@@ -59,6 +60,12 @@ export function parseEffects(r:{$kind:string;Transaction?:ResultTx;FailedTransac
             gasEffects:{computationCost:BigInt(g.computationCost),storageCost:BigInt(g.storageCost),storageRebate:BigInt(g.storageRebate),netRaw:net},
         balanceChanges:tx.balanceChanges.map(x=>({owner:normalizeSuiId(x.address??(typeof x.owner==='string'?x.owner:x.owner?.AddressOwner)??
             ''),coinType:normalizeCoinType(x.coinType),amount:BigInt(x.amount)}))}
+}
+
+function rethrowGraphqlError(error: unknown): never {
+    const message = error instanceof Error ? error.message : String(error)
+    if (message.startsWith('aggregator(') || !isTransientPreSignError(error)) throw error
+    throw tagServiceError('sui-graphql', error)
 }
 
 export function createSuiAdapter(live=false):SuiAdapter{
@@ -80,7 +87,7 @@ export function createSuiAdapter(live=false):SuiAdapter{
                 if(address<i.amountRaw){
                     let sum=0n,cursor:string|null=null
                     while(sum<i.amountRaw){
-                        const page=await client.listCoins({...options,cursor})
+                        const page: Awaited<ReturnType<typeof client.listCoins>> = await client.listCoins({...options,cursor}).catch(rethrowGraphqlError)
                         for(const coin of page.objects){
                             coins.push(coin.objectId)
                             sum+=BigInt(coin.balance)
@@ -99,13 +106,16 @@ export function createSuiAdapter(live=false):SuiAdapter{
                 const route=i.completeRoute as Route|undefined
                 const completeRoute=route?.coinOut?.amount?route:(await fetchAftermathQuote(i.coinIn,i.coinOut,i.amountRaw)).completeRoute as Route
                 usedRoute=completeRoute
-                tx=await buildAggregatorSwapPtb({intent:i,coins,fromGas,completeRoute,buildPrefixKind:t=>t.build({client,onlyTransactionKind:true})})
+                tx=await buildAggregatorSwapPtb({intent:i,coins,fromGas,completeRoute,
+                    buildPrefixKind:t=>t.build({client,onlyTransactionKind:true}).catch(rethrowGraphqlError)})
             }
-            const bytes=await tx.build({client})
+            const bytes=await tx.build({client}).catch(rethrowGraphqlError)
             return {bytes,onChainMinOutRaw:i.minOutRaw,funding:i.funding,digest:TransactionDataBuilder.getDigestFromBytes(bytes),
                 ...(usedRoute!==undefined?{completeRoute:usedRoute}:{})}
         },
-        async simulateTransaction(transaction){return parseEffects(await client.simulateTransaction({transaction,include}))},
+        async simulateTransaction(transaction){
+            return parseEffects(await client.simulateTransaction({transaction,include}).catch(rethrowGraphqlError))
+        },
         async waitForTransaction(digest) {
             await client.waitForTransaction({ digest, timeout: 15000 })
         },

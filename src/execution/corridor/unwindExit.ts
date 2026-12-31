@@ -1,5 +1,6 @@
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { unwindSwap } from './unwindSlippage.ts'
+import { isTransientPreSignError, withPreSignRetry } from './preSignRetry.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Swap } from './types.ts'
 import { swapFillFromTxReceipt, type TxReceipt } from './suiChecks.ts'
@@ -21,6 +22,8 @@ interface UnwindExit {
     // Receipt of a submitted swap; lets the exit measure its own tx instead of the shared wallet balance.
     readTx?: (digest: string) => Promise<TxReceipt | null>
     lastDigest?: () => string | undefined
+    isSigned?: () => boolean
+    retryDelayMs?: number
 }
 
 const UNWIND_MAX_ATTEMPTS = 12
@@ -43,6 +46,8 @@ function logSlice(fields: Record<string, string | number | null>) {
 // then bounded halving slices. Lock loss aborts immediately; exhaustion throws with the sold and remaining amounts.
 export async function exitPath1Unwind(x: UnwindExit) {
     const { plan, input } = x
+    const retry = { assertLock: x.assertLock, baseDelayMs: x.retryDelayMs }
+    const submitted = () => x.isSigned?.() || x.lastDigest?.()
     let soldRaw = 0n, totalSuiOutRaw = 0n, totalGasMist = 0n, attempts = 0, sliceIndex = 0
     const digests: string[] = []
     let measuredDigests = 0
@@ -64,7 +69,7 @@ export async function exitPath1Unwind(x: UnwindExit) {
         const unsold = input - soldRaw
         // Every counted fill was measured from its own receipt: the shared wallet balance may include concurrent trades.
         if (soldRaw > 0n && measuredDigests === digests.length) return unsold > 0n ? unsold : 0n
-        const held = await x.readToken() - x.baseline
+        const held = await withPreSignRetry(() => x.readToken(), retry) - x.baseline
         if (held < unsold - dust) throw Error('unwind_balance_mismatch')
         return held < unsold ? (held > 0n ? held : 0n) : unsold
     }
@@ -73,17 +78,19 @@ export async function exitPath1Unwind(x: UnwindExit) {
     async function attempt(amount: bigint, dexSlippageBps: number) {
         attempts++
         sliceIndex++
-        x.assertLock()
-        await x.ensureGas()
-        const unwind = await unwindSwap({ ...plan, dexSlippageBps }, amount, x.unwindBps, x.marketData)
-        x.assertLock()
         let fill: Fill, measured: Measured | undefined
         try {
-            fill = await x.execute({
-                kind: 'swap', owner: x.owner, recipient: x.owner, completeRoute: unwind.completeRoute, coinIn: plan.coinIn,
-                coinOut: plan.coinOut, amountRaw: amount, minOutRaw: unwind.minOutRaw,
-                funding: 'addressBalance', protocols: plan.quote.protocols, poolId: plan.quote.poolId
-            })
+            fill = await withPreSignRetry(async () => {
+                x.assertLock()
+                await x.ensureGas()
+                const unwind = await unwindSwap({ ...plan, dexSlippageBps }, amount, x.unwindBps, x.marketData)
+                x.assertLock()
+                return x.execute({
+                    kind: 'swap', owner: x.owner, recipient: x.owner, completeRoute: unwind.completeRoute, coinIn: plan.coinIn,
+                    coinOut: plan.coinOut, amountRaw: amount, minOutRaw: unwind.minOutRaw,
+                    funding: 'addressBalance', protocols: plan.quote.protocols, poolId: plan.quote.poolId
+                })
+            }, { ...retry, shouldRetry: () => !submitted() })
             measured = fill.digest ? await measure(fill.digest) : undefined
         } catch (error) {
             // The swap may have landed even though verification rejected it (e.g. Aftermath fee credit above 20 bps).
@@ -114,7 +121,15 @@ export async function exitPath1Unwind(x: UnwindExit) {
     }
     const fail = async (error: unknown, amount: bigint, dexSlippageBps: number, outcome: string) => {
         if (lockLost(error)) throw error
-        const left = await remaining().catch(() => input - soldRaw)
+        // Neither widening nor splitting may replay an uncertain submission or restart an exhausted network retry budget.
+        if (submitted() || isTransientPreSignError(error)) {
+            if (!soldRaw || message(error).includes('soldRaw=')) throw error
+            throw Error(detail(message(error), input - soldRaw))
+        }
+        const left = await remaining().catch(readError => {
+            if (lockLost(readError) || isTransientPreSignError(readError)) throw readError
+            return input - soldRaw
+        })
         log(amount, outcome, left, { dexSlippageBps, reason: message(error).slice(0, 120) })
         // A gas reserve breach stops the exit; with nothing sold the original reason is kept for the ledger.
         if (message(error) === 'insufficient_sui_gas_reserve' && soldRaw === 0n) throw error
@@ -164,7 +179,7 @@ export async function exitPath1Unwind(x: UnwindExit) {
         return await done()
     } catch (error) {
         if (lockLost(error)) throw error
-        const rest = await remaining().catch(() => input - soldRaw)
+        const rest = input - soldRaw
         log(0n, 'failed', rest, { dexSlippageBps: widened, reason: message(error).slice(0, 120) })
         throw error instanceof Error && message(error).includes('soldRaw=') ? error : Error(detail(message(error), rest))
     }

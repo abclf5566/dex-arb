@@ -12,6 +12,11 @@ export type Path2State = Common | DepositSale | 'sui_swap_settled' | 'deposit_tr
     'kucoin_sui_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
 
 export interface LedgerRecord {
+    recordType?: 'settlement_correction';
+    supersedes?: { at: number; state: Path1State | Path2State; realizedUsd: number; reference?: string };
+    previousRealizedUsd?: number;
+    correctionOrderId?: string;
+    correctionReason?: string;
     corridorId?: string;
     assetId?: string;
     disposition?: 'retain_native' | 'return_to_cex' | 'replenish_native' | 'manual_reconcile_liquidated';

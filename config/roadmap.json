@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-30",
+  "updatedAt": "2026-12-31",
   "rules": {
     "writers": [
       "researcher",
@@ -27,6 +27,21 @@
     "fullSecurityAudit": "deferred_until_requested"
   },
   "inProgress": [
+    {
+      "id": "RM-049",
+      "title": "簽名前逾時指數退避重試（最多 3 次、約 60 秒內，含 ctx.retain() 與 Path 1/2 換幣重報價重模擬）及服務來源錯誤標記（sui-graphql、aggregator、交易所）；待東京部署驗證",
+      "status": "in_progress"
+    },
+    {
+      "id": "RM-048",
+      "title": "Path 1 生產環境退出指令（--exit-path1-trade-id，重用 exitPath1Unwind、四階段 journal 冪等續跑、保留 0.5 SUI gas）；待東京預覽與出清 Gate ALKIMI 0263919ccb9f4e269b2dea19",
+      "status": "in_progress"
+    },
+    {
+      "id": "RM-047",
+      "title": "已結算 Path 1 交易追加式更正（reconcile --correct-settled，驗證 SUI 賣單與 path lock、只追加不改原位元組、不重複計入看板與風控）；待東京更正 KuCoin CHIRP c3dddabbb68a504161a0b832",
+      "status": "in_progress"
+    },
     {
       "id": "RM-046",
       "title": "修正 CHIRP Path 1 回充對帳，缺 SUI 賣回成交或餘額超過粉塵時以 sell_back_pending 阻擋結案",

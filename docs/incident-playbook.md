@@ -153,3 +153,31 @@ node scripts/reconcile.ts --trade-id <id> --ledger /opt/dex-arb/shared/ledger/cl
 
 Path 2 回補 SUI 會同時寫入 `kucoin_sui_buy_submitted` 與 `kucoin_order_placed`，兩者 reference 都是 `<tradeId>-buy-sui`。
 對帳以這個 clientOid 後綴認定該筆是 SUI-USDT 買單，不會拿到代幣市場查單。事件名稱維持舊的 `kucoin_*` 前綴，既有帳本不用改寫。
+
+## 已結算 Path 1 交易追加式更正（`--correct-settled`）
+
+當 Path 1 交易過早結算、實際 SUI 賣單已在交易所全部成交時，透過追加 `settlement_correction` 紀錄修正損益；原帳本位元組不變，看板與 `riskStats` 自動以更正紀錄取代原紀錄、不重複計算。
+
+- 預覽（不寫入）：
+  ```sh
+  node scripts/reconcile.ts --correct-settled c3dddabbb68a504161a0b832 --ledger /opt/dex-arb/shared/ledger/kucoin-sui-exec.jsonl --order SUI:c3dddabbb68a504161a0b832-sell=6b35a2a983188b00074966ce --reason "CHIRP SUI sold manually after 400006 stall"
+  ```
+- 確認寫入（持有 path lock，僅在賣單已結束且全數成交時追加）：
+  ```sh
+  node scripts/reconcile.ts --correct-settled c3dddabbb68a504161a0b832 --ledger /opt/dex-arb/shared/ledger/kucoin-sui-exec.jsonl --order SUI:c3dddabbb68a504161a0b832-sell=6b35a2a983188b00074966ce --reason "CHIRP SUI sold manually after 400006 stall" --confirm
+  ```
+- 常見阻擋／錯誤：`correction_requires_path1`、`correction_requires_settled`、`order_client_oid_mismatch`、`order_unfilled`、`order_partially_filled`、`duplicate_settlement_correction`。`--manual-realized-usd` 對正式帳本仍維持 `production_ledger_forbidden`。
+
+## Path 1 卡住庫存退出（`--exit-path1-trade-id`）
+
+當 Path 1 提領已到帳錢包但因逾時進入 `manual_reconcile_required`（或中間階段中斷）時，先停監控再執行四階段冪等退出（換成 SUI → 獨立轉帳至交易所已驗證充值地址 → 等待入帳 → 市價賣回 USDT 並結算，保留至少 0.5 SUI gas）：
+
+- 預覽（不簽名、不寫帳本；Gate 預覽因不建立地址回傳 `depositAddress: null`，確認時從設定／轉接器讀取已驗證地址）：
+  ```sh
+  node scripts/exec-kucoin-sui.ts --exit-path1-trade-id 0263919ccb9f4e269b2dea19 --venue gate
+  ```
+- 確認執行（持有 watch 與 path1 鎖，中斷後重跑會從最後完成階段接續）：
+  ```sh
+  node scripts/exec-kucoin-sui.ts --exit-path1-trade-id 0263919ccb9f4e269b2dea19 --venue gate --confirm
+  ```
+- 常見錯誤：`exit_path1_only`、`exit_state_mismatch`、`no_wallet_inventory`、`insufficient_gas_reserve`、`exit_cap_exceeded`、`already_closed`。
