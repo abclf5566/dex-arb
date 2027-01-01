@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-31",
+  "updatedAt": "2027-01-01",
   "rules": {
     "writers": [
       "researcher",
@@ -27,6 +27,11 @@
     "fullSecurityAudit": "deferred_until_requested"
   },
   "inProgress": [
+    {
+      "id": "RM-052",
+      "title": "R1 --stream-dispatch 串流派發、依 asset 分組的 coordinator、實盤優先限流器與獨立 GraphQL 用戶端，待東京部署並啟動新舊模式 24 小時對照",
+      "status": "in_progress"
+    },
     {
       "id": "RM-050",
       "title": "Path 1 退出：缺少 digest 的舊版充值標記由預覽與確認共用判斷，鏈上與交易所查核皆無紀錄才允許重送轉帳並追加 unreferenced_deposit_cleared；引擎改為簽名前寫入帶 digest 的 deposit_transfer_pending。待東京預覽與處理 KuCoin US 91f54532c710b3c97a8a7298",
@@ -101,6 +106,11 @@
     }
   ],
   "backlog": [
+    {
+      "id": "RM-053",
+      "title": "R2 Path 1/2 並行評估、Aftermath 四所共用併發上限與 429/5xx 退避、掃描逾時降至 3–4 秒",
+      "status": "planned"
+    },
     {
       "id": "RM-042",
       "title": "下一輪：新增 gate，資金流程相關檔案有改、但 adapterRevision 沒動時就失敗，除非有明確的豁免標記",

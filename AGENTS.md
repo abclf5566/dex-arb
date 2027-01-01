@@ -9,10 +9,11 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
   → watchScanner.ts → coordinator.ts → engine.ts → src/core/engine.ts（lifecycle）
 ```
 
-- `src/core/`：走廊設定、交易生命週期、帳本、跨所路由、動態選額、滑點、併發鎖與驗收。
+- `src/core/`：走廊設定、交易生命週期、帳本、跨所路由、動態選額、滑點、併發鎖、實盤優先限流器（`priorityLimiter.ts`）與驗收。
 - `src/cex/`：交易所註冊表（`registry.ts`）、各所轉接器、共用下單、費率、限流與錯誤；新增交易所見 [adding-a-cex.md](docs/adding-a-cex.md)。
 - `src/adapters/`：把走廊綁定到 CEX 與 Sui 轉接器。
-- `src/execution/corridor/`：所有交易所共用的監控、兩條交易路徑、風控、Path 2 充值轉帳與結算。多走廊依序間隔 3 秒啟動，每輪預設逾時 60 秒。
+- `src/execution/corridor/`：各所共用監控、兩條交易路徑、風控、Path 2 充值轉帳與結算。多走廊間隔 3 秒啟動，每輪預設逾時 60 秒。
+  `--stream-dispatch` 啟用 `watchStream.ts` 與按資產派單的 `streamCoordinator.ts`，由 `suiClients.ts` 分開掃描與實盤的 GraphQL 用戶端。
 - `src/execution/sui/`：Sui 交易建置、送出與錢包金鑰載入。
 - `src/strategies/`：策略外掛介面，以及共用的淨利計算、代幣正規化與 Aftermath 客戶端。
 - `src/rules/`：代幣身分、轉帳目的地驗證與機密遮罩。

@@ -1,0 +1,139 @@
+import { cents } from '../../core/corridors.ts'
+import type { latencyTick } from '../../core/latencyLog.ts'
+import { tradeId } from '../../core/ledger.ts'
+import type { PriorityLimiter } from '../../core/priorityLimiter.ts'
+import { executePath1, executePath2 } from './engine.ts'
+import type { StreamAssetSubmission } from './streamCoordinator.ts'
+import { wrapAftermathQuote, type createRoleSuiGraphql } from './suiClients.ts'
+import type { ResolvedSuiTarget as Target } from './types.ts'
+import { scanStream, type ScanAssetEvent, type ScanReport } from './watchScanner.ts'
+import type { watchSetup } from './watchSetup.ts'
+import type { tickDeadline } from './watchTiming.ts'
+import type { Slot, WatchDeps } from './watchTypes.ts'
+
+type Result = Awaited<ReturnType<typeof executePath1 | typeof executePath2>>
+type StreamTick = {
+    args: Parameters<typeof scanStream>
+    d: WatchDeps
+    profile: ReturnType<typeof watchSetup>['profile']
+    config: ReturnType<typeof watchSetup>['config']
+    streamRouter: NonNullable<WatchDeps['streamRouter']>
+    limiter: PriorityLimiter
+    execGql: ReturnType<typeof createRoleSuiGraphql>
+    signal: AbortSignal
+    bounded: ReturnType<typeof tickDeadline>['bounded']
+    tickId: string
+    latency: ReturnType<typeof latencyTick>
+    log: StreamAssetSubmission['log']
+    now: () => number
+    slots: Slot[]
+    blocked: ReadonlySet<string>
+    remaining: number
+    getRemaining: () => number
+    pulse: () => void
+    onResult: (result: Result, path: 1 | 2, target: Target) => void
+    onError: (error: unknown, path: 1 | 2, target: Target) => void
+}
+
+export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
+    const { args, d, profile, config, streamRouter, limiter, execGql, signal, tickId, latency, log, now, slots } = ctx
+    const [targets, paths, size, threshold, api, abort, cache, workers, returnSuiToCex, options] = args
+    const { exchange: venue } = profile
+    const { liveTradingEnabled: live, watchUsd: usd } = config
+    const selections: Promise<void>[] = []
+
+    function submit(event: ScanAssetEvent) {
+        const { asset, symbol, quotedAt, routes, trials } = event
+        if (ctx.blocked.has(asset)) {
+            if (trials.some(t => t.edge >= threshold && t.usd <= usd))
+                latency.selectedBlocked(asset, event.winners[0]?.path ?? 1, 'asset_paused')
+            return
+        }
+        const targetFor = (path: 1 | 2) => routes.find(r => r.asset === asset && r.path === path)?.target
+        const item: StreamAssetSubmission = {
+            venue, tickId, asset, symbol, quotedAt, routes, trials, usd, threshold, signal, latency, log,
+            remaining: ctx.remaining / 100,
+            eligible: path => slots[path - 1].cooldownUntil <= now(),
+            tryReserve(choice, leg) {
+                if (signal.aborted) return { ok: false, reason: 'stopped' }
+                if (ctx.blocked.has(choice.asset)) return { ok: false, reason: 'asset_paused' }
+                // Refresh exposure synchronously, including any reservations not yet posted to the ledger.
+                const remaining = ctx.getRemaining()
+                if (signal.aborted) return { ok: false, reason: 'stopped' }
+                if (ctx.blocked.has(choice.asset)) return { ok: false, reason: 'asset_paused' }
+                const slot = slots[choice.path - 1]
+                if (slot.active) return { ok: false, reason: 'venue_busy' }
+                if (slot.cooldownUntil > now()) return { ok: false, reason: 'cooldown' }
+                const target = targetFor(choice.path)
+                if (!target || target.coinType !== choice.asset) return { ok: false, reason: 'missing_target' }
+                if (cents(leg.usd) > remaining) return { ok: false, reason: 'insufficient_budget' }
+                ctx.pulse()
+                const id = tradeId(choice.path, profile.id + ':' + choice.asset, leg.usd, Date.now())
+                let finish!: () => void
+                slot.reservedUsd = leg.usd
+                slot.tradeId = id
+                slot.symbol = target.symbol
+                slot.active = new Promise<void>(resolve => { finish = resolve })
+                return { ok: true, tradeId: id, release() {
+                    if (slot.tradeId !== id) return
+                    delete slot.active
+                    delete slot.symbol
+                    delete slot.tradeId
+                    slot.reservedUsd = 0
+                    finish()
+                } }
+            },
+            async execute(choice, leg, id) {
+                const { path } = choice
+                const target = targetFor(path)
+                if (!target || signal.aborted || slots[path - 1].tradeId !== id) return false
+                try {
+                    if (d.getPoolAvailableUsd) {
+                        const pool = await d.getPoolAvailableUsd(path, event.suiPriceUsd)
+                        if (!Number.isFinite(pool) || pool < leg.usd) {
+                            log('watch_skip_balance', { path, symbol })
+                            return false
+                        }
+                    }
+                    if (signal.aborted || ctx.blocked.has(asset)) return false
+                    ctx.pulse()
+                    const execute = path === 1 ? d.executePath1 ?? executePath1 : d.executePath2 ?? executePath2
+                    const request = { tradeId: id, symbol: target.symbol, target, usd: leg.usd, dryRun: !live,
+                        returnSuiToCex: path === 1 && returnSuiToCex }
+                    const fetchAftermathQuote: typeof api.fetchAftermathQuote = (...params) =>
+                        wrapAftermathQuote(() => api.fetchAftermathQuote(...params), limiter, 'execution', 'requote_aftermath', asset, signal)
+                    const result = await latency.run(() => execute(request, {
+                        config, corridor: profile, sharedWallet: true, sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live),
+                        balance: execGql.readBalance, publicClients: { ...d.publicClients, fetchAftermathQuote }
+                    }))
+                    ctx.onResult(result, path, target)
+                    return live ? result.state === 'settled' : result.state === 'planned'
+                } catch (error) {
+                    ctx.onError(error, path, target)
+                    return false
+                }
+            }
+        }
+        selections.push(streamRouter.submitAsset(item))
+    }
+
+    streamRouter.registerTick(venue, tickId, targets.map(t => t.coinType))
+    const stream = scanStream(targets, paths, size, threshold, api, abort, cache, workers, returnSuiToCex, { ...options, limiter, now })
+    let report: ScanReport
+    try {
+        while (true) {
+            const next = await stream.next()
+            if (next.done) {
+                report = next.value
+                break
+            }
+            if (!abort.aborted) submit(next.value)
+        }
+    } finally {
+        streamRouter.finishTick(venue, tickId)
+    }
+    // Finish advertising the tick before waiting for peers, so mutually missing assets never impose a timer wait.
+    try { await ctx.bounded(Promise.all(selections)) }
+    catch (error) { if (!abort.aborted) throw error }
+    return report
+}

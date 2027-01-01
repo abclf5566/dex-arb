@@ -21,7 +21,7 @@
 - `watchScanner.ts` 搭配 `src/core/dynamicSizing.ts`：依可用上限切 25/50/75/100% 檔位，要求最優價 150 bps 內深度至少為下單額 1.5 倍，
   挑符合 `minEdgeBps` 且 `netUsd` 最高者。
 - Path 2 淨利已扣 SUI 買回手續費與 SUI 提幣費。
-- 多所模式由 `coordinator.ts` 與 `src/core/routing.ts` 比較單所與 Path 2 跨所拆單。每所同時只跑一筆，拆單逐腿執行，任一腿未結算即停止。
+- 多所模式預設由 `coordinator.ts` 與 `src/core/routing.ts` 比較單所與 Path 2 跨所拆單。每所同時只跑一筆，拆單逐腿執行，任一腿未結算即停止。
 - 額度（`liveLimits.ts`）：未設 `ARB_TOTAL_USD_CENTS` 時每條走廊以 `--usd` 為在途上限，否則依 `allocationBps` 分配。單筆不超過 100 USDT；
   超過 20 USDT 不需額外確認。
 - 簽名、資產、資金與 SUI 預留鎖都在程序內，同一帳戶或錢包只能有一個程序。
@@ -42,7 +42,8 @@ planned → [kucoin_transfer_pending] → kucoin_order_placed → kucoin_order_f
    模擬與簽名前檢查通過後，先以建好的交易 digest 為 `reference` 寫入 `deposit_transfer_pending`，再簽名送出。
    轉帳成功並驗證交易結果後，才以回傳的 digest 寫入 `sui_deposit_submitted`，接著釋放 SUI 預留。
    只有帶 digest 的待送紀錄且結果不明時，保留本金待對帳，禁止重送。
-4. watch 在多所模式或 `returnSuiToCex` 為 true 的交易所會回充 SUI；閉環驗收一律回充；手動執行 `scripts/exec-kucoin-sui.ts` 需加 `--return-sui-to-cex`。
+4. `scripts/watch.ts` 在多所模式、啟用串流派發或交易所設定 `returnSuiToCex` 為 true 時會回充 SUI。閉環驗收一律回充。
+   手動執行 `scripts/exec-kucoin-sui.ts` 需加 `--return-sui-to-cex`。
    未回充或 SUI 低於 `refillBelowRaw` 時，換回後直接 `settled (retain_native)`，損益含持有 SUI 的估值。
 
 ## Path 2：鏈上換幣 → CEX 賣出 → 買回 SUI
@@ -158,15 +159,17 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_swap_settled → d
 
 ## 簽名前逾時重試與服務來源標記
 
-- Path 1 換幣（含 `ctx.retain()` 餘額查詢與 `exitPath1Unwind`）及 Path 2 進場，凡**簽名前**發生報價、路由、RPC、GraphQL 或交易所暫時性逾時／網路錯誤，一律以指數退避自動重試（最多 3 次、總時間上限約 60 秒）；每次重試都會重新報價並重新模擬，全部失敗後才進入 `manual_reconcile_required`。
+- Path 1 換幣（含 `ctx.retain()` 餘額查詢與 `exitPath1Unwind`）及 Path 2 進場，凡**簽名前**發生報價、路由、RPC、GraphQL 或交易所暫時性逾時／網路錯誤，
+  一律以指數退避自動重試（最多 3 次、總時間上限約 60 秒）。每次重試都會重新報價並重新模擬，全部失敗後才進入 `manual_reconcile_required`。
 - **簽名後**的錯誤維持原本處理方式，絕不重試。
-- 所有逾時與請求失敗錯誤均標明服務來源或主機，例如 `sui-graphql_timeout`、`sui-graphql_request_failed`、`aggregator(aftermath.finance)_timeout`、`aggregator(aftermath.finance)_request_failed`、`<venue>_timeout`、`<venue>_REQUEST_FAILED`。
+- 所有逾時與請求失敗錯誤均標明服務來源或主機，例如 `sui-graphql_timeout`、`sui-graphql_request_failed`、
+  `aggregator(aftermath.finance)_timeout`、`aggregator(aftermath.finance)_request_failed`、`<venue>_timeout`、`<venue>_REQUEST_FAILED`。
 
 ## R0 延遲觀測
 
 watch 以 `tickId`（走廊 ID 加輪次）串起同一輪的 JSON 事件，時間與耗時均用毫秒。
 `latency_quote` 記錄各資產與路徑完成估價的時間，無報價時價差為 null。
-多交易所另有 `latency_dispatch` 與 `latency_coordinator`，記錄提交與開始比較之間的等待。
+多交易所或串流派發另有 `latency_dispatch` 與 `latency_coordinator`，記錄提交與開始比較之間的等待。
 `latency_requote` 記錄執行前複核結果、原估價時間與 planned 帳本時間，未寫入時為 null。
 `latency_tick` 彙整本輪耗時、逾時與截至輪末已觀測到的 Aftermath、GraphQL 錯誤。
 事件非同步批次輸出，緩衝區滿時丟棄最舊事件並以 `latency_dropped` 回報筆數。
@@ -176,3 +179,25 @@ watch 以 `tickId`（走廊 ID 加輪次）串起同一輪的 JSON 事件，時�
 ```sh
 node scripts/latency-report.ts --since 2027-01-01T00:00:00Z --until 2027-01-02T00:00:00Z --input watch.log --json
 ```
+
+## R1 串流派發與實盤優先限流器（--stream-dispatch）
+
+`--stream-dispatch` 預設關閉，關閉時維持舊版整輪掃描後派發，不經實盤優先限流器。
+`--coordinator-wait-ms` 設定跨所等待上限，範圍 300–500 ms，預設 400 ms。
+
+- 啟用後，`watchStream.ts` 在 `scanStream` 完成每個資產的估價時立即提交。`streamCoordinator.ts` 依 asset 分組，只有一家可回報時立即放行。
+  同一組內每個 venue／asset／path 只留最新報價，超過 1500 ms 即丟棄。至少兩家交易所的 Path 2 合格才呼叫 `splitTrials`。
+- 派發時在同一段同步程式碼內鎖定 asset 並佔用資金，中間沒有 `await`。已開始的交易只綁程序停止 signal，單輪掃描逾時不會中止交易。
+- 各走廊共用 `src/core/priorityLimiter.ts`，分 `execution` 與 `scan` 兩級。預設 `maxConcurrency=12`，其中 `executionReserve=3` 不可供掃描使用。
+  排隊的實盤請求優先於掃描。準備下單時暫停同資產掃描，以 `AbortController` 取消在途與排隊的掃描，其他掃描的併發上限減半。
+  `src/execution/corridor/suiClients.ts` 為實盤與掃描各建獨立的 `SuiGraphQLClient`。限流器保留 R2 共用服務上限與 429/5xx 退避介面。
+- `scripts/latency-report.ts` 依 `latency_exec_queue`（`waitMs`、`kind`）彙整 `execQueueWaitMs` 的 p50／p90／p99。
+  `latency_selected_blocked`（`asset`、`path`、`venue`、`reason`、`tickId`）與複核未通過的事件一併計入 `blockedShare`。
+  每輪逾時以 `timedOutShare` 為主指標，依 `latency_tick` 中 `timedOut` 為 true 的比例計算。
+
+### ④ 兩腿並發暫緩與已知競態紀錄
+
+本輪不做 ④，跨所拆單仍逐腿執行。若改為兩腿同時執行，必須先修正以下兩處的競態風險。
+`src/execution/corridor/concurrencyGuards.ts`（約第 7–11 行）的 `acquireAssetLock` 與
+`src/execution/corridor/engine.ts`（約第 144 行）的 `reserveSuiCapacity` 未將鎖定資產、讀取餘額與佔用 SUI 納入同一個原子臨界區。
+引擎在 `await balance(...)` 後才呼叫 `reserveSuiCapacity`，兩腿並發時可能讀到同一個舊餘額而超額佔用。

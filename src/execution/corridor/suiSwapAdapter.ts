@@ -68,8 +68,14 @@ function rethrowGraphqlError(error: unknown): never {
     throw tagServiceError('sui-graphql', error)
 }
 
-export function createSuiAdapter(live=false):SuiAdapter{
-    const client=new SuiGraphQLClient({network:'mainnet',url:'https://graphql.mainnet.sui.io/graphql'})
+export function createSuiAdapter(live=false,overrides?:{
+    client?: SuiGraphQLClient
+    readBalance?: typeof readBalance
+    readBalanceBreakdown?: typeof readBalanceBreakdown
+}):SuiAdapter{
+    const client=overrides?.client??new SuiGraphQLClient({network:'mainnet',url:'https://graphql.mainnet.sui.io/graphql'})
+    const balanceOf=overrides?.readBalance??readBalance
+    const breakdownOf=overrides?.readBalanceBreakdown??readBalanceBreakdown
     const include={effects:true,balanceChanges:true} as const
     return {
         async build(i){
@@ -77,11 +83,11 @@ export function createSuiAdapter(live=false):SuiAdapter{
             const coins:string[]=[]
             let fromGas=false
             if(canonicalCoinTypeMatches(i.coinIn,SUI_TOKEN.coinType)){
-                const balance=await readBalanceBreakdown(i.owner,i.coinIn)
+                const balance=await breakdownOf(i.owner,i.coinIn)
                 fromGas=selectSuiFunding(balance,i.amountRaw)==='gas'
             }else{
                 const address=await client.getBalance(options).then(x=>BigInt(x.balance.addressBalance)).catch(async()=>{
-                    if(await readBalance(i.owner,i.coinIn)<i.amountRaw)throw Error("insufficient_balance")
+                    if(await balanceOf(i.owner,i.coinIn)<i.amountRaw)throw Error("insufficient_balance")
                     return 0n
                 })
                 if(address<i.amountRaw){

@@ -1,3 +1,6 @@
+import { parseArgs } from 'node:util'
+import { createPriorityLimiter } from '../src/core/priorityLimiter.ts'
+import { coordinatorWait, streamCoordinator } from '../src/execution/corridor/streamCoordinator.ts'
 import { observeGraphql } from '../src/core/latencyLog.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { realpathSync } from 'node:fs'
@@ -72,13 +75,21 @@ async function main() {
                 withdrawal: account && preview.withdrawal !== 'public' ? 'account' : preview.withdrawal }))
         }
     }
-    const router=profiles.length>1 ? coordinator(profiles.length) : undefined
-    const returnSuiToCex = !!(router || profiles.some(c=>policyFor(c.exchange).returnSuiToCex))
+    const { values } = parseArgs({ args, strict: false, allowPositionals: true, options: {
+        'stream-dispatch': { type: 'boolean' }, 'coordinator-wait-ms': { type: 'string' }
+    } })
+    const wait = values['coordinator-wait-ms']
+    const coordinatorWaitMs = coordinatorWait(wait === undefined ? undefined : Number(wait))
+    const limiter = values['stream-dispatch'] === true ? createPriorityLimiter() : undefined
+    const router = !limiter && profiles.length > 1 ? coordinator(profiles.length) : undefined
+    const streamRouter = limiter && streamCoordinator(profiles.length, { waitMs: coordinatorWaitMs, limiter })
+    const returnSuiToCex = !!(router || streamRouter || profiles.some(c=>policyFor(c.exchange).returnSuiToCex))
     const results = await supervise(profiles, async corridor => {
         try {
             const delay = startupDelayMs(profiles.indexOf(corridor))
             if (delay) await sleep(delay)
-            const result = await runCli(args, { corridor, router, returnSuiToCex })
+            const result = await runCli(args, streamRouter ? { corridor, streamRouter, limiter, returnSuiToCex }
+                : { corridor, router, returnSuiToCex })
             if (result.state === 'stopped') return true
             if (result.state === 'preflight_ok') {
                 console.log(JSON.stringify({ event: 'watch_preflight', corridor: corridor.id, ...result }))
@@ -93,6 +104,7 @@ async function main() {
         }
         return false
     })
+    streamRouter?.stop()
     const passed = results.filter(result => result.status === 'fulfilled' && result.value).length
     if (!passed || (args.includes('--preflight') && passed < results.length)) process.exitCode = 2
 }

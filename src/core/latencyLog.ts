@@ -98,6 +98,12 @@ export function latencyTick(corridor:string,venue:string,index:number,sink:false
     const context={
         counters,emit,
         run<T>(fn:()=>T):T { return storage.run(sink?context:undefined,fn) },
+        execQueue(waitMs:number,kind:string) {
+            emit('latency_exec_queue',{waitMs,kind})
+        },
+        selectedBlocked(asset:string,path:number,reason:string) {
+            emit('latency_selected_blocked',{asset,path,reason})
+        },
         quote(asset:string,symbol:string,path:number,edgeBps:number|null,usd:number) {
             const quotedAt=Date.now()
             quotes.set(asset+':'+path,quotedAt)

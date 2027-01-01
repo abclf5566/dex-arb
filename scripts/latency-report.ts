@@ -23,9 +23,9 @@ function distribution(values:number[]) {
 }
 
 function stats() {
-    const plans:number[]=[], waits:number[]=[], durations:number[]=[]
+    const plans:number[]=[], waits:number[]=[], durations:number[]=[], execQueueWaits:number[]=[]
     const counts={aftermath429:0,aftermath5xx:0,aftermathTimeout:0,graphql429:0,graphql5xx:0,graphqlTimeout:0}
-    let blocked=0, passed=0, timedOut=0, slow=0
+    let blocked=0, selectedBlocked=0, passed=0, timedOut=0, slow=0
     return {
         add(row:Record<string,unknown>) {
             if (row.event==='latency_tick' && typeof row.durationMs==='number') {
@@ -38,6 +38,8 @@ function stats() {
                 }
             }
             if (row.event==='latency_coordinator' && typeof row.coordinatorWaitMs==='number') waits.push(row.coordinatorWaitMs)
+            if (row.event==='latency_exec_queue' && typeof row.waitMs==='number') execQueueWaits.push(row.waitMs)
+            if (row.event==='latency_selected_blocked') selectedBlocked++
             if (row.event==='latency_requote') {
                 if (row.result==='passed') passed++
                 if (row.result==='blocked') blocked++
@@ -46,9 +48,11 @@ function stats() {
         },
         report() {
             const ticks=durations.length
-            return {ticks,passed,blocked,quotedToPlannedMs:distribution(plans),coordinatorWaitMs:distribution(waits),
+            const totalBlocked=blocked+selectedBlocked
+            return {ticks,passed,blocked,selectedBlocked,quotedToPlannedMs:distribution(plans),coordinatorWaitMs:distribution(waits),
+                execQueueWaitMs:distribution(execQueueWaits),execQueueCount:execQueueWaits.length,
                 durationMs:distribution(durations),timedOutShare:ticks?timedOut/ticks:null,atLeast30sShare:ticks?slow/ticks:null,
-                blockedShare:passed+blocked?blocked/(passed+blocked):null,...counts}
+                blockedShare:passed+totalBlocked?totalBlocked/(passed+totalBlocked):null,...counts}
         }
     }
 }
@@ -60,7 +64,7 @@ try {
     for await (const line of createInterface({input:stream,crlfDelay:Infinity})) {
         let row
         try { row=JSON.parse(line.slice(line.indexOf('{'))) } catch { continue }
-        if (typeof row?.venue!=='string' || !/^latency_(quote|dispatch|coordinator|tick|requote)$/.test(row.event)) continue
+        if (typeof row?.venue!=='string' || !/^latency_(quote|dispatch|coordinator|tick|requote|exec_queue|selected_blocked)$/.test(row.event)) continue
         const time=typeof row.timestamp==='string'?Date.parse(row.timestamp):row.timestamp
         if (!(typeof time==='number' && time>=since && time<until)) continue
         if (!venues.has(row.venue)) venues.set(row.venue,stats())

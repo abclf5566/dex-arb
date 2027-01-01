@@ -1,3 +1,4 @@
+import type { PriorityLimiter } from '../../core/priorityLimiter.ts'
 import { observation } from '../../core/latencyLog.ts'
 import { primary } from '../../adapters/index.ts'
 import { betterProfit, filterTiersByDepth, generateCandidateTiers, passesDepthSafety,
@@ -14,18 +15,66 @@ type Path=1|2
 type MetadataCache=Map<string,Awaited<ReturnType<typeof clients.fetchKucoinSymbol>>>
 type Candidate={target:Target;path:Path;edge:number;usd:number;profit:number}
 export type Route = Curve & {target:Target}
-type ScanOptions = Partial<SizingConfig> & {venue?:string;cash?:number;nativeMist?:bigint;compare?:boolean}
+type ScanOptions = Partial<SizingConfig> & {venue?:string;cash?:number;nativeMist?:bigint;compare?:boolean;limiter?:PriorityLimiter;now?:()=>number}
+export type ScanAssetEvent = {
+    target:Target; asset:string; symbol:string; quotedAt:number; routes:Route[]; trials:Choice[]; winners:Candidate[]; suiPriceUsd:number
+}
+export type ScanReport = Awaited<ReturnType<typeof scan>>
+
 export async function scan(targets:Target[],paths:Path[],usd:number,threshold:number,api:typeof clients,
             signal:AbortSignal,cache:MetadataCache,concurrency:number,returnSuiToCex=false,options:ScanOptions={}){
+    return evaluate(targets,paths,usd,threshold,api,signal,cache,concurrency,returnSuiToCex,options)
+}
+
+export async function* scanStream(targets:Target[],paths:Path[],usd:number,threshold:number,api:typeof clients,
+    signal:AbortSignal,cache:MetadataCache,concurrency:number,returnSuiToCex=false,options:ScanOptions={}):AsyncGenerator<ScanAssetEvent,ScanReport>{
+    const queue:ScanAssetEvent[]=[]
+    let wake:(()=>void)|undefined, done=false
+    const finish=()=>{done=true;wake?.()}
+    const report=evaluate(targets,paths,usd,threshold,api,signal,cache,concurrency,returnSuiToCex,options,event=>{
+        queue.push(event)
+        wake?.()
+    })
+    report.then(finish,finish)
+    while(!done || queue.length){
+        if(queue.length) yield queue.shift()!
+        else await new Promise<void>(resolve=>{wake=resolve})
+    }
+    return report
+}
+
+// The public clients have no cancellation parameter. Stop waiting for a read when its limiter signal fires.
+function interruptible<T>(signal:AbortSignal,read:()=>Promise<T>){
+    signal.throwIfAborted()
+    return new Promise<T>((resolve,reject)=>{
+        const cancel=()=>reject(signal.reason)
+        signal.addEventListener('abort',cancel,{once:true})
+        read().then(resolve,reject).finally(()=>signal.removeEventListener('abort',cancel))
+    })
+}
+
+async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:number,api:typeof clients,
+    signal:AbortSignal,cache:MetadataCache,concurrency:number,returnSuiToCex:boolean,options:ScanOptions,emit?:(event:ScanAssetEvent)=>void){
     const latency=observation()
+    const venue=options.venue??primary.exchange
+    const pausedForExecution=(error:unknown)=>options.limiter && !signal.aborted &&
+        error instanceof Error && error.message==='scan_paused_for_execution'
+    function unavailable(error:unknown){
+        if(pausedForExecution(error)) throw error
+        return undefined
+    }
+    function request<T>(kind:string,asset:string,read:()=>Promise<T>){
+        const service=kind==='scan_aftermath'?'aftermath':venue
+        return options.limiter ? options.limiter.run({tier:'scan',kind,asset,service,signal},sig=>interruptible(sig,read)) : read()
+    }
     const sizing=validateSizingConfig(options)
     // Bound simultaneous CEX reads per tick to `concurrency`, including metadata pairs fetched together.
     let active=0
     const waiting:(()=>void)[]=[]
-    async function limited<T>(read:()=>Promise<T>):Promise<T>{
+    async function limited<T>(read:()=>Promise<T>,asset=SUI_TOKEN.coinType,kind='scan_native'):Promise<T>{
         if(active>=concurrency) await new Promise<void>(resolve=>waiting.push(resolve))
         else active++
-        try { return await read() }
+        try { return await request(kind,asset,read) }
         finally {
             const next=waiting.shift()
             if(next) next()
@@ -40,7 +89,10 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
     const native = { ...api, fetchKucoinCurrencySui: once(api.fetchKucoinCurrencySui),
         fetchKucoinSymbol: once(api.fetchKucoinSymbol), fetchKucoinOrderbook: once(api.fetchKucoinOrderbook) }
     const [suiPriceUsd, sui, replenish] = await Promise.all([
-        limited(()=>api.fetchKucoinMidPrice('SUI-USDT')),
+        limited(()=>api.fetchKucoinMidPrice('SUI-USDT')).catch(error=>{
+            if(options.limiter && signal.aborted) return 0
+            throw error
+        }),
         returnSuiToCex && paths.includes(1) ? fetchSuiMarket(native).catch(() => undefined) : undefined,
         // Path 2 closes SUI -> SUI, so its edge needs the SUI buy-back book and CEX SUI withdrawal settings.
         paths.includes(2) ? fetchSuiReplenishMarket(native).catch(() => undefined) : undefined
@@ -48,7 +100,7 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
     const suspended:string[]=[], reopened:string[]=[], missingFees:string[]=[], routes:Route[]=[], trials:Choice[]=[]
     const transferBlocks: string[] = []
     const quotes=new Map<string,Promise<bigint>>()
-    const nativeBlocked = [...(returnSuiToCex && paths.includes(1) && !sui ? ['SUI:deposit']:[]),
+    const nativeBlocked = options.limiter && signal.aborted ? [] : [...(returnSuiToCex && paths.includes(1) && !sui ? ['SUI:deposit']:[]),
         ...(paths.includes(2) && !replenish ? ['SUI:withdraw']:[])]
     let best:Candidate|undefined, failedAssets=0, cacheHits=0,cacheMisses=0, skippedNoRoute=0, depthBlocked=0
     const bestByPath:Partial<Record<Path,Candidate>>={},winnerByPath:typeof bestByPath={}
@@ -57,7 +109,9 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
       while(index<targets.length){
         const target=targets[index++]
         if(signal.aborted) break
-        const {symbol,kucoinSymbol}=target
+        const {symbol,kucoinSymbol,coinType:asset}=target
+        const localRoutes:Route[]=[], localTrials:Choice[]=[], winners:Candidate[]=[]
+        let completed=true
         const pending=latency && new Set(paths)
         try {
             const entry=cache.get(target.coinType + ':' + symbol)
@@ -65,7 +119,9 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
             if(cached) cacheHits++
             else cacheMisses++
             const data=await Promise.all([
-                limited(()=>api.fetchKucoinCurrencySui(symbol)),cached??limited(()=>api.fetchKucoinSymbol(kucoinSymbol))]).catch(() => undefined)
+                limited(()=>api.fetchKucoinCurrencySui(symbol),asset,'scan_currency'),
+                cached??limited(()=>api.fetchKucoinSymbol(kucoinSymbol),asset,'scan_symbol')]).catch(unavailable)
+            if (options.limiter && signal.aborted) return
             if (!data) { failedAssets++; continue }
             const [chain,info] = data
             if(signal.aborted)return
@@ -78,7 +134,8 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
             if(!chain||!gate.ok||!verifyTokenIdentity('sui',target,{...target,coinType:chain.contractAddress}).ok) continue
             reopened.push(symbol)
             if (String(chain.withdrawalMinFee ?? '').trim()==='') missingFees.push(symbol)
-            const book=await limited(()=>api.fetchKucoinOrderbook(kucoinSymbol)).catch(()=>null)
+            const book=await limited(()=>api.fetchKucoinOrderbook(kucoinSymbol),asset,'scan_orderbook').catch(unavailable)
+            if(options.limiter && signal.aborted) return
             if(!book){failedAssets++;continue}
             const withdrawFeeTokens=Number(chain.withdrawalMinFee)||0
             const withdrawMinSize=Number(chain.withdrawalMinSize)||0
@@ -110,11 +167,11 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
                         if (depth.blockReason === 'insufficient_depth_safety') depthBlocked++
                         continue
                     }
-                    let lastNoRoute=false
+                    let lastNoRoute=false, scanning=true
                     // Reuse only unadjusted estimates for this route and this scan, never an execution quote.
                     const estimates = new Map<number, Promise<Estimate | undefined>>()
                     const route:Route = {
-                        asset:target.coinType,decimals:target.decimals,venue:options.venue??primary.exchange,target,path,
+                        asset:target.coinType,decimals:target.decimals,venue,target,path,
                         available:Math.min(available,depth.maxSafeUsd),nativeCapacity:options.nativeMist,
                         swap: async amount => {
                             if (signal.aborted) throw Error('no_route')
@@ -122,7 +179,7 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
                             const key=[from,to,amount].join('/')
                             let read=quotes.get(key)
                             if (!read) {
-                                const requestQuote=()=>api.fetchAftermathQuote(from,to,amount)
+                                const requestQuote=()=>request('scan_aftermath',asset,()=>api.fetchAftermathQuote(from,to,amount))
                                 read=(latency?latency.run(requestQuote):requestQuote()).then(q=>{
                                     if (!q || q.coinOutRaw<=0n || !q.protocols.length) throw Error('no_route')
                                     return q.coinOutRaw
@@ -142,8 +199,13 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
                         const context={...input,tradeSizeUsd:amount}
                         const request=prepareQuote(context,target,path)
                         if (!request || signal.aborted) return
-                        const output=override ?? await route.swap(request.amount).catch(()=>0n)
-                        if(output<=0n){lastNoRoute=true;skippedNoRoute++;return}
+                        const output=override ?? await route.swap(request.amount).catch(unavailable) ?? 0n
+                        if(options.limiter && signal.aborted) return
+                        if(output<=0n){
+                            // Split comparisons may price this curve while other workers are still scanning.
+                            if(scanning){lastNoRoute=true;skippedNoRoute++}
+                            return
+                        }
                         try {
                             const result=planMarketQuote({scanOnly:true,path,input:context,target,outputRaw:output,rules,chain,sui,replenish})
                             const edge=result.scanEdge
@@ -151,6 +213,7 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
                         } catch { return }
                     }
                     routes.push(route)
+                    localRoutes.push(route)
                     const fixedCostUsd = (path === 1
                         ? (withdrawFeeTokens > 0 && bestAsk > 0 ? withdrawFeeTokens * bestAsk * 1.1 : 0)
                         : (replenish ? Number(replenish.withdrawFeeMist) / 1e9 * replenish.entryAsk : 0)) + SUI_GAS_SUI * suiPriceUsd
@@ -163,6 +226,7 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
                         },
                     })
                     trials.push(...selection.evaluated)
+                    localTrials.push(...selection.evaluated)
                     if (options.compare && selection.winner?.usd === 100) {
                         const comparison = await ladder(100, async amount => {
                             if (signal.aborted || available < amount ||
@@ -170,12 +234,15 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
                             return single(route, amount)
                         }, selection.winner)
                         trials.push(...comparison.slice(1))
+                        localTrials.push(...comparison.slice(1))
                     }
+                    scanning=false
                     const display = selection.winner ?? selection.best
                     evaluated=display
                     if (display) {
                         const {edge, profit, usd} = display
                         const candidate = {target, path, edge, profit, usd}
+                        if (selection.winner) winners.push(candidate)
                         if (!best || display.profit > best.profit) best = candidate
                         if (display.profit > (bestByPath[path]?.profit ?? -Infinity)) bestByPath[path] = candidate
                         if (selection.winner && betterProfit(candidate, winnerByPath[path])) winnerByPath[path] = candidate
@@ -184,8 +251,13 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
                     if (pending?.delete(path)) latency?.quote(target.coinType,symbol,path,evaluated?.edge??null,evaluated?.usd??usd)
                 }
             }
+        } catch(error) {
+            completed=false
+            if(!pausedForExecution(error)) throw error
         } finally {
             pending?.forEach(path=>latency?.quote(target.coinType,symbol,path,null,usd))
+            if(completed && !signal.aborted) emit?.({target,asset,symbol,quotedAt:(options.now??Date.now)(),
+                routes:localRoutes,trials:localTrials,winners,suiPriceUsd})
         }
       }
     }
@@ -194,7 +266,7 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         failedAssets,skippedNoRoute,depthBlocked,suiPriceUsd,cacheHits,cacheMisses}
 }
 
-export function reportStatus(report:Awaited<ReturnType<typeof scan>>, suspended:Set<string>, log:(name:string,data:object)=>void, usd:number) {
+export function reportStatus(report:ScanReport, suspended:Set<string>, log:(name:string,data:object)=>void, usd:number) {
     for (const symbol of report.suspended) {
         if (!suspended.has(symbol)) log('transfer_paused',{symbol})
         suspended.add(symbol)
