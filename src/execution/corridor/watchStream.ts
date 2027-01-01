@@ -1,3 +1,4 @@
+import { abortable } from './execTimeout.ts'
 import { cents } from '../../core/corridors.ts'
 import type { latencyTick } from '../../core/latencyLog.ts'
 import { tradeId } from '../../core/ledger.ts'
@@ -20,6 +21,7 @@ type StreamTick = {
     streamRouter: NonNullable<WatchDeps['streamRouter']>
     limiter: PriorityLimiter
     scanQuoteTimeoutMs: number
+    execQuoteTimeoutMs: number
     execGql: ReturnType<typeof createRoleSuiGraphql>
     signal: AbortSignal
     bounded: ReturnType<typeof tickDeadline>['bounded']
@@ -101,12 +103,28 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
                     const execute = path === 1 ? d.executePath1 ?? executePath1 : d.executePath2 ?? executePath2
                     const request = { tradeId: id, symbol: target.symbol, target, usd: leg.usd, dryRun: !live,
                         returnSuiToCex: path === 1 && returnSuiToCex }
-                    const fetchAftermathQuote: typeof api.fetchAftermathQuote = (from, to, amount) =>
-                        wrapAftermathQuote(sig => api.fetchAftermathQuote(from, to, amount, {
-                            signal: sig, onStatus: status => limiter.reportServiceStatus('aftermath', status)
-                        }), limiter, 'execution', 'requote_aftermath', asset, signal)
+                    const fetchAftermathQuote: typeof api.fetchAftermathQuote = async (from, to, amount, options) => {
+                        const parent = options?.signal ? AbortSignal.any([signal, options.signal]) : signal
+                        const requestQuote = (sig: AbortSignal) => {
+                            const combined = sig === parent ? sig : AbortSignal.any([parent, sig])
+                            return abortable(combined, () => api.fetchAftermathQuote(from, to, amount, {
+                                timeoutMs: options?.timeoutMs ?? ctx.execQuoteTimeoutMs, signal: combined,
+                                onStatus(status) {
+                                    limiter.reportServiceStatus('aftermath', status)
+                                    options?.onStatus?.(status)
+                                }
+                            }))
+                        }
+                        try {
+                            return await wrapAftermathQuote(requestQuote, limiter, 'execution', 'requote_aftermath', asset, parent)
+                        } catch (error) {
+                            if (signal.aborted) throw Error('execution_cancelled')
+                            throw error
+                        }
+                    }
                     const result = await latency.run(() => execute(request, {
-                        config, corridor: profile, sharedWallet: true, sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live),
+                        config, execQuoteTimeoutMs: ctx.execQuoteTimeoutMs, corridor: profile, sharedWallet: true,
+                        sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live),
                         balance: execGql.readBalance, publicClients: { ...d.publicClients, fetchAftermathQuote }
                     }))
                     ctx.onResult(result, path, target)

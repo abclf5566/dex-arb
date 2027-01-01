@@ -171,9 +171,15 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_swap_settled → d
 
 ## 簽名前逾時重試與服務來源標記
 
+- `--exec-quote-timeout-ms` 設定簽名前每次 Aftermath 執行報價與換幣模擬的逾時，預設 5000 ms，範圍 3000–10000 ms（含端點）。
+  直接執行、一般監控、跨所路由、串流派發與 Path 1 手動退出均適用，無須啟用 `--stream-dispatch`。
+- 執行報價包含進場規劃、重報價、Path 1 各批退出和建置交易時的補查。換幣的首次模擬與簽名前最後一次模擬各自計時。
+  到期即取消底層請求，串流報價的等待時間包含限流器排隊。
+- 初次規劃僅在 Aftermath 報價逾時時重抓市場資料並重新驗證。
 - Path 1 換幣（含 `ctx.retain()` 餘額查詢與 `exitPath1Unwind`）及 Path 2 進場，凡**簽名前**發生報價、路由、RPC、GraphQL 或交易所暫時性逾時／網路錯誤，
   一律以指數退避自動重試（最多 3 次、總時間上限約 60 秒）。每次重試都會重新報價並重新模擬，全部失敗後才進入 `manual_reconcile_required`。
-- **簽名後**的錯誤維持原本處理方式，絕不重試。
+- Sui GraphQL 餘額查詢（含 `ctx.retain()`）與收據讀取維持 10 秒。一般轉帳、Path 2 拆分轉帳及已簽名交易的充值續跑維持原流程與逾時。
+  簽送、等待確認與收據輪詢的時限不變，簽名後逾時絕不自動重送。
 - 所有逾時與請求失敗錯誤均標明服務來源或主機，例如 `sui-graphql_timeout`、`sui-graphql_request_failed`、
   `aggregator(aftermath.finance)_timeout`、`aggregator(aftermath.finance)_request_failed`、`<venue>_timeout`、`<venue>_REQUEST_FAILED`。
 
@@ -209,7 +215,7 @@ node scripts/latency-report.ts --since 2027-01-01T00:00:00Z --until 2027-01-02T0
 
 ### R2 並行路徑評估、Aftermath 共用上限與掃描逾時
 
-R2 隨 `--stream-dispatch` 啟用。關閉時恢復逐條路徑評估、整輪掃描後派發與 10 秒報價逾時，不套用共用限流與退避。
+R2 隨 `--stream-dispatch` 啟用。關閉時恢復逐條路徑評估、整輪掃描後派發與 10 秒掃描報價逾時，不套用共用限流與退避。
 
 - ③ 同一資產的 Path 1 與 Path 2 以 `Promise.allSettled` 同時評估，單邊失敗不影響另一邊。
   每個資產的充提狀態、市場規格與訂單簿只抓一次，每輪只查一次 SUI 中間價。各路徑仍由 `dynamicSizing.ts` 依序評估金額級距。
@@ -217,7 +223,7 @@ R2 隨 `--stream-dispatch` 啟用。關閉時恢復逐條路徑評估、整輪�
   收到 HTTP 429／5xx 時，後續掃描請求依連續錯誤次數指數退避，預設從 250 ms 起算，上限 5000 ms，再加入 jitter（取 50%–100%）。
   `latency_tick` 以 `aftermath429`／`aftermath5xx` 分別計數，每次退避另以 `latency_service_backoff` 記錄狀態碼、連續次數與等待毫秒數。
 - 掃描報價預設逾時 3.5 秒（`--scan-quote-timeout-ms`，範圍 3000–4000 ms，預設 3500 ms）。
-  Aftermath 將掃描取消與逾時合併為 `AbortSignal`，傳入底層 `fetch` 以中止請求。執行前重報價維持 10 秒。
+  Aftermath 將掃描取消與逾時合併為 `AbortSignal`，傳入底層 `fetch` 以中止請求。簽名前的執行報價與換幣模擬由獨立的 `--exec-quote-timeout-ms` 控制，預設 5 秒。
 
 ### ④ 兩腿並發暫緩與已知競態紀錄
 

@@ -10,7 +10,7 @@ import { primary } from '../src/adapters/index.ts'
 import { policyFor } from '../src/cex/registry.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
 import { coordinator } from '../src/execution/corridor/coordinator.ts'
-import { runCli, streamLimits } from './exec-kucoin-sui.ts'
+import { parseExecQuoteTimeout, runCli, streamLimits } from './exec-kucoin-sui.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 
 // Carry forward the original systemd flags without ever sharing a ledger across corridors.
@@ -56,8 +56,9 @@ export function startupDelayMs(index: number) {
 }
 
 async function main() {
-    observeGraphql()
     const argv = process.argv.slice(2)
+    parseExecQuoteTimeout(argv)
+    observeGraphql()
     const selector = argv.find(arg => arg.startsWith('--venue='))
     const preview = !argv.includes('--live')
     const mode = !preview ? 'live' : argv.includes('--dry-run') ? 'dry-run' : 'implicit'

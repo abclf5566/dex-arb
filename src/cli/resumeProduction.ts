@@ -31,7 +31,7 @@ export async function resumeProduction(o: {
                 proxyUrl: o.config.proxyUrl, includeSuspended: true })
         const matches = targets.filter(t => t.symbol === last.symbol && canonicalCoinTypeMatches(t.coinType, last.assetId!))
         if (matches.length !== 1) throw Error('identity')
-        const deps: Dependencies = { config: o.config, corridor,
+        const deps: Dependencies = { config: o.config, corridor, execQuoteTimeoutMs: o.deps.execQuoteTimeoutMs,
             resumeDeposit: true, sui: o.deps.createSuiAdapter?.(true), publicClients: o.deps.publicClients }
         return await (o.deps.executePath2 ?? executePath2)({
             symbol: last.symbol, usd: last.usd, target: matches[0], tradeId: o.id, dryRun: false

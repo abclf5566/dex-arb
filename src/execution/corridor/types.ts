@@ -40,6 +40,7 @@ export type Path2Result = LedgerRecord & {
     state: Path2State;
 };
 
+import type { fetchAftermathQuote } from '../../strategies/kucoin-sui-arb/clients.ts'
 import type { AtomicIntent } from '../../core/ports.ts'
 export type { Order } from '../../core/ports.ts'
 export interface Swap extends AtomicIntent { funding: 'addressBalance' }
@@ -62,14 +63,14 @@ export interface Effects {
 }
 
 export interface SuiAdapter {
-    build: (intent: Swap) => Promise<{
+    build: (intent: Swap, quote?: typeof fetchAftermathQuote) => Promise<{
         bytes: Uint8Array;
         onChainMinOutRaw: bigint;
         completeRoute?: unknown;
         digest?: string;
         funding: 'addressBalance';
     }>;
-    simulateTransaction: (bytes: Uint8Array) => Promise<Effects>;
+    simulateTransaction: (bytes: Uint8Array, signal?: AbortSignal) => Promise<Effects>;
     onSubmitted?: (digest: string) => void;
     waitForTransaction?: (digest: string) => Promise<void>;
     signAndExecute: (bytes: Uint8Array) => Promise<Effects>;

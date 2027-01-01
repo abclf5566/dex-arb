@@ -208,7 +208,7 @@ function options(t: TestContext): WatchOptions {
     }
 }
 
-test('watchStream passes a 3500 ms scanStream deadline and leaves execution requotes at 10000 ms', async t => {
+test('watchStream passes a 3500 ms scanStream deadline and a 5000 ms execution requote deadline', async t => {
     const timeout = t.mock.method(AbortSignal, 'timeout')
     t.mock.method(globalThis, 'fetch', async () => Response.json({ coinOut: { amount: '120' } }))
     const scans: clients.AftermathRequestOptions[] = []
@@ -239,8 +239,8 @@ test('watchStream passes a 3500 ms scanStream deadline and leaves execution requ
     assert.equal(peak, 2)
     assert.ok(scans.length && scans.every(o => o.timeoutMs === 3500 && o.signal instanceof AbortSignal))
     assert.ok(execution?.signal instanceof AbortSignal)
-    assert.equal(execution.timeoutMs, undefined)
-    assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [10000])
+    assert.equal(execution.timeoutMs, 5000)
+    assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [5000])
 })
 
 test('omitted and false stream flags preserve legacy sequential scans without quote overrides', async t => {

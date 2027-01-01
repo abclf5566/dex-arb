@@ -1,3 +1,4 @@
+import { execQuoteTimeout } from './execTimeout.ts'
 import { primary, type MockExchange } from '../../adapters/index.ts'
 import { ledgerFor, type Corridor } from '../../core/corridors.ts'
 import { tradeId } from '../../core/ledger.ts'
@@ -9,6 +10,7 @@ import type { readBalance, readTxReceipt } from './suiSwapAdapter.ts'
 import type { Path1Request, KucoinSuiExecConfig, SuiAdapter } from './types.ts'
 
 export interface Dependencies {
+    execQuoteTimeoutMs?: number
     preSignRetryDelayMs?: number
     corridor?: Corridor; testCapitalCents?: number; sharedWallet?:boolean;
     closedLoop?: ClosedLoopCapability; resumeDeposit?: boolean; testPolicy?: ReturnType<typeof loadPolicy>; config?: Partial<KucoinSuiExecConfig>;
@@ -17,6 +19,7 @@ export interface Dependencies {
 }
 
 export function engineSetup(path: 1 | 2, r: Path1Request, deps: Dependencies) {
+    const execQuoteTimeoutMs = execQuoteTimeout(deps.execQuoteTimeoutMs)
     const c = { ...defaults, ...deps.config };
     const returnSuiToCex=r.returnSuiToCex??c.returnSuiToCex===true
     const dryRun = c.liveTradingEnabled !== true || r.dryRun === true;
@@ -34,5 +37,5 @@ export function engineSetup(path: 1 | 2, r: Path1Request, deps: Dependencies) {
     const profileId = (deps.corridor ?? primary).id
     const bucketKey = profileId === primary.id ? r.symbol : profileId + ':' + r.symbol
     const id = cap?.tradeId ?? r.tradeId ?? tradeId(path, bucketKey, r.usd, Math.floor(start/60000))
-    return { c, returnSuiToCex, dryRun, start, file, cap, policy, id }
+    return { c, execQuoteTimeoutMs, returnSuiToCex, dryRun, start, file, cap, policy, id }
 }

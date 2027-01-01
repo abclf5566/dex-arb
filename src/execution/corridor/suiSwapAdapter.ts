@@ -78,7 +78,7 @@ export function createSuiAdapter(live=false,overrides?:{
     const breakdownOf=overrides?.readBalanceBreakdown??readBalanceBreakdown
     const include={effects:true,balanceChanges:true} as const
     return {
-        async build(i){
+        async build(i, quote = fetchAftermathQuote){
             const options={owner:i.owner,coinType:i.coinIn}
             const coins:string[]=[]
             let fromGas=false
@@ -110,7 +110,7 @@ export function createSuiAdapter(live=false,overrides?:{
             if(i.kind==='transfer')tx=buildPtb(i,coins,'','',fromGas)
             else {
                 const route=i.completeRoute as Route|undefined
-                const completeRoute=route?.coinOut?.amount?route:(await fetchAftermathQuote(i.coinIn,i.coinOut,i.amountRaw)).completeRoute as Route
+                const completeRoute=route?.coinOut?.amount?route:(await quote(i.coinIn,i.coinOut,i.amountRaw)).completeRoute as Route
                 usedRoute=completeRoute
                 tx=await buildAggregatorSwapPtb({intent:i,coins,fromGas,completeRoute,
                     buildPrefixKind:t=>t.build({client,onlyTransactionKind:true}).catch(rethrowGraphqlError)})
@@ -119,8 +119,8 @@ export function createSuiAdapter(live=false,overrides?:{
             return {bytes,onChainMinOutRaw:i.minOutRaw,funding:i.funding,digest:TransactionDataBuilder.getDigestFromBytes(bytes),
                 ...(usedRoute!==undefined?{completeRoute:usedRoute}:{})}
         },
-        async simulateTransaction(transaction){
-            return parseEffects(await client.simulateTransaction({transaction,include}).catch(rethrowGraphqlError))
+        async simulateTransaction(transaction, signal){
+            return parseEffects(await client.simulateTransaction({transaction,include,...(signal && {signal})}).catch(rethrowGraphqlError))
         },
         async waitForTransaction(digest) {
             await client.waitForTransaction({ digest, timeout: 15000 })

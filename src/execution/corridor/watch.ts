@@ -1,3 +1,4 @@
+import { execQuoteTimeout } from './execTimeout.ts'
 import { aftermathConcurrency, createPriorityLimiter } from '../../core/priorityLimiter.ts'
 import { coordinatorWait, streamCoordinator } from './streamCoordinator.ts'
 import { createRoleSuiGraphql } from './suiClients.ts'
@@ -28,6 +29,7 @@ import { tickReport } from './watchReport.ts'
 export type { WatchDeps, WatchOptions }
 
 export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions,d:WatchDeps={}){
+    const execQuoteTimeoutMs=execQuoteTimeout(o.execQuoteTimeoutMs)
     const aftermath=aftermathConcurrency(o.aftermathConcurrency)
     const scanQuoteTimeoutMs=clients.scanQuoteTimeout(o.scanQuoteTimeoutMs)
     const {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
@@ -172,7 +174,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                             report=await latency.run(()=>runStreamTick({
                                 args,d,profile,config,streamRouter,limiter,execGql,signal,bounded,tickId:profile.id+':'+ticks,latency,log,now,slots,
                                 get blocked(){return blocked},get remaining(){return remaining},getRemaining(){check();return remaining},
-                                pulse:lock.pulse,onResult,onError,scanQuoteTimeoutMs
+                                pulse:lock.pulse,onResult,onError,scanQuoteTimeoutMs,execQuoteTimeoutMs
                             }))
                         } else report=await bounded(latency.run(()=>scan(...args)))
                     }
@@ -204,7 +206,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                             const request={symbol:target.symbol,target,usd:leg.usd,dryRun:!live,
                                 returnSuiToCex:config.returnSuiToCex && path===1 && !funds?.native.retain,
                                 tradeId:tradeId(path,profile.id+':'+choice.asset,leg.usd,Date.now())}
-                            const deps={config,corridor:profile,sharedWallet:true,publicClients:d.publicClients}
+                            const deps={config,execQuoteTimeoutMs,corridor:profile,sharedWallet:true,publicClients:d.publicClients}
                             routedTradeId = request.tradeId
                             try {
                                 const result=await latency.run(()=>execute(request,deps))
@@ -237,7 +239,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     slot.active=(async()=>{
                         const returnSuiToCex = config.returnSuiToCex && path === 1 && !funds?.native.retain
                         const request={tradeId:id,returnSuiToCex,symbol,target,usd:size,dryRun:!live}
-                        const result=await latency.run(()=>execute(request,{config,corridor:profile,
+                        const result=await latency.run(()=>execute(request,{config,execQuoteTimeoutMs,corridor:profile,
                             sui:d.createSuiAdapter?.(live),publicClients:d.publicClients}))
                         onResult(result,path,target)
                     })().catch(e=>onError(e,path,target)).finally(()=>{

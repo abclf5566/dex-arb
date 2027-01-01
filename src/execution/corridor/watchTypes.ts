@@ -18,6 +18,7 @@ export interface WatchOptions {
     streamDispatch?: boolean
     aftermathConcurrency?: number
     scanQuoteTimeoutMs?: number
+    execQuoteTimeoutMs?: number
     coordinatorWaitMs?: number
     returnSuiToCex?: boolean
     intervalSec?: number
@@ -36,6 +37,7 @@ export interface WatchOptions {
     ledgerPath: string
 }
 export interface WatchDeps {
+    execQuoteTimeoutMs?: number
     latency?: false | ReturnType<typeof import('../../core/latencyLog.ts').latencyLogger>
     router?: ReturnType<typeof coordinator>
     streamRouter?: ReturnType<typeof streamCoordinator>

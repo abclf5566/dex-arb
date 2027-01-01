@@ -1,3 +1,4 @@
+import { executionQuote } from './execTimeout.ts'
 import { bindWithMocks, primary, validateAdapters } from '../../adapters/index.ts'
 import { exposure, ledgerFor, inventory } from '../../core/corridors.ts'
 import { loadRecords } from '../../core/ledger.ts'
@@ -25,8 +26,9 @@ export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2,
     const api = { ...clients, ...deps.publicClients }
     const options = { owner, proxyUrl: c.proxyUrl, live }
     const { exchange, chain } = bindWithMocks(profile, options, deps, api)
+    const fetchAftermathQuote = deps.resumeDeposit ? chain.quote : executionQuote(chain.quote, deps.execQuoteTimeoutMs)
     const marketData = {
-        ...api, fetchKucoinOrderbook: exchange.orderbook, fetchAftermathQuote: chain.quote, fetchKucoinSymbol: exchange.market,
+        ...api, fetchKucoinOrderbook: exchange.orderbook, fetchAftermathQuote, fetchKucoinSymbol: exchange.market,
         fetchKucoinCurrencySui: exchange.network, fetchKucoinMidPrice: exchange.mid
     }
     const reserve = policy?.reserve ?? 0n

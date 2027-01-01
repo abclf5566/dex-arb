@@ -1,3 +1,4 @@
+import { execQuoteTimeout } from '../src/execution/corridor/execTimeout.ts'
 import { coordinatorWait } from '../src/execution/corridor/streamCoordinator.ts'
 import { aftermathConcurrency } from '../src/core/priorityLimiter.ts'
 import { scanQuoteTimeout } from '../src/strategies/kucoin-sui-arb/clients.ts'
@@ -23,8 +24,18 @@ export function streamLimits(values: { 'aftermath-concurrency'?: string | boolea
         scanQuoteTimeoutMs: scanQuoteTimeout(timeout === undefined ? undefined : Number(timeout))
     }
 }
+export function parseExecQuoteTimeout(args: string[]) {
+    const flag = '--exec-quote-timeout-ms'
+    let ms = execQuoteTimeout()
+    for (const [index, arg] of args.entries()) {
+        if (arg === flag) ms = execQuoteTimeout(Number(args[index + 1]))
+        else if (arg.startsWith(flag + '=')) ms = execQuoteTimeout(Number(arg.slice(flag.length + 1)))
+    }
+    return ms
+}
 export async function runCli(args:string[], deps: Parameters<typeof exitPath1Production>[0]['deps'] = {}) {
     try {
+        const execQuoteTimeoutMs = parseExecQuoteTimeout(args)
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
         for (const [name, reason] of [
             ['--coordinator-wait-ms', 'invalid_coordinator_wait'],
@@ -36,7 +47,7 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
         const { values: v } = parseArgs({
             args, options: {
                 'stream-dispatch':flag, 'coordinator-wait-ms':str,
-                'aftermath-concurrency':str, 'scan-quote-timeout-ms':str,
+                'aftermath-concurrency':str, 'scan-quote-timeout-ms':str, 'exec-quote-timeout-ms':str,
                 preflight:flag, proxy:str, concurrency:str,'tick-timeout-sec':str,'depth-safety-multiplier':str,'depth-band-bps':str,
                 'return-sui-to-cex': flag, 'atomic-deposit-ptb': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str,
                 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
@@ -83,14 +94,14 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
                 if ((deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
                 if (v.ledger !== undefined && v.ledger !== ledger && !deps.corridor) throw Error('live_ledger_override_forbidden')
             }
-            const result: ExitResult = await exitPath1Production({ id: exitId, venue: v.venue, confirm, config, deps })
+            const result: ExitResult = await exitPath1Production({ id: exitId, venue: v.venue, confirm, config, deps: { ...deps, execQuoteTimeoutMs } })
             return result
         }
         if (v.watch) {
             if (simulations) throw Error('invalid_arguments')
             const paths = v.paths ?? '1,2'
             if (!['1','2','1,2'].includes(paths)) throw Error('invalid_paths')
-            return await runWatchLoop({ ...config, ...limits, preflight:v.preflight, live: !!v.live, streamDispatch, coordinatorWaitMs,
+            return await runWatchLoop({ ...config, ...limits, execQuoteTimeoutMs, preflight:v.preflight, live: !!v.live, streamDispatch, coordinatorWaitMs,
                 usd: Number(v.usd), paths: paths.split(',').map(Number) as (1|2)[],
                 symbols: ! (v.symbols === undefined || v.symbols === 'ALL') ? v.symbols.split(',') : 'ALL',
                 concurrency:Number(v.concurrency??6),tickTimeoutMs:tickTimeoutMs(v['tick-timeout-sec'], !!(streamDispatch ? deps.streamRouter : deps.router)),
@@ -102,12 +113,12 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
         }
         if (v['simulate-transfer']) return await simulateTransferPtb(Number(v.usd ?? 1))
         if (resuming) return await resumeProduction({ id: v['resume-trade-id']!, venue: v.venue, symbol: v.symbol, usd: v.usd,
-            config, deps: { ...deps, corridor } })
+            config, deps: { ...deps, corridor, execQuoteTimeoutMs } })
         if (!v.symbol || !v.usd || !simulations && !['1','2'].includes(v.path ?? '')) throw Error('invalid_arguments')
         if (v['simulate-roundtrip']) return await simulateRoundTripPtb(v.symbol, Number(v.usd), config.maxSlippageBps)
         const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps):await (v.path === '1' ?
                 deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],
-                dryRun: !v.live }, { config,corridor:deps.corridor,sui:deps.createSuiAdapter?.(v.live ?? false) });
+                dryRun: !v.live }, { config,execQuoteTimeoutMs,corridor:deps.corridor,sui:deps.createSuiAdapter?.(v.live ?? false) });
         return result
     } catch (err) {
         throw Error(redactErrorMessage(err))
@@ -124,7 +135,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
 catch (err) {
     const message = redactErrorMessage(err)
     console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_proxy','invalid_concurrency','invalid_tick_timeout',
-                'invalid_coordinator_wait', 'invalid_aftermath_concurrency', 'invalid_scan_quote_timeout',
+                'invalid_coordinator_wait', 'invalid_aftermath_concurrency', 'invalid_scan_quote_timeout', 'invalid_exec_quote_timeout',
                 'invalid_refresh_interval','invalid_deposit_address','invalid_interval','invalid_cooldown','invalid_symbols','invalid_paths',
                 'watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required',
                 'live_switches_disabled', 'exit_path1_only', 'exit_state_mismatch', 'no_wallet_inventory', 'insufficient_gas_reserve',

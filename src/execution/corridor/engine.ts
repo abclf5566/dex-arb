@@ -11,6 +11,7 @@ import { failureOutcome } from './failureOutcome.ts'
 import { decimal, raw, floorToLot } from './amounts.ts'
 import { PATH2_SUI_BUYBACK_SPIKE_CAP_BPS, unwindSlippageBps } from './unwindSlippage.ts'
 import { exitPath1Unwind } from './unwindExit.ts'
+import { isExecQuoteTimeout, simulateSwap } from './execTimeout.ts'
 import { withPreSignRetry } from './preSignRetry.ts'
 import { executeIocBuy } from '../../cex/orders.ts'
 import { belowWithdrawMinimum, expectedBuyBaseRaw, partialFillPnl, sellBackPartialFill } from './path1PartialFill.ts'
@@ -28,10 +29,9 @@ import { legacyPath2Resume } from './resumeSpend.ts'
 import { assertSwapExcludesDeposit, path2Deposit, splitMetadata } from './path2Deposit.ts'
 import type { Path1Request, Path1Result, Path2Result, LedgerRecord, SuiAdapter } from './types.ts';
 export type { Dependencies }
-
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
     const setup = engineSetup(path, r, deps)
-    const { c, dryRun, start, file, cap, policy, id } = setup
+    const { c, execQuoteTimeoutMs: execMs, dryRun, start, file, cap, policy, id } = setup
     let { returnSuiToCex } = setup
     const ctx = session(c, deps, path, r, dryRun, policy)
     const { profile, exchange: k, backend, chain, floor } = ctx
@@ -43,10 +43,10 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         trade: { path, tradeId: id, symbol: r.symbol, usd: r.usd, dryRun },
         validate: rows => chain.canonical(guard(r, c, rows, path).target.coinType),
         acquireAsset: plan => acquireAssetLock(plan.owner, plan.t.coinType),
-        quote: async rows => {
+        quote: async (rows): ReturnType<typeof verify> => {
             if (!dryRun && path === 1 && returnSuiToCex && await retain()) returnSuiToCex = false
-            const plan = await verify(path, { ...r, returnSuiToCex }, c, rows, ctx.marketData,
-                cap?.allowLossTest === true, deps.resumeDeposit === true)
+            const plan = await withPreSignRetry(() => verify(path, { ...r, returnSuiToCex }, c, rows, ctx.marketData,
+                cap?.allowLossTest === true, deps.resumeDeposit === true), { ...retry, shouldRetry: e => !deps.resumeDeposit && isExecQuoteTimeout(e) })
             if (cap) assertClosedLoopPlan(cap, plan)
             return plan
         }
@@ -66,14 +66,14 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         let path2: ReturnType<typeof path2Deposit> | undefined
         const adapter:SuiAdapter={
             build:async intent=>{
-                const built=await chain.buildAtomic(intent)
+                const built=await chain.buildAtomic(intent, ctx.marketData.fetchAftermathQuote)
                 if (path === 1 && intent.kind === 'transfer') depositDigest = built.digest || TransactionDataBuilder.getDigestFromBytes(built.bytes)
                 if(path===2&&intent.kind==='swap'&&path2)assertSwapExcludesDeposit(built.bytes,path2.recipient())
                 return built
             },
             onSubmitted: digest => { submittedDigest = digest },
             waitForTransaction: backend.waitForTransaction?.bind(backend),
-            simulateTransaction:bytes=>backend.simulateTransaction(bytes),
+            simulateTransaction: bytes => transferredInput || resumeDeposit ? backend.simulateTransaction(bytes) : simulateSwap(backend, bytes, execMs),
             signAndExecute:async bytes=>{
                 assertLock()
                 await gas()
@@ -81,7 +81,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 else if (returnSuiToCex && (await k.network('SUI'))?.isDepositEnabled!==true) throw Error('sui_deposit_disabled')
                 assertCanCommit()
                 // Re-simulate after network checks so a PTB that would now abort is never signed.
-                const finalSim = await backend.simulateTransaction(bytes.slice())
+                const finalSim = await adapter.simulateTransaction(bytes.slice())
                 if (finalSim.success !== true) throw Error('simulation_failed_before_sign')
                 path2?.beforeSignCheck(finalSim)
                 assertCanCommit()

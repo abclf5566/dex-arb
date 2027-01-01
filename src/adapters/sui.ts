@@ -43,10 +43,10 @@ export function sui(profile: Corridor, options: Connection, mock?: SuiAdapter, b
     }
     const chain = {
         balance, quote, canonical,
-        buildAtomic: intent => {
+        buildAtomic: (intent, fallbackQuote?: typeof fetchAftermathQuote) => {
             canonical(intent.coinIn)
             canonical(intent.coinOut)
-            return backend.build({ ...intent, funding: 'addressBalance' })
+            return backend.build({ ...intent, funding: 'addressBalance' }, fallbackQuote)
         }
     } satisfies DexPort
     return { ...chain, backend }

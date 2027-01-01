@@ -8,6 +8,7 @@ import { acquirePathLock } from '../core/concurrency.ts'
 import { corridors, ledgerFor, type Corridor } from '../core/corridors.ts'
 import { appendTransition, isTerminal, latestStates, loadRecords, type LedgerRecord } from '../core/ledger.ts'
 import { acquire } from '../core/watchLock.ts'
+import { execQuoteTimeout, executionQuote, simulateSwap } from '../execution/corridor/execTimeout.ts'
 import { withPreSignRetry } from '../execution/corridor/preSignRetry.ts'
 import { assertValidLiveDepositAddress, loadPolicy, SUI_GAS_BUFFER_MIST } from '../execution/corridor/riskGuard.ts'
 import { executeSui, readTxReceipt, type TxReceipt } from '../execution/corridor/suiSwapAdapter.ts'
@@ -60,6 +61,7 @@ export async function exitPath1Production(o: {
     id: string; venue?: string; confirm?: boolean; config: KucoinSuiExecConfig; deps: ExitDeps
 }) {
     const { id, config, deps } = o
+    const timeoutMs = execQuoteTimeout(deps.execQuoteTimeoutMs)
     const corridor = deps.corridor ?? (o.venue !== undefined ? corridorFor(o.venue) : primary)
     const { ledgerPath: file, whitelistedSuiAddress: owner, proxyUrl } = config
     const locks: ReturnType<typeof acquire>[] = []
@@ -93,9 +95,9 @@ export async function exitPath1Production(o: {
         const [token] = matches
         const { exchange, chain } = adapters(corridor, { owner, proxyUrl, live }, deps)
         const marketData = {
-            ...clients, fetchAftermathQuote: chain.quote, fetchKucoinOrderbook: exchange.orderbook,
+            ...clients, fetchKucoinOrderbook: exchange.orderbook,
             fetchKucoinSymbol: exchange.market, fetchKucoinCurrencySui: exchange.network, fetchKucoinMidPrice: exchange.mid,
-            ...(deps.testPolicy && deps.publicClients)
+            ...(deps.testPolicy && deps.publicClients), fetchAftermathQuote: executionQuote(chain.quote, timeoutMs)
         }
         // A read-only KuCoin client cannot create an address when lookup misses.
         const addresses = live && corridor === primary ? validateAdapters(corridor).create(corridor, { owner, proxyUrl, live: false }) : exchange
@@ -161,15 +163,16 @@ export async function exitPath1Production(o: {
 
         const { backend } = chain
         let signed = false, submitted: string | undefined, builtDigest: string | undefined
-        let sendRaw = 0n
+        let sendRaw = 0n, swapping = false
         const gasFloor = reserveMist + SUI_GAS_BUFFER_MIST
         const adapter: SuiAdapter = {
             build: async intent => {
-                const built = await chain.buildAtomic(intent)
+                swapping = intent.kind === 'swap'
+                const built = await chain.buildAtomic(intent, marketData.fetchAftermathQuote)
                 builtDigest = built.digest || TransactionDataBuilder.getDigestFromBytes(built.bytes)
                 return built
             },
-            simulateTransaction: bytes => backend.simulateTransaction(bytes),
+            simulateTransaction: bytes => swapping ? simulateSwap(backend, bytes, timeoutMs) : backend.simulateTransaction(bytes),
             waitForTransaction: backend.waitForTransaction?.bind(backend),
             onSubmitted: digest => { submitted = digest },
             signAndExecute: async bytes => {
