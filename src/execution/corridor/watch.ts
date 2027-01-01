@@ -128,14 +128,21 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             const latency=latencyTick(profile.id,profile.exchange,ticks,d.latency)
             const {timeout,abort,deadline,bounded}=tickDeadline(signal,tickTimeoutMs)
             let report:Awaited<ReturnType<typeof scan>>|undefined
+            // Function-scoped so a routed execution remains visible across ticks.
+            var routedTradeId: string | undefined
+            let deferredByTrade = false
             let period=intervalSec, funds: Awaited<ReturnType<typeof levels>>, scanned = 0
             try {
                 // While a live trade is in flight and no slot can dispatch, skip CEX scanning to leave rate-limit headroom.
                 const activeSlots=slots.filter(s=>s.active).length
                 const dispatchable=paths.some(p=>!slots[p-1].active&&slots[p-1].cooldownUntil<=now())
-                if((streamRouter??router)?.busy(profile.exchange) || targets&&activeSlots>0&&!dispatchable)
-                    log('scan_deferred_active_trade',{tick:ticks,activeSlots})
-                else {
+                const venueBusy = (streamRouter??router)?.busy(profile.exchange)
+                deferredByTrade = !!(venueBusy || targets && activeSlots > 0 && !dispatchable)
+                if (deferredByTrade) {
+                    log('scan_deferred_active_trade', { tick:ticks, activeSlots,
+                        busyReason:venueBusy ? 'coordinator_venue_busy' : 'active_slots',
+                        activeTradeId:slots.find(s=>s.active)?.tradeId ?? routedTradeId ?? null })
+                } else {
                     if(!targets||now()-lastRefresh>=refreshTokensMin*60000){
                         const next=(await bounded(latency.run(()=>discover(symbols)))).filter(t=>valid(t.symbol)&&(symbols==='ALL'||symbols.includes(t.symbol)))
                         const previous=(targets??[]).map(t=>t.symbol), current=next.map(t=>t.symbol)
@@ -196,13 +203,16 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                                 returnSuiToCex:config.returnSuiToCex && path===1 && !funds?.native.retain,
                                 tradeId:tradeId(path,profile.id+':'+choice.asset,leg.usd,Date.now())}
                             const deps={config,corridor:profile,sharedWallet:true,publicClients:d.publicClients}
-                            const result=await latency.run(()=>execute(request,deps))
-                                .catch(error=>{log('execution_error',{reason:redactErrorMessage(error)});return undefined})
-                            if(!result)return false
-                            trades++
-                            slots[path-1].cooldownUntil=now()+cooldownSec*1000
-                            log('watch_trade',{state:result.state,reason:result.reason,symbol:target.symbol,path,usd:leg.usd})
-                            return live ? result.state==='settled' : result.state==='planned'
+                            routedTradeId = request.tradeId
+                            try {
+                                const result=await latency.run(()=>execute(request,deps))
+                                    .catch(error=>{log('execution_error',{reason:redactErrorMessage(error)});return undefined})
+                                if(!result)return false
+                                trades++
+                                slots[path-1].cooldownUntil=now()+cooldownSec*1000
+                                log('watch_trade',{state:result.state,reason:result.reason,symbol:target.symbol,path,usd:leg.usd})
+                                return live ? result.state==='settled' : result.state==='planned'
+                            } finally { routedTradeId = undefined }
                         }
                     }))
                 }
@@ -247,6 +257,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     timedOut:abort.reason?.message==='tick_timeout',...latency.counters})
                 log('watch_tick', tick)
                 if (snapshot && !signal.aborted) void snapshot({ ...tick, started:tickStart,
+                    deferred: !errors && (deferredByTrade || !report),
                     blocks: report ? [...transferBlocks, ...report.nativeBlocked] : undefined,
                     funds:beforeTrades===trades ? funds : undefined, price:streamRouter && !report?.suiPriceUsd ? undefined : report?.suiPriceUsd,
                     idle: !tick.activeSlots && !(streamRouter??router)?.busy(profile.exchange), trades })

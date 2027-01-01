@@ -26,7 +26,7 @@ const tick = (started: number) => ({
 })
 const account = { type: 'trade' as const, currency: 'SUI', available: '1', balance: '3' }
 
-test('watch reuses scan totals including locked funds, rate-limits SUI, and invalidates after trades', async t => {
+test('watch reuses scan totals including locked funds, rate-limits SUI, and refreshes after trades', async t => {
     const dir = temp(t)
     let now = Date.now(), calls = 0, warnings = 0
     const write = watchSnapshot(dir, one, { getAccounts: async currency => {
@@ -50,7 +50,7 @@ test('watch reuses scan totals including locked funds, rate-limits SUI, and inva
     await write(tick(now))
     assert.equal(calls, 2)
     await write({ ...tick(now), trades: 1, funds: undefined })
-    assert.deepEqual(read().watch.missing, [one.id])
+    assert.deepEqual(read().watch.missing, [])
     await write({ ...tick(now), trades: 1 })
     assert.equal(calls, 3)
     assert.equal(warnings, 0)

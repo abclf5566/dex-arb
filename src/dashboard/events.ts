@@ -10,7 +10,8 @@ const day = (at: number) => Math.floor((at + 28800000) / 86400000)
 
 export function materialWatch(watch: Status['watch']) {
     if (!watch) return
-    return [watch.complete, watch.missing, Object.entries(watch.scans).map(([id, s]) => [id, s.ready, s.scanned, s.blocks])]
+    return [watch.complete, watch.missing, watch.deferredByTrade,
+        Object.entries(watch.scans).map(([id, s]) => [id, s.ready, s.scanned, s.blocks])]
 }
 
 // Ignore clocks, sample times, per-tick latency, RSS and uptime. Price-derived total moves with the same threshold.

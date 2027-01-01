@@ -219,9 +219,11 @@ svg{width:100%;height:200px;display:block}
     $('alert').style.display = s.operations && s.operations.manualReconcileRequired === true ? 'block' : 'none';
     var src = { live: '餘額：即時', mixed: '餘額：即時＋帳本', ledger: '餘額：帳本快照' };
     var w = s.watch, source = $('source');
+    var inFlight = (s.operations && s.operations.inFlightCount > 0) || (w && w.missing.length > 0 &&
+      w.missing.every(function (id) { return (w.deferredByTrade || []).includes(id); }));
     source.className = 'badge' + (w && !w.complete ? ' bad' : '');
     source.textContent = w ? '引擎快照' + (w.oldest ? ' · 最早取樣 ' + taipei(w.oldest) : '') +
-      (w.complete ? '' : s.operations && s.operations.inFlightCount ? ' · 交易在途，暫停估值' :
+      (w.complete ? '' : inFlight ? ' · 交易在途，暫停估值' :
         ' · 資料過期或不足，暫停估值 ' + w.missing.join('、')) : src[s.capital && s.capital.balanceSource] || '';
     renderCapital(s.capital); renderOps(s); renderTrades(s.recentTrades || []);
   }
