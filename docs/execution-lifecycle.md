@@ -216,7 +216,7 @@ node scripts/latency-report.ts --since 2027-01-01T00:00:00Z --until 2027-01-02T0
   排隊的實盤請求優先於掃描。準備下單時暫停同資產掃描，以 `AbortController` 取消在途與排隊的掃描，其他掃描的併發上限減半。
   `src/execution/corridor/suiClients.ts` 為實盤與掃描各建獨立的 `SuiGraphQLClient`。
 - `scripts/latency-report.ts` 依 `latency_exec_queue`（`waitMs`、`kind`）彙整 `execQueueWaitMs` 的 p50／p90／p99。
-  非主要走廊沿用原本直接呼叫的執行報價與餘額查詢，記錄 limited=false、waitMs=0，納入分布但未取得限流名額。
+  啟用 `--stream-dispatch` 時，四條走廊共用同一個限流器。各所的執行重報價、換幣模擬與簽送、實盤餘額查詢都走 `execution` 級，享有保留名額、優先於掃描，並記錄 `latency_exec_queue`。四所的 Aftermath 請求共用併發上限與 429/5xx 退避機制。
   派發後若缺少目標、已停止、資金池不足或資產暫停，會記錄選中後受阻。複核受阻只記在 `latency_requote`。
   `latency_selected_blocked`（`asset`、`path`、`venue`、`reason`、`tickId`）與複核未通過的事件一併計入 `blockedShare`。
   每輪逾時以 `timedOutShare` 為主指標，依 `latency_tick` 中 `timedOut` 為 true 的比例計算。

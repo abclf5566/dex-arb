@@ -14,7 +14,7 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
 - `src/cex/`：交易所註冊表（`registry.ts`）、各所轉接器、共用下單、費率、限流與錯誤；新增交易所見 [adding-a-cex.md](docs/adding-a-cex.md)。
 - `src/adapters/`：把走廊綁定到 CEX 與 Sui 轉接器。
 - `src/execution/corridor/`：各所共用監控、兩條交易路徑、風控、Path 2 充值轉帳與結算。多走廊間隔 3 秒啟動，每輪預設逾時 60 秒。
-  `--stream-dispatch` 啟用 `watchStream.ts` 與按資產派單的 `streamCoordinator.ts`，由 `suiClients.ts` 分開掃描與實盤的 GraphQL 用戶端。
+  `--stream-dispatch` 啟用 `watchStream.ts` 與按資產派單的 `streamCoordinator.ts`，由 `suiClients.ts` 分開掃描與實盤的 GraphQL 用戶端。四所的執行重報價、模擬與簽送、實盤餘額查詢共用同一限流器的 `execution` 級，並記錄 `latency_exec_queue`。
   R2 隨 `--stream-dispatch` 啟用，並行評估 Path 1/2，四所共用 Aftermath 併發上限與 429/5xx 退避，掃描報價預設 3.5 秒逾時。
   簽名前的 Aftermath 執行報價與換幣模擬預設 5 秒逾時（`--exec-quote-timeout-ms`，3000–10000 ms），不受 `--stream-dispatch` 影響。
 - `src/execution/sui/`：Sui 交易建置、送出與錢包金鑰載入。

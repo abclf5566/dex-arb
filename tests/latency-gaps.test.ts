@@ -138,19 +138,18 @@ test('later split trials share one timeout and preserve the original rejection o
     assert.deepEqual(events('scan_quote_timeout').map(e => [e.timeoutMs,e.tickId]),[[10000,primary.id+':1']])
 })
 
-function stream(t:TestContext) {
-    const {ledgerPath} = fixture(t)
+function stream(t:TestContext, limiter = createPriorityLimiter()) {
+    const {ledgerPath,deps:{sui:backend}} = fixture(t)
     const options:WatchOptions = {ledgerPath,live:false,disableCircuitBreaker:false,maxTicks:1,streamDispatch:true,
         paths:[1],usd:50,minEdgeBps:50,maxSlippageBps:50}
     const { sink, events } = capture()
-    const limiter = createPriorityLimiter()
     const slots:number[] = []
     const publicClients = market(async (_from,_to,amount,opts) => {
         if (opts?.timeoutMs === 5000) slots.push(limiter.stats().activeExec)
         return {protocols:['Momentum'],coinOutRaw:amount*12n/10n}
     })
     const deps:WatchDeps = {publicClients,discoverTargets:async () => [first.target],latency:sink,log:() => {},limiter}
-    return {options,deps,events,slots,limiter}
+    return {options,deps,events,slots,limiter,backend}
 }
 
 test('real primary stream engine acquires one execution slot for the requote', async t => {
@@ -162,27 +161,126 @@ test('real primary stream engine acquires one execution slot for the requote', a
     assert.equal(events('requote')[0].result,'passed')
 })
 
-test('Gate stream uses its bound session quote without acquiring a slot, legacy stays silent', async t => {
-    const {options,deps,events,slots,limiter} = stream(t)
-    const active:number[] = []
-    t.mock.method(globalThis,'fetch',async () => {
-        active.push(limiter.stats().activeExec)
-        return Response.json({coinOut:{amount:'120n'},routes:[{paths:[{protocolName:'Momentum'}]}]})
-    })
-    deps.corridor = corridorFor('gate')
+const venues = ['gate','bitget','bybit','kucoin']
+
+function mockAftermath(t:TestContext) {
+    return t.mock.method(globalThis,'fetch',async () =>
+        Response.json({coinOut:{amount:'120n'},routes:[{paths:[{protocolName:'Momentum'}]}]}))
+}
+
+for (const venue of venues) test(venue+' stream binds execution clients and legacy leaves the limiter idle', async t => {
+    const {options,deps,events,slots,limiter,backend} = stream(t)
+    const fetch = mockAftermath(t)
+    const run = t.mock.method(limiter,'run')
+    deps.corridor = corridorFor(venue)
+    deps.createSuiAdapter = () => backend
     deps.executePath1 = async (request,ctx) => {
-        const config = {...defaults,...ctx!.config}
-        const bound = session(config,ctx!,1,request,true)
+        const bound = session({...defaults,...ctx!.config},ctx!,1,request,true)
+        if (ctx!.streamDispatch) {
+            assert.equal(bound.backend,backend)
+            assert.ok(ctx!.balance)
+            assert.equal(bound.chain.balance,ctx!.balance)
+        }
         await bound.marketData.fetchAftermathQuote(asset,sui,100n)
         return {tradeId:request.tradeId!,path:1,symbol:first.symbol,usd:request.usd,at:Date.now(),dryRun:true,state:'planned'}
     }
-    await runWatchLoop(options,deps)
-    assert.deepEqual(slots,[])
-    assert.deepEqual(active,[0])
-    assert.deepEqual(events('exec_queue').map(e => [e.venue,e.kind,e.waitMs,e.limited]),[['gate','requote_aftermath',0,false]])
-    await runWatchLoop({...options,streamDispatch:false},deps)
-    assert.deepEqual(active,[0,0])
-    assert.equal(events('exec_queue').length,1)
+    assert.equal((await runWatchLoop(options,deps)).trades,1)
+    assert.deepEqual(slots,[1])
+    assert.equal(fetch.mock.callCount(),0)
+    const queue = events('exec_queue')
+    assert.deepEqual(queue.map(e => [e.venue,e.kind,e.limited]),[[venue,'requote_aftermath',undefined]])
+    assert.equal(typeof queue[0].waitMs,'number')
+
+    const calls = run.mock.callCount()
+    assert.equal((await runWatchLoop({...options,streamDispatch:false},deps)).trades,1)
+    assert.equal(run.mock.callCount(),calls)
+    assert.deepEqual(events('exec_queue'),queue)
+    assert.deepEqual(slots,venue === primary.exchange ? [1,0] : [1])
+    assert.equal(fetch.mock.callCount(),venue === primary.exchange ? 0 : 1)
+})
+
+async function boundRequotes(limiter:NonNullable<WatchDeps['limiter']>, fetchQuote:typeof clients.fetchAftermathQuote) {
+    const { wrapAftermathQuote } = await import('../src/execution/corridor/suiClients.ts')
+    const {sink,events} = capture()
+    const requotes = venues.map(venue => {
+        const corridor = corridorFor(venue)
+        const tick = latencyTick(corridor.id,venue,1,sink)
+        const publicClients = market((from,to,amount,opts) => wrapAftermathQuote(
+            signal => fetchQuote(from,to,amount,{...opts,signal}),limiter,'execution','requote_aftermath',asset,opts?.signal))
+        const bound = session(defaults,{corridor,streamDispatch:true,publicClients},1,first,true)
+        return () => tick.run(() => bound.marketData.fetchAftermathQuote(asset,sui,100n))
+    })
+    return {requotes,events}
+}
+
+test('Gate execution uses a reserved slot ahead of queued scans', async t => {
+    mockAftermath(t)
+    const limiter = createPriorityLimiter({maxConcurrency:4,executionReserve:1})
+    const order:string[] = []
+    const {requotes:[gate],events} = await boundRequotes(limiter,async () => {
+        order.push('gate')
+        assert.equal(limiter.stats().activeExec,1)
+        return {protocols:['Momentum'],coinOutRaw:120n}
+    })
+    let release!:() => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const scans = Array.from({length:5},(_,i) => limiter.run({tier:'scan',kind:'scan_aftermath',service:'aftermath'},async () => {
+        order.push('scan'+i)
+        await pending
+    }))
+    try {
+        assert.equal(limiter.stats().activeScan,3)
+        assert.equal(limiter.stats().queuedScan,2)
+        await gate()
+        assert.deepEqual(order,['scan0','scan1','scan2','gate'])
+        const queue = events('exec_queue')
+        assert.deepEqual(queue.map(e => [e.venue,e.kind]),[['gate','requote_aftermath']])
+        assert.equal(typeof queue[0].waitMs,'number')
+    } finally {
+        release()
+        await Promise.all(scans)
+    }
+    assert.equal(order.length,6)
+})
+
+test('four venues share the ten-request Aftermath cap across scans and execution', async t => {
+    const fetch = mockAftermath(t)
+    const limiter = createPriorityLimiter({serviceLimits:{aftermath:10}})
+    let active = 0, peak = 0
+    async function quote() {
+        peak = Math.max(peak,++active)
+        await Promise.resolve()
+        active--
+        return {protocols:['Momentum'],coinOutRaw:120n}
+    }
+    const {requotes,events} = await boundRequotes(limiter,quote)
+    const scans = Array.from({length:3},() => limiter.run({tier:'scan',kind:'scan_aftermath',service:'aftermath'},quote))
+    await Promise.all([...scans,...requotes.flatMap(requote => Array.from({length:3},requote))])
+    assert.equal(fetch.mock.callCount(),0)
+    assert.equal(peak,10)
+    for (const venue of venues) assert.equal(events('exec_queue').filter(e => e.venue === venue).length,3)
+})
+
+test('four stream venues reserve funds only once for the same Path 1 asset', async t => {
+    mockAftermath(t)
+    const { streamCoordinator } = await import('../src/execution/corridor/streamCoordinator.ts')
+    const limiter = createPriorityLimiter()
+    const streamRouter = streamCoordinator(venues.length,{limiter})
+    const submit = t.mock.method(streamRouter,'submitAsset')
+    let executions = 0
+    const results = await Promise.all(venues.map(venue => {
+        const {options,deps} = stream(t,limiter)
+        deps.corridor = corridorFor(venue)
+        deps.streamRouter = streamRouter
+        deps.executePath1 = async request => {
+            executions++
+            return {tradeId:request.tradeId!,path:1,symbol:first.symbol,usd:request.usd,at:Date.now(),dryRun:true,state:'planned'}
+        }
+        return runWatchLoop(options,deps)
+    }))
+    assert.equal(submit.mock.callCount(),venues.length)
+    assert.equal(executions,1)
+    assert.equal(results.reduce((sum,result) => sum+result.trades,0),1)
 })
 
 test('pool rejection after selection logs one block and no requote', async t => {

@@ -1,4 +1,4 @@
-import { observation } from '../../core/latencyLog.ts'
+import { sui } from '../../adapters/sui.ts'
 import { executionQuote } from './execTimeout.ts'
 import { bindWithMocks, primary, validateAdapters } from '../../adapters/index.ts'
 import { exposure, ledgerFor, inventory } from '../../core/corridors.ts'
@@ -26,19 +26,10 @@ export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2,
     }
     const api = { ...clients, ...deps.publicClients }
     const options = { owner, proxyUrl: c.proxyUrl, live }
-    const { exchange, chain } = bindWithMocks(profile, options, deps, api)
-    if (deps.streamDispatch && profile !== primary) {
-        const { quote, balance } = chain
-        function bypass(kind:string) {
-            observation()?.emit('latency_exec_queue', { kind, waitMs:0, limited:false })
-        }
-        chain.quote = (...args) => {
-            bypass('requote_aftermath')
-            return quote(...args)
-        }
-        chain.balance = (...args) => {
-            bypass('exec_graphql')
-            return balance(...args)
+    let { exchange, chain } = bindWithMocks(profile, options, deps, api)
+    if (deps.streamDispatch === true && profile !== primary) {
+        if (deps.sui || deps.balance || deps.publicClients) {
+            chain = sui(profile, options, deps.sui, deps.balance, api.fetchAftermathQuote)
         }
     }
     const fetchAftermathQuote = deps.resumeDeposit ? chain.quote : executionQuote(chain.quote, deps.execQuoteTimeoutMs)
