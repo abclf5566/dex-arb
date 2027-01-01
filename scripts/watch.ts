@@ -10,7 +10,7 @@ import { primary } from '../src/adapters/index.ts'
 import { policyFor } from '../src/cex/registry.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
 import { coordinator } from '../src/execution/corridor/coordinator.ts'
-import { runCli } from './exec-kucoin-sui.ts'
+import { runCli, streamLimits } from './exec-kucoin-sui.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 
 // Carry forward the original systemd flags without ever sharing a ledger across corridors.
@@ -76,11 +76,13 @@ async function main() {
         }
     }
     const { values } = parseArgs({ args, strict: false, allowPositionals: true, options: {
-        'stream-dispatch': { type: 'boolean' }, 'coordinator-wait-ms': { type: 'string' }
+        'stream-dispatch': { type: 'boolean' }, 'coordinator-wait-ms': { type: 'string' },
+        'aftermath-concurrency': { type: 'string' }, 'scan-quote-timeout-ms': { type: 'string' }
     } })
     const wait = values['coordinator-wait-ms']
     const coordinatorWaitMs = coordinatorWait(wait === undefined ? undefined : Number(wait))
-    const limiter = values['stream-dispatch'] === true ? createPriorityLimiter() : undefined
+    const { aftermathConcurrency } = streamLimits(values)
+    const limiter = values['stream-dispatch'] === true ? createPriorityLimiter({ serviceLimits: { aftermath: aftermathConcurrency } }) : undefined
     const router = !limiter && profiles.length > 1 ? coordinator(profiles.length) : undefined
     const streamRouter = limiter && streamCoordinator(profiles.length, { waitMs: coordinatorWaitMs, limiter })
     const returnSuiToCex = !!(router || streamRouter || profiles.some(c=>policyFor(c.exchange).returnSuiToCex))

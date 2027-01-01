@@ -1,4 +1,4 @@
-import { createPriorityLimiter } from '../../core/priorityLimiter.ts'
+import { aftermathConcurrency, createPriorityLimiter } from '../../core/priorityLimiter.ts'
 import { coordinatorWait, streamCoordinator } from './streamCoordinator.ts'
 import { createRoleSuiGraphql } from './suiClients.ts'
 import { runStreamTick } from './watchStream.ts'
@@ -28,6 +28,8 @@ import { tickReport } from './watchReport.ts'
 export type { WatchDeps, WatchOptions }
 
 export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions,d:WatchDeps={}){
+    const aftermath=aftermathConcurrency(o.aftermathConcurrency)
+    const scanQuoteTimeoutMs=clients.scanQuoteTimeout(o.scanQuoteTimeoutMs)
     const {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
         profile,adapter,funding,limits,limit,proxyUrl,sizing,config}=watchSetup(o,d)
     const now=d.now??Date.now
@@ -49,7 +51,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const publicApi = { ...clients, fetchKucoinOrderbook: exchange.orderbook, ...observeFees(exchange,log),
         fetchAftermathQuote: chain.quote, fetchKucoinMidPrice: exchange.mid, ...d.publicClients }
     const router=o.streamDispatch===true ? undefined : d.router
-    const limiter=o.streamDispatch===true ? d.limiter??createPriorityLimiter() : undefined
+    const limiter=o.streamDispatch===true ? d.limiter??createPriorityLimiter({serviceLimits:{aftermath}}) : undefined
     const waitMs=limiter ? coordinatorWait(o.coordinatorWaitMs) : undefined
     const streamRouter=limiter ? d.streamRouter??streamCoordinator(1,{waitMs,limiter,now}) : undefined
     const ownedRouter=d.streamRouter ? undefined : streamRouter
@@ -170,7 +172,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                             report=await latency.run(()=>runStreamTick({
                                 args,d,profile,config,streamRouter,limiter,execGql,signal,bounded,tickId:profile.id+':'+ticks,latency,log,now,slots,
                                 get blocked(){return blocked},get remaining(){return remaining},getRemaining(){check();return remaining},
-                                pulse:lock.pulse,onResult,onError
+                                pulse:lock.pulse,onResult,onError,scanQuoteTimeoutMs
                             }))
                         } else report=await bounded(latency.run(()=>scan(...args)))
                     }

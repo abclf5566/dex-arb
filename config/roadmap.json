@@ -28,8 +28,13 @@
   },
   "inProgress": [
     {
+      "id": "RM-053",
+      "title": "R2 已完成 Path 1/2 並行評估、Aftermath 四所共用併發上限與 429/5xx 退避、3.5 秒掃描報價逾時，與 R1 合併隨 --stream-dispatch 待東京部署驗證",
+      "status": "in_progress"
+    },
+    {
       "id": "RM-052",
-      "title": "R1 --stream-dispatch 串流派發、依 asset 分組的 coordinator、實盤優先限流器與獨立 GraphQL 用戶端，待東京部署並啟動新舊模式 24 小時對照",
+      "title": "R1 --stream-dispatch 串流派發、依 asset 分組的 coordinator、實盤優先限流器與獨立 GraphQL 用戶端，老闆取消 24 小時等待，與 R2 合併部署，待東京驗證",
       "status": "in_progress"
     },
     {
@@ -106,11 +111,6 @@
     }
   ],
   "backlog": [
-    {
-      "id": "RM-053",
-      "title": "R2 Path 1/2 並行評估、Aftermath 四所共用併發上限與 429/5xx 退避、掃描逾時降至 3–4 秒",
-      "status": "planned"
-    },
     {
       "id": "RM-042",
       "title": "下一輪：新增 gate，資金流程相關檔案有改、但 adapterRevision 沒動時就失敗，除非有明確的豁免標記",

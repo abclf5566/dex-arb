@@ -3,11 +3,24 @@ import type { AftermathQuote } from './types.ts'
 import { tagServiceError } from '../../execution/corridor/preSignRetry.ts'
 export { fetchKucoinCurrencySui, fetchKucoinSymbol, fetchKucoinOrderbook, fetchKucoinMidPrice } from '../../cex/kucoinMarkets.ts'
 
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+export type AftermathRequestOptions = { timeoutMs?: number; signal?: AbortSignal; onStatus?: (status: number) => void }
+export const DEFAULT_SCAN_QUOTE_TIMEOUT_MS = 3500
+
+export function scanQuoteTimeout(value = DEFAULT_SCAN_QUOTE_TIMEOUT_MS): number {
+  if (!Number.isFinite(value) || value < 3000 || value > 4000) throw Error('invalid_scan_quote_timeout')
+  return value
+}
+
+async function request<T>(url: string, options: RequestInit = {}, reqOpts?: AftermathRequestOptions): Promise<T> {
   const service = 'aggregator(' + new URL(url).host + ')'
   try {
-    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(10000) })
+    const timeoutMs = reqOpts?.timeoutMs ?? 10000
+    // The CLI accepts fractional milliseconds, while Node requires an integer delay.
+    const timeout = AbortSignal.timeout(Math.round(timeoutMs))
+    const fetchSignal = reqOpts?.signal ? AbortSignal.any([reqOpts.signal, timeout]) : timeout
+    const response = await fetch(url, { ...options, signal: fetchSignal })
     countRequest('aftermath',response.status)
+    reqOpts?.onStatus?.(response.status)
     if (!response.ok) throw Error(service + '_request_failed: HTTP ' + response.status)
     return await response.json()
   } catch (error) {
@@ -15,7 +28,8 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     throw tagServiceError(service, error)
   }
 }
-export async function fetchAftermathQuote(coinInType: string, coinOutType: string, coinInRaw: bigint): Promise<AftermathQuote> {
+export async function fetchAftermathQuote(coinInType: string, coinOutType: string, coinInRaw: bigint,
+  reqOpts?: AftermathRequestOptions): Promise<AftermathQuote> {
   if (coinInRaw <= 0n) throw Error('Invalid input')
   const data = await request<{
     coinOut: { amount: string }
@@ -24,7 +38,7 @@ export async function fetchAftermathQuote(coinInType: string, coinOutType: strin
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ coinInType, coinOutType, coinInAmount: String(coinInRaw) + 'n' })
-  })
+  }, reqOpts)
   const amount = data?.coinOut?.amount
   if (typeof amount !== 'string' || !/^[0-9]+n?$/.test(amount)) throw Error('Invalid Aftermath quote')
   const coinOutRaw = BigInt(amount.replace(/n$/, ''))

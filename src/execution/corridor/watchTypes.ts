@@ -16,6 +16,8 @@ export interface WatchOptions {
     concurrency?:number
     tickTimeoutMs?:number
     streamDispatch?: boolean
+    aftermathConcurrency?: number
+    scanQuoteTimeoutMs?: number
     coordinatorWaitMs?: number
     returnSuiToCex?: boolean
     intervalSec?: number

@@ -202,10 +202,22 @@ node scripts/latency-report.ts --since 2027-01-01T00:00:00Z --until 2027-01-02T0
 - 派發時在同一段同步程式碼內鎖定 asset 並佔用資金，中間沒有 `await`。已開始的交易只綁程序停止 signal，單輪掃描逾時不會中止交易。
 - 各走廊共用 `src/core/priorityLimiter.ts`，分 `execution` 與 `scan` 兩級。預設 `maxConcurrency=12`，其中 `executionReserve=3` 不可供掃描使用。
   排隊的實盤請求優先於掃描。準備下單時暫停同資產掃描，以 `AbortController` 取消在途與排隊的掃描，其他掃描的併發上限減半。
-  `src/execution/corridor/suiClients.ts` 為實盤與掃描各建獨立的 `SuiGraphQLClient`。限流器保留 R2 共用服務上限與 429/5xx 退避介面。
+  `src/execution/corridor/suiClients.ts` 為實盤與掃描各建獨立的 `SuiGraphQLClient`。
 - `scripts/latency-report.ts` 依 `latency_exec_queue`（`waitMs`、`kind`）彙整 `execQueueWaitMs` 的 p50／p90／p99。
   `latency_selected_blocked`（`asset`、`path`、`venue`、`reason`、`tickId`）與複核未通過的事件一併計入 `blockedShare`。
   每輪逾時以 `timedOutShare` 為主指標，依 `latency_tick` 中 `timedOut` 為 true 的比例計算。
+
+### R2 並行路徑評估、Aftermath 共用上限與掃描逾時
+
+R2 隨 `--stream-dispatch` 啟用。關閉時恢復逐條路徑評估、整輪掃描後派發與 10 秒報價逾時，不套用共用限流與退避。
+
+- ③ 同一資產的 Path 1 與 Path 2 以 `Promise.allSettled` 同時評估，單邊失敗不影響另一邊。
+  每個資產的充提狀態、市場規格與訂單簿只抓一次，每輪只查一次 SUI 中間價。各路徑仍由 `dynamicSizing.ts` 依序評估金額級距。
+- 四所的掃描與執行共用 Aftermath 併發上限（`--aftermath-concurrency`，預設 10，最小 2），沿用 `execution` 保留名額與插隊規則。
+  收到 HTTP 429／5xx 時，後續掃描請求依連續錯誤次數指數退避，預設從 250 ms 起算，上限 5000 ms，再加入 jitter（取 50%–100%）。
+  `latency_tick` 以 `aftermath429`／`aftermath5xx` 分別計數，每次退避另以 `latency_service_backoff` 記錄狀態碼、連續次數與等待毫秒數。
+- 掃描報價預設逾時 3.5 秒（`--scan-quote-timeout-ms`，範圍 3000–4000 ms，預設 3500 ms）。
+  Aftermath 將掃描取消與逾時合併為 `AbortSignal`，傳入底層 `fetch` 以中止請求。執行前重報價維持 10 秒。
 
 ### ④ 兩腿並發暫緩與已知競態紀錄
 

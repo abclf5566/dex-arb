@@ -19,6 +19,7 @@ type StreamTick = {
     config: ReturnType<typeof watchSetup>['config']
     streamRouter: NonNullable<WatchDeps['streamRouter']>
     limiter: PriorityLimiter
+    scanQuoteTimeoutMs: number
     execGql: ReturnType<typeof createRoleSuiGraphql>
     signal: AbortSignal
     bounded: ReturnType<typeof tickDeadline>['bounded']
@@ -100,8 +101,10 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
                     const execute = path === 1 ? d.executePath1 ?? executePath1 : d.executePath2 ?? executePath2
                     const request = { tradeId: id, symbol: target.symbol, target, usd: leg.usd, dryRun: !live,
                         returnSuiToCex: path === 1 && returnSuiToCex }
-                    const fetchAftermathQuote: typeof api.fetchAftermathQuote = (...params) =>
-                        wrapAftermathQuote(() => api.fetchAftermathQuote(...params), limiter, 'execution', 'requote_aftermath', asset, signal)
+                    const fetchAftermathQuote: typeof api.fetchAftermathQuote = (from, to, amount) =>
+                        wrapAftermathQuote(sig => api.fetchAftermathQuote(from, to, amount, {
+                            signal: sig, onStatus: status => limiter.reportServiceStatus('aftermath', status)
+                        }), limiter, 'execution', 'requote_aftermath', asset, signal)
                     const result = await latency.run(() => execute(request, {
                         config, corridor: profile, sharedWallet: true, sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live),
                         balance: execGql.readBalance, publicClients: { ...d.publicClients, fetchAftermathQuote }
@@ -118,7 +121,9 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
     }
 
     streamRouter.registerTick(venue, tickId, targets.map(t => t.coinType))
-    const stream = scanStream(targets, paths, size, threshold, api, abort, cache, workers, returnSuiToCex, { ...options, limiter, now })
+    const stream = scanStream(targets, paths, size, threshold, api, abort, cache, workers, returnSuiToCex, {
+        ...options, limiter, now, parallelPaths: true, scanQuoteTimeoutMs: ctx.scanQuoteTimeoutMs
+    })
     let report: ScanReport
     try {
         while (true) {

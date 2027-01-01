@@ -1,4 +1,6 @@
 import { coordinatorWait } from '../src/execution/corridor/streamCoordinator.ts'
+import { aftermathConcurrency } from '../src/core/priorityLimiter.ts'
+import { scanQuoteTimeout } from '../src/strategies/kucoin-sui-arb/clients.ts'
 import { ledgerFor } from '../src/core/corridors.ts'
 import { realpathSync } from 'node:fs'
 import { proxyFor } from '../src/cex/ccxtFactory.ts'
@@ -14,14 +16,27 @@ type ExitResult = Awaited<ReturnType<typeof exitPath1Production>> & { state?: ne
 export function tickTimeoutMs(seconds: string | undefined, routed: boolean) {
     return Number(seconds ?? (routed ? 60 : 30)) * 1000
 }
+export function streamLimits(values: { 'aftermath-concurrency'?: string | boolean; 'scan-quote-timeout-ms'?: string | boolean }) {
+    const concurrency = values['aftermath-concurrency'], timeout = values['scan-quote-timeout-ms']
+    return {
+        aftermathConcurrency: aftermathConcurrency(concurrency === undefined ? undefined : Number(concurrency)),
+        scanQuoteTimeoutMs: scanQuoteTimeout(timeout === undefined ? undefined : Number(timeout))
+    }
+}
 export async function runCli(args:string[], deps: Parameters<typeof exitPath1Production>[0]['deps'] = {}) {
     try {
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
-        if (args.some((arg,i) => arg === '--coordinator-wait-ms' && (!args[i+1] || args[i+1].startsWith('-'))))
-            throw Error('invalid_coordinator_wait')
+        for (const [name, reason] of [
+            ['--coordinator-wait-ms', 'invalid_coordinator_wait'],
+            ['--aftermath-concurrency', 'invalid_aftermath_concurrency'],
+            ['--scan-quote-timeout-ms', 'invalid_scan_quote_timeout']
+        ]) {
+            if (args.some((arg,i) => arg === name && (!args[i+1] || args[i+1].startsWith('-')))) throw Error(reason)
+        }
         const { values: v } = parseArgs({
             args, options: {
                 'stream-dispatch':flag, 'coordinator-wait-ms':str,
+                'aftermath-concurrency':str, 'scan-quote-timeout-ms':str,
                 preflight:flag, proxy:str, concurrency:str,'tick-timeout-sec':str,'depth-safety-multiplier':str,'depth-band-bps':str,
                 'return-sui-to-cex': flag, 'atomic-deposit-ptb': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str,
                 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
@@ -31,6 +46,7 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
             }
         });
         const streamDispatch = v['stream-dispatch'] === true
+        const limits = streamLimits(v)
         const coordinatorWaitMs = coordinatorWait(v['coordinator-wait-ms'] === undefined ? undefined : Number(v['coordinator-wait-ms']))
         if (v['atomic-deposit-ptb']) warnDeprecatedDepositFlag()
         if (v['confirm-over-limit']) warnDeprecatedConfirmOverLimitFlag()
@@ -74,7 +90,7 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
             if (simulations) throw Error('invalid_arguments')
             const paths = v.paths ?? '1,2'
             if (!['1','2','1,2'].includes(paths)) throw Error('invalid_paths')
-            return await runWatchLoop({ ...config, preflight:v.preflight, live: !!v.live, streamDispatch, coordinatorWaitMs,
+            return await runWatchLoop({ ...config, ...limits, preflight:v.preflight, live: !!v.live, streamDispatch, coordinatorWaitMs,
                 usd: Number(v.usd), paths: paths.split(',').map(Number) as (1|2)[],
                 symbols: ! (v.symbols === undefined || v.symbols === 'ALL') ? v.symbols.split(',') : 'ALL',
                 concurrency:Number(v.concurrency??6),tickTimeoutMs:tickTimeoutMs(v['tick-timeout-sec'], !!(streamDispatch ? deps.streamRouter : deps.router)),
@@ -108,7 +124,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
 catch (err) {
     const message = redactErrorMessage(err)
     console.log(JSON.stringify({ state: 'aborted', reason: err instanceof Error && ['invalid_proxy','invalid_concurrency','invalid_tick_timeout',
-                'invalid_coordinator_wait',
+                'invalid_coordinator_wait', 'invalid_aftermath_concurrency', 'invalid_scan_quote_timeout',
                 'invalid_refresh_interval','invalid_deposit_address','invalid_interval','invalid_cooldown','invalid_symbols','invalid_paths',
                 'watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required',
                 'live_switches_disabled', 'exit_path1_only', 'exit_state_mismatch', 'no_wallet_inventory', 'insufficient_gas_reserve',

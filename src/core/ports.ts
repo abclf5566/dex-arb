@@ -55,7 +55,9 @@ export type AtomicIntent = {
 }
 export interface DexPort {
     balance(owner: string, assetId: string): Promise<bigint>
-    quote(input: string, output: string, raw: bigint): Promise<{ coinOutRaw: bigint }>
+    quote(input: string, output: string, raw: bigint, options?: {
+        timeoutMs?: number; signal?: AbortSignal; onStatus?: (status: number) => void
+    }): Promise<{ coinOutRaw: bigint }>
     canonical(assetId: string): string
     buildAtomic(intent: AtomicIntent): Promise<{ bytes: Uint8Array; onChainMinOutRaw: bigint; completeRoute?: unknown; digest?: string }>
 }
