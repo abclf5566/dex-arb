@@ -15,7 +15,7 @@ import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 
 const profile = corridorFor('mexc')
 const owner = '0x' + '12'.repeat(32), address = '0x' + '34'.repeat(32)
-const options = { owner, live: true, proxyUrl: 'direct' }
+const options = { owner, live: true, proxyUrl: 'direct', sleep: async () => {} }
 const credentials = { apiKey: 'test-api-key', apiSecret: 'test-secret' }
 const symbol = 'SUI-USDT'
 const pair = (baseAsset: string) => ({
@@ -33,7 +33,7 @@ const order = { symbol, side: 'sell', type: 'market', size: '1.239', clientOid: 
 function fixture(send: Transport, live = true, marketSymbols = symbols) {
     const seen: string[] = []
     const invoke = mexcApi(live, async () => Response.json({ symbols: marketSymbols }), {
-        credentials, sleep: async () => {},
+        credentials, sleep: options.sleep,
         transport: async (method, path, headers, body) => {
             seen.push(method + ' ' + path.split('?')[0])
             if (path.includes('/exchangeInfo')) return reply({ symbols: marketSymbols })
@@ -61,16 +61,12 @@ test('CCXT loads spot only and caches exchangeInfo and currency config per clien
         const markets = mexcMarkets(shared, true)
         assert.deepEqual(await mexcSpotPairs(shared), ['SUI-USDT', 'ABC-USDT'])
         const rules = await markets.market(symbol)
-        assert.equal(rules.baseIncrement, '0.01')
-        assert.equal(rules.priceIncrement, '0.0001')
-        assert.equal(rules.quoteIncrement, '0.0001')
-        assert.equal(rules.minFunds, '1')
-        assert.equal(rules.takerFeeBps, 5)
+        assert.deepEqual([rules.baseIncrement, rules.priceIncrement, rules.quoteIncrement], ['0.01', '0.0001', '0.0001'])
+        assert.deepEqual([rules.minFunds, rules.takerFeeBps], ['1', 5])
         assert.equal((await markets.market('OFF-USDT')).enableTrading, false)
         const network = await markets.network('SUI')
         assert.equal(network?.contractAddress, SUI_TOKEN.coinType)
-        assert.equal(network?.withdrawalMinFee, '0.1')
-        assert.equal(network?.withdrawalMinSize, '1')
+        assert.deepEqual([network?.withdrawalMinFee, network?.withdrawalMinSize], ['0.1', '1'])
         assert.equal((await markets.network('ABC'))?.contractAddress, '0xAbC::token::T')
     })
     assert.ok(!seen.some(p => p.includes('contract/detail')))
@@ -107,12 +103,8 @@ test('spot account totals use free + locked and no internal transfer', async () 
 
 test('GET by coin accepts Sui in either field and never creates a missing address', async () => {
     const rows = [
-        [{ network: 'ETH', address: owner }, { network: 'Sui', address }],
-        [{ netWork: 'sui', address }],
-        [{ network: 'other', netWork: 'SUI', address }],
-        [],
-        [{ network: 'BTC', address }],
-        [{ network: 'SUI', address: owner }],
+        [{ network: 'ETH', address: owner }, { network: 'Sui', address }], [{ netWork: 'sui', address }],
+        [{ network: 'other', netWork: 'SUI', address }], [], [{ network: 'BTC', address }], [{ network: 'SUI', address: owner }],
     ]
     const { exchange, seen } = fixture(async (_, path) => {
         const params = new URL(path, 'https://test.invalid').searchParams
@@ -122,8 +114,7 @@ test('GET by coin accepts Sui in either field and never creates a missing addres
         return reply(rows.shift())
     }, false)
     for (let i = 0; i < 3; i++) assert.equal(await exchange.depositAddress('SUI', owner), address)
-    await assert.rejects(exchange.depositAddress('SUI', owner), /deposit_address_missing/)
-    await assert.rejects(exchange.depositAddress('SUI', owner), /deposit_address_missing/)
+    for (let i = 0; i < 2; i++) await assert.rejects(exchange.depositAddress('SUI', owner), /deposit_address_missing/)
     await assert.rejects(exchange.depositAddress('SUI', owner), /invalid_deposit_address/)
     assert.deepEqual(seen, Array(6).fill('GET /api/v3/capital/deposit/address'))
 })
@@ -177,6 +168,7 @@ test('orders floor before submission, enforce 1 USDT and keep the client ID for 
         const params = new URL(path, 'https://test.invalid').searchParams
         if (method === 'GET') {
             assert.equal(params.get('orderId'), '123')
+            if (path.includes('/myTrades')) return reply([{ symbol: 'SUIUSDT', orderId: '123', commission: '0.001', commissionAsset: 'USDT' }])
             return reply({ symbol: 'SUIUSDT', clientOrderId: 'client', orderId: '123', type: 'MARKET', side: 'SELL',
                 origQty: '1.23', status: 'FILLED', executedQty: '1.23', cummulativeQuoteQty: '2' })
         }
@@ -189,12 +181,52 @@ test('orders floor before submission, enforce 1 USDT and keep the client ID for 
     assert.equal((await exchange.getOrder('123')).dealSize, '1.23')
     await exchange.placeOrder(buy)
     await exchange.placeOrder({ ...order, side: 'buy', type: 'limit', timeInForce: 'IOC', price: '1.12349' })
-    assert.equal(sent[0].get('quantity'), '1.23')
-    assert.equal(sent[1].get('quoteOrderQty'), '2.1234')
+    assert.deepEqual([sent[0].get('quantity'), sent[1].get('quoteOrderQty')], ['1.23', '2.1234'])
     assert.equal(sent[1].has('quantity'), false)
-    assert.equal(sent[2].get('price'), '1.1234')
-    assert.equal(sent[2].get('type'), 'IMMEDIATE_OR_CANCEL')
+    assert.deepEqual([sent[2].get('price'), sent[2].get('type')], ['1.1234', 'IMMEDIATE_OR_CANCEL'])
     assert.ok(sent.every(p => p.get('newClientOrderId') === 'client'))
+})
+
+test('MEXC IOC lookup uses exact commissions from matching fills only when needed', async () => {
+    const ids = { symbol: 'DEEPUSDT', orderId: 'C02__767761393427357696053', clientOrderId: 'cl1-07c7e47855ecdde2d046-buy' }
+    const buy = { ...ids, origQty: '293.59', executedQty: '293.59', cummulativeQuoteQty: '2.98316799',
+        status: 'FILLED', type: 'IMMEDIATE_OR_CANCEL', side: 'BUY' }
+    const fill = { ...ids, id: '767761393427357696X1', orderListId: -1, price: '0.010161', qty: '293.59', quoteQty: '2.98316799',
+        commission: '0.002386534392', commissionAsset: 'USDT', time: 1798830816000, isBuyer: true, isMaker: false, isBestMatch: true, isSelfTrade: false }
+    const base = { ...fill, commissionAsset: 'DEEP' }
+    let reads = 0, existing = false, fills: unknown[]
+    const { invoke } = fixture(async (method, path) => {
+        assert.equal(method, 'GET')
+        if (path.startsWith('/api/v3/order?')) return reply(buy)
+        assert.match(path, /^\/api\/v3\/myTrades\?/)
+        assert.equal(new URL(path, 'https://test.invalid').searchParams.get('orderId'), ids.orderId)
+        reads++
+        return reply(fills)
+    }, true, [pair('DEEP')])
+    const exchange = mexc(profile, options, async (mode, send) => {
+        const result = await invoke(mode, send)
+        if (existing && mode === 'lookup') Object.assign(result as object, { fee: { cost: '0.01', currency: 'DEEP' } })
+        return result
+    })
+    async function lookup(rows: unknown[], hasFee = false) {
+        existing = hasFee
+        fills = rows
+        reads = 0
+        const result = await exchange.getOrderByClientOid(ids.clientOrderId, 'DEEP-USDT')
+        return [result?.fee, result?.feeCurrency, reads]
+    }
+    assert.deepEqual(await lookup([fill, { ...base, orderId: 'other' }]), ['0.002386534392', 'USDT', 1])
+    assert.deepEqual(await lookup([fill, { ...fill, id: '2', commission: '0.100000000000000001' }]), ['0.102386534392000001', 'USDT', 1])
+    assert.deepEqual(await lookup([base]), [fill.commission, 'DEEP', 1])
+    await assert.rejects(lookup([{ ...fill, commissionAsset: 'MX' }]), /mexc_unsupported_fee_asset/)
+    await assert.rejects(lookup([base, fill]), /mexc_mixed_fee_assets/)
+    for (const rows of [[], [{ ...fill, commission: undefined }], [{ ...fill, commission: 'bad' }], [{ ...fill, commissionAsset: '' }]]) {
+        await assert.rejects(lookup(rows), /mexc_fee_unavailable/)
+        assert.equal(reads, 3)
+    }
+    assert.deepEqual(await lookup([], true), ['0.01', 'DEEP', 0])
+    Object.assign(buy, { executedQty: '0.00', cummulativeQuoteQty: '0', status: 'CANCELED' })
+    assert.deepEqual(await lookup([]), ['0', '', 0])
 })
 
 test('HTTP 400 with -2013 proves a missing order, while 503 and -2011 do not', async () => {

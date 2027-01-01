@@ -102,6 +102,7 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
   找不到符合條件的地址時，拋出 `deposit_address_missing`，不會建立地址。入帳須同時核對所選收款地址與交易 digest。
 - `baseSizePrecision` 為 0 表示沒有最低下單數量。數量步長由 `baseAssetPrecision` 決定，最低下單金額取自 `quoteAmountPrecision`，市價單優先採用 `quoteAmountPrecisionMarket`。
 - 以 `orderId` 或 `origClientOrderId` 查無訂單時，均回傳 HTTP 400、`-2013`、`Order does not exist.`。HTTP 503 不算查無訂單。
+- 已成交訂單缺少完整手續費時，以 `orderId` 查詢 `GET /api/v3/myTrades`，最多查三次。只加總同單、同幣種的原始 `commission`，僅接受基礎幣或 USDT，混幣、MX 或資料不全時報錯。
 - Part A 當次可掃描 12 種代幣，包括 TRUTH、CETUS、US、WAL、BLUE、MIU、MMT、TAKE、NAVX、DEEP、MAGMA、AIA。
 
 經授權驗收時，先執行 `npm run rollout -- checks --venue mexc`，再由 `npm run rollout -- contract --venue mexc --symbol <TOKEN> --create-address` 寫入 Stage 2 契約驗收收據。
