@@ -69,7 +69,7 @@ export async function exitPath1Unwind(x: UnwindExit) {
         const unsold = input - soldRaw
         // Every counted fill was measured from its own receipt: the shared wallet balance may include concurrent trades.
         if (soldRaw > 0n && measuredDigests === digests.length) return unsold > 0n ? unsold : 0n
-        const held = await withPreSignRetry(() => x.readToken(), retry) - x.baseline
+        const held = await withPreSignRetry(() => x.readToken(), { ...retry, stage: 'unwind_balance' }) - x.baseline
         if (held < unsold - dust) throw Error('unwind_balance_mismatch')
         return held < unsold ? (held > 0n ? held : 0n) : unsold
     }
@@ -90,7 +90,7 @@ export async function exitPath1Unwind(x: UnwindExit) {
                     coinOut: plan.coinOut, amountRaw: amount, minOutRaw: unwind.minOutRaw,
                     funding: 'addressBalance', protocols: plan.quote.protocols, poolId: plan.quote.poolId
                 })
-            }, { ...retry, shouldRetry: () => !submitted() })
+            }, { ...retry, stage: 'unwind_swap', isSigned: () => !!submitted(), shouldRetry: () => !submitted() })
             measured = fill.digest ? await measure(fill.digest) : undefined
         } catch (error) {
             // The swap may have landed even though verification rejected it (e.g. Aftermath fee credit above 20 bps).

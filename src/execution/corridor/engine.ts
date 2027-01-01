@@ -12,7 +12,7 @@ import { decimal, raw, floorToLot } from './amounts.ts'
 import { PATH2_SUI_BUYBACK_SPIKE_CAP_BPS, unwindSlippageBps } from './unwindSlippage.ts'
 import { exitPath1Unwind } from './unwindExit.ts'
 import { isExecQuoteTimeout, simulateSwap } from './execTimeout.ts'
-import { withPreSignRetry } from './preSignRetry.ts'
+import { retryContext, withPreSignRetry } from './preSignRetry.ts'
 import { executeIocBuy } from '../../cex/orders.ts'
 import { belowWithdrawMinimum, expectedBuyBaseRaw, partialFillPnl, sellBackPartialFill } from './path1PartialFill.ts'
 import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
@@ -34,8 +34,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     const { c, execQuoteTimeoutMs: execMs, dryRun, start, file, cap, policy, id } = setup
     let { returnSuiToCex } = setup
     const ctx = session(c, deps, path, r, dryRun, policy)
-    const { profile, exchange: k, backend, chain, floor } = ctx
-    const balance = chain.balance
+    const { profile, exchange: k, backend, chain, floor } = ctx, { balance } = chain
     const txReader = deps.readTx ?? (deps.balance ? undefined : readTxReceipt)
     const serializeFunds = <T>(fn:()=>Promise<T>) => serializeResource('funds:' + profile.exchange + ':' + profile.account, fn)
     const action = lifecycle<Awaited<ReturnType<typeof verify>>>({
@@ -46,14 +45,15 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         quote: async (rows): ReturnType<typeof verify> => {
             if (!dryRun && path === 1 && returnSuiToCex && await retain()) returnSuiToCex = false
             const plan = await withPreSignRetry(() => verify(path, { ...r, returnSuiToCex }, c, rows, ctx.marketData,
-                cap?.allowLossTest === true, deps.resumeDeposit === true), { ...retry, shouldRetry: e => !deps.resumeDeposit && isExecQuoteTimeout(e) })
+                cap?.allowLossTest === true, deps.resumeDeposit === true), { ...retry, stage: 'planning',
+                shouldRetry: e => !deps.resumeDeposit && isExecQuoteTimeout(e) })
             if (cap) assertClosedLoopPlan(cap, plan)
             return plan
         }
     })
     const { record, assertLock, assertCanCommit, markPending } = action
     const retry = { assertLock, baseDelayMs: deps.preSignRetryDelayMs }
-    const retain = () => withPreSignRetry(() => ctx.retain(), retry)
+    const retain = () => withPreSignRetry(() => ctx.retain(), { ...retry, stage: 'retain' })
     let releaseCapacity: (() => void) | undefined
     try {
         const { quote: plan, history, planned, resumeDeposit } = await action.plan()
@@ -112,7 +112,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 kind: 'swap', owner, recipient: owner, completeRoute, coinIn, coinOut, amountRaw: amount, minOutRaw: swapMinOut(plan, amount),
                 funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
             }, adapter, true)
-        }, { ...retry, shouldRetry: () => !signed })
+        }, { ...retry, stage: 'entry_swap', isSigned: () => signed, shouldRetry: () => !signed })
         // Path 1 returning to the CEX sends a swap and a separate SUI deposit transfer.
         const required = path === 1 ? (returnSuiToCex ? 2n : 1n) * SUI_GAS_BUFFER_MIST : amount + path2GasBuffer()
         const gas = async () => assertGasReserve(await balance(owner, SUI_TOKEN.coinType), transferredInput ? SUI_GAS_BUFFER_MIST : required, floor)
@@ -295,6 +295,6 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     }
     finally { releaseCapacity?.(); action.release() }
 }
-const safeRun = withRedactedErrors(run);
+const safeRun = withRedactedErrors((...args: Parameters<typeof run>) => retryContext.run({}, run, ...args))
 export const executePath1 = (r: Path1Request, deps: Dependencies = {}) => safeRun(1, { ...r }, deps) as Promise<Path1Result>;
 export const executePath2 = (r: Path1Request, deps: Dependencies = {}) => safeRun(2, { ...r }, deps) as Promise<Path2Result>;

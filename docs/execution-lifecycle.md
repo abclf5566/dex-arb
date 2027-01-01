@@ -190,6 +190,12 @@ watch 以 `tickId`（走廊 ID 加輪次）串起同一輪的 JSON 事件，時�
 多交易所或串流派發另有 `latency_dispatch` 與 `latency_coordinator`，記錄提交與開始比較之間的等待。
 `latency_requote` 記錄執行前複核結果、原估價時間與 planned 帳本時間，未寫入時為 null。
 `latency_tick` 彙整本輪耗時、逾時與截至輪末已觀測到的 Aftermath、GraphQL 錯誤。
+每次排定簽名前重試時，`latency_presign_retry` 記錄 tradeId、path、stage、從 1 起算的 attempt、service、遮罩後的 reason 與退避 waitMs。
+重試後成功記一筆 `latency_presign_recovered`，次數或時間用盡、重試後失敗記 `latency_presign_exhausted`。簽送後錯誤不計耗盡。
+獨立命令在 watch 輪次外將重試事件連同交易所與走廊資訊寫入 stderr，stdout 只輸出單一 JSON 結果。
+報表按事件時間分別統計 presignRetries、presignRecovered、presignExhausted。
+`latency_scan_quote_timeout` 按 Aftermath 實際掃描請求記錄 asset、path、service、timeoutMs，共用報價只計一次。
+報表列出 scanQuoteTimeouts 總次數與 scanQuoteTimeoutsByVenue 分布。
 事件非同步批次輸出，緩衝區滿時丟棄最舊事件並以 `latency_dropped` 回報筆數。
 
 報表依事件時間篩選，含起點、不含終點。省略 `--input` 或使用 `--input -` 可讀取標準輸入，支援 journal 前綴。
@@ -210,6 +216,8 @@ node scripts/latency-report.ts --since 2027-01-01T00:00:00Z --until 2027-01-02T0
   排隊的實盤請求優先於掃描。準備下單時暫停同資產掃描，以 `AbortController` 取消在途與排隊的掃描，其他掃描的併發上限減半。
   `src/execution/corridor/suiClients.ts` 為實盤與掃描各建獨立的 `SuiGraphQLClient`。
 - `scripts/latency-report.ts` 依 `latency_exec_queue`（`waitMs`、`kind`）彙整 `execQueueWaitMs` 的 p50／p90／p99。
+  非主要走廊沿用原本直接呼叫的執行報價與餘額查詢，記錄 limited=false、waitMs=0，納入分布但未取得限流名額。
+  派發後若缺少目標、已停止、資金池不足或資產暫停，會記錄選中後受阻。複核受阻只記在 `latency_requote`。
   `latency_selected_blocked`（`asset`、`path`、`venue`、`reason`、`tickId`）與複核未通過的事件一併計入 `blockedShare`。
   每輪逾時以 `timedOutShare` 為主指標，依 `latency_tick` 中 `timedOut` 為 true 的比例計算。
 

@@ -89,16 +89,22 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
             async execute(choice, leg, id) {
                 const { path } = choice
                 const target = targetFor(path)
-                if (!target || signal.aborted || slots[path - 1].tradeId !== id) return false
+                const blocked = (reason:string) => {
+                    latency.selectedBlocked(asset,path,reason)
+                    return false
+                }
+                if (!target) return blocked('missing_target')
+                if (signal.aborted || slots[path - 1].tradeId !== id) return blocked('stopped')
                 try {
                     if (d.getPoolAvailableUsd) {
                         const pool = await d.getPoolAvailableUsd(path, event.suiPriceUsd)
                         if (!Number.isFinite(pool) || pool < leg.usd) {
                             log('watch_skip_balance', { path, symbol })
-                            return false
+                            return blocked('insufficient_balance')
                         }
                     }
-                    if (signal.aborted || ctx.blocked.has(asset)) return false
+                    if (signal.aborted) return blocked('stopped')
+                    if (ctx.blocked.has(asset)) return blocked('asset_paused')
                     ctx.pulse()
                     const execute = path === 1 ? d.executePath1 ?? executePath1 : d.executePath2 ?? executePath2
                     const request = { tradeId: id, symbol: target.symbol, target, usd: leg.usd, dryRun: !live,
@@ -123,7 +129,7 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
                         }
                     }
                     const result = await latency.run(() => execute(request, {
-                        config, execQuoteTimeoutMs: ctx.execQuoteTimeoutMs, corridor: profile, sharedWallet: true,
+                        config, execQuoteTimeoutMs: ctx.execQuoteTimeoutMs, corridor: profile, sharedWallet: true, streamDispatch: true,
                         sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live),
                         balance: execGql.readBalance, publicClients: { ...d.publicClients, fetchAftermathQuote }
                     }))

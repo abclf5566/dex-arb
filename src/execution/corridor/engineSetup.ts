@@ -1,3 +1,4 @@
+import { retryContext } from './preSignRetry.ts'
 import { execQuoteTimeout } from './execTimeout.ts'
 import { primary, type MockExchange } from '../../adapters/index.ts'
 import { ledgerFor, type Corridor } from '../../core/corridors.ts'
@@ -10,6 +11,7 @@ import type { readBalance, readTxReceipt } from './suiSwapAdapter.ts'
 import type { Path1Request, KucoinSuiExecConfig, SuiAdapter } from './types.ts'
 
 export interface Dependencies {
+    streamDispatch?: boolean
     execQuoteTimeoutMs?: number
     preSignRetryDelayMs?: number
     corridor?: Corridor; testCapitalCents?: number; sharedWallet?:boolean;
@@ -37,5 +39,7 @@ export function engineSetup(path: 1 | 2, r: Path1Request, deps: Dependencies) {
     const profileId = (deps.corridor ?? primary).id
     const bucketKey = profileId === primary.id ? r.symbol : profileId + ':' + r.symbol
     const id = cap?.tradeId ?? r.tradeId ?? tradeId(path, bucketKey, r.usd, Math.floor(start/60000))
+    const context = retryContext.getStore()
+    if (context) context.trade = { tradeId:id, path, corridor:profileId, venue:(deps.corridor ?? primary).exchange }
     return { c, execQuoteTimeoutMs, returnSuiToCex, dryRun, start, file, cap, policy, id }
 }

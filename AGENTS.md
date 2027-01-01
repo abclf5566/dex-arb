@@ -10,6 +10,7 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
 ```
 
 - `src/core/`：走廊設定、交易生命週期、帳本、跨所路由、動態選額、滑點、併發鎖、實盤優先限流器（`priorityLimiter.ts`）與驗收。
+  `latency_presign_*` 記錄簽名前重試、恢復與耗盡，`latency_scan_quote_timeout` 記錄掃描報價逾時。
 - `src/cex/`：交易所註冊表（`registry.ts`）、各所轉接器、共用下單、費率、限流與錯誤；新增交易所見 [adding-a-cex.md](docs/adding-a-cex.md)。
 - `src/adapters/`：把走廊綁定到 CEX 與 Sui 轉接器。
 - `src/execution/corridor/`：各所共用監控、兩條交易路徑、風控、Path 2 充值轉帳與結算。多走廊間隔 3 秒啟動，每輪預設逾時 60 秒。

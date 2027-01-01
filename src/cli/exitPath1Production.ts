@@ -9,7 +9,7 @@ import { corridors, ledgerFor, type Corridor } from '../core/corridors.ts'
 import { appendTransition, isTerminal, latestStates, loadRecords, type LedgerRecord } from '../core/ledger.ts'
 import { acquire } from '../core/watchLock.ts'
 import { execQuoteTimeout, executionQuote, simulateSwap } from '../execution/corridor/execTimeout.ts'
-import { withPreSignRetry } from '../execution/corridor/preSignRetry.ts'
+import { retryContext, withPreSignRetry } from '../execution/corridor/preSignRetry.ts'
 import { assertValidLiveDepositAddress, loadPolicy, SUI_GAS_BUFFER_MIST } from '../execution/corridor/riskGuard.ts'
 import { executeSui, readTxReceipt, type TxReceipt } from '../execution/corridor/suiSwapAdapter.ts'
 import type { KucoinSuiExecConfig, SuiAdapter } from '../execution/corridor/types.ts'
@@ -57,12 +57,15 @@ function positiveMovement(rows: LedgerRecord[], key: string) {
     }
 }
 
-export async function exitPath1Production(o: {
+export const exitPath1Production = (o: Parameters<typeof exit>[0]) => retryContext.run({}, exit, o)
+
+async function exit(o: {
     id: string; venue?: string; confirm?: boolean; config: KucoinSuiExecConfig; deps: ExitDeps
 }) {
     const { id, config, deps } = o
     const timeoutMs = execQuoteTimeout(deps.execQuoteTimeoutMs)
     const corridor = deps.corridor ?? (o.venue !== undefined ? corridorFor(o.venue) : primary)
+    retryContext.getStore()!.trade = { tradeId:id, venue:corridor.exchange, corridor:corridor.id, path:1 }
     const { ledgerPath: file, whitelistedSuiAddress: owner, proxyUrl } = config
     const locks: ReturnType<typeof acquire>[] = []
     let pathLock: ReturnType<typeof acquirePathLock> | undefined
@@ -129,17 +132,17 @@ export async function exitPath1Production(o: {
         if ((depositRow && !swapRow) || (creditRow && !depositRow)) throw Error('exit_state_mismatch')
         const spentUsdt = blockers.length ? undefined : await buyCost(exchange, rows, token.kucoinSymbol)
         const native = SUI_TOKEN.coinType
-        const readSui = () => withPreSignRetry(() => chain.balance(owner, native), retry)
+        const readSui = () => withPreSignRetry(() => chain.balance(owner, native), { ...retry, stage:'exit_sui_balance' })
         const readToken = () => chain.balance(owner, token.coinType)
         const walletSuiRaw = await readSui()
         let walletTokenRaw = 0n, inputRaw = 0n
         let quote: Awaited<ReturnType<typeof chain.quote>> | undefined
         if (!swapRow) {
-            walletTokenRaw = await withPreSignRetry(readToken, retry)
+            walletTokenRaw = await withPreSignRetry(readToken, { ...retry, stage:'exit_token_balance' })
             if (walletTokenRaw <= 0n) throw Error('no_wallet_inventory')
             const lot = positiveMovement(rows, 'receivedRaw') ?? positiveMovement(rows, 'boughtRaw') ?? walletTokenRaw
             inputRaw = lot < walletTokenRaw ? lot : walletTokenRaw
-            quote = await withPreSignRetry(() => marketData.fetchAftermathQuote(token.coinType, native, inputRaw), retry)
+            quote = await withPreSignRetry(() => marketData.fetchAftermathQuote(token.coinType, native, inputRaw), { ...retry, stage:'exit_quote' })
         }
         if (o.confirm !== true) return {
             status: blockers.length ? 'blocked' as const : 'preview' as const, unreferencedDeposit,

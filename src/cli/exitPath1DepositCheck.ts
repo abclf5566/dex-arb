@@ -103,7 +103,7 @@ async function read(o: Options, since: number, query: (signal: AbortSignal) => P
         return await Promise.race([deadline, withPreSignRetry(() => {
             controller.signal.throwIfAborted()
             return query(controller.signal)
-        }, { ...o.retry, shouldRetry: () => !controller.signal.aborted })])
+        }, { ...o.retry, stage:'exit_deposit_check', shouldRetry: () => !controller.signal.aborted })])
     } catch (error) {
         return { error: redactErrorMessage(error).slice(0, 100) || 'query_failed' }
     } finally {

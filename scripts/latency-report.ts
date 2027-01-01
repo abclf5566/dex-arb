@@ -25,9 +25,18 @@ function distribution(values:number[]) {
 function stats() {
     const plans:number[]=[], waits:number[]=[], durations:number[]=[], execQueueWaits:number[]=[]
     const counts={aftermath429:0,aftermath5xx:0,aftermathTimeout:0,graphql429:0,graphql5xx:0,graphqlTimeout:0}
+    const retries={presignRetries:0,presignRecovered:0,presignExhausted:0,scanQuoteTimeouts:0}
+    const timeouts=new Map<string,number>()
     let blocked=0, selectedBlocked=0, passed=0, timedOut=0, slow=0
     return {
         add(row:Record<string,unknown>) {
+            if (row.event==='latency_presign_retry') retries.presignRetries++
+            if (row.event==='latency_presign_recovered') retries.presignRecovered++
+            if (row.event==='latency_presign_exhausted') retries.presignExhausted++
+            if (row.event==='latency_scan_quote_timeout' && typeof row.venue==='string') {
+                retries.scanQuoteTimeouts++
+                timeouts.set(row.venue,(timeouts.get(row.venue)??0)+1)
+            }
             if (row.event==='latency_tick' && typeof row.durationMs==='number') {
                 durations.push(row.durationMs)
                 if (row.timedOut===true) timedOut++
@@ -49,7 +58,8 @@ function stats() {
         report() {
             const ticks=durations.length
             const totalBlocked=blocked+selectedBlocked
-            return {ticks,passed,blocked,selectedBlocked,quotedToPlannedMs:distribution(plans),coordinatorWaitMs:distribution(waits),
+            return {...retries,scanQuoteTimeoutsByVenue:Object.fromEntries(timeouts),
+                ticks,passed,blocked,selectedBlocked,quotedToPlannedMs:distribution(plans),coordinatorWaitMs:distribution(waits),
                 execQueueWaitMs:distribution(execQueueWaits),execQueueCount:execQueueWaits.length,
                 durationMs:distribution(durations),timedOutShare:ticks?timedOut/ticks:null,atLeast30sShare:ticks?slow/ticks:null,
                 blockedShare:passed+totalBlocked?totalBlocked/(passed+totalBlocked):null,...counts}
@@ -59,12 +69,13 @@ function stats() {
 
 const {since,until,input,json}=options()
 const overall=stats(), venues=new Map<string,ReturnType<typeof stats>>()
+const events=/^latency_(quote|dispatch|coordinator|tick|requote|exec_queue|selected_blocked|presign_(retry|recovered|exhausted)|scan_quote_timeout)$/
 try {
     const stream=input==='-'?process.stdin:createReadStream(input)
     for await (const line of createInterface({input:stream,crlfDelay:Infinity})) {
         let row
         try { row=JSON.parse(line.slice(line.indexOf('{'))) } catch { continue }
-        if (typeof row?.venue!=='string' || !/^latency_(quote|dispatch|coordinator|tick|requote|exec_queue|selected_blocked)$/.test(row.event)) continue
+        if (typeof row?.venue!=='string' || !events.test(row.event)) continue
         const time=typeof row.timestamp==='string'?Date.parse(row.timestamp):row.timestamp
         if (!(typeof time==='number' && time>=since && time<until)) continue
         if (!venues.has(row.venue)) venues.set(row.venue,stats())

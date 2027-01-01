@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-export function latencyLogger(write?: (line:string)=>void, capacity=8192) {
+export function latencyLogger(write?: (line:string)=>void, capacity=8192, out:NodeJS.WriteStream=process.stdout) {
     const queue = new Map<number,object>()
     let sequence=0, dropped=0, scheduled=false, paused=false
     function schedule() {
@@ -30,8 +30,7 @@ export function latencyLogger(write?: (line:string)=>void, capacity=8192) {
         try {
             if (write) {
                 for (const line of lines) try { write(line) } catch {}
-            } else if (lines.length && !process.stdout.destroyed) {
-                const out=process.stdout
+            } else if (lines.length && !out.destroyed) {
                 const ignore=()=>{}
                 out.once('error',ignore)
                 paused=!out.write(lines.join('\n')+'\n',error=>{ if (!error) out.off('error',ignore) })
@@ -54,7 +53,8 @@ export function latencyLogger(write?: (line:string)=>void, capacity=8192) {
 }
 
 const stdout=latencyLogger()
-const storage=new AsyncLocalStorage<ReturnType<typeof latencyTick> | undefined>()
+const stderr=latencyLogger(undefined,undefined,process.stderr)
+const storage=new AsyncLocalStorage<ReturnType<typeof latencyTick> | null>()
 let installed:typeof fetch|undefined
 export function observeGraphql() {
     if (installed===globalThis.fetch) return
@@ -97,7 +97,7 @@ export function latencyTick(corridor:string,venue:string,index:number,sink:false
     }
     const context={
         counters,emit,
-        run<T>(fn:()=>T):T { return storage.run(sink?context:undefined,fn) },
+        run<T>(fn:()=>T):T { return storage.run(sink?context:null,fn) },
         execQueue(waitMs:number,kind:string) {
             emit('latency_exec_queue',{waitMs,kind})
         },
@@ -117,4 +117,10 @@ export function latencyTick(corridor:string,venue:string,index:number,sink:false
     return context
 }
 
-export const observation=()=>storage.getStore()
+export const observation=()=>storage.getStore() ?? undefined
+
+export function emitTradeLatency(event:string, {venue,corridor,...data}:{venue:string; corridor:string; [key:string]:unknown}) {
+    const tick=storage.getStore()
+    if (tick) tick.emit(event,data)
+    else if (tick===undefined) stderr(event,{venue,corridor,...data})
+}

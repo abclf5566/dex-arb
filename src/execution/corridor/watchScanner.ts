@@ -111,11 +111,21 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
         let read=quotes.get(key)
         if (!read) {
             const requestQuote=()=>request('scan_aftermath',asset,sig=>{
-                if (!options.limiter && options.scanQuoteTimeoutMs === undefined) return api.fetchAftermathQuote(from,to,amount)
-                return api.fetchAftermathQuote(from,to,amount,{
+                const pending = !options.limiter && options.scanQuoteTimeoutMs === undefined
+                    ? api.fetchAftermathQuote(from,to,amount) : api.fetchAftermathQuote(from,to,amount,{
                     timeoutMs: options.scanQuoteTimeoutMs, signal: sig,
                     onStatus: status => options.limiter?.reportServiceStatus('aftermath',status)
                 })
+                if (latency) pending.catch(error => {
+                    try {
+                        if (sig.aborted || !(error instanceof Error) || /tick_timeout|scan_paused_for_execution/.test(error.message)) return
+                        const service='aggregator(aftermath.finance)'
+                        if (error.name==='TimeoutError' || error.message.startsWith(service+'_timeout') ||
+                            /^(timeout|timed out|ETIMEDOUT)\b/i.test(error.message))
+                            latency.emit('latency_scan_quote_timeout',{venue,asset,path,timeoutMs:options.scanQuoteTimeoutMs??10000,service})
+                    } catch {}
+                })
+                return pending
             })
             read=(latency?latency.run(requestQuote):requestQuote()).then(q=>{
                 if (!q || q.coinOutRaw<=0n || !q.protocols.length) throw Error('no_route')
