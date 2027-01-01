@@ -70,7 +70,7 @@ export const venues = Object.freeze({
         success: (s, d) => s >= 200 && s < 300 && d != null && (d.code === undefined || d.code === 0 || d.code === 200),
         code: d => d?.code, msg: d => d?.msg,
         failure: (code, reason) => 'mexc_' + code + ' (' + reason + ')',
-        missCodes: ['-2011'], numericCode: true, // Candidate -2011 pending Stage 2 live contract confirmation.
+        missCodes: ['-2013'], numericCode: true, // Stage 2 confirmed HTTP 400 for both orderId and origClientOrderId.
         useFetchSpotMarkets: true, addressProof: 'addressVerified', requiresCredentials: true, returnSuiToCex: true,
         preview: publicFees,
     },

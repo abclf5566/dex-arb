@@ -50,7 +50,7 @@ test('direct key/secret credentials, negative codes and header redaction', () =>
     assert.equal(hasCredentials('mexc', { MEXC_API_KEY: 'k', MEXC_API_SECRET: 's' }), true)
     assert.equal(hasCredentials('mexc', { MEXC_API_KEY: 'k' }), false)
     assert.equal(redactCredentials('X-MEXC-APIKEY: hidden', []), '[redacted]')
-    assert.equal(new ExchangeError('mexc', 400, -2011, '').code, '-2011')
+    assert.equal(new ExchangeError('mexc', 400, -2013, '').code, '-2013')
     assert.equal(mexcPair('sui-usdt'), 'SUIUSDT')
 })
 
@@ -91,19 +91,27 @@ test('spot account totals use free + locked and no internal transfer', async () 
     assert.ok(seen.every(p => p.startsWith('GET ')))
 })
 
-test('address lookup only reads an existing SUI address and rejects an unsafe destination', async () => {
-    const rows = [[{ network: 'ETH', address: owner }, { netWork: 'sui', address }], [{ network: 'BTC', address: owner }, { network: 'SUI', address }],
-        [], [{ network: 'SUI', address: owner }]]
+test('GET by coin accepts Sui in either field and never creates a missing address', async () => {
+    const rows = [
+        [{ network: 'ETH', address: owner }, { network: 'Sui', address }],
+        [{ netWork: 'sui', address }],
+        [{ network: 'other', netWork: 'SUI', address }],
+        [],
+        [{ network: 'BTC', address }],
+        [{ network: 'SUI', address: owner }],
+    ]
     const { exchange, seen } = fixture(async (_, path) => {
         const params = new URL(path, 'https://test.invalid').searchParams
         assert.equal(params.get('coin'), 'SUI')
-        assert.equal(params.get('network'), 'SUI')
+        assert.equal(params.has('network'), false)
+        assert.equal(params.has('netWork'), false)
         return reply(rows.shift())
     }, false)
-    for (let i = 0; i < 2; i++) assert.equal(await exchange.depositAddress('SUI', owner), address)
+    for (let i = 0; i < 3; i++) assert.equal(await exchange.depositAddress('SUI', owner), address)
+    await assert.rejects(exchange.depositAddress('SUI', owner), /deposit_address_missing/)
     await assert.rejects(exchange.depositAddress('SUI', owner), /deposit_address_missing/)
     await assert.rejects(exchange.depositAddress('SUI', owner), /invalid_deposit_address/)
-    assert.deepEqual(seen, Array(4).fill('GET /api/v3/capital/deposit/address'))
+    assert.deepEqual(seen, Array(6).fill('GET /api/v3/capital/deposit/address'))
 })
 
 test('withdrawal requires owner, sends netWork and never retries rejection or uncertain failure', async () => {
@@ -160,17 +168,19 @@ test('orders floor before submission, enforce 1 USDT and keep the client ID for 
     assert.ok(sent.every(p => p.get('newClientOrderId') === 'client'))
 })
 
-test('only a verified -2011 response provides absence evidence', async () => {
+test('HTTP 400 with -2013 proves a missing order, while 503 and -2011 do not', async () => {
     const misses: unknown[] = []
-    const statuses = [400, 503]
+    const missing = { code: -2013, msg: 'Order does not exist.' }
+    const responses = [reply(missing, 400), reply(missing, 503), reply({ code: -2011 }, 400)]
     const { invoke } = fixture(async (_, path) => {
         assert.match(path, /origClientOrderId=missing/)
-        return reply({ code: -2011, msg: 'unknown order' }, statuses.shift())
+        return responses.shift()!
     })
     const exchange = mexc(profile, { ...options, onLookupMiss: (...args) => misses.push(args) }, invoke)
     assert.equal(await exchange.getOrderByClientOid('missing', symbol), null)
     await assert.rejects(exchange.getOrderByClientOid('missing', symbol), /status=503/)
-    assert.deepEqual(misses, [[400, '-2011']])
+    await assert.rejects(exchange.getOrderByClientOid('missing', symbol), /status=400/)
+    assert.deepEqual(misses, [[400, '-2013']])
 })
 
 test('dry-run refuses all writes before any request', async () => {
@@ -216,16 +226,14 @@ test('disabled corridor reserves no capital and is skipped first, including with
     assert.deepEqual(selectWatchCorridors('--venue=mexc', {}, corridors, 'dry-run').profiles, [profile])
 })
 
-test('pending Stage 2 requires explicit false and the catalog rejects non-boolean enabled', t => {
-    assert.deepEqual(MEXC_STAGE2_PENDING, { suiNetwork: true, missCodes: true })
+test('Stage 2 confirmations clear the gate and the catalog still rejects non-boolean enabled', t => {
+    assert.deepEqual(MEXC_STAGE2_PENDING, { suiNetwork: false, missCodes: false })
     const root = mkdtempSync(join(tmpdir(), 'mexc-gate-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const dir = join(root, 'config/corridors')
     mkdirSync(dir, { recursive: true })
     const gate = maintenanceGates(root).find(([name]) => name.includes('MEXC'))![1]
-    for (const enabled of [true, undefined, 'false', false]) {
-        writeFileSync(join(dir, 'mexc-sui.json'), JSON.stringify({ ...profile, enabled }))
-        assert.equal(gate().length, enabled === false ? 0 : 1)
-        if (enabled === 'false') assert.throws(() => catalog(dir), /invalid_corridor/)
-    }
+    assert.deepEqual(gate(), [])
+    writeFileSync(join(dir, 'mexc-sui.json'), JSON.stringify({ ...profile, enabled: 'false' }))
+    assert.throws(() => catalog(dir), /invalid_corridor/)
 })

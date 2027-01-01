@@ -2,36 +2,62 @@ import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { executePath1, executePath2, loadRecords } from '../src/execution/corridor/index.ts'
-import { moveFunds, SPOT_CREDIT_WAIT } from '../src/execution/corridor/engineHelpers.ts'
+import { fundUsdtTrade, moveFunds, SPOT_CREDIT_WAIT } from '../src/execution/corridor/engineHelpers.ts'
 import type { ExchangePort } from '../src/core/ports.ts'
 import { fixture, first, second } from './closedLoopFixture.ts'
 
 type Account = Awaited<ReturnType<ExchangePort['getAccounts']>>[number]
-const spot = (currency: string, available: string): Account[] => [{ currency, type: 'trade', available }]
+const spot = (currency: string, available: string, type: 'trade' | 'main' = 'trade'): Account[] => [{ currency, type, available }]
 const transfer = (currency: string, amount: string) => ({ clientOid: 'c', currency, from: 'main' as const, to: 'trade' as const, amount })
+
+function singleAccount(getAccounts: () => Promise<Account[]>) {
+    const innerTransfer = async () => assert.fail('singleAccount must never inner-transfer')
+    return { singleAccount: true, getAccounts, innerTransfer } as unknown as ExchangePort
+}
 
 test('spot credit defaults wait 120 s and poll every 4 s', () => {
     assert.deepEqual(SPOT_CREDIT_WAIT, { timeoutMs: 120_000, intervalMs: 4_000 })
 })
 
-test('singleAccount moveFunds polls until the delayed spot credit covers the exact raw amount', async () => {
-    const reads = ['0', '7.645734469', '7.64573447']
-    let calls = 0
-    const k = { singleAccount: true, getAccounts: async () => spot('SUI', reads[Math.min(calls++, reads.length - 1)]) }
-    const verified = await moveFunds(k as unknown as ExchangePort, () => {}, 0, transfer('SUI', '7.64573447'),
-        { timeoutMs: 1000, intervalMs: 1 })
-    assert.equal(verified?.available, '7.64573447')
-    assert.equal(calls, 3)
-})
+for (const [venue, type] of [['Gate', 'trade'], ['MEXC', 'main']] as const) {
+    test(`${venue} moveFunds polls until the delayed ${type} credit covers the exact raw amount`, async () => {
+        const reads = ['0', '7.645734469', '7.64573447']
+        let calls = 0
+        const k = singleAccount(async () => spot('SUI', reads[Math.min(calls++, reads.length - 1)], type))
+        const verified = await moveFunds(k, () => {}, 0, transfer('SUI', '7.64573447'), { timeoutMs: 1000, intervalMs: 1 })
+        assert.equal(verified?.available, '7.64573447')
+        assert.equal(calls, 3)
+    })
 
-test('singleAccount moveFunds fails closed with spot_credit_missing after the bounded wait', async () => {
-    let calls = 0
-    const k = { singleAccount: true, getAccounts: async () => { calls++; return spot('DEEP', '2.199999') } }
-    const started = Date.now()
-    await assert.rejects(moveFunds(k as unknown as ExchangePort, () => {}, 0, transfer('DEEP', '2.2'),
-        { timeoutMs: 40, intervalMs: 5 }), /^Error: spot_credit_missing$/)
-    assert.ok(calls > 1, 'polled more than once before failing')
-    assert.ok(Date.now() - started >= 40)
+    test(`${venue} moveFunds fails with spot_credit_missing when ${type} stays below the required amount`, async () => {
+        let calls = 0
+        const k = singleAccount(async () => { calls++; return spot('DEEP', '2.199999', type) })
+        const started = Date.now()
+        await assert.rejects(moveFunds(k, () => {}, 0, transfer('DEEP', '2.2'),
+            { timeoutMs: 40, intervalMs: 5 }), /^Error: spot_credit_missing$/)
+        assert.ok(calls > 1, 'polled more than once before failing')
+        assert.ok(Date.now() - started >= 40)
+    })
+
+    test(`${venue} fundUsdtTrade checks ${type} once per request without moving funds`, async () => {
+        let reads = 0
+        const k = singleAccount(async () => {
+            reads++
+            return [...spot('SUI', '100'), ...spot('USDT', '10', type)]
+        })
+        const beforeTransfer = () => assert.fail('unexpected moveFunds call')
+        assert.equal(await fundUsdtTrade(k, 10, 'buy', 0, beforeTransfer), true)
+        assert.equal(await fundUsdtTrade(k, 11, 'buy', 0, beforeTransfer), false)
+        assert.equal(reads, 2)
+    })
+}
+
+test('singleAccount uses trade alone even when main is listed first and could cover the request', async () => {
+    const k = singleAccount(async () => [...spot('USDT', '10', 'main'), ...spot('USDT', '4')])
+    const verified = await moveFunds(k, () => {}, 0, transfer('USDT', '4'), { timeoutMs: 0 })
+    assert.equal(verified?.type, 'trade')
+    await assert.rejects(moveFunds(k, () => {}, 0, transfer('USDT', '5'), { timeoutMs: 0 }), /^Error: spot_credit_missing$/)
+    assert.equal(await fundUsdtTrade(k, 5, 'buy', 0, () => assert.fail('unexpected moveFunds call')), false)
 })
 
 test('singleAccount moveFunds propagates lock loss and read errors instead of spot_credit_missing', async () => {

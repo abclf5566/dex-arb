@@ -1,3 +1,5 @@
+// MEXC calls are GET only. The script also sends a read-only POST to the public Sui GraphQL endpoint.
+import { isIP } from 'node:net'
 import { privateApi, type Transport } from '../src/cex/ccxtFactory.ts'
 import { credentialEnv } from '../src/cex/registry.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
@@ -14,7 +16,7 @@ type Network = {
 type Coin = { coin: string; networkList?: Network[] }
 type Account = {
     accountType?: string; canTrade?: boolean; canWithdraw?: boolean; canDeposit?: boolean
-    permissions?: string[]; balances: { asset: string; free: string; locked: string }[]
+    permissions?: string[]; balances: { asset: string; free: string; locked: string; available?: string }[]
 }
 const sensitive = /key|secret|uid|signature|passphrase|token|password/i
 const fields = (row: Row = {}) => Object.keys(row).filter(k => !sensitive.test(k))
@@ -93,12 +95,21 @@ async function main() {
     const names = credentialEnv('mexc')
     const apiKey = process.env[names.key], apiSecret = process.env[names.secret]
     if (!apiKey?.trim() || !apiSecret?.trim()) throw Error('mexc_credentials_missing')
+    await probe('outboundPublicIp', async () => {
+        const res = await get(new URL('https://api.ipify.org'))
+        if (!res.ok) throw Error('ip_echo_http_' + res.status)
+        const ip = (await res.text()).trim()
+        if (!isIP(ip)) throw Error('invalid_public_ip')
+        return ip
+    })
     let orderResponse: { status: number; code: unknown; msg: string } | undefined
+    let apiKeyInfoCode: unknown
     const transport: Transport = async (method, path, headers) => {
         if (method !== 'GET' || !path.startsWith('/api/v3/')) throw Error('unexpected_request')
         const url = new URL(path, 'https://api.mexc.com')
         const res = await get(url, headers)
         const body = await res.text()
+        if (url.pathname === '/api/v3/apiKeyInfo') apiKeyInfoCode = JSON.parse(body)?.code
         if (url.pathname === '/api/v3/order') {
             const { code, msg } = JSON.parse(body)
             orderResponse = { status: res.status, code: code ?? null, msg: redactErrorMessage(String(msg ?? '')) }
@@ -117,7 +128,8 @@ async function main() {
         const { accountType, canTrade, canWithdraw, canDeposit, permissions, balances } = info
         return {
             accountType, canTrade, canWithdraw, canDeposit, permissions, balanceFields: fields(balances[0]),
-            balances: balances.filter(x => ['USDT', 'SUI'].includes(x.asset)).map(({ asset, free, locked }) => ({ asset, free, locked })),
+            balances: balances.filter(x => ['USDT', 'SUI'].includes(x.asset))
+                .map(({ asset, free, locked, available }) => ({ asset, free, locked, available })),
         }
     })
     await probe('depositAddress', async () => {
@@ -144,7 +156,15 @@ async function main() {
         const pairs = new Set(await mexcSpotPairs(invoke))
         return partA(coins, pairs)
     })
-    await probe('apiKeyInfo', async () => api.spotPrivateGetApiKeyInfo())
+    await probe('apiKeyInfo', async () => {
+        try {
+            const info = await api.spotPrivateGetApiKeyInfo()
+            if (String(info.code) !== '730002') return info
+        } catch (error) {
+            if (String(apiKeyInfoCode) !== '730002') throw error
+        }
+        return { warning: '730002 Parameter error' }
+    })
     await probe('selfSymbols', async () => api.spotPrivateGetSelfSymbols())
     await probe('precision', async () => {
         const symbol = 'SUI-USDT'

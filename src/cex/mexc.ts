@@ -88,9 +88,9 @@ export function mexc(profile: Corridor, options: AddressOptions, injected?: Mexc
         },
         async innerTransfer() { throw Error('mexc_single_account_no_transfer') },
         ...suiTransfers(options, 1, async currency => {
-            // raw-endpoint: read-only existing address lookup, never creates an address and checks both network and netWork.
-            const rows: Address[] = await invoke('read', api => api.spotPrivateGetCapitalDepositAddress({ coin: currency, network: MEXC_SUI_NETWORK }))
-            return rows.find(r => (r.network || r.netWork)?.toUpperCase() === MEXC_SUI_NETWORK &&
+            // raw-endpoint: GET existing addresses by coin only. Filtering by SUI could exclude "Sui".
+            const rows: Address[] = await invoke('read', api => api.spotPrivateGetCapitalDepositAddress({ coin: currency }))
+            return rows.find(r => [r.network, r.netWork].some(n => n?.toUpperCase() === MEXC_SUI_NETWORK) &&
                 (!r.coin || r.coin === currency) && !r.memo && r.address)?.address
         }, async x => {
             if (!options.live) throw Error('mexc_private_disabled')

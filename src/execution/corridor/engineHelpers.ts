@@ -67,6 +67,11 @@ export interface SpotCreditWait { timeoutMs?: number; intervalMs?: number }
 // singleAccount venues (Gate) can mark a deposit DONE before the spot ledger credits it (54.5 s observed on mainnet).
 export const SPOT_CREDIT_WAIT = { timeoutMs: 120_000, intervalMs: 4_000 }
 
+function spotAccount(accounts: Awaited<ReturnType<ExchangePort['getAccounts']>>, currency: string) {
+    return accounts.find(a => a.currency === currency && a.type === 'trade')
+        ?? accounts.find(a => a.currency === currency && a.type === 'main')
+}
+
 export async function moveFunds(k: ExchangePort, assertLock: () => void, interval: number,
     x: Parameters<ExchangePort['innerTransfer']>[0], credit: SpotCreditWait = {}) {
     if (k.singleAccount) {
@@ -74,7 +79,7 @@ export async function moveFunds(k: ExchangePort, assertLock: () => void, interva
         try {
             return await pollUntil(async () => {
                 assertLock()
-                const spot = (await k.getAccounts(x.currency)).find(a => a.currency === x.currency && a.type === 'trade')
+                const spot = spotAccount(await k.getAccounts(x.currency), x.currency)
                 return spot && raw(spot.available, 18) >= required ? spot : undefined
             }, credit.timeoutMs ?? SPOT_CREDIT_WAIT.timeoutMs, credit.intervalMs ?? SPOT_CREDIT_WAIT.intervalMs)
         } catch (error) {
@@ -118,6 +123,10 @@ export function matchesDepositDigest(walletTxId: string, digest: string) {
 
 export async function fundUsdtTrade(k: ExchangePort, usd: number, id: string, interval: number, beforeTransfer: () => void) {
     const accounts = await k.getAccounts('USDT')
+    if (k.singleAccount) {
+        const spot = spotAccount(accounts, 'USDT')
+        return raw(spot?.available ?? '0', 18) >= toRawUnits(usd, 18)
+    }
     const available = (type: string) => raw(accounts.find(x => x.type === type && x.currency === 'USDT')?.available ?? '0', 18)
     const deficit = toRawUnits(usd, 18) - available('trade')
     if (available('main') < deficit) return false

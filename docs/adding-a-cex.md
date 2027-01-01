@@ -89,16 +89,22 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 
 ### MEXC 唯讀契約確認
 
-`mexc-sui` 在 Stage 1 停用。現貨單帳戶的餘額映射到 `main`，不需內轉。充值只查既有地址。提幣目的地須在白名單，遇到 `10212` 時先在交易所後台核對，禁止重送結果不明的請求。
+`mexc-sui` 在東京 Stage 2 確認後仍維持 `enabled: false`。啟用前須先取得額度分配決定，設定變更後重新跑三關。
+提幣目的地須在白名單，遇到 `10212` 時先在交易所後台核對，禁止重送結果不明的請求。
 
-啟用前還需處理單帳戶入帳檢查。`engineHelpers.ts` 的 `moveFunds()` 目前只在 `trade` 等待可用餘額，無法辨認 MEXC 的 `main`，會等到 `spot_credit_missing`。須確認帳戶對應並驗證入帳流程，避免同一筆餘額重複計入。
+單帳戶交易所（`singleAccount`）的現貨餘額可標為 `trade`（Gate）或 `main`（MEXC）。
+`moveFunds()` 等待入帳與 `fundUsdtTrade()` 檢查可用 USDT 時，都優先讀取同幣種的 `trade`，缺少該列才讀取 `main`。兩列同時存在時只採用 `trade`，不加總餘額，也不在 `main` 與 `trade` 之間內轉。
 
-Stage 2 經授權後，在東京 VPS 設好 `MEXC_API_KEY` 與 `MEXC_API_SECRET`，執行 `node scripts/mexc-contract-test.ts`。輸出含餘額和充值地址，只在受控環境檢視。腳本只用 GET，不寫驗收收據。
+東京 Stage 2 實測結果
 
-1. 核對帳戶權限與充值預設帳戶。若歷史紀錄無法證明入帳 SPOT，登入網頁確認。
-2. 比對充值地址與 Part A 的 `network`、`netWork` 原值，確認 `SUI`。逐幣核對 canonical coin type、鏈上 decimals、充提狀態、費率、最小額與 USDT 市場。GraphQL 查詢失敗時保留待確認狀態。
-3. 比對兩種查無單回應的 HTTP 狀態、業務碼與訊息。`-2011` 是候選值。若實測不同，修正轉接器和測試。
-4. 依實測結果逐項解除 `MEXC_STAGE2_PENDING`。任一項待確認時維護檢查要求 `enabled: false`。啟用前須先取得額度分配決定，設定變更後重新跑三關。
+- 提幣網路代碼為 `netWork: "SUI"`，充值地址回應則使用 `network: "Sui"`。只用 `coin` 查詢 `GET /api/v3/capital/deposit/address`，在本機比對 `network` 或 `netWork`，忽略大小寫。
+- 查詢 SUI 充值地址時實測回傳 `[]`。清單為空或沒有符合的 SUI 地址時，拋出 `deposit_address_missing`，不會建立地址。
+- 以 `orderId` 或 `origClientOrderId` 查無訂單時，均回傳 HTTP 400、`-2013`、`Order does not exist.`。HTTP 503 不算查無訂單。
+- Part A 當次可掃描 12 種代幣，包括 TRUTH、CETUS、US、WAL、BLUE、MIU、MMT、TAKE、NAVX、DEEP、MAGMA、AIA。
+
+經授權重跑時，在東京 VPS 設好 `MEXC_API_KEY` 與 `MEXC_API_SECRET`，執行 `node scripts/mexc-contract-test.ts`。腳本對 MEXC 只用 GET，另向公開 Sui GraphQL 端點送出唯讀 POST，不寫驗收收據。
+輸出含出口 IP、餘額和充值地址，只在受控環境檢視。`apiKeyInfo` 回傳 HTTP 200、`730002 Parameter error` 時只記警告。請核對帳戶權限，若歷史紀錄無法證明充值入帳 SPOT，登入網頁確認。
+逐幣核對 canonical coin type、鏈上 decimals、充提狀態、費率、最小額與 USDT 市場。GraphQL 查詢失敗時保留待確認狀態。
 
 ## 5. 缺憑證時跳過
 
