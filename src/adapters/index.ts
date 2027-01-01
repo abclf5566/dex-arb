@@ -4,6 +4,7 @@ import type { DexPort, Factory } from '../core/ports.ts'
 import { corridors, type Corridor } from '../core/corridors.ts'
 import { bybit, discoverBybit } from '../cex/bybit.ts'
 import { bitget, discoverBitget } from '../cex/bitget.ts'
+import { mexc, discoverMexc } from '../cex/mexc.ts'
 import { gate, discoverGate } from '../cex/gate.ts'
 import { discoverKucoinSuiTargets } from '../execution/corridor/discovery.ts'
 import { kucoin } from '../cex/kucoin.ts'
@@ -21,6 +22,7 @@ type Chain = Omit<DexPort, 'quote' | 'buildAtomic'> & Pick<ReturnType<typeof sui
 type Adapter = { create: Factory<SpotExchange, Connection>; discover: typeof discoverKucoinSuiTargets }
 const exchanges: Record<Venue, Adapter> = {
     kucoin: { create: kucoin, discover: discoverKucoinSuiTargets },
+    mexc: { create: mexc, discover: discoverMexc },
     gate: { create: gate, discover: discoverGate },
     bybit: { create: bybit, discover: discoverBybit },
     bitget: { create: bitget, discover: discoverBitget },

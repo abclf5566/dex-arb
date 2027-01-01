@@ -12,6 +12,7 @@ const policies: Record<string, Loop> = {
     'kucoin-sui': { legUsd: 2.5, totalUsd: 5, sequential: false, legacyLedger: '/tmp/dex-arb-closed-loop-test.jsonl' },
     'gate-sui': { legUsd: 5, totalUsd: 5, sequential: true, legacyLedger: '/tmp/dex-arb-gate-loop.jsonl' },
     'bybit-sui': { legUsd: 6, totalUsd: 12, sequential: false, legacyLedger: '/tmp/dex-arb-bybit-sui-loop.jsonl', checkLegacy: true },
+    'mexc-sui': { legUsd: 5, totalUsd: 10, sequential: false, legacyLedger: '/tmp/dex-arb-mexc-sui-loop.jsonl' },
     'bitget-sui': { legUsd: 6, totalUsd: 12, sequential: false, legacyLedger: '/tmp/dex-arb-bitget-sui-loop.jsonl' }
 }
 

@@ -55,10 +55,13 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]   # 省略 SHA 時回到 prev
 | `IDLE_TICK_MAX_AGE_SEC` | 120 | 各走廊最新 `watch_tick` 的最大年齡 |
 | `VERIFY_TIMEOUT_SEC` | 180 | 驗證上限 |
 | `VERIFY_ROUNDS` | 3 | 每條走廊連續健康輪數，最少 3 |
-| `EXPECTED_SCANNED` | `kucoin-sui=14,gate-sui=16,bybit-sui=3,bitget-sui=6` | 各走廊 `scanned` 下限。見 `deploy/expected-scanned.json`，容許少量下架。設定後整組取代，未列的走廊須大於 0 |
+| `EXPECTED_SCANNED` | `kucoin-sui=14,gate-sui=16,bybit-sui=3,bitget-sui=6,mexc-sui=8` | 各走廊 `scanned` 下限。見 `deploy/expected-scanned.json`，容許少量下架。設定後整組取代，未列的走廊須大於 0 |
 | `DASHBOARD_TIMEOUT_SEC` | 120 | 事後確認公開看板的等待上限 |
 | `VERIFY_MODE` | `live` | 預期的 `watch_tick.mode` |
 | `DEPLOY_ALLOW_PARKED` | 0 | 設 1 時略過待對帳交易 |
+
+`mexc-sui` 在 Stage 1 設為 `enabled: false`，未達 `loop` 時列為選填。全所監控會記錄 `corridor_skipped`，原因為 `corridor_disabled`。此時不要求 tick，既有走廊仍合計使用 10000 bps。
+[完成 MEXC 唯讀契約確認](adding-a-cex.md#mexc-唯讀契約確認)並取得新的額度分配決定後才可啟用。通過三關後，每輪至少要掃描 8 個標的。
 
 ## 上線步驟
 
@@ -114,7 +117,7 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]   # 省略 SHA 時回到 prev
 umask 077
 install -d -m 700 /opt/dex-arb/shared/ledger/closed-loop
 cd /opt/dex-arb/shared/ledger/closed-loop
-for pair in kucoin:dex-arb-closed-loop-test gate:dex-arb-gate-loop bybit:dex-arb-bybit-sui-loop bitget:dex-arb-bitget-sui-loop; do
+for pair in kucoin:dex-arb-closed-loop-test gate:dex-arb-gate-loop bybit:dex-arb-bybit-sui-loop bitget:dex-arb-bitget-sui-loop mexc:dex-arb-mexc-sui-loop; do
   venue=${pair%%:*}; old=/tmp/${pair#*:}.jsonl
   [ -e "$old" ] || continue
   if [ -e "$venue.jsonl" ]; then echo "目標已存在，停止：$venue.jsonl"; break; fi

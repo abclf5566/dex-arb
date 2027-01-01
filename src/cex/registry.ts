@@ -22,6 +22,7 @@ type Policy = {
     requiresCredentials: boolean
     returnSuiToCex: boolean
     preview: { trade: 'public' | 'category'; withdrawal: 'public' | 'missing_or_estimated' }
+    useFetchSpotMarkets?: boolean
     spotMarketsOnly?: boolean
     classicUnsupportedCode?: string
 }
@@ -62,6 +63,15 @@ export const venues = Object.freeze({
         failure: (code, reason) => 'bybit_' + code + ' (' + reason + ')',
         missCodes: ['110001'], numericCode: true, emptyLookup: '0',
         addressProof: 'addressVerified', requiresCredentials: true, returnSuiToCex: true,
+        preview: publicFees,
+    },
+    mexc: {
+        proxy: DIRECT, passphrase: false, options: { defaultType: 'spot' as const }, separator: '', orderParams: null,
+        success: (s, d) => s >= 200 && s < 300 && d != null && (d.code === undefined || d.code === 0 || d.code === 200),
+        code: d => d?.code, msg: d => d?.msg,
+        failure: (code, reason) => 'mexc_' + code + ' (' + reason + ')',
+        missCodes: ['-2011'], numericCode: true, // Candidate -2011 pending Stage 2 live contract confirmation.
+        useFetchSpotMarkets: true, addressProof: 'addressVerified', requiresCredentials: true, returnSuiToCex: true,
         preview: publicFees,
     },
     bitget: {

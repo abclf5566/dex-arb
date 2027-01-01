@@ -2,18 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { bybitApi } from '../src/cex/bybitApi.ts'
 import { bitgetApi } from '../src/cex/bitgetApi.ts'
+import { mexcApi } from '../src/cex/mexcApi.ts'
 import { gateApi } from '../src/cex/gateApi.ts'
 import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { credentialEnv, venueIds } from '../src/cex/registry.ts'
 
 // Dry-run shares the API credentials for reads, so every state-changing endpoint must be refused before any request.
-test('dry-run refuses order, transfer, withdrawal and address-creation writes on all four venues', async t => {
+test('dry-run refuses order, transfer, withdrawal and address-creation writes on all venues', async t => {
     const saved = venueIds.flatMap(id => Object.values(credentialEnv(id))).map(name => [name, process.env[name]] as const)
     t.after(() => { for (const [name, value] of saved) if (value === undefined) delete process.env[name]; else process.env[name] = value })
     for (const id of venueIds) for (const field of ['KEY', 'SECRET', 'PASSPHRASE'])
         process.env[id.toUpperCase() + '_API_' + field] = 'fixture-' + field.toLowerCase()
 
-    const bybit = bybitApi(false), bitget = bitgetApi(false), gate = gateApi(false)
+    const bybit = bybitApi(false), bitget = bitgetApi(false), gate = gateApi(false), mexc = mexcApi(false)
     const writes: [string, () => Promise<unknown>][] = [
         ['bybit_private_disabled', () => bybit('/v5/order/create', {}, true, { symbol: 'CETUSUSDT' })],
         ['bybit_private_disabled', () => bybit('/v5/asset/transfer/inter-transfer', {}, true, {})],
@@ -21,6 +22,8 @@ test('dry-run refuses order, transfer, withdrawal and address-creation writes on
         ['bitget_private_disabled', () => bitget('write', api => api.createOrder('CETUS/USDT', 'market', 'buy', 1))],
         ['bitget_private_disabled', () => bitget('write', api => api.transfer('USDT', 1, 'funding', 'uta'))],
         ['bitget_private_disabled', () => bitget('write', api => api.withdraw('SUI', 5, '0x'+'2b'.repeat(32), { network: 'SUI' }))],
+        ['mexc_private_disabled', () => mexc('write', api => api.createOrder('SUI/USDT', 'market', 'sell', 1))],
+        ['mexc_private_disabled', () => mexc('write', api => api.withdraw('SUI', 5, '0x' + '2b'.repeat(32), { netWork: 'SUI' }))],
         ['gate_private_disabled', () => gate('/spot/orders', {}, true, {})],
         ['gate_private_disabled', () => gate('/withdrawals', {}, true, {})],
         ['gate_private_disabled', () => gate('/wallet/deposit_address', { currency: 'SUI' }, true)],
@@ -42,11 +45,12 @@ test('dry-run refuses order, transfer, withdrawal and address-creation writes on
     for (const read of [
         () => bybitApi(false, undefined, { transport })('/v5/account/fee-rate', { category: 'spot' }, true),
         () => bitgetApi(false, undefined, { transport })('read', api => api.fetchBalance()),
+        () => mexcApi(false, undefined, { transport })('read', api => api.spotPrivateGetCapitalDepositAddress({ coin: 'SUI' })),
         () => gateApi(false, undefined, { transport })('/spot/accounts', { currency: 'USDT' }, true),
         () => createKucoinPrivateClient({ live: false, transport }).getAccounts('USDT'),
     ]) {
         const error = await read().then(() => '', (e: Error) => e.message)
         assert.doesNotMatch(error, /private_disabled/)
     }
-    assert.equal(seen.length, 4, seen.join(' '))
+    assert.equal(seen.length, 5, seen.join(' '))
 })

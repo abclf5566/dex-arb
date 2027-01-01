@@ -70,6 +70,10 @@ async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:
         options:opts,socksProxy:!request && proxy!==DIRECT ? proxy.replace(/^socks5h:/,'socks5:') : undefined
     })
     api.options.partner={}
+    if (policyFor(venue).useFetchSpotMarkets) {
+        const spot = api as unknown as { fetchSpotMarkets: (p?: object) => ReturnType<typeof api.fetchMarkets> }
+        api.fetchMarkets = (params = {}) => spot.fetchSpotMarkets(params)
+    }
     if (policyFor(venue).spotMarketsOnly) {
         // Market lists must stay on spot. Unified-account market loading also pulls futures instruments.
         const loadMarketsFromExchange = api.fetchMarkets.bind(api)

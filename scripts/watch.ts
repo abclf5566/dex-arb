@@ -37,6 +37,10 @@ export function selectWatchCorridors(selector: string | undefined, env: Record<s
     if (selector === '--venue=all') {
         const active: Corridor[] = [], skipped: { corridor: string; reason: string }[] = []
         for (const c of all) {
+            if (c.enabled === false) {
+                skipped.push({ corridor: c.id, reason: 'corridor_disabled' })
+                continue
+            }
             const implicit = mode === 'implicit'
             if (policyFor(c.exchange).requiresCredentials && (implicit || !hasCredentials(c.exchange, env))) {
                 const reason = implicit ? 'explicit_dry_run_required' : c.exchange + '_credentials_missing'
@@ -48,6 +52,7 @@ export function selectWatchCorridors(selector: string | undefined, env: Record<s
         return { profiles: active, skipped }
     }
     const profiles = selector ? all.filter(c => c.exchange === selector.slice(8)) : [primary]
+    if (mode === 'live' && profiles.some(c => c.enabled === false)) throw Error('corridor_disabled')
     return { profiles, skipped: [] as { corridor: string; reason: string }[] }
 }
 

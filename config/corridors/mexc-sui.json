@@ -1,0 +1,12 @@
+{
+  "adapterRevision": 1,
+  "id": "mexc-sui",
+  "exchange": "mexc",
+  "chain": "sui",
+  "account": "spot",
+  "wallet": "sui-test-01",
+  "allocationBps": 2500,
+  "enabled": false,
+  "nativeFloorRaw": "1000000000",
+  "refillBelowRaw": "2000000000"
+}

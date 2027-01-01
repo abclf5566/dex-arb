@@ -1,0 +1,231 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { maintenanceGates } from '../scripts/maintenance-gates.ts'
+import { selectWatchCorridors } from '../scripts/watch.ts'
+import { corridorFor } from '../src/adapters/index.ts'
+import { hasCredentials, proxyFor, type Transport } from '../src/cex/ccxtFactory.ts'
+import { ExchangeError, redactCredentials } from '../src/cex/errors.ts'
+import { mexc, discoverMexc } from '../src/cex/mexc.ts'
+import { mexcApi, mexcMarkets, mexcPair, mexcSpotPairs, MEXC_STAGE2_PENDING, type MexcInvoke } from '../src/cex/mexcApi.ts'
+import { budget, catalog, corridors } from '../src/core/corridors.ts'
+import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
+
+const profile = corridorFor('mexc')
+const owner = '0x' + '12'.repeat(32), address = '0x' + '34'.repeat(32)
+const options = { owner, live: true, proxyUrl: 'direct' }
+const credentials = { apiKey: 'test-api-key', apiSecret: 'test-secret' }
+const symbol = 'SUI-USDT'
+const pair = (baseAsset: string) => ({
+    symbol: baseAsset + 'USDT', baseAsset, quoteAsset: 'USDT', status: '1', isSpotTradingAllowed: true,
+    baseAssetPrecision: 2, quoteAssetPrecision: 4, makerCommission: '0.0001', takerCommission: '0.0005',
+})
+const symbols = [pair('SUI'), pair('ABC'), { ...pair('OFF'), status: '2' }, { ...pair('NO'), isSpotTradingAllowed: false }]
+const chain = { netWork: 'sUi', withdrawFee: '0.1', withdrawMin: '1', depositEnable: true, withdrawEnable: true }
+const coins = [{ coin: 'SUI', networkList: [chain] }, { coin: 'USDT', networkList: [] },
+    { coin: 'ABC', networkList: [{ ...chain, contract: '0xAbC::token::T' }] }]
+const reply = (data: unknown, status = 200) => ({ headers: {}, status, body: JSON.stringify(data) })
+const publicFetch: typeof fetch = async () => Response.json({ symbols })
+const withdrawal = { currency: 'SUI', amount: '2', chain: 'sui', address: owner, remark: 'tracking' }
+const order = { symbol, side: 'sell', type: 'market', size: '1.239', clientOid: 'client' } as const
+
+function fixture(send: Transport, live = true) {
+    const seen: string[] = []
+    const invoke = mexcApi(live, publicFetch, {
+        credentials, sleep: async () => {},
+        transport: async (method, path, headers, body) => {
+            seen.push(method + ' ' + path.split('?')[0])
+            if (path.includes('/exchangeInfo')) return reply({ symbols })
+            if (path.includes('/capital/config/getall')) return reply(coins)
+            return send(method, path, headers, body)
+        },
+    })
+    return { invoke, seen, exchange: mexc(profile, { ...options, live }, invoke) }
+}
+
+test('direct key/secret credentials, negative codes and header redaction', () => {
+    assert.equal(proxyFor('mexc', undefined, {}), 'direct')
+    assert.equal(hasCredentials('mexc', { MEXC_API_KEY: 'k', MEXC_API_SECRET: 's' }), true)
+    assert.equal(hasCredentials('mexc', { MEXC_API_KEY: 'k' }), false)
+    assert.equal(redactCredentials('X-MEXC-APIKEY: hidden', []), '[redacted]')
+    assert.equal(new ExchangeError('mexc', 400, -2011, '').code, '-2011')
+    assert.equal(mexcPair('sui-usdt'), 'SUIUSDT')
+})
+
+test('CCXT loads spot only and caches exchangeInfo and currency config per client', async () => {
+    const { invoke, seen } = fixture(async () => reply({}, 500))
+    await invoke('read', async api => {
+        await api.loadMarkets()
+        const shared: MexcInvoke = async (_, send) => send(api)
+        const markets = mexcMarkets(shared, true)
+        assert.deepEqual(await mexcSpotPairs(shared), ['SUI-USDT', 'ABC-USDT'])
+        const rules = await markets.market(symbol)
+        assert.equal(rules.baseIncrement, '0.01')
+        assert.equal(rules.priceIncrement, '0.0001')
+        assert.equal(rules.quoteIncrement, '0.0001')
+        assert.equal(rules.minFunds, '1')
+        assert.equal(rules.takerFeeBps, 5)
+        assert.equal((await markets.market('OFF-USDT')).enableTrading, false)
+        const network = await markets.network('SUI')
+        assert.equal(network?.contractAddress, SUI_TOKEN.coinType)
+        assert.equal(network?.withdrawalMinFee, '0.1')
+        assert.equal(network?.withdrawalMinSize, '1')
+        assert.equal((await markets.network('ABC'))?.contractAddress, '0xAbC::token::T')
+    })
+    assert.ok(!seen.some(p => p.includes('contract/detail')))
+    assert.equal(seen.filter(p => p.endsWith('/exchangeInfo')).length, 1)
+    assert.equal(seen.filter(p => p.endsWith('/config/getall')).length, 1)
+})
+
+test('spot account totals use free + locked and no internal transfer', async () => {
+    const { exchange, seen } = fixture(async () => reply({ balances: [{ asset: 'SUI', free: '2.01', locked: '0.1' }] }))
+    assert.throws(() => mexc({ ...profile, account: 'main' }, options), /unsupported_account/)
+    assert.throws(() => mexc({ ...profile, chain: 'eth' }, options), /unsupported_account/)
+    assert.equal(exchange.singleAccount, true)
+    assert.deepEqual(await exchange.getAccounts('SUI'), [{ currency: 'SUI', type: 'main', available: '2.01', balance: '2.11' }])
+    await assert.rejects(exchange.innerTransfer({ from: 'main', to: 'trade', amount: '1', clientOid: 'id', currency: 'SUI' }),
+        /mexc_single_account_no_transfer/)
+    assert.equal(seen.at(-1), 'GET /api/v3/account')
+    assert.ok(seen.every(p => p.startsWith('GET ')))
+})
+
+test('address lookup only reads an existing SUI address and rejects an unsafe destination', async () => {
+    const rows = [[{ network: 'ETH', address: owner }, { netWork: 'sui', address }], [{ network: 'BTC', address: owner }, { network: 'SUI', address }],
+        [], [{ network: 'SUI', address: owner }]]
+    const { exchange, seen } = fixture(async (_, path) => {
+        const params = new URL(path, 'https://test.invalid').searchParams
+        assert.equal(params.get('coin'), 'SUI')
+        assert.equal(params.get('network'), 'SUI')
+        return reply(rows.shift())
+    }, false)
+    for (let i = 0; i < 2; i++) assert.equal(await exchange.depositAddress('SUI', owner), address)
+    await assert.rejects(exchange.depositAddress('SUI', owner), /deposit_address_missing/)
+    await assert.rejects(exchange.depositAddress('SUI', owner), /invalid_deposit_address/)
+    assert.deepEqual(seen, Array(4).fill('GET /api/v3/capital/deposit/address'))
+})
+
+test('withdrawal requires owner, sends netWork and never retries rejection or uncertain failure', async () => {
+    const responses = [reply({ id: 'w1' }), reply({ code: 10212 }, 400), reply({ code: 429 }, 429)]
+    const { exchange, seen } = fixture(async (method, path) => {
+        assert.equal(method, 'POST')
+        assert.match(path, /[?&]netWork=SUI&/)
+        assert.ok(!path.includes('memo=tracking'))
+        return responses.shift()!
+    })
+    await assert.rejects(exchange.submitWithdrawal({ ...withdrawal, address }), /invalid_destination/)
+    assert.equal(seen.length, 0)
+    assert.deepEqual(await exchange.submitWithdrawal(withdrawal), { withdrawalId: 'w1' })
+    await assert.rejects(exchange.submitWithdrawal(withdrawal), /mexc_withdraw_address_not_whitelisted \(code=10212\)/)
+    await assert.rejects(exchange.submitWithdrawal(withdrawal), /status=429/)
+    assert.equal(seen.filter(p => p.startsWith('POST ')).length, 3)
+})
+
+test('history recognizes SUI records and uses transaction hashes in preference to txId', async () => {
+    const row = { coin: 'SUI-SUI', netWork: 'SUI', address, amount: '2', txId: 'fallback', transactionFee: '0.1' }
+    const { exchange } = fixture(async (_, path) => path.includes('/deposit/')
+        ? reply([{ ...row, status: '5', transHash: 'digest' }, { ...row, status: 5, netWork: 'ETH' }])
+        : reply(['7', '8', '9', '1'].map((status, id) => ({ ...row, id: String(id), status }))))
+    const deposits = (await exchange.listDeposits('SUI')).items
+    assert.deepEqual(deposits.map(x => [x.status, x.walletTxId]), [['SUCCESS', 'digest']])
+    const withdrawals = (await exchange.listWithdrawals('SUI')).items
+    assert.deepEqual(withdrawals.map(x => x.status), ['SUCCESS', 'FAILED', 'CANCELLED', 'PENDING'])
+    assert.equal(withdrawals[0].walletTxId, 'fallback')
+})
+
+test('orders floor before submission, enforce 1 USDT and keep the client ID for lookups', async () => {
+    const sent: URLSearchParams[] = []
+    const { exchange } = fixture(async (method, path) => {
+        const params = new URL(path, 'https://test.invalid').searchParams
+        if (method === 'GET') {
+            assert.equal(params.get('orderId'), '123')
+            return reply({ symbol: 'SUIUSDT', clientOrderId: 'client', orderId: '123', type: 'MARKET', side: 'SELL',
+                origQty: '1.23', status: 'FILLED', executedQty: '1.23', cummulativeQuoteQty: '2' })
+        }
+        sent.push(params)
+        return reply({ symbol: 'SUIUSDT', orderId: '123' })
+    })
+    const buy = { symbol, type: 'market', side: 'buy', clientOid: 'client', funds: '2.12349' } as const
+    await assert.rejects(exchange.placeOrder({ ...buy, funds: '0.99999' }), /mexc_below_minimum/)
+    assert.equal((await exchange.placeOrder(order)).orderId, '123')
+    assert.equal((await exchange.getOrder('123')).dealSize, '1.23')
+    await exchange.placeOrder(buy)
+    await exchange.placeOrder({ ...order, side: 'buy', type: 'limit', timeInForce: 'IOC', price: '1.12349' })
+    assert.equal(sent[0].get('quantity'), '1.23')
+    assert.equal(sent[1].get('quoteOrderQty'), '2.1234')
+    assert.equal(sent[1].has('quantity'), false)
+    assert.equal(sent[2].get('price'), '1.1234')
+    assert.equal(sent[2].get('type'), 'IMMEDIATE_OR_CANCEL')
+    assert.ok(sent.every(p => p.get('newClientOrderId') === 'client'))
+})
+
+test('only a verified -2011 response provides absence evidence', async () => {
+    const misses: unknown[] = []
+    const statuses = [400, 503]
+    const { invoke } = fixture(async (_, path) => {
+        assert.match(path, /origClientOrderId=missing/)
+        return reply({ code: -2011, msg: 'unknown order' }, statuses.shift())
+    })
+    const exchange = mexc(profile, { ...options, onLookupMiss: (...args) => misses.push(args) }, invoke)
+    assert.equal(await exchange.getOrderByClientOid('missing', symbol), null)
+    await assert.rejects(exchange.getOrderByClientOid('missing', symbol), /status=503/)
+    assert.deepEqual(misses, [[400, '-2011']])
+})
+
+test('dry-run refuses all writes before any request', async () => {
+    const { exchange, seen } = fixture(async () => reply({}), false)
+    await assert.rejects(exchange.placeOrder(order), /mexc_private_disabled/)
+    await assert.rejects(exchange.submitWithdrawal(withdrawal), /mexc_private_disabled/)
+    assert.deepEqual(seen, [])
+})
+
+test('private discovery requires credentials even in preview', async t => {
+    const key = process.env.MEXC_API_KEY
+    delete process.env.MEXC_API_KEY
+    t.after(() => { if (key !== undefined) process.env.MEXC_API_KEY = key })
+    await assert.rejects(discoverMexc({ live: false }), /mexc_credentials_missing/)
+})
+
+test('discovery verifies canonical contracts with coinMetadata and cannot infer identity from tickers', async () => {
+    const { invoke } = fixture(async () => reply({}))
+    const queried: string[] = []
+    const request: typeof fetch = async (url, init) => {
+        assert.equal(String(url), 'https://graphql.mainnet.sui.io/graphql')
+        queried.push(JSON.parse(String(init?.body)).variables.type)
+        return Response.json({ data: { coinMetadata: queried.length === 1 ? { decimals: 7 } : null } })
+    }
+    const canonical = '0x' + 'abc'.padStart(64, '0') + '::token::T'
+    const targets = await discoverMexc({ fetch: request }, invoke)
+    assert.deepEqual(targets.map(x => [x.symbol, x.coinType, x.decimals]), [['ABC', canonical, 7]])
+    assert.deepEqual(await discoverMexc({ fetch: request }, invoke), [])
+    assert.deepEqual(queried, [canonical, canonical])
+    await assert.rejects(discoverMexc({ symbols: ['SUI'] }, invoke), /invalid_symbols/)
+})
+
+test('disabled corridor reserves no capital and is skipped first, including with credentials', () => {
+    assert.equal(profile.enabled, false)
+    assert.equal(profile.allocationBps, 2500)
+    assert.equal(corridors.filter(c => c.enabled !== false).reduce((sum, c) => sum + c.allocationBps, 0), 10000)
+    assert.throws(() => budget(profile, '10000'), /corridor_disabled/)
+    for (const mode of ['live', 'dry-run', 'implicit'] as const) {
+        const result = selectWatchCorridors('--venue=all', { MEXC_API_KEY: 'k', MEXC_API_SECRET: 's' }, [profile], mode)
+        assert.deepEqual(result, { profiles: [], skipped: [{ corridor: profile.id, reason: 'corridor_disabled' }] })
+    }
+    assert.throws(() => selectWatchCorridors('--venue=mexc'), /corridor_disabled/)
+    assert.deepEqual(selectWatchCorridors('--venue=mexc', {}, corridors, 'dry-run').profiles, [profile])
+})
+
+test('pending Stage 2 requires explicit false and the catalog rejects non-boolean enabled', t => {
+    assert.deepEqual(MEXC_STAGE2_PENDING, { suiNetwork: true, missCodes: true })
+    const root = mkdtempSync(join(tmpdir(), 'mexc-gate-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const dir = join(root, 'config/corridors')
+    mkdirSync(dir, { recursive: true })
+    const gate = maintenanceGates(root).find(([name]) => name.includes('MEXC'))![1]
+    for (const enabled of [true, undefined, 'false', false]) {
+        writeFileSync(join(dir, 'mexc-sui.json'), JSON.stringify({ ...profile, enabled }))
+        assert.equal(gate().length, enabled === false ? 0 : 1)
+        if (enabled === 'false') assert.throws(() => catalog(dir), /invalid_corridor/)
+    }
+})

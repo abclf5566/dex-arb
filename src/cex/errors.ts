@@ -11,11 +11,12 @@ export class OrderNotFoundError extends Error {
 }
 export const isOrderNotFound = (error:unknown):error is OrderNotFoundError => error instanceof OrderNotFoundError
 
+const credentialPattern =
+/(X-MEXC-APIKEY|KC-API-[A-Z-]+|X-BAPI-[A-Z-]+|[A-Z]+_(?:API|FEE)_[A-Z_]+|apiSecret|apiKey|secret|passphrase|signature|privateKey|\bSIGN\b)["'\s:=]+[^",\s}]+/gi
+
 export function redactCredentials(text:string, sensitiveValues:readonly string[]) {
     return [...sensitiveValues].filter(Boolean).sort((a,b)=>b.length-a.length).reduce((s,v)=>s.replaceAll(v,'[redacted]'),text)
-        .replace(
-            /(KC-API-[A-Z-]+|X-BAPI-[A-Z-]+|[A-Z]+_(?:API|FEE)_[A-Z_]+|apiSecret|apiKey|secret|passphrase|signature|privateKey|\bSIGN\b)["'\s:=]+[^",\s}]+/gi,
-            '[redacted]')
+        .replace(credentialPattern, '[redacted]')
         .replace(/sui(?:priv)key1[a-z0-9]+/gi,'[redacted]')
 }
 
@@ -39,7 +40,7 @@ export class ExchangeError extends Error {
     readonly retryAfter?:number
     constructor(venue:string,status:number,code:unknown,msg:unknown,delay?:number,values:readonly string[]=[]) {
         const rawCode=String(code??'')
-        const safeCode=/^[A-Z0-9_]{1,64}$/.test(rawCode) && !values.some(v=>v && rawCode.includes(v)) ? rawCode : ''
+        const safeCode=/^-?[A-Z0-9_]{1,64}$/.test(rawCode) && !values.some(v=>v && rawCode.includes(v)) ? rawCode : ''
         const detail=typeof msg==='string' ? redactCredentials(msg,values).slice(0,80) : ''
         const reason='status='+status+(safeCode?', code='+safeCode:'')+(detail?', msg='+detail:'')
         const policy = supportedVenue(venue) ? policyFor(venue) : undefined

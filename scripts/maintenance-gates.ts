@@ -1,10 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, posix } from 'node:path'
+import { MEXC_STAGE2_PENDING } from '../src/cex/mexcApi.ts'
 import { isTerminal, type LedgerRecord } from '../src/core/ledger.ts'
-
 type Sources = Record<string, string>
-
 function loadSources(root = '.'): Sources {
   const out: Sources = {}
   for (const dir of ['src', 'scripts', 'tests']) {
@@ -16,17 +15,16 @@ function loadSources(root = '.'): Sources {
   }
   return out
 }
-
 const strip = (text: string) => text.replace(/^\s*\/\*[\s\S]*?\*\//gm, '').replace(/^\s*\/\/.*$/gm, '')
 const resolve = (from: string, spec: string) => posix.join(posix.dirname(from), spec)
 const names = (list: string) => list.split(',').map(s => s.trim().replace(/^type\s+/, '')).filter(Boolean)
   .map(s => { const [a, b] = s.split(/\s+as\s+/); return [a, b ?? a] as const })
-
 type Edge = { to: string; used: string[] | '*'; reexport?: readonly (readonly [string, string])[] | '*' }
-
 function edges(file: string, source: string): Edge[] {
   const text = strip(source), out: Edge[] = []
-  for (const m of text.matchAll(/\b(import|export)\s*(?:type\s*)?(\*(?:\s*as\s+\w+)?|\{[^}]*\}|\w+(?:\s*,\s*(?:\{[^}]*\}|\*\s*as\s+\w+))?)\s*from\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
+  const dependency =
+    /\b(import|export)\s*(?:type\s*)?(\*(?:\s*as\s+\w+)?|\{[^}]*\}|\w+(?:\s*,\s*(?:\{[^}]*\}|\*\s*as\s+\w+))?)\s*from\s*['"](\.{1,2}\/[^'"]+)['"]/g
+  for (const m of text.matchAll(dependency)) {
     const [, kind, clause, spec] = m, to = resolve(file, spec)
     const list = /\{([^}]*)\}/.exec(clause)
     const pairs = list ? names(list[1]) : []
@@ -36,16 +34,14 @@ function edges(file: string, source: string): Edge[] {
   for (const m of text.matchAll(/(?:\bimport\s*\(?\s*|new URL\(\s*)['"](\.{1,2}\/[^'"]+\.ts)['"]/g)) out.push({ to: resolve(file, m[1]), used: '*' })
   return out
 }
-
 function declaredExports(source: string) {
   const text = strip(source), out = new Set<string>()
-  for (const m of text.matchAll(/^export\s+(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(?:const|let|var|function\*?|class|interface|type|enum)\s+([\w$]+)/gm)) out.add(m[1])
+  const declaration = /^export\s+(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(?:const|let|var|function\*?|class|interface|type|enum)\s+([\w$]+)/gm
+  for (const m of text.matchAll(declaration)) out.add(m[1])
   for (const m of text.matchAll(/^export\s+(?:type\s*)?\{([^}]*)\}/gm)) for (const [, alias] of names(m[1])) out.add(alias)
   return out
 }
-
 const isEntry = (file: string, entries: string[]) => entries.includes(file) || /^(scripts|src\/cli)\/[^/]+\.ts$|^tests\/.+\.test\.ts$/.test(file)
-
 // Dead files are unreachable from entry points; unused exports are never imported by another file.
 export function deadCode(sources: Sources, entries: string[] = [], allowed: string[] = []) {
   const graph = new Map(Object.entries(sources).map(([f, s]) => [f, edges(f, s)]))
@@ -88,13 +84,9 @@ export function deadCode(sources: Sources, entries: string[] = [], allowed: stri
 
 // verifyWalletCli is an npm script; strategy plugins are loaded dynamically by the strategy gate.
 const extraEntries = ['src/execution/sui/verifyWalletCli.ts', 'src/strategies/kucoin-sui-arb/index.ts']
-
 // suiSimulation.ts calls the KuCoin discoverer directly; routing it through the registry is not a pure move.
-const deferredVenueImports = [
-  'src/execution/corridor/discovery.ts -> src/cex/kucoinMarkets.ts',
-]
+const deferredVenueImports = ['src/execution/corridor/discovery.ts -> src/cex/kucoinMarkets.ts']
 const sharedCex = /^src\/cex\/(baseExchange|ccxtFactory|errors|feeManager|orders|precision|rateLimiter|registry|unified)\.ts$/
-
 // Any src/cex module outside the shared set is venue-specific, so new venues are covered automatically.
 export function venueImports(sources: Sources, allowed = deferredVenueImports) {
   const out: string[] = []
@@ -107,7 +99,6 @@ export function venueImports(sources: Sources, allowed = deferredVenueImports) {
   }
   return out
 }
-
 const capsModule = 'src/core/closedLoopCaps.ts'
 // TODO(round 5): add exact "file:line text" entries here if a frozen high-risk file trips this gate.
 const deferredCaps: string[] = []
@@ -125,12 +116,12 @@ export function scatteredCaps(sources: Sources, allowed = deferredCaps) {
     const loopCode = /loopPolicy|closedLoop/i.test(s)
     s.split('\n').forEach((line, i) => {
       if (/^\s*\/\//.test(line) || allowed.includes(f + ':' + line.trim())) return
-      if (capPatterns.some(p => p.test(line)) || (loopCode && /\busd\s*(?:<|>=)\s*1\b/.test(line))) out.push('cap outside ' + capsModule + ': ' + f + ':' + (i + 1))
+      if (capPatterns.some(p => p.test(line)) || (loopCode && /\busd\s*(?:<|>=)\s*1\b/.test(line)))
+        out.push('cap outside ' + capsModule + ': ' + f + ':' + (i + 1))
     })
   }
   return out
 }
-
 const stalePhrases = [/\brevision\s*\d+/i, /第\s*1\s*關(?:\s*Adapter)?\s*就緒/, /雙所/, /兩所都要/, /尚未建立/, /ARCHITECTURE\.md/,
   /sui-ptb-(?:sui|usdc)-base/, /gate-fee-watch/, /scan-kucoin-sui/]
 export function staleDocs(docs: Sources) {
@@ -171,7 +162,6 @@ const optional: Record<string, (v: unknown) => boolean> = {
   outcome: v => ['settled', 'aborted', 'gas_only', 'partial', 'manual', 'reconciled'].includes(v as string),
   disposition: v => dispositions.includes(v as string),
 }
-
 export function lintLedger(text: string, corridorId?: string) {
   const out: string[] = [], closed = new Map<string, string>()
   if (text && !text.endsWith('\n')) out.push('missing trailing newline')
@@ -199,14 +189,13 @@ export function lintLedgerDir(dir: string) {
   return readdirSync(dir).filter(n => n.endsWith('-sui-exec.jsonl'))
     .flatMap(n => lintLedger(readFileSync(join(dir, n), 'utf8'), n.slice(0, -'-exec.jsonl'.length)).map(m => n + ' ' + m))
 }
-
 // Booking the whole principal as a loss hides what actually happened; failures go through outcomeRecord.
-const fullLoss = /(?:^|[=(,:?{]|\breturn)\s*-\s*(?:[\w$]+\.)*(?:usd|tradeUsd|principal)\b|\b0\s*-\s*(?:[\w$]+\.)*usd\b|-1\s*\*\s*(?:[\w$]+\.)*usd\b|\busd\s*\*\s*-1\b/
+const fullLoss =
+  /(?:^|[=(,:?{]|\breturn)\s*-\s*(?:[\w$]+\.)*(?:usd|tradeUsd|principal)\b|\b0\s*-\s*(?:[\w$]+\.)*usd\b|-1\s*\*\s*(?:[\w$]+\.)*usd\b|\busd\s*\*\s*-1\b/
 export function fullLossWrites(sources: Sources) {
   return Object.entries(sources).filter(([f]) => !f.startsWith('tests/')).flatMap(([f, s]) => s.split('\n').flatMap((line, i) =>
     !/^\s*\/\//.test(line) && fullLoss.test(line) ? ['full-principal loss write: ' + f + ':' + (i + 1)] : []))
 }
-
 // Credential variable names are derived only in src/cex/registry.ts. Tests keep their own fixtures.
 const credentialLiteral = /[A-Z]+_API_(?:KEY|SECRET|PASSPHRASE)/
 function hardcodedCredentialNames(sources: Sources, root = '.') {
@@ -218,8 +207,6 @@ function hardcodedCredentialNames(sources: Sources, root = '.') {
     return s.split('\n').flatMap((line, i) => credentialLiteral.test(line) ? ['hardcoded credential name: ' + f + ':' + (i + 1)] : [])
   })
 }
-
-
 // Every implicit CCXT endpoint in src/cex/*Api.ts needs a reason on the same or previous line.
 function rawEndpointNotes(sources: Sources) {
   const call = /\bapi\.(?:private|public)[A-Z]/
@@ -235,6 +222,12 @@ function rawEndpointNotes(sources: Sources) {
 export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const sources = loadSources(root)
   return [
+    ['MEXC Stage 2 confirmation', () => {
+      if (!Object.values(MEXC_STAGE2_PENDING).some(Boolean)) return []
+      const file = join(root, 'config/corridors/mexc-sui.json')
+      if (existsSync(file) && JSON.parse(readFileSync(file, 'utf8'))?.enabled === false) return []
+      return ['mexc-sui must set enabled=false while Stage 2 is pending']
+    }],
     ['No dead code', () => deadCode(sources, extraEntries)],
     ['Shared engine venue isolation', () => venueImports(sources)],
     ['Single caps module', () => scatteredCaps(sources)],
@@ -276,7 +269,6 @@ export function docsSyncChangedFiles(root = '.'): string[] {
     throw Error('Cannot determine changed files for Docs & Roadmap sync.')
   }
 }
-
 // Each changed area needs at least one of its related documents, or config/roadmap.json.
 const docRules: { areas: string[]; docs: string[] }[] = [
   { areas: ['src/cex/'], docs: ['docs/adding-a-cex.md', 'README.md'] },
@@ -284,7 +276,6 @@ const docRules: { areas: string[]; docs: string[] }[] = [
   { areas: ['src/ops/', 'scripts/deploy'], docs: ['docs/deploy.md'] },
   { areas: ['src/'], docs: ['AGENTS.md', 'README.md'] },
 ]
-
 function docsChangeAllowed(changed: string[]) {
   if (changed.includes('config/roadmap.json')) return true
   let ok = true
@@ -298,7 +289,6 @@ function docsChangeAllowed(changed: string[]) {
   }
   return ok
 }
-
 export function docsChangeSync(root = '.') {
   try { return docsChangeAllowed(docsSyncChangedFiles(root)) }
   catch (e) {

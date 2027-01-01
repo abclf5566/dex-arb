@@ -10,6 +10,7 @@ export interface Corridor {
     chain: string
     account: string
     wallet: string
+    enabled?: boolean
     allocationBps: number
     nativeFloorRaw: string
     refillBelowRaw: string
@@ -25,13 +26,14 @@ export function catalog(dir = root): readonly Readonly<Corridor>[] {
         const c: Corridor = JSON.parse(readFileSync(join(dir, file), 'utf8'))
         if (!Number.isSafeInteger(c.adapterRevision) || c.adapterRevision < 1 ||
             ![c.id, c.exchange, c.chain, c.account, c.wallet].every(validId) || file !== c.id + '.json' ||
+            (c.enabled !== undefined && typeof c.enabled !== 'boolean') ||
             !Number.isSafeInteger(c.allocationBps) || c.allocationBps < 1 || c.allocationBps > 10000 ||
             !raw(c.nativeFloorRaw) || !raw(c.refillBelowRaw) || BigInt(c.refillBelowRaw) < BigInt(c.nativeFloorRaw))
             throw Error('invalid_corridor')
         const route = JSON.stringify([c.exchange, c.account, c.chain, c.wallet])
         if (routes.has(route)) throw Error('duplicate_corridor')
         routes.add(route)
-        total += c.allocationBps
+        if (c.enabled !== false) total += c.allocationBps
         return Object.freeze(c)
     })
     if (total > 10000 || !profiles.length) throw Error('invalid_allocation')
@@ -41,6 +43,7 @@ export const corridors = catalog()
 export const corridorIds = Object.freeze(corridors.map(c => c.id))
 export const ledgerFor = (c: Corridor) => 'ledger/' + c.id + '-exec.jsonl'
 export function budget(c: Corridor, total = process.env.ARB_TOTAL_USD_CENTS) {
+    if (c.enabled === false) throw Error('corridor_disabled')
     if (!total || !/^[1-9][0-9]{0,14}$/.test(total)) throw Error('capital_not_configured')
     return Number(BigInt(total) * BigInt(c.allocationBps) / 10000n)
 }

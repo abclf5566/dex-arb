@@ -20,6 +20,8 @@
 | `returnSuiToCex` | 單所啟動 watch 時，Path 1 是否預設把 SUI 回充交易所 |
 | `preview` | 沒有 API 憑證時，預演使用的公開費率來源 |
 
+選填 `useFetchSpotMarkets: true` 會讓 CCXT 載入市場時只呼叫 `fetchSpotMarkets`。MEXC 用這個設定避免讀取合約市場。
+
 選填 `ipv4Only: true` 會讓公開與私有直連請求只用 IPv4。目前僅 KuCoin 啟用，SOCKS 代理與注入的傳輸不受影響。
 
 先用官方文件核對端點與簽名。文件網址可能改版並轉址到別的產品頁（Bitget 舊 `api-doc` 網址會轉到 UTA 介紹頁），此時改讀目前的文件目錄，並用公開端點的實際回應核對欄位。代理只接受 `direct` 或 `socks5h://127.0.0.1:<port>`。
@@ -68,10 +70,13 @@
 | `id` | 與檔名相同，穩定且唯一；帳本為 `ledger/<id>-exec.jsonl` |
 | `adapterRevision` | 正整數，協定或資金語意改變時加 1 |
 | `exchange`、`chain` | `registry.ts` 的鍵；`chain` 目前只有 `sui` |
-| `account` | 由各轉接器檢查（KuCoin `main`、Gate `spot`、Bybit `unified`、Bitget `spot`） |
+| `account` | 由各轉接器檢查（KuCoin `main`、Gate `spot`、Bybit `unified`、Bitget 與 MEXC `spot`） |
 | `wallet` | 目前只接受 `sui-test-01` |
-| `allocationBps` | 1–10000，全部走廊合計不超過 10000。新走廊預設 2500；合計會超過 10000 時先請老闆決定分配 |
+| `allocationBps` | 1–10000，啟用中的走廊合計不超過 10000。新走廊預設 2500；合計會超過 10000 時先請老闆決定分配 |
 | `nativeFloorRaw`、`refillBelowRaw` | MIST 整數字串；後者不得小於前者 |
+
+另可設定布林值 `enabled`，省略時視為啟用。設為 `false` 時仍檢查欄位與路由唯一性，分配額度不計入合計。`budget()` 和明確指定該所的實盤 watch 會拒絕執行。
+`--venue=all` 在檢查憑證前先以 `corridor_disabled` 跳過停用走廊。
 
 ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複。設定檔只放非機密資料。
 
@@ -81,6 +86,19 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 ## 4. 契約測試
 
 `tests/venue-contract.test.ts` 與 `tests/cex.test.ts` 會自動涵蓋新走廊，不得豁免。另為該所補測試（參考 `tests/bybit.test.ts`）：代理與憑證隔離、精度邊界、帳戶與劃轉、地址讀回、充提開關、查無單證據、讀取限流、寫入不重送、預演權限、缺憑證跳過。
+
+### MEXC 唯讀契約確認
+
+`mexc-sui` 在 Stage 1 停用。現貨單帳戶的餘額映射到 `main`，不需內轉。充值只查既有地址。提幣目的地須在白名單，遇到 `10212` 時先在交易所後台核對，禁止重送結果不明的請求。
+
+啟用前還需處理單帳戶入帳檢查。`engineHelpers.ts` 的 `moveFunds()` 目前只在 `trade` 等待可用餘額，無法辨認 MEXC 的 `main`，會等到 `spot_credit_missing`。須確認帳戶對應並驗證入帳流程，避免同一筆餘額重複計入。
+
+Stage 2 經授權後，在東京 VPS 設好 `MEXC_API_KEY` 與 `MEXC_API_SECRET`，執行 `node scripts/mexc-contract-test.ts`。輸出含餘額和充值地址，只在受控環境檢視。腳本只用 GET，不寫驗收收據。
+
+1. 核對帳戶權限與充值預設帳戶。若歷史紀錄無法證明入帳 SPOT，登入網頁確認。
+2. 比對充值地址與 Part A 的 `network`、`netWork` 原值，確認 `SUI`。逐幣核對 canonical coin type、鏈上 decimals、充提狀態、費率、最小額與 USDT 市場。GraphQL 查詢失敗時保留待確認狀態。
+3. 比對兩種查無單回應的 HTTP 狀態、業務碼與訊息。`-2011` 是候選值。若實測不同，修正轉接器和測試。
+4. 依實測結果逐項解除 `MEXC_STAGE2_PENDING`。任一項待確認時維護檢查要求 `enabled: false`。啟用前須先取得額度分配決定，設定變更後重新跑三關。
 
 ## 5. 缺憑證時跳過
 
@@ -106,7 +124,7 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 - 第 3 關先不加 `--execute` 預演。每腿下限依 `src/core/closedLoopCaps.ts`。允許虧損的驗收可加 `--allow-loss-test`。
 - 閉環帳本預設在 `ledger/closed-loop/<venue>.jsonl`，可用 `CLOSED_LOOP_LEDGER_DIR` 或優先的 `--ledger <絕對路徑>` 覆寫。不可使用正式執行帳本。有未決交易先對帳。
 - 閉環中的 Path 1 一律走 `return_to_cex`。`verifyLoop` 核對兩腿完整狀態序列後才升級到 `loop`。
-- 走廊設定一旦加入 `config/corridors/`，下一次部署就會把它列為預期走廊。缺憑證時的 `corridor_skipped`，或實盤缺少 `loop` 收據時的 `corridor_paused`（`rollout_required_loop`），都會讓部署驗證失敗並回滾。
+- 走廊設定一旦加入 `config/corridors/`，下一次部署就會把它列為預期走廊。必過走廊出現 `corridor_skipped` 或 `corridor_paused` 時部署驗證失敗並回滾。
   部署驗證依 rollout 收據判斷：收據 `stage` 未達 `loop`（含收據不存在）的新走廊列為選填，允許 `corridor_skipped`／`corridor_paused`，也不檢查 `scanned` 下限，並在輸出列出 `optional (stage=...)`。
   所以第 1 關的程式可以先部署。該走廊通過第 3 關、收據變成 `loop` 後，就和其他走廊一樣必過。細節見 [deploy.md](deploy.md)。
 - 第 1 關分兩段。完整測試只在本機或 CI 跑；`scripts/deploy-vps.sh` 會自動產出證明並放進 release 的 `CHECK_PROOF.json`，手動部署的補寫方式見 [deploy.md](deploy.md)。VPS 上的 `checks` 不跑測試，
