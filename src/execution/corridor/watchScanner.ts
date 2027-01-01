@@ -1,3 +1,4 @@
+import { observation } from '../../core/latencyLog.ts'
 import { primary } from '../../adapters/index.ts'
 import { betterProfit, filterTiersByDepth, generateCandidateTiers, passesDepthSafety,
     selectOptimalTier, validateSizingConfig, type SizingConfig } from '../../core/dynamicSizing.ts'
@@ -16,6 +17,7 @@ export type Route = Curve & {target:Target}
 type ScanOptions = Partial<SizingConfig> & {venue?:string;cash?:number;nativeMist?:bigint;compare?:boolean}
 export async function scan(targets:Target[],paths:Path[],usd:number,threshold:number,api:typeof clients,
             signal:AbortSignal,cache:MetadataCache,concurrency:number,returnSuiToCex=false,options:ScanOptions={}){
+    const latency=observation()
     const sizing=validateSizingConfig(options)
     // Bound simultaneous CEX reads per tick to `concurrency`, including metadata pairs fetched together.
     let active=0
@@ -56,124 +58,137 @@ export async function scan(targets:Target[],paths:Path[],usd:number,threshold:nu
         const target=targets[index++]
         if(signal.aborted) break
         const {symbol,kucoinSymbol}=target
-        const entry=cache.get(target.coinType + ':' + symbol)
-        const cached=entry?.tradeExpiresAt!==undefined && entry.tradeExpiresAt<=Date.now() ? undefined : entry
-        if(cached) cacheHits++
-        else cacheMisses++
-        const data=await Promise.all([
-            limited(()=>api.fetchKucoinCurrencySui(symbol)),cached??limited(()=>api.fetchKucoinSymbol(kucoinSymbol))]).catch(() => undefined)
-        if (!data) { failedAssets++; continue }
-        const [chain,info] = data
-        if(signal.aborted)return
-        if (!chain || chain.isDepositEnabled !== true || chain.isWithdrawEnabled !== true) {
-            suspended.push(symbol)
-            if (chain?.isDepositEnabled !== true) transferBlocks.push(symbol + ':deposit')
-            if (chain?.isWithdrawEnabled !== true) transferBlocks.push(symbol + ':withdraw')
-        }
-        const gate=validateTokenGate(target,chain,info)
-        if(!chain||!gate.ok||!verifyTokenIdentity('sui',target,{...target,coinType:chain.contractAddress}).ok) continue
-        reopened.push(symbol)
-        if (String(chain.withdrawalMinFee ?? '').trim()==='') missingFees.push(symbol)
-        const book=await limited(()=>api.fetchKucoinOrderbook(kucoinSymbol)).catch(()=>null)
-        if(!book){failedAssets++;continue}
-        const withdrawFeeTokens=Number(chain.withdrawalMinFee)||0
-        const withdrawMinSize=Number(chain.withdrawalMinSize)||0
-        const bestAsk=Number(book.asks[0]?.[0]??0)
-        const minFunds=Math.max(Number(info.minFunds??0)||0,Number(info.quoteMinSize??0)||0)
-        const input={gate,token:symbol,tradeSizeUsd:usd,suiPriceUsd,asks:book.asks,bids:book.bids,
-            withdrawalMinFeeTokens:Number(chain.withdrawalMinFee),withdrawalMinSize:Number(chain.withdrawalMinSize)}
-        for(const path of paths){
-            if(signal.aborted) break
-            if (path === 1 && String(chain.withdrawalMinFee ?? '').trim()==='') continue
-            if (path === 1 && returnSuiToCex && !sui) continue
-            if (path === 2 && !replenish) continue
-            let rules
-            try { rules = marketRules(info, target.decimals, path === 2) }
-            catch { continue }
-            if (!cached) cache.set(target.coinType + ':' + symbol, info)
-            const available = path===1 ? options.cash ?? Infinity :
-                options.nativeMist===undefined ? Infinity : Number(options.nativeMist)*suiPriceUsd/1e9
-            const maxUsd = Math.min(usd, available)
-            const pathFloorUsd = path === 1
-                ? (withdrawMinSize > 0 && bestAsk > 0 ? (withdrawMinSize + withdrawFeeTokens) * bestAsk * (1 + gate.takerFeeBps / 10000) : 0)
-                : (replenish ? Math.max(replenish.minFunds, Number(replenish.withdrawMinMist) / 1e9 * replenish.entryAsk) : 0)
-            const minFloorUsd = Math.max(Math.min(5, maxUsd), minFunds, pathFloorUsd)
-            const candidateTiers = generateCandidateTiers(maxUsd, minFloorUsd, sizing.tierFractions)
-            const depth = filterTiersByDepth(candidateTiers, path === 1 ? book.asks : book.bids, path, sizing)
-            if (!depth.passingTiers.length) {
-                if (depth.blockReason === 'insufficient_depth_safety') depthBlocked++
-                continue
+        const pending=latency && new Set(paths)
+        try {
+            const entry=cache.get(target.coinType + ':' + symbol)
+            const cached=entry?.tradeExpiresAt!==undefined && entry.tradeExpiresAt<=Date.now() ? undefined : entry
+            if(cached) cacheHits++
+            else cacheMisses++
+            const data=await Promise.all([
+                limited(()=>api.fetchKucoinCurrencySui(symbol)),cached??limited(()=>api.fetchKucoinSymbol(kucoinSymbol))]).catch(() => undefined)
+            if (!data) { failedAssets++; continue }
+            const [chain,info] = data
+            if(signal.aborted)return
+            if (!chain || chain.isDepositEnabled !== true || chain.isWithdrawEnabled !== true) {
+                suspended.push(symbol)
+                if (chain?.isDepositEnabled !== true) transferBlocks.push(symbol + ':deposit')
+                if (chain?.isWithdrawEnabled !== true) transferBlocks.push(symbol + ':withdraw')
             }
-            let lastNoRoute=false
-            // Reuse only unadjusted estimates for this route and this scan, never an execution quote.
-            const estimates = new Map<number, Promise<Estimate | undefined>>()
-            const route:Route = {
-                asset:target.coinType,decimals:target.decimals,venue:options.venue??primary.exchange,target,path,
-                available:Math.min(available,depth.maxSafeUsd),nativeCapacity:options.nativeMist,
-                swap: async amount => {
-                    if (signal.aborted) throw Error('no_route')
-                    const [from,to]=path===1 ? [target.coinType,SUI_TOKEN.coinType] : [SUI_TOKEN.coinType,target.coinType]
-                    const key=[from,to,amount].join('/')
-                    let read=quotes.get(key)
-                    if (!read) {
-                        read=api.fetchAftermathQuote(from,to,amount).then(q=>{
-                            if (!q || q.coinOutRaw<=0n || !q.protocols.length) throw Error('no_route')
-                            return q.coinOutRaw
-                        })
-                        quotes.set(key,read)
+            const gate=validateTokenGate(target,chain,info)
+            if(!chain||!gate.ok||!verifyTokenIdentity('sui',target,{...target,coinType:chain.contractAddress}).ok) continue
+            reopened.push(symbol)
+            if (String(chain.withdrawalMinFee ?? '').trim()==='') missingFees.push(symbol)
+            const book=await limited(()=>api.fetchKucoinOrderbook(kucoinSymbol)).catch(()=>null)
+            if(!book){failedAssets++;continue}
+            const withdrawFeeTokens=Number(chain.withdrawalMinFee)||0
+            const withdrawMinSize=Number(chain.withdrawalMinSize)||0
+            const bestAsk=Number(book.asks[0]?.[0]??0)
+            const minFunds=Math.max(Number(info.minFunds??0)||0,Number(info.quoteMinSize??0)||0)
+            const input={gate,token:symbol,tradeSizeUsd:usd,suiPriceUsd,asks:book.asks,bids:book.bids,
+                withdrawalMinFeeTokens:Number(chain.withdrawalMinFee),withdrawalMinSize:Number(chain.withdrawalMinSize)}
+            for(const path of paths){
+                if(signal.aborted) break
+                let evaluated:Choice|undefined
+                try {
+                    if (path === 1 && String(chain.withdrawalMinFee ?? '').trim()==='') continue
+                    if (path === 1 && returnSuiToCex && !sui) continue
+                    if (path === 2 && !replenish) continue
+                    let rules
+                    try { rules = marketRules(info, target.decimals, path === 2) }
+                    catch { continue }
+                    if (!cached) cache.set(target.coinType + ':' + symbol, info)
+                    const available = path===1 ? options.cash ?? Infinity :
+                        options.nativeMist===undefined ? Infinity : Number(options.nativeMist)*suiPriceUsd/1e9
+                    const maxUsd = Math.min(usd, available)
+                    const pathFloorUsd = path === 1
+                        ? (withdrawMinSize > 0 && bestAsk > 0 ? (withdrawMinSize + withdrawFeeTokens) * bestAsk * (1 + gate.takerFeeBps / 10000) : 0)
+                        : (replenish ? Math.max(replenish.minFunds, Number(replenish.withdrawMinMist) / 1e9 * replenish.entryAsk) : 0)
+                    const minFloorUsd = Math.max(Math.min(5, maxUsd), minFunds, pathFloorUsd)
+                    const candidateTiers = generateCandidateTiers(maxUsd, minFloorUsd, sizing.tierFractions)
+                    const depth = filterTiersByDepth(candidateTiers, path === 1 ? book.asks : book.bids, path, sizing)
+                    if (!depth.passingTiers.length) {
+                        if (depth.blockReason === 'insufficient_depth_safety') depthBlocked++
+                        continue
                     }
-                    return read
-                },
-                price(amount, override) {
-                    if (override !== undefined || signal.aborted) return estimate(amount, override)
-                    if (!estimates.has(amount)) estimates.set(amount, estimate(amount))
-                    return estimates.get(amount)!
+                    let lastNoRoute=false
+                    // Reuse only unadjusted estimates for this route and this scan, never an execution quote.
+                    const estimates = new Map<number, Promise<Estimate | undefined>>()
+                    const route:Route = {
+                        asset:target.coinType,decimals:target.decimals,venue:options.venue??primary.exchange,target,path,
+                        available:Math.min(available,depth.maxSafeUsd),nativeCapacity:options.nativeMist,
+                        swap: async amount => {
+                            if (signal.aborted) throw Error('no_route')
+                            const [from,to]=path===1 ? [target.coinType,SUI_TOKEN.coinType] : [SUI_TOKEN.coinType,target.coinType]
+                            const key=[from,to,amount].join('/')
+                            let read=quotes.get(key)
+                            if (!read) {
+                                const requestQuote=()=>api.fetchAftermathQuote(from,to,amount)
+                                read=(latency?latency.run(requestQuote):requestQuote()).then(q=>{
+                                    if (!q || q.coinOutRaw<=0n || !q.protocols.length) throw Error('no_route')
+                                    return q.coinOutRaw
+                                })
+                                quotes.set(key,read)
+                            }
+                            return read
+                        },
+                        price(amount, override) {
+                            if (override !== undefined || signal.aborted) return estimate(amount, override)
+                            if (!estimates.has(amount)) estimates.set(amount, estimate(amount))
+                            return estimates.get(amount)!
+                        }
+                    }
+                    const estimate = async (amount: number, override?: bigint) => {
+                        if (path===1 && amount<minFunds) return
+                        const context={...input,tradeSizeUsd:amount}
+                        const request=prepareQuote(context,target,path)
+                        if (!request || signal.aborted) return
+                        const output=override ?? await route.swap(request.amount).catch(()=>0n)
+                        if(output<=0n){lastNoRoute=true;skippedNoRoute++;return}
+                        try {
+                            const result=planMarketQuote({scanOnly:true,path,input:context,target,outputRaw:output,rules,chain,sui,replenish})
+                            const edge=result.scanEdge
+                            if (Number.isFinite(edge)) return {usd:amount,profit:edge*amount/10000,edge,input:request.amount,output}
+                        } catch { return }
+                    }
+                    routes.push(route)
+                    const fixedCostUsd = (path === 1
+                        ? (withdrawFeeTokens > 0 && bestAsk > 0 ? withdrawFeeTokens * bestAsk * 1.1 : 0)
+                        : (replenish ? Number(replenish.withdrawFeeMist) / 1e9 * replenish.entryAsk : 0)) + SUI_GAS_SUI * suiPriceUsd
+                    const selection = await selectOptimalTier({
+                        passingTiers: depth.passingTiers, minEdgeBps: threshold, fixedCostUsd,
+                        evaluate: async amount => {
+                            lastNoRoute = false
+                            const choice = await single(route, amount)
+                            return { choice, stop: lastNoRoute || signal.aborted }
+                        },
+                    })
+                    trials.push(...selection.evaluated)
+                    if (options.compare && selection.winner?.usd === 100) {
+                        const comparison = await ladder(100, async amount => {
+                            if (signal.aborted || available < amount ||
+                                !passesDepthSafety(depth.availableDepthUsd, amount, sizing.depthSafetyMultiplier)) return
+                            return single(route, amount)
+                        }, selection.winner)
+                        trials.push(...comparison.slice(1))
+                    }
+                    const display = selection.winner ?? selection.best
+                    evaluated=display
+                    if (display) {
+                        const {edge, profit, usd} = display
+                        const candidate = {target, path, edge, profit, usd}
+                        if (!best || display.profit > best.profit) best = candidate
+                        if (display.profit > (bestByPath[path]?.profit ?? -Infinity)) bestByPath[path] = candidate
+                        if (selection.winner && betterProfit(candidate, winnerByPath[path])) winnerByPath[path] = candidate
+                    }
+                } finally {
+                    if (pending?.delete(path)) latency?.quote(target.coinType,symbol,path,evaluated?.edge??null,evaluated?.usd??usd)
                 }
             }
-            const estimate = async (amount: number, override?: bigint) => {
-                if (path===1 && amount<minFunds) return
-                const context={...input,tradeSizeUsd:amount}
-                const request=prepareQuote(context,target,path)
-                if (!request || signal.aborted) return
-                const output=override ?? await route.swap(request.amount).catch(()=>0n)
-                if(output<=0n){lastNoRoute=true;skippedNoRoute++;return}
-                try {
-                    const result=planMarketQuote({scanOnly:true,path,input:context,target,outputRaw:output,rules,chain,sui,replenish})
-                    const edge=result.scanEdge
-                    if (Number.isFinite(edge)) return {usd:amount,profit:edge*amount/10000,edge,input:request.amount,output}
-                } catch { return }
-            }
-            routes.push(route)
-            const fixedCostUsd = (path === 1
-                ? (withdrawFeeTokens > 0 && bestAsk > 0 ? withdrawFeeTokens * bestAsk * 1.1 : 0)
-                : (replenish ? Number(replenish.withdrawFeeMist) / 1e9 * replenish.entryAsk : 0)) + SUI_GAS_SUI * suiPriceUsd
-            const selection = await selectOptimalTier({
-                passingTiers: depth.passingTiers, minEdgeBps: threshold, fixedCostUsd,
-                evaluate: async amount => {
-                    lastNoRoute = false
-                    const choice = await single(route, amount)
-                    return { choice, stop: lastNoRoute || signal.aborted }
-                },
-            })
-            trials.push(...selection.evaluated)
-            if (options.compare && selection.winner?.usd === 100) {
-                const comparison = await ladder(100, async amount => {
-                    if (signal.aborted || available < amount || !passesDepthSafety(depth.availableDepthUsd, amount, sizing.depthSafetyMultiplier)) return
-                    return single(route, amount)
-                }, selection.winner)
-                trials.push(...comparison.slice(1))
-            }
-            const display = selection.winner ?? selection.best
-            if (display) {
-                const {edge, profit, usd} = display
-                const candidate = {target, path, edge, profit, usd}
-                if (!best || display.profit > best.profit) best = candidate
-                if (display.profit > (bestByPath[path]?.profit ?? -Infinity)) bestByPath[path] = candidate
-                if (selection.winner && betterProfit(candidate, winnerByPath[path])) winnerByPath[path] = candidate
-            }
+        } finally {
+            pending?.forEach(path=>latency?.quote(target.coinType,symbol,path,null,usd))
         }
       }
-      }
+    }
     await Promise.all(Array.from({length:Math.min(targets.length,concurrency)},worker))
     return {routes,trials,suspended,reopened,missingFees,nativeBlocked,transferBlocks,bestByPath,winnerByPath,best,
         failedAssets,skippedNoRoute,depthBlocked,suiPriceUsd,cacheHits,cacheMisses}

@@ -76,7 +76,7 @@ test('local dry run checks origin/master, prints the plan and never contacts the
     const sha=git('rev-parse','HEAD')
     const r=run(sha,'--dry-run-local')
     assert.equal(r.status,0,r.stderr)
-    for(const step of ['git archive --format=tar.gz '+sha,'lightsail-kucoin-tokyo','/opt/dex-arb/releases/',
+    for(const step of ['git archive --format=tar.gz '+sha,'grok-arb-2gb','/opt/dex-arb/releases/',
         '/opt/dex-arb/shared/config/{wallets.json,rules.json,bot.config.json}','/opt/dex-arb/current','npm ci --omit=dev','watch_tick','rollback',
         'scan_deferred_active_trade','devDependencies'])
         assert.ok(r.stdout.includes(step),step)
@@ -93,7 +93,7 @@ for(const mode of ['status','rollback']) test(mode+' uses the Tokyo host through
     const result=run('--'+mode)
     assert.equal(result.status,0,result.stderr)
     const calls=log('calls')
-    assert.match(calls,/^lightsail-kucoin-tokyo\n/)
+    assert.match(calls,/^grok-arb-2gb\n/)
     assert.match(calls,mode==='status'?/systemctl status --no-pager/:/deploy-remote\.ts rollback - /)
     if(mode==='status') assert.ok(calls.includes('watch_tick -n 1 || true'))
     assert.equal(log('checks'),'')

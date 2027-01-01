@@ -2,6 +2,9 @@ import { rank, splitTrials, summary, type Choice, type Leg } from '../../core/ro
 import type { scan } from './watchScanner.ts'
 
 export interface Round {
+    latency?:ReturnType<typeof import('../../core/latencyLog.ts').latencyTick>
+    assets?:number
+    submittedAt?:number
     venue:string
     report:Awaited<ReturnType<typeof scan>>
     signal:AbortSignal
@@ -24,6 +27,9 @@ export function coordinator(count:number, waitMs=2000) {
     async function compare(rounds:Round[]) {
         const current=rounds.filter(r=>!r.signal.aborted && !active.has(r.venue))
         if(!current.length || stopping)return
+        const coordinatorStartedAt=Date.now(), batchVenues=current.map(r=>r.venue)
+        for (const {latency,submittedAt} of current) if (submittedAt!==undefined)
+            latency?.emit('latency_coordinator',{submittedAt,coordinatorStartedAt,coordinatorWaitMs:coordinatorStartedAt-submittedAt,batchVenues})
         const {usd,threshold,log}=current[0]
         const lookup=(venue:string)=>current.find(r=>r.venue===venue)!
         const curves=current.flatMap(r=>r.report.routes)
@@ -65,6 +71,10 @@ export function coordinator(count:number, waitMs=2000) {
     }
     return {
         submit(round:Round) {
+            if (round.latency) {
+                round.submittedAt=Date.now()
+                round.latency.emit('latency_dispatch',{submittedAt:round.submittedAt,assets:round.assets})
+            }
             if(active.has(round.venue) || stopping)return Promise.resolve()
             return new Promise<void>(resolve=>{
                 resolvers.set(round,resolve)

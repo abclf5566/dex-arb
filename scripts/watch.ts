@@ -1,3 +1,4 @@
+import { observeGraphql } from '../src/core/latencyLog.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -52,6 +53,7 @@ export function startupDelayMs(index: number) {
 }
 
 async function main() {
+    observeGraphql()
     const argv = process.argv.slice(2)
     const selector = argv.find(arg => arg.startsWith('--venue='))
     const preview = !argv.includes('--live')

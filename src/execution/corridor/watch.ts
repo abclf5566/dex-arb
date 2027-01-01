@@ -1,3 +1,4 @@
+import { latencyTick } from '../../core/latencyLog.ts'
 import { dirname } from 'node:path'
 import { watchSnapshot } from '../../dashboard/watchSnapshot.ts'
 import {feeTTL,observeFees} from '../../cex/feeManager.ts'
@@ -82,10 +83,11 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         unregister=(d.registerSignals??signals)(()=>{d.router?.stop();stop()})
         if (live) log('watch_start', startup)
         while(!signal.aborted&&ticks<(maxTicks??Infinity)){
-            const tickStart=now(), beforeTrades=trades
+            const tickStart=now(), beforeTrades=trades, tickStartedAt=Date.now()
             try{lock.pulse();check()}catch(e){halt(redactErrorMessage(e))}
             if(signal.aborted)break
             ticks++
+            const latency=latencyTick(profile.id,profile.exchange,ticks,d.latency)
             const {timeout,abort,deadline,bounded}=tickDeadline(signal,tickTimeoutMs)
             let report:Awaited<ReturnType<typeof scan>>|undefined
             let period=intervalSec, funds: Awaited<ReturnType<typeof levels>>, scanned = 0
@@ -96,7 +98,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                 if(d.router?.busy(profile.exchange) || targets&&activeSlots>0&&!dispatchable) log('scan_deferred_active_trade',{tick:ticks,activeSlots})
                 else {
                     if(!targets||now()-lastRefresh>=refreshTokensMin*60000){
-                        const next=(await bounded(discover(symbols))).filter(t=>valid(t.symbol)&&(symbols==='ALL'||symbols.includes(t.symbol)))
+                        const next=(await bounded(latency.run(()=>discover(symbols)))).filter(t=>valid(t.symbol)&&(symbols==='ALL'||symbols.includes(t.symbol)))
                         const previous=(targets??[]).map(t=>t.symbol), current=next.map(t=>t.symbol)
                         targets=next
                         if (transferBlocks.size) {
@@ -110,13 +112,13 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     }
                     if(tickStart>=marketRefresh){ cache.clear();marketRefresh=tickStart+feeTTL.status }
                     const workers=activeSlots>0?Math.min(concurrency,2):concurrency
-                    funds = await bounded(levels())
+                    funds = await bounded(latency.run(levels))
                     const candidates = targets.filter(t => !blocked.has(t.coinType))
                     scanned = candidates.length
                     const size = Math.min(usd, remaining / 100)
-                    if (size >= Math.min(5, usd) && scanned) report=await bounded(scan(candidates,paths,size,minEdgeBps,
+                    if (size >= Math.min(5, usd) && scanned) report=await bounded(latency.run(()=>scan(candidates,paths,size,minEdgeBps,
                         publicApi,abort,cache,workers,config.returnSuiToCex && !funds?.native.retain,
-                        {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,...sizing}))
+                        {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,...sizing})))
                 }
                 if (report) {
                     reportStatus(report,suspended,log,usd)
@@ -132,7 +134,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                 if (d.router && report) {
                     const tick=report
                     await bounded(d.router.submit({
-                        venue:profile.exchange, report, signal:abort, usd, threshold:minEdgeBps, remaining:remaining/100, log,
+                        latency, assets:scanned, venue:profile.exchange, report, signal:abort, usd, threshold:minEdgeBps, remaining:remaining/100, log,
                         eligible:(path)=>slots[path-1].cooldownUntil<=now(),
                         execute:async(choice,leg)=>{
                             check()
@@ -144,7 +146,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                             const request={symbol:target.symbol,target,usd:leg.usd,dryRun:!live,
                                 returnSuiToCex:config.returnSuiToCex && path===1 && !funds?.native.retain,
                                 tradeId:tradeId(path,profile.id+':'+choice.asset,leg.usd,Date.now())}
-                            const result=await execute(request,{config,corridor:profile,sharedWallet:true,publicClients:d.publicClients})
+                            const deps={config,corridor:profile,sharedWallet:true,publicClients:d.publicClients}
+                            const result=await latency.run(()=>execute(request,deps))
                                 .catch(error=>{log('execution_error',{reason:redactErrorMessage(error)});return undefined})
                             if(!result)return false
                             trades++
@@ -173,8 +176,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     slot.active=(async()=>{
                         const returnSuiToCex = config.returnSuiToCex && path === 1 && !funds?.native.retain
                         const request={tradeId:id,returnSuiToCex,symbol,target,usd:size,dryRun:!live}
-                        const result=await execute(request,{config,corridor:profile,
-                            sui:d.createSuiAdapter?.(live),publicClients:d.publicClients})
+                        const result=await latency.run(()=>execute(request,{config,corridor:profile,
+                            sui:d.createSuiAdapter?.(live),publicClients:d.publicClients}))
                         trades++
                         const {state}=result
                         const reason=result.reason===undefined?state:redactErrorMessage(Error(result.reason))
@@ -211,6 +214,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                 timeout.abort()
                 const tick = tickReport({mode:startup.mode,ready:!errors&&!haltReason&&!signal.aborted,
                     ticks,now,tickStart,scanned,report,slots})
+                latency.emit('latency_tick',{tickStartedAt,durationMs:Date.now()-tickStartedAt,timeoutMs:tickTimeoutMs,
+                    timedOut:abort.reason?.message==='tick_timeout',...latency.counters})
                 log('watch_tick', tick)
                 if (snapshot && !signal.aborted) void snapshot({ ...tick, started:tickStart,
                     blocks: report ? [...transferBlocks, ...report.nativeBlocked] : undefined,

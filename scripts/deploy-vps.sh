@@ -2,7 +2,7 @@
 # Thin local driver. Decisions live in src/ops/deployPlan.ts, remote steps in src/ops/deployRemote.ts.
 set -euo pipefail
 
-host=${VPS_SSH_HOST:-lightsail-kucoin-tokyo}
+host=${VPS_SSH_HOST:-grok-arb-2gb}
 root=${VPS_APP_ROOT:-/opt/dex-arb}
 service=${VPS_SERVICE:-dex-arb-watch.service}
 mode=deploy

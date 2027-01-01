@@ -4,8 +4,8 @@
 
 ## 環境
 
-- 主機 `lightsail-kucoin-tokyo`（`13.114.119.8`），Ubuntu 24.04，使用者 `ubuntu`（免密碼 sudo），Node v24.24.0。
-- **只有 412 MB RAM（另有 1 GB swap）。禁止在 VPS 跑 `npm run check` 或完整測試**，會讓線上 watch 出現 `tick_timeout`。VPS 上只做 smoke check。
+- 主機 `grok-arb-2gb`（固定 IP `57.182.164.160`），Ubuntu 24.04，使用者 `ubuntu`（免密碼 sudo），Node v24.24.0。
+- **記憶體 2 GB。禁止在 VPS 跑 `npm run check` 或完整測試**，會讓線上 watch 出現 `tick_timeout`。VPS 上只做 smoke check。
 - `/opt/dex-arb/releases/<短sha>` 放各版本，`current` 與 `previous` 是指向版本目錄的 symlink。
 
 | 單元 | 內容 |
@@ -148,7 +148,7 @@ sudo -u ubuntu env GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=8 -o 
   git -C /opt/dex-arb/shared/dashboard-pages fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
 ```
 
-舊版 `--live-balances` 匯出會逐一查詢所有交易所，在 412 MB 主機上負載較高。
+舊版 `--live-balances` 匯出會逐一查詢所有交易所，在舊主機上負載較高。
 
 回滾空檔規則：
 
@@ -167,7 +167,7 @@ sudo -u ubuntu env GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=8 -o 
 git switch --detach <sha>
 npm run rollout -- local-checks --proof /tmp/CHECK_PROOF.json
 git rev-parse HEAD >/tmp/RELEASE_SHA
-scp /tmp/CHECK_PROOF.json /tmp/RELEASE_SHA lightsail-kucoin-tokyo:/opt/dex-arb/releases/<短sha>/
+scp /tmp/CHECK_PROOF.json /tmp/RELEASE_SHA grok-arb-2gb:/opt/dex-arb/releases/<短sha>/
 ```
 
 `RELEASE_SHA` 必須是完整 40 碼，且開頭與目錄名相同。

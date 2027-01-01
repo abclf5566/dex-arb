@@ -1,3 +1,4 @@
+import { observation } from './latencyLog.ts'
 import { acquirePathLock } from './concurrency.ts'
 import { exposure, cents, type Corridor } from './corridors.ts'
 import { appendTransition, hasManualReconcile, hasTrade, inFlight, latestStates, loadRecords, type LedgerRecord } from './ledger.ts'
@@ -62,16 +63,31 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
     }
     const lock = acquirePathLock(file + '.path' + path + '.lock')
     async function plan() {
-        const quote = await o.quote(check().rows)
-        if (lock.isLost()) throw Error('lock_lost')
-        lock.assertLock()
-        const bucket = acquirePathLock(file + '.budget.lock')
+        const {rows}=check()
+        const latency=observation()
+        let quote:T
+        try { quote=await o.quote(rows) }
+        catch (error) {
+            try {
+                const reason=error instanceof Error ? error.message.match(/^[a-z][a-z0-9_]*\b/)?.[0] : undefined
+                latency?.requote(assetId,path,id,Date.now(),null,reason??'quote_failed')
+            } catch {}
+            throw error
+        }
+        const requoteAt=Date.now()
+        let plannedAt:number|null=null
         try {
-            const { history, resumeDeposit } = check()
-            if (!dryRun) unlock = o.acquireAsset(quote)
-            const planned = resumeDeposit ? latestStates(history).get(id)! : record('planned', { edgeBps: quote.edge })
-            return { quote, history, planned, resumeDeposit }
-        } finally { bucket.release() }
+            if (lock.isLost()) throw Error('lock_lost')
+            lock.assertLock()
+            const bucket = acquirePathLock(file + '.budget.lock')
+            try {
+                const { history, resumeDeposit } = check()
+                if (!dryRun) unlock = o.acquireAsset(quote)
+                const planned = resumeDeposit ? latestStates(history).get(id)! : record('planned', { edgeBps: quote.edge })
+                if (!resumeDeposit) plannedAt=planned.at
+                return { quote, history, planned, resumeDeposit }
+            } finally { bucket.release() }
+        } finally { latency?.requote(assetId,path,id,requoteAt,plannedAt,null) }
     }
     function assertCanCommit(newBuy = false) {
         lock.assertLock()

@@ -30,6 +30,7 @@ export interface WatchOptions {
     ledgerPath: string
 }
 export interface WatchDeps {
+    latency?: false | ReturnType<typeof import('../../core/latencyLog.ts').latencyLogger>
     router?: ReturnType<typeof coordinator>
     returnSuiToCex?: boolean
     corridor?: Corridor

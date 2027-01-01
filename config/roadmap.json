@@ -140,6 +140,18 @@
       "id": "RM-041",
       "title": "觀察：錢包內 6825 raw USDC 的來源不明；僅記錄，暫不改程式",
       "status": "planned"
+    },
+    {
+      "id": "RM-051",
+      "title": "R2（③）之後：per-asset assetOverrides，以 canonical coin type（加 decimals）為鍵，欄位含 excluded、分 path 的 minEdgeBps、maxUsd，以及 Aftermath abort 5 之後同一幣的冷卻時間（預設 60 秒）",
+      "details": [
+        "PM 於 2027-01-01 決定，排在 R2（③）之後",
+        "需改動：config/corridors/*.json 與 src/core/corridors.ts 的型別與驗證；watch.ts 的幣種發現與掃描前過濾；watchScanner.ts 依幣門檻與 maxUsd；coordinator.ts、src/core/routing.ts 的 rank 與 splitTrials；riskGuard.ts 的 guard/verify 也套用到手動執行，但只擋新開倉、不擋退出",
+        "觸發原因：Bybit NAVX 7 天預測 +$29.62，實際只有 +$11.55",
+        "建議初值：NAVX Path 1 $50、Path 2 $25、50 bps；待 R1 上線後用新數據重新評估才定案",
+        "目前不要用 --symbols 排除 NAVX"
+      ],
+      "status": "planned"
     }
   ]
 }

@@ -161,3 +161,18 @@ planned → sui_swap_submitted → sui_swap_confirmed → sui_swap_settled → d
 - Path 1 換幣（含 `ctx.retain()` 餘額查詢與 `exitPath1Unwind`）及 Path 2 進場，凡**簽名前**發生報價、路由、RPC、GraphQL 或交易所暫時性逾時／網路錯誤，一律以指數退避自動重試（最多 3 次、總時間上限約 60 秒）；每次重試都會重新報價並重新模擬，全部失敗後才進入 `manual_reconcile_required`。
 - **簽名後**的錯誤維持原本處理方式，絕不重試。
 - 所有逾時與請求失敗錯誤均標明服務來源或主機，例如 `sui-graphql_timeout`、`sui-graphql_request_failed`、`aggregator(aftermath.finance)_timeout`、`aggregator(aftermath.finance)_request_failed`、`<venue>_timeout`、`<venue>_REQUEST_FAILED`。
+
+## R0 延遲觀測
+
+watch 以 `tickId`（走廊 ID 加輪次）串起同一輪的 JSON 事件，時間與耗時均用毫秒。
+`latency_quote` 記錄各資產與路徑完成估價的時間，無報價時價差為 null。
+多交易所另有 `latency_dispatch` 與 `latency_coordinator`，記錄提交與開始比較之間的等待。
+`latency_requote` 記錄執行前複核結果、原估價時間與 planned 帳本時間，未寫入時為 null。
+`latency_tick` 彙整本輪耗時、逾時與截至輪末已觀測到的 Aftermath、GraphQL 錯誤。
+事件非同步批次輸出，緩衝區滿時丟棄最舊事件並以 `latency_dropped` 回報筆數。
+
+報表依事件時間篩選，含起點、不含終點。省略 `--input` 或使用 `--input -` 可讀取標準輸入，支援 journal 前綴。
+
+```sh
+node scripts/latency-report.ts --since 2027-01-01T00:00:00Z --until 2027-01-02T00:00:00Z --input watch.log --json
+```

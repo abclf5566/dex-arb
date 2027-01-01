@@ -1,5 +1,7 @@
 # dex-arb 工作入口
 
+正式主機為 `grok-arb-2gb`（2 GB 記憶體）。
+
 ## 模組地圖
 
 ```text

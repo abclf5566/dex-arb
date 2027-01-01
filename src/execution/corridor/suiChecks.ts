@@ -1,3 +1,4 @@
+import { countRequest } from '../../core/latencyLog.ts'
 import { withRedactedErrors } from '../../cex/errors.ts';
 import { DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts';
 import { tagServiceError } from './preSignRetry.ts';
@@ -7,10 +8,11 @@ import type { Swap, Effects } from './types.ts';
 
 type BalanceBreakdown = { totalBalance: bigint; coinBalance: bigint; addressBalance: bigint };
 
-async function graphqlRequest<T>(call: () => Promise<T>) {
+async function graphqlRequest<T>(call: () => Promise<T>, body=false) {
     try {
         return await call();
     } catch (error) {
+        if (body) countRequest('graphql',0,error)
         throw tagServiceError('sui-graphql', error);
     }
 }
@@ -22,7 +24,7 @@ async function fetchBalance<K extends keyof BalanceBreakdown>(address: string, t
             query, variables: { address, type }
         }), signal: AbortSignal.timeout(10000)
     }));
-    const json = await graphqlRequest(() => res.json());
+    const json = await graphqlRequest(() => res.json(),true);
     const balance = json?.data?.address?.balance;
     const result = {} as Record<K, bigint>;
     for (const field of fields) {
@@ -195,7 +197,7 @@ export const readTxReceipt = withRedactedErrors(async function readTxReceipt(dig
         if (strict) throw Error('tx receipt unavailable (status=' + res.status + ')');
         return null;
     }
-    const json = await graphqlRequest(() => res.json());
+    const json = await graphqlRequest(() => res.json(),true);
     if (!res.ok || json?.errors) {
         const code = json?.errors?.[0]?.extensions?.code ?? json?.errors?.[0]?.message?.slice(0, 60);
         throw Error('tx receipt unavailable (status=' + res.status + (code ? ', code=' + String(code).slice(0, 60) : '') + ')');

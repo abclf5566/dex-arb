@@ -1,3 +1,4 @@
+import { countRequest } from '../../core/latencyLog.ts'
 import type { AftermathQuote } from './types.ts'
 import { tagServiceError } from '../../execution/corridor/preSignRetry.ts'
 export { fetchKucoinCurrencySui, fetchKucoinSymbol, fetchKucoinOrderbook, fetchKucoinMidPrice } from '../../cex/kucoinMarkets.ts'
@@ -6,9 +7,11 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const service = 'aggregator(' + new URL(url).host + ')'
   try {
     const response = await fetch(url, { ...options, signal: AbortSignal.timeout(10000) })
+    countRequest('aftermath',response.status)
     if (!response.ok) throw Error(service + '_request_failed: HTTP ' + response.status)
     return await response.json()
   } catch (error) {
+    countRequest('aftermath',0,error)
     throw tagServiceError(service, error)
   }
 }
