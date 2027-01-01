@@ -27,17 +27,16 @@ const chain = { netWork: 'sUi', withdrawFee: '0.1', withdrawMin: '1', depositEna
 const coins = [{ coin: 'SUI', networkList: [chain] }, { coin: 'USDT', networkList: [] },
     { coin: 'ABC', networkList: [{ ...chain, contract: '0xAbC::token::T' }] }]
 const reply = (data: unknown, status = 200) => ({ headers: {}, status, body: JSON.stringify(data) })
-const publicFetch: typeof fetch = async () => Response.json({ symbols })
 const withdrawal = { currency: 'SUI', amount: '2', chain: 'sui', address: owner, remark: 'tracking' }
 const order = { symbol, side: 'sell', type: 'market', size: '1.239', clientOid: 'client' } as const
 
-function fixture(send: Transport, live = true) {
+function fixture(send: Transport, live = true, marketSymbols = symbols) {
     const seen: string[] = []
-    const invoke = mexcApi(live, publicFetch, {
+    const invoke = mexcApi(live, async () => Response.json({ symbols: marketSymbols }), {
         credentials, sleep: async () => {},
         transport: async (method, path, headers, body) => {
             seen.push(method + ' ' + path.split('?')[0])
-            if (path.includes('/exchangeInfo')) return reply({ symbols })
+            if (path.includes('/exchangeInfo')) return reply({ symbols: marketSymbols })
             if (path.includes('/capital/config/getall')) return reply(coins)
             return send(method, path, headers, body)
         },
@@ -79,6 +78,21 @@ test('CCXT loads spot only and caches exchangeInfo and currency config per clien
     assert.equal(seen.filter(p => p.endsWith('/config/getall')).length, 1)
 })
 
+test('missing or zero base minimum falls back to the lot without changing the step or minimum value', async () => {
+    const minima = [undefined, '', '0', '0.0', '0.00', '0.025']
+    const pairs = minima.map((baseSizePrecision, i) => ({
+        ...pair('ABC' + i), baseSizePrecision, baseAssetPrecision: 3, quoteAmountPrecision: '5',
+    }))
+    const { invoke } = fixture(async () => reply({}, 500), false, pairs)
+    const markets = mexcMarkets(invoke, false)
+    for (const { symbol, baseSizePrecision } of pairs) {
+        const rules = await markets.market(symbol)
+        assert.equal(rules.baseMinSize, baseSizePrecision === '0.025' ? '0.025' : undefined)
+        assert.equal(rules.baseIncrement, '0.001')
+        assert.equal(rules.minFunds, '5')
+    }
+})
+
 test('spot account totals use free + locked and no internal transfer', async () => {
     const { exchange, seen } = fixture(async () => reply({ balances: [{ asset: 'SUI', free: '2.01', locked: '0.1' }] }))
     assert.throws(() => mexc({ ...profile, account: 'main' }, options), /unsupported_account/)
@@ -112,6 +126,21 @@ test('GET by coin accepts Sui in either field and never creates a missing addres
     await assert.rejects(exchange.depositAddress('SUI', owner), /deposit_address_missing/)
     await assert.rejects(exchange.depositAddress('SUI', owner), /invalid_deposit_address/)
     assert.deepEqual(seen, Array(6).fill('GET /api/v3/capital/deposit/address'))
+})
+
+test('GET by coin selects the smallest normalized SUI address in either response order', async () => {
+    const smaller = '0x2bf900154ee79e64e33affa541314ec57273006069874c63653e209589892932'
+    const larger = '0xf95f4531cd72c34facb11db67bac1a06aeebceee28a52ec2c813ee68b9954663'
+    const row = { coin: 'SUI', network: 'Sui', netWork: 'SUI', memo: '' }
+    const responses = [[larger, smaller], [smaller, larger], ['0xB', '0xa'], ['0x10', '0xF']]
+    const { exchange, seen } = fixture(async () => reply([
+        { ...row, coin: 'ABC', address: '0x1' }, { ...row, memo: 'required', address: '0x2' },
+        ...responses.shift()!.map(address => ({ ...row, address })),
+    ]), false)
+    // The public transfer adapter normalizes the address returned by the lookup.
+    for (const expected of [smaller, smaller, '0x' + 'a'.padStart(64, '0'), '0x' + 'f'.padStart(64, '0')])
+        assert.equal(await exchange.depositAddress('SUI', owner), expected)
+    assert.deepEqual(seen, Array(4).fill('GET /api/v3/capital/deposit/address'))
 })
 
 test('withdrawal requires owner, sends netWork and never retries rejection or uncertain failure', async () => {

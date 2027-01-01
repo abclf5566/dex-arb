@@ -90,8 +90,15 @@ export function mexc(profile: Corridor, options: AddressOptions, injected?: Mexc
         ...suiTransfers(options, 1, async currency => {
             // raw-endpoint: GET existing addresses by coin only. Filtering by SUI could exclude "Sui".
             const rows: Address[] = await invoke('read', api => api.spotPrivateGetCapitalDepositAddress({ coin: currency }))
-            return rows.find(r => [r.network, r.netWork].some(n => n?.toUpperCase() === MEXC_SUI_NETWORK) &&
-                (!r.coin || r.coin === currency) && !r.memo && r.address)?.address
+            let best: { address: string; normalized: string } | undefined
+            for (const { network, netWork, coin, memo, address } of rows) {
+                if (![network, netWork].some(n => n?.toUpperCase() === MEXC_SUI_NETWORK)) continue
+                if ((coin && coin !== currency) || memo || !address) continue
+                const normalized = address.toLowerCase().replace(/^0x/, '').padStart(64, '0')
+                if (!best || normalized < best.normalized || (normalized === best.normalized && address < best.address))
+                    best = { address, normalized }
+            }
+            return best?.address
         }, async x => {
             if (!options.live) throw Error('mexc_private_disabled')
             const { memo } = x as typeof x & { memo?: string }

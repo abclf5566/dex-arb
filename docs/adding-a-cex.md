@@ -98,11 +98,15 @@ ID 類欄位限 `[a-z0-9-]`。`(exchange, account, chain, wallet)` 不可重複�
 東京 Stage 2 實測結果
 
 - 提幣網路代碼為 `netWork: "SUI"`，充值地址回應則使用 `network: "Sui"`。只用 `coin` 查詢 `GET /api/v3/capital/deposit/address`，在本機比對 `network` 或 `netWork`，忽略大小寫。
-- 查詢 SUI 充值地址時實測回傳 `[]`。清單為空或沒有符合的 SUI 地址時，拋出 `deposit_address_missing`，不會建立地址。
+- 若有多個符合條件的 SUI 充值地址，將十六進位字母轉為小寫並在左側補零至 64 位，選取正規化後最小的地址，回傳原始字串。選擇不受回應順序影響。
+  找不到符合條件的地址時，拋出 `deposit_address_missing`，不會建立地址。入帳須同時核對所選收款地址與交易 digest。
+- `baseSizePrecision` 為 0 表示沒有最低下單數量。數量步長由 `baseAssetPrecision` 決定，最低下單金額取自 `quoteAmountPrecision`，市價單優先採用 `quoteAmountPrecisionMarket`。
 - 以 `orderId` 或 `origClientOrderId` 查無訂單時，均回傳 HTTP 400、`-2013`、`Order does not exist.`。HTTP 503 不算查無訂單。
 - Part A 當次可掃描 12 種代幣，包括 TRUTH、CETUS、US、WAL、BLUE、MIU、MMT、TAKE、NAVX、DEEP、MAGMA、AIA。
 
-經授權重跑時，在東京 VPS 設好 `MEXC_API_KEY` 與 `MEXC_API_SECRET`，執行 `node scripts/mexc-contract-test.ts`。腳本對 MEXC 只用 GET，另向公開 Sui GraphQL 端點送出唯讀 POST，不寫驗收收據。
+經授權驗收時，先執行 `npm run rollout -- checks --venue mexc`，再由 `npm run rollout -- contract --venue mexc --symbol <TOKEN> --create-address` 寫入 Stage 2 契約驗收收據。
+
+經授權重跑唯讀檢查時，在東京 VPS 設好 `MEXC_API_KEY` 與 `MEXC_API_SECRET`，執行 `node scripts/mexc-contract-test.ts`。腳本對 MEXC 只用 GET，另向公開 Sui GraphQL 端點送出唯讀 POST，不寫驗收收據。
 輸出含出口 IP、餘額和充值地址，只在受控環境檢視。`apiKeyInfo` 回傳 HTTP 200、`730002 Parameter error` 時只記警告。請核對帳戶權限，若歷史紀錄無法證明充值入帳 SPOT，登入網頁確認。
 逐幣核對 canonical coin type、鏈上 decimals、充提狀態、費率、最小額與 USDT 市場。GraphQL 查詢失敗時保留待確認狀態。
 

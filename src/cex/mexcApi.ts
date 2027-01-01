@@ -95,12 +95,13 @@ export function mexcMarkets(invoke: MexcInvoke, _authenticated: boolean) {
         const item = (await pairs(invoke)).find(p => p.symbol === mexcPair(symbol) && p.quoteAsset === 'USDT')
         if (!item) throw Error('mexc_invalid_pair')
         const priceIncrement = increment(item.quoteAssetPrecision)
+        const baseMinSize = String(item.baseSizePrecision ?? '')
         const takerFeeRate = item.takerCommission == null ? undefined : String(item.takerCommission)
         return {
             enableTrading: active(item), feeCategory: 0, tradeSource: 'public',
             baseIncrement: increment(item.baseAssetPrecision), priceIncrement, quoteIncrement: priceIncrement,
             minFunds: String(item.quoteAmountPrecisionMarket || item.quoteAmountPrecision || '1'),
-            baseMinSize: String(item.baseSizePrecision || '0'),
+            baseMinSize: !baseMinSize || /^0+(?:\.0+)?$/.test(baseMinSize) ? undefined : baseMinSize,
             makerFeeRate: item.makerCommission == null ? undefined : String(item.makerCommission), takerFeeRate,
             takerFeeBps: isDecimal(takerFeeRate) ? Math.ceil(Number(takerFeeRate) * 10000) : undefined,
         }
