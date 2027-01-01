@@ -8,7 +8,7 @@ import { corridors } from '../src/core/corridors.ts'
 import { appendTransition, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import { exportDashboard } from '../scripts/export-dashboard.ts'
 import { readSnapshots, watchSnapshot } from '../src/dashboard/watchSnapshot.ts'
-import { dashboardOutput, publicationPlan } from '../src/dashboard/events.ts'
+import { dashboardOutput } from '../src/dashboard/events.ts'
 
 function fixture(t: TestContext) {
     const dir = mkdtempSync(join(tmpdir(), 'dash-events-'))
@@ -27,7 +27,7 @@ function tick(now: number) {
         funds: { balance: 10_000_000_000n, accounts: [{ currency: 'USDT', type: 'trade' as const, available: '12' }] } }
 }
 
-test('quiet ticks and heartbeat avoid publish, cumulative price change, funds, readiness and transfer changes signal once', async t => {
+test('snapshot writes retain material changes but only readiness and transfer changes signal', async t => {
     const { root, pending } = fixture(t), c = corridors[0]
     let now = Date.now(), warnings = 0
     const write = watchSnapshot(root, c, { getAccounts: async () => [] }, () => warnings++, () => now)
@@ -52,7 +52,8 @@ test('quiet ticks and heartbeat avoid publish, cumulative price change, funds, r
     check(false)
     now += 5000
     await write({ ...tick(now), price: 2.01 })
-    check(true)
+    assert.equal(at(), now)
+    check(false)
     await write({ ...tick(now), price: 2.01, blocks: ['TEST:deposit', 'TOKEN:deposit'] })
     check(true)
     await write({ ...tick(now), price: 2.01, blocks: [] })
@@ -66,30 +67,56 @@ test('quiet ticks and heartbeat avoid publish, cumulative price change, funds, r
     const updated = tick(now)
     updated.price = 2.01
     updated.funds.accounts[0].available = '12.01'
+    now += 1000
     await write(updated)
-    check(true)
+    assert.equal(at(), now)
+    check(false)
     updated.funds.balance++
+    now += 1000
     await write(updated)
-    check(true)
+    assert.equal(at(), now)
+    check(false)
+    now += 1000
+    await write({ ...updated, scanned: 17 })
+    assert.equal(readSnapshots(root, [c], now).watch.scans[c.id].scanned, 17)
+    check(false)
     assert.equal(warnings, 0)
 })
 
 test('only durable live ledger events trigger publishing, coalescing without losing trading transitions', async t => {
     const { root, file, row, pending } = fixture(t)
-    appendTransition({ ...row, dryRun: true }, file)
+    const intermediate: LedgerRecord['state'][] = [
+        'planned', 'kucoin_transfer_pending', 'kucoin_order_placed', 'kucoin_order_filled', 'kucoin_withdraw_transfer_pending',
+        'withdrawal_submitted', 'withdrawal_confirmed_onchain', 'sui_swap_submitted', 'sui_swap_confirmed', 'sui_swap_settled',
+        'deposit_transfer_pending', 'deposit_transfer_failed', 'sui_deposit_submitted', 'kucoin_deposit_credited',
+        'kucoin_sell_transfer_pending', 'kucoin_sell_submitted', 'sell_slice_filled', 'kucoin_sui_buy_submitted', 'kucoin_sui_bought',
+        'kucoin_sui_transfer_pending', 'unreferenced_deposit_cleared', 'failed'
+    ]
+    for (const state of intermediate) appendTransition({ ...row, state }, file)
+    appendTransition({ ...row, state: 'failed', realizedUsd: Infinity }, file)
+    const results: LedgerRecord[] = [
+        { ...row, state: 'settled' }, { ...row, state: 'aborted' }, { ...row, state: 'manual_reconcile_required' },
+        { ...row, state: 'failed', outcome: 'gas_only' }, { ...row, state: 'failed', realizedUsd: 0 }
+    ]
+    for (const result of results) appendTransition({ ...result, dryRun: true }, file)
     await delay(20)
     assert.equal(existsSync(pending), false)
     const wait = async () => {
         for (let i = 0; i < 100 && !existsSync(pending); i++) await delay(10)
         assert.ok(existsSync(pending))
     }
-    appendTransition(row, file)
+    for (const result of results) {
+        assert.equal(appendTransition(result, file), result)
+        await wait()
+        rmSync(pending)
+    }
+    appendTransition(results[0], file)
     await wait()
     const first = statSync(pending, { bigint: true })
     appendTransition({ ...row, state: 'manual_reconcile_required' }, file)
     await delay(30)
     assert.equal(statSync(pending, { bigint: true }).mtimeNs, first.mtimeNs)
-    assert.equal(loadRecords(file).length, 3)
+    assert.equal(loadRecords(file).length, intermediate.length + 2 * results.length + 3)
     rmSync(pending)
     appendTransition({ ...row, state: 'settled' }, join(root, 'closed-loop', 'sample.jsonl'))
     await wait()
@@ -133,7 +160,7 @@ test('an hour of healthy five-second ticks causes zero further publish events, J
     assert.equal(stale.watch?.complete, false)
     assert.equal(stale.capital.totalUsd, null)
     await scan()
-    assert.equal(existsSync(pending), true, 'recovery is an event even if balances are identical')
+    assert.equal(existsSync(pending), false, 'elapsed time alone does not signal')
     assert.equal((await run()).watch?.complete, true)
     now += 86400000
     assert.equal((await run()).operations.dailyPnlUsd, 0)
@@ -157,23 +184,9 @@ test('material comparison ignores system metrics and tiny price moves but preser
     assert.equal(save(null, 'active', 'v2', 7).capital.suiPriceUsd, null)
 })
 
-test('Pages coalesces bursts, reserves incident capacity, permits a new release and retries when the hour rolls', async t => {
-    const status = await fixture(t).run()
-    const now = Date.now()
-    let history = ''
-    for (let i = 0; i < 8; i++) {
-        history = publicationPlan(status, history, now + i)
-        assert.notEqual(history, 'defer')
-    }
-    assert.equal(publicationPlan(status, history, now + 10), 'defer')
-    status.operations.corridors[0].manualReconcileRequired = true
-    history = publicationPlan(status, history, now + 11)
-    assert.equal(JSON.parse(history).times.length, 9)
-    status.operations.corridors[0].manualReconcileRequired = false
-    history = publicationPlan(status, history, now + 12)
-    assert.equal(JSON.parse(history).times.length, 10)
-    status.service.active = 'failed'
-    assert.equal(publicationPlan(status, history, now + 13), 'defer')
-    assert.notEqual(publicationPlan(status, history, now + 3600000), 'defer')
-    assert.notEqual(publicationPlan({ ...status, commit: 'new' }, history, now + 13), 'defer')
+test('systemd coalesces events before starting the publisher', () => {
+    const unit = readFileSync('deploy/dex-arb-dashboard.service', 'utf8')
+    assert.ok(unit.includes('Environment=DASHBOARD_COALESCE_SEC=30'))
+    assert.ok(unit.includes("ExecStartPre=/bin/sh -c 'sleep \"$${DASHBOARD_COALESCE_SEC:-30}\"'"))
+    assert.ok(unit.includes('TimeoutStartSec=180'))
 })

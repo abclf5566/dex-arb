@@ -13,7 +13,8 @@ h1{font-size:20px;margin:0 12px 0 0}h2{font-size:16px;margin:0 0 10px;color:var(
 main{padding:16px;display:grid;gap:16px;max-width:1280px;margin:auto}
 section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
 .muted{color:var(--muted)}.badge{padding:2px 8px;border-radius:999px;border:1px solid var(--line);font-size:12px}
-.badge.stale{color:#000;background:var(--warn);border-color:var(--warn)}.badge.ok{color:var(--ok)}.badge.bad{color:var(--bad)}
+#updated{font-size:22px;font-weight:700}#updated.stale{color:var(--bad)}
+.badge.ok{color:var(--ok)}.badge.bad{color:var(--bad)}
 button{background:#212b36;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
 button.on{border-color:var(--accent);color:var(--accent)}
 #alert{display:none;background:var(--bad);color:#fff;font-weight:700;padding:12px 18px;text-align:center;font-size:16px}
@@ -29,8 +30,7 @@ svg{width:100%;height:200px;display:block}
 <div id="alert">⚠ 有交易需要人工對帳（manual_reconcile_required），請立即檢查。</div>
 <header>
   <h1>dex-arb 交易看板</h1>
-  <span id="updated" class="muted">載入中…</span>
-  <span id="stale" class="badge stale" hidden>距上次事件已超過 10 分鐘，請核對服務狀態</span>
+  <span id="updated">載入中…</span>
   <span id="source" class="badge"></span>
   <button id="refresh" type="button">重新整理</button>
   <span id="error" class="badge bad" hidden></span>
@@ -57,7 +57,7 @@ svg{width:100%;height:200px;display:block}
   var FILTERS = [['all', '全部'], ['p1', 'Path 1'], ['p2', 'Path 2'], ['settled', 'Settled'], ['bad', '異常']];
   var filter = 'all', latest = null;
   var local = ['127.0.0.1', 'localhost', '[::1]'].indexOf(location.hostname) >= 0;
-  var staleMs = 600000, loading = false, lastBody = '';
+  var loading = false, lastBody = '';
   var $ = function (id) { return document.getElementById(id); };
   function el(tag, text, cls) { var e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = String(text); if (cls) e.className = cls; return e; }
   function svgEl(tag, attrs) { var e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
@@ -148,9 +148,45 @@ svg{width:100%;height:200px;display:block}
   }
   var B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
   function digestOf(ref) { var d = typeof ref === 'string' ? ref.split(':')[0] : ''; return B58.test(d) ? d : null; }
-  function stateBadge(state) {
+  function tradeStep(path, state) {
+    var deposits = ['deposit_transfer_pending', 'sui_deposit_submitted', 'unreferenced_deposit_cleared'];
+    var sales = ['kucoin_deposit_credited', 'kucoin_sell_transfer_pending', 'kucoin_sell_submitted', 'sell_slice_filled'];
+    var withdrawals = ['withdrawal_submitted', 'withdrawal_confirmed_onchain'];
+    var swaps = ['sui_swap_submitted', 'sui_swap_confirmed'];
+    var steps = path === 1 ? [
+      ['planned', 'kucoin_transfer_pending', 'kucoin_order_placed', 'kucoin_order_filled', 'kucoin_withdraw_transfer_pending'].concat(withdrawals),
+      swaps, deposits, sales
+    ] : path === 2 ? [
+      ['planned', 'sui_swap_settled'].concat(swaps), deposits.concat('deposit_transfer_failed'), sales,
+      ['kucoin_sui_buy_submitted', 'kucoin_sui_bought', 'kucoin_sui_transfer_pending'].concat(withdrawals)
+    ] : [];
+    return steps.findIndex(function (group) { return group.includes(state); }) + 1;
+  }
+  function tradeStatus(path, state) {
+    if (state === 'manual_reconcile_required') return '需人工對帳';
+    if (['settled', 'aborted', 'failed'].includes(state)) return state;
+    var step = tradeStep(path, state);
+    return step ? '進行中（第 ' + step + ' 步）' : '進行中';
+  }
+  function dataAge(status, now) {
+    var at = status.generatedAt;
+    if (!Number.isFinite(at)) {
+      var taipeiTime = String(status.generatedAtTaipei || '').replace(/ UTC\+8$/, '').replace(' ', 'T');
+      at = Date.parse(taipeiTime + '+08:00');
+    }
+    if (!Number.isFinite(at)) return { text: '資料時間：—', stale: false };
+    var elapsed = Math.max(0, now - at);
+    return { text: '資料時間：' + Math.floor(elapsed / 60000) + ' 分鐘前', stale: elapsed > 600000 };
+  }
+  function refreshAge() {
+    if (!latest) return;
+    var age = dataAge(latest, Date.now());
+    $('updated').textContent = age.text;
+    $('updated').classList.toggle('stale', age.stale);
+  }
+  function stateBadge(path, state) {
     var cls = state === 'settled' ? 'badge ok' : ['failed', 'aborted', 'manual_reconcile_required'].indexOf(state) >= 0 ? 'badge bad' : 'badge';
-    return el('span', state, cls);
+    return el('span', tradeStatus(path, state), cls);
   }
   function match(t) {
     if (filter === 'p1') return t.path === 1;
@@ -170,7 +206,7 @@ svg{width:100%;height:200px;display:block}
   function renderTrades(trades) {
     table($('trades'), ['時間 (UTC+8)', '走廊', '路徑', '幣種', 'USD', '狀態', '已實現 USD', '已實現 bps', '交易', '原因'],
       trades.filter(match).map(function (t) {
-        var st = el('td'); st.appendChild(stateBadge(String(t.state || '')));
+        var st = el('td'); st.appendChild(stateBadge(t.path, t.state));
         var link = el('td'), d = digestOf(t.reference);
         if (d) { var a = el('a', d.slice(0, 6) + '…' + d.slice(-4)); a.href = 'https://suiscan.xyz/mainnet/tx/' + d; a.target = '_blank'; a.rel = 'noopener noreferrer'; link.appendChild(a); }
         else link.textContent = '—';
@@ -181,8 +217,6 @@ svg{width:100%;height:200px;display:block}
   function render(s) {
     latest = s;
     $('alert').style.display = s.operations && s.operations.manualReconcileRequired === true ? 'block' : 'none';
-    $('updated').textContent = '上次事件：' + (s.generatedAtTaipei || taipei(s.generatedAt));
-    $('stale').hidden = !(isNum(s.generatedAt) && Date.now() - s.generatedAt > staleMs);
     var src = { live: '餘額：即時', mixed: '餘額：即時＋帳本', ledger: '餘額：帳本快照' };
     var w = s.watch, source = $('source');
     source.className = 'badge' + (w && !w.complete ? ' bad' : '');
@@ -208,11 +242,12 @@ svg{width:100%;height:200px;display:block}
       $('error').textContent = '讀取失敗：' + e.message;
     }).finally(function () {
       loading = false;
-      if (latest) $('stale').hidden = !(Date.now() - latest.generatedAt > staleMs);
+      refreshAge();
     });
   }
   document.addEventListener('visibilitychange', load);
   $('refresh').addEventListener('click', load);
+  setInterval(refreshAge, 30000);
   renderFilters(); load(); setInterval(load, local ? 5000 : 60000);
 })();
 </script>

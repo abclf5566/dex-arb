@@ -62,21 +62,6 @@ export function dashboardOutput(out: string, root: string, files: string[], cont
     } }
 }
 
-// Leave two slots for operational incidents. The timer will reconsider the latest view after a slot expires.
-export function publicationPlan(status: Status, history: string, now = Date.now()) {
-    const { commit, service, operations, watch } = status
-    const health = hash(JSON.stringify([service.active, service.subState,
-        operations.corridors.map(c => [c.corridorId, c.state, c.manualReconcileRequired, c.failedCount]),
-        watch?.missing, Object.entries(watch?.scans ?? {}).filter(([, scan]) => !scan.ready).map(([id]) => id)]))
-    let previous: { commit?: string | null; health?: string; times?: number[] } = {}
-    try { previous = JSON.parse(history) ?? {} } catch { /* first publish or interrupted receipt */ }
-    const times = Array.isArray(previous.times)
-        ? previous.times.filter(t => Number.isSafeInteger(t) && t <= now && now - t < 3600000).slice(-10) : []
-    const limit = health !== previous.health ? 10 : 8
-    if (previous.commit === commit && times.length >= limit) return 'defer'
-    return JSON.stringify({ commit, health, times: [...times, now] })
-}
-
 export function followDashboard(files: string[], refresh: () => void) {
     const directories = new Map<string, Set<string>>(), watchers = new Map<string, FSWatcher>()
     const parents = new Set<string>()

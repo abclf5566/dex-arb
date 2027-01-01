@@ -41,6 +41,7 @@ export function watchSnapshot(root: string, profile: Corridor, exchange: Pick<Ex
     let pending = false, sampling = false, writing = false, next = 0, lastWarning = -Infinity
     let completed = 0, generation = 0
     let writtenAt = 0, signature = '', anchor: number | undefined
+    let signalled = ''
     function material() {
         const { ready, scanned, funds, sui, blocks } = state
         return JSON.stringify([ready, scanned, funds?.usdt, funds?.walletSui, sui?.value, blocks])
@@ -63,11 +64,15 @@ export function watchSnapshot(root: string, profile: Corridor, exchange: Pick<Ex
         const tmp = path + '.' + process.pid + '.tmp'
         try {
             const data = JSON.stringify(state)
+            const health = JSON.stringify([state.ready, state.blocks])
             await mkdir(folder, { recursive: true, mode: 0o700 })
             await writeFile(tmp, data, { mode: 0o600, flag: 'wx' })
             await rename(tmp, path)
             if (changed) {
-                await signalDashboard(root)
+                if (health !== signalled) {
+                    await signalDashboard(root)
+                    signalled = health
+                }
                 signature = key
                 anchor = price
             }

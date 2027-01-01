@@ -18,8 +18,8 @@ rm -f -- "$LEDGER_DIR/dashboard.pending"
 export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=8 -i $DASHBOARD_SSH_KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 
 started=$SECONDS
-delivery=$(timeout -k 3 40 node "$APP_DIR/scripts/export-dashboard.ts" --publication --out "$DASHBOARD_DIR/status.json" --ledger-dir "$LEDGER_DIR" \
-  --watch-snapshot --service dex-arb-watch.service --include-closed-loops)
+timeout -k 3 40 node "$APP_DIR/scripts/export-dashboard.ts" --out "$DASHBOARD_DIR/status.json" --ledger-dir "$LEDGER_DIR" \
+  --watch-snapshot --service dex-arb-watch.service --include-closed-loops
 echo "dashboard_export_seconds=$((SECONDS-started))"
 DASHBOARD_DIR=$(cd "$DASHBOARD_DIR" && pwd)
 # Only a confirmed remote result may suppress retries. Bind the receipt to the destination and both files.
@@ -29,14 +29,7 @@ if [[ -f "$receipt" && "$(<"$receipt")" == "$fingerprint" ]]; then
   echo "dashboard_unchanged"
   exit 0
 fi
-if [[ -z "$delivery" ]]; then echo "dashboard_plan_missing" >&2; exit 1; fi
-if [[ "$delivery" == defer ]]; then
-  echo "dashboard_deferred"
-  exit 0
-fi
 acknowledge() {
-  printf '%s\n' "$delivery" > "$DASHBOARD_DIR/.delivery.tmp"
-  mv -f -- "$DASHBOARD_DIR/.delivery.tmp" "$DASHBOARD_DIR/.delivery.json"
   printf '%s\n' "$fingerprint" > "$receipt.tmp"
   mv -f -- "$receipt.tmp" "$receipt"
 }
@@ -67,7 +60,6 @@ export GIT_DIR="$repo" GIT_WORK_TREE="$PWD"
 git init -q -b main
 git remote add origin "$DASHBOARD_REPO"
 git add -f -- index.html status.json .nojekyll
-tree=$(git write-tree)
 export GIT_AUTHOR_NAME=dex-arb-dashboard GIT_AUTHOR_EMAIL=dashboard@localhost
 export GIT_COMMITTER_NAME=dex-arb-dashboard GIT_COMMITTER_EMAIL=dashboard@localhost
 
@@ -76,6 +68,11 @@ timeout -k 3 20 git fetch -q --no-tags origin
 echo "dashboard_fetch_finished_seconds=$((SECONDS-started))"
 tracking=refs/remotes/origin/main
 remote=$(git rev-parse --verify -q "$tracking" || true)
+# Import only the fetched workflow/configuration subtree into the public index.
+if [[ -n "$remote" ]] && [[ "$(git cat-file -t "$remote:.github" 2>/dev/null || true)" == tree ]]; then
+  git read-tree --prefix=.github/ "$remote:.github"
+fi
+tree=$(git write-tree)
 legacy="$DASHBOARD_DIR/.git"
 record="$DASHBOARD_DIR/.published-commits"
 legacy_git() { git --git-dir="$legacy" "$@"; }

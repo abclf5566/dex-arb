@@ -97,18 +97,31 @@ test('dashboard publish recovers from a lost acknowledgement, preserves concurre
     assert.deepEqual(git('--git-dir', remote, 'ls-tree', '--name-only', 'main').split('\n'), ['.nojekyll', 'index.html', 'status.json'])
     assert.equal(readFileSync(join(home, 'events'), 'utf8'), 'fetched\npushed\nfetched\nfetched\nfetched\npushed\nfetched\nfetched\npushed\n')
     assert.equal(readFileSync(join(pages, '.git', 'index.lock'), 'utf8'), 'abandoned')
-    const history = join(pages, '.delivery.json')
-    const plan = JSON.parse(readFileSync(history, 'utf8'))
-    writeFileSync(history, JSON.stringify({ ...plan, times: Array(8).fill(Date.now()) }))
-    const published = head()
-    appendFileSync(file, JSON.stringify({ state: 'settled', at: Date.now(), tradeId: 'sample', dryRun: false, usd: 3, path: 1 }) + '\n')
-    const deferred = run('offline')
-    assert.equal(deferred.status, 0, deferred.stderr)
-    assert.match(deferred.stdout, /dashboard_deferred/)
-    assert.equal(head(), published)
-    writeFileSync(history, JSON.stringify({ ...plan, times: [] }))
-    assert.equal(run('normal').status, 0)
-    assert.equal(JSON.parse(git('--git-dir', remote, 'show', 'main:status.json')).operations.settledCount, 1)
+    // Introduce the workflow through a trusted external commit, leaving the publisher's working tree untouched.
+    const seed = join(home, 'seed')
+    git('clone', '-q', remote, seed)
+    const workflow = '.github/workflows/pages.yml'
+    mkdirSync(join(seed, '.github/workflows'), { recursive: true })
+    const content = readFileSync('deploy/dashboard-pages.yml', 'utf8')
+    writeFileSync(join(seed, workflow), content)
+    git('-C', seed, 'add', workflow)
+    git('-C', seed, '-c', 'user.name=test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'pages')
+    git('-C', seed, 'push', '-q', 'origin', 'main')
+    appendFileSync(join(pages, '.published-commits'), head() + '\n')
+    const github = git('--git-dir', remote, 'rev-parse', 'main:.github')
+    for (let i = 0; i < 11; i++) {
+        const tradeId = i ? 'sample-' + i : 'sample'
+        appendFileSync(file, JSON.stringify({ state: 'settled', at: Date.now(), tradeId, dryRun: false, usd: 3, path: 1 }) + '\n')
+        const published = run('normal')
+        assert.equal(published.status, 0, published.stderr)
+        assert.match(published.stdout, /dashboard_published/)
+        assert.equal(git('--git-dir', remote, 'rev-parse', 'main:.github'), github)
+        assert.equal(JSON.parse(git('--git-dir', remote, 'show', 'main:status.json')).operations.settledCount, i + 1)
+    }
+    const finalHead = head()
+    rmSync(join(pages, '.published'))
+    assert.match(run('normal').stdout, /dashboard_unchanged/)
+    assert.equal(head(), finalHead)
     assert.equal(tracking(), head())
     assert.equal(git('-C', pages, 'ls-files'), 'extra')
     git('-C', pages, 'update-ref', 'refs/heads/main', accepted)
@@ -153,4 +166,10 @@ test('rollback refresh only fetches tracking when configured and tolerates failu
     assert.equal(logs[0], 'dashboard_legacy_tracking_refreshed')
     assert.match(logs[1], /WARNING/)
     assert.match(logs[2], /WARNING/)
+})
+
+test('publisher has no hourly quota or delivery plan', () => {
+    for (const path of ['scripts/publish-dashboard.sh', 'scripts/export-dashboard.ts', 'src/dashboard/events.ts']) {
+        assert.doesNotMatch(readFileSync(path, 'utf8'), /dashboard_deferred|publicationPlan|--publication|\.delivery\.json/)
+    }
 })

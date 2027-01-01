@@ -20,7 +20,7 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
 - `src/cli/`：閉環驗收、正式帳本 Path 2 續跑與 Path 1 退出（`exitPath1Production.ts`）。
 - `src/ops/`：部署、回滾、對帳與追加式結算更正（`reconcileCorrection.ts`）；事故見 [incident-playbook.md](docs/incident-playbook.md)，部署見 [deploy.md](docs/deploy.md)。
 - `src/bots/`：執行官的實盤開關設定。
-- `src/dashboard/`、`dashboard/`：看板只讀引擎快照與帳本。新交易所沿用共用取樣流程，匯出端禁止建立交易所客戶端或補查遠端餘額。看板快取不得用於風控或對帳。
+- `src/dashboard/`、`dashboard/`：看板只讀引擎快照與帳本。只有交易結果、充提暫停或恢復、掃描異常才寫入 `dashboard.pending`，發布不再有每小時額度，並保留看板倉庫遠端的 `.github/`。新交易所沿用共用取樣流程，匯出端禁止建立交易所客戶端或補查遠端餘額。看板快取不得用於風控或對帳。
   共用 `signalDashboard` 合併事件，時間戳、耗時、記憶體與心跳不得單獨觸發發布。新增欄位須同步檢查快照與匯出兩層的變動判斷。
 - `scripts/`：監控、執行、驗收、部署與檢查的命令入口。
 - `config/`：共用規則、交易所與走廊設定；`deploy/`：systemd 單元與部署預設值。

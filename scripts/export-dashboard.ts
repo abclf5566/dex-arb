@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SUI_DESTINATION } from '../src/core/walletAddress.ts'
 import { readSnapshots } from '../src/dashboard/watchSnapshot.ts'
-import { dashboardOutput, followDashboard, materialWatch, publicationPlan, writeDashboardFile } from '../src/dashboard/events.ts'
+import { dashboardOutput, followDashboard, materialWatch, writeDashboardFile } from '../src/dashboard/events.ts'
 import { readDashboardLedger } from '../src/dashboard/ledgerCache.ts'
 import { policyFor, supportedVenue } from '../src/cex/registry.ts'
 import { corridors } from '../src/core/corridors.ts'
@@ -181,12 +181,7 @@ if (isMain()) {
     try {
         const argv = process.argv.slice(2)
         if (argv.includes('--follow')) follow(argv)
-        else if (argv[0] === '--publication') {
-            const args = parseArgs(argv.slice(1))
-            const status = exportOnce(args, resolveCommit())
-            const path = join(dirname(args.out), '.delivery.json')
-            process.stdout.write(publicationPlan(status, existsSync(path) ? readFileSync(path, 'utf8') : ''))
-        } else await exportDashboard(argv)
+        else await exportDashboard(argv)
     }
     catch (error) {
         process.stderr.write(JSON.stringify({ event: 'dashboard_export_failed', reason: redactErrorMessage(error) }) + '\n')

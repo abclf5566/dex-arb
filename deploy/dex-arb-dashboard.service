@@ -11,11 +11,13 @@ WorkingDirectory=/opt/dex-arb/current
 EnvironmentFile=/opt/dex-arb/shared/.env
 EnvironmentFile=-/opt/dex-arb/shared/dashboard.env
 # Allow simultaneous corridor updates to share a single export.
-ExecStartPre=/usr/bin/sleep 5
+Environment=DASHBOARD_COALESCE_SEC=30
+# Double the dollar sign so systemd passes the fallback expression to the shell.
+ExecStartPre=/bin/sh -c 'sleep "$${DASHBOARD_COALESCE_SEC:-30}"'
 ExecStart=/opt/dex-arb/current/scripts/publish-dashboard.sh
 Nice=10
 CPUWeight=20
-TimeoutStartSec=120
+TimeoutStartSec=180
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=dex-arb-dashboard

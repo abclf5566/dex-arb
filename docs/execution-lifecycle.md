@@ -8,13 +8,24 @@
 閉環驗收另寫入 `ledger/closed-loop/<venue>.jsonl`（`src/core/closedLoopCaps.ts`），看板發布時一併合併新帳本與仍存在的舊 `/tmp` 帳本。
 看板的 `ledger/.dashboard/` 僅存每條走廊的監控快照和可重建的交易摘要，交易引擎不依賴這些檔案。
 
-實盤 `watch` 在取得走廊鎖後啟用快照，每輪結束比較餘額、掃描狀態、掃描幣數、充提限制及 SUI 參考價。變動才非同步寫入並通知，價格以最近觸發事件的價格為基準，
-累積漲跌達 0.5% 觸發。平時每 60 秒只在本機刷新快照，保留 120 秒時效。交易預算仍採可用餘額，看板的 USDT 合計包含凍結額。掃描已讀到的 USDT、
+實盤 `watch` 在取得走廊鎖後啟用快照，每輪結束比較餘額、掃描狀態、掃描幣數、充提限制及 SUI 參考價。變動時非同步寫入快照，價格以上次變更寫入時的價格為基準，
+累積漲跌達 0.5% 更新快照。平時每 60 秒只在本機刷新快照，保留 120 秒時效。交易預算仍採可用餘額，看板的 USDT 合計包含凍結額。掃描已讀到的 USDT、
 鏈上 SUI 和 SUI 參考價直接共用。同一轉接器在無在途交易且本輪成功時背景更新交易所 SUI，正常間隔 5 分鐘，失敗至少等 60 秒，單走廊最多一個在途查詢。
 交易開始或完成會讓該走廊的餘額樣本失效，丟棄較早發出的查詢結果，等下次空閒掃描補齊。取樣和寫檔失敗僅記 `dashboard_snapshot_unavailable`，不影響交易判斷。
 
-正式帳本與預設閉環帳本在實盤紀錄成功 `fsync` 並關檔後，與快照共用一個空的 `ledger/dashboard.pending`。標記只負責喚醒發布程序，狀態仍依帳本和快照重建。
-多筆事件共用既有標記，通知失敗由低頻檢查補回，沒有額外交易重試。預演不發事件。自訂帳本路徑及舊版 `/tmp` 帳本由補查涵蓋。
+正式帳本與預設閉環帳本在實盤紀錄成功 `fsync` 並關檔後，只在結果為 `settled`、`aborted`、`manual_reconcile_required`、`outcome=gas_only` 或 `failed` 且 `realizedUsd` 為有限數值時建立空的 `ledger/dashboard.pending`。
+快照首次寫入及其後充提限制或掃描 `ready` 改變時共用此標記。交易中間狀態、預演、餘額、價格、掃描幣數與心跳不單獨通知。每 5 分鐘補查漏發、自訂與舊版帳本，通知失敗不重試交易。
+
+### 看板交易步驟
+
+進行中的交易顯示「進行中（第 N 步）」，未知狀態顯示「進行中」。`manual_reconcile_required` 顯示「需人工對帳」。
+
+| 步驟 | Path 1 | Path 2 |
+| --- | --- | --- |
+| 1 | `planned`、`kucoin_transfer_pending`、`kucoin_order_placed`、`kucoin_order_filled`、`kucoin_withdraw_transfer_pending`、`withdrawal_submitted`、`withdrawal_confirmed_onchain` | `planned`、`sui_swap_submitted`、`sui_swap_confirmed`、`sui_swap_settled` |
+| 2 | `sui_swap_submitted`、`sui_swap_confirmed` | `deposit_transfer_pending`、`deposit_transfer_failed`、`sui_deposit_submitted`、`unreferenced_deposit_cleared` |
+| 3 | `deposit_transfer_pending`、`sui_deposit_submitted`、`unreferenced_deposit_cleared` | `kucoin_deposit_credited`、`kucoin_sell_transfer_pending`、`kucoin_sell_submitted`、`sell_slice_filled` |
+| 4 | `kucoin_deposit_credited`、`kucoin_sell_transfer_pending`、`kucoin_sell_submitted`、`sell_slice_filled` | `kucoin_sui_buy_submitted`、`kucoin_sui_bought`、`kucoin_sui_transfer_pending`、`withdrawal_submitted`、`withdrawal_confirmed_onchain` |
 
 ## 掃描與派單
 
