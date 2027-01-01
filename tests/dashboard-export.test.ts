@@ -198,6 +198,14 @@ test('resolveCommit falls back to a hex release directory name when git is unava
     const full = join(dir, '0123456789abcdef0123456789abcdef01234567')
     const plain = join(dir, 'current-release')
     for (const d of [short, full, plain]) mkdirSync(d)
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) {
+        const value = process.env[key]
+        t.after(() => {
+            if (value === undefined) delete process.env[key]
+            else process.env[key] = value
+        })
+        delete process.env[key]
+    }
     assert.equal(resolveCommit(short), 'd3c0eb0')
     assert.equal(resolveCommit(full), '0123456')
     assert.equal(resolveCommit(plain), null)

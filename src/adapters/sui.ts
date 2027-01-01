@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { assertValidLiveDepositAddress } from '../execution/corridor/riskGuard.ts'
-import { normalizeSuiHexAddress } from '../execution/sui/walletKey.ts'
+import { corridorOwner, normalizeSuiHexAddress } from '../core/walletAddress.ts'
 import type { Connection } from './index.ts'
 import type { Corridor } from '../core/corridors.ts'
 import { createSuiAdapter } from '../execution/corridor/suiSwapAdapter.ts'
@@ -34,16 +34,26 @@ export function suiTransfers(options: AddressOptions, attempts: number, address:
 }
 
 export function sui(profile: Corridor, options: Connection, mock?: SuiAdapter, balance = readBalance, quote = fetchAftermathQuote) {
-    if (profile.wallet !== 'sui-test-01') throw Error('unsupported_wallet')
-    const backend = mock ?? createSuiAdapter(options.live)
+    let registeredOwner: string | undefined
+    const assertOwner = (owner: string) => {
+        registeredOwner ??= corridorOwner(profile)
+        if (registeredOwner !== normalizeSuiHexAddress(owner)) throw Error('wallet_mismatch')
+    }
+    if (options.live) assertOwner(options.owner)
+    const backend = mock ?? createSuiAdapter(options.live, { walletId: profile.wallet })
     const canonical = (id: string) => {
         const result = normalizeSuiCoinType(id)
         if (!result) throw Error('identity')
         return result
     }
     const chain = {
-        balance, quote, canonical,
+        quote, canonical,
+        balance(owner, asset) {
+            assertOwner(owner)
+            return balance(owner, asset)
+        },
         buildAtomic: (intent, fallbackQuote?: typeof fetchAftermathQuote) => {
+            assertOwner(intent.owner)
             canonical(intent.coinIn)
             canonical(intent.coinOut)
             return backend.build({ ...intent, funding: 'addressBalance' }, fallbackQuote)

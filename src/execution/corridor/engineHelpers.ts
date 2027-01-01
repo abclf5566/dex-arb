@@ -105,7 +105,19 @@ export async function moveFunds(k: ExchangePort, assertLock: () => void, interva
 
 type Withdrawal = Awaited<ReturnType<ExchangePort['listWithdrawals']>>['items'][number];
 
+function checkWithdrawal(item: Withdrawal | undefined) {
+    if (item?.status === 'CANCELLED') throw Error('withdrawal_cancelled id=' + item.id)
+    if (item?.status === 'FAILURE' || item?.status === 'FAILED') throw Error('withdrawal_failed id=' + item.id)
+    return item
+}
+
+export async function readWithdrawal(k: ExchangePort, currency: string, start: number, id: string) {
+    const { items } = await k.listWithdrawals(currency, start)
+    return checkWithdrawal(items.find(x => x.id === id))
+}
+
 export function matchesWithdrawal(prior: Withdrawal, currency: string, owner: string, bought: bigint, decimals: number) {
+    checkWithdrawal(prior)
     try {
         return typeof prior.id === 'string' && prior.id.trim() !== '' && prior.currency === currency &&
             typeof prior.address === 'string' && normalizeSuiHexAddress(prior.address) === owner &&

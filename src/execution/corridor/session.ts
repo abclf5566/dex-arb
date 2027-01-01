@@ -14,7 +14,7 @@ import type { Dependencies } from './engine.ts'
 
 export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2, r: Path1Request,
     dry: boolean, policy?: ReturnType<typeof loadPolicy>) {
-    const { whitelistedSuiAddress: owner } = c
+    const owner = policy?.owner ?? c.whitelistedSuiAddress
     const profile = deps.corridor ?? primary
     validateAdapters(profile)
     const live = !dry && !deps.testPolicy

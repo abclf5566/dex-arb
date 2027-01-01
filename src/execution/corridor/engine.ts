@@ -19,7 +19,7 @@ import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
 import { acquireAssetLock, reserveSuiCapacity } from './concurrencyGuards.ts'
 import { assertClosedLoopPlan } from './closedLoopCapability.ts'
 import { withRedactedErrors } from '../../cex/errors.ts'
-import { fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot,
+import { fundUsdtTrade, matchesWithdrawal, readWithdrawal, pollUntil, takeSnapshot,
     executionFailureInfo, moveFunds, matchesDepositDigest, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST, swapMinOut, path2GasBuffer, assertGasReserve, guard, verify } from './riskGuard.ts';
@@ -189,8 +189,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 })
                 if (typeof withdrawal.withdrawalId !== 'string' || !withdrawal.withdrawalId.trim()) throw Error('withdrawal_mismatch')
                 record('withdrawal_submitted', { reference: withdrawal.withdrawalId });
-                const minAcceptedNet = net * 999n / 1000n;
-                const delta = await pollReceipt(read, baseline, minAcceptedNet || 1n, timeout, interval);
+                const delta = await pollReceipt(read, baseline, net * 999n / 1000n || 1n, timeout, interval,
+                    () => readWithdrawal(k, currency, start, withdrawal.withdrawalId))
                 record('withdrawal_confirmed_onchain');
                 known.receivedRaw=String(inventoryRaw=delta>bought?bought:delta)
                 if (returnSuiToCex && await retain()) returnSuiToCex = false

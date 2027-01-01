@@ -60,8 +60,8 @@ export function createRoleSuiGraphql(role: PriorityTier, limiter?: PriorityLimit
 
     return {
         role, client, readBalance, readBalanceBreakdown,
-        createAdapter(live = false) {
-            return createSuiAdapter(live, { client, readBalance, readBalanceBreakdown })
+        createAdapter(live = false, walletId?: string) {
+            return createSuiAdapter(live, { client, readBalance, readBalanceBreakdown, walletId })
         }
     }
 }

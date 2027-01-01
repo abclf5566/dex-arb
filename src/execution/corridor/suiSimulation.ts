@@ -3,13 +3,14 @@ import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../../strategies/kucoin-sui-arb/t
 import type { Swap } from './types.ts';
 import {Transaction} from '@mysten/sui/transactions'
 import {SuiGraphQLClient} from '@mysten/sui/graphql'
-import {loadPolicy,guard,DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults} from './riskGuard.ts'
+import type { Corridor } from '../../core/corridors.ts'
+import { corridorConfig, guard } from './riskGuard.ts'
 import {fetchAftermathQuote,fetchKucoinMidPrice} from '../../strategies/kucoin-sui-arb/clients.ts'
 import {discoverKucoinSuiTargets} from './discovery.ts'
 import { parseEffects, executeSui, createSuiAdapter } from './suiSwapAdapter.ts'
 import { normalizeSuiId, trade, type Route, checkedBalance, buildPrefixCoinInTx, appendMinOutAndDeliver } from './suiPtbBuilder.ts'
-export const simulatePtb = withRedactedErrors(async function simulatePtb(symbol:string,usd:number,slippage:number=50){
-    const {owner,target}=guard({symbol,usd,target:await resolveTarget(symbol)},{...defaults,maxSlippageBps:slippage},[])
+export const simulatePtb = withRedactedErrors(async function simulatePtb(symbol:string,usd:number,slippage:number=50, profile?:Corridor){
+    const {owner,target}=guard({symbol,usd,target:await resolveTarget(symbol)},corridorConfig(profile, {maxSlippageBps:slippage}),[])
     const amountRaw=BigInt(Math.floor(usd*1e9/await fetchKucoinMidPrice('SUI-USDT')))
     const coinIn=SUI_TOKEN.coinType,coinOut=target.coinType
     const quote=await fetchAftermathQuote(coinIn,coinOut,amountRaw)
@@ -26,8 +27,8 @@ export const simulatePtb = withRedactedErrors(async function simulatePtb(symbol:
 
 
 export const simulateTransferPtb = withRedactedErrors(async function simulateTransferPtb(usd: number = 1,
-            recipient: string = '0x000000000000000000000000000000000000000000000000000000000000dead') {
-    const {owner} = loadPolicy();
+            recipient: string = '0x000000000000000000000000000000000000000000000000000000000000dead', profile?:Corridor) {
+    const {whitelistedSuiAddress: owner} = corridorConfig(profile)
     if (!Number.isFinite(usd) || usd <= 0) throw Error('invalid_limits');
     recipient = normalizeSuiId(recipient);
     if (recipient === owner) throw Error('destination');
@@ -40,8 +41,8 @@ export const simulateTransferPtb = withRedactedErrors(async function simulateTra
             outputRaw:result.output, gasMist:result.gas, verified:true}};
 });
 
-export const simulateRoundTripPtb = withRedactedErrors(async function simulateRoundTripPtb(symbol:string, usd:number, slippage:number=50) {
-    const {owner,target}=guard({symbol,usd,target:await resolveTarget(symbol)},{...defaults,maxSlippageBps:slippage},[]);
+export const simulateRoundTripPtb = withRedactedErrors(async function simulateRoundTripPtb(symbol:string, usd:number, slippage:number=50, profile?:Corridor) {
+    const {owner,target}=guard({symbol,usd,target:await resolveTarget(symbol)},corridorConfig(profile, {maxSlippageBps:slippage}),[]);
     const sui=SUI_TOKEN.coinType, token=target.coinType;
     const amountRaw=BigInt(Math.floor(usd*1e9/await fetchKucoinMidPrice('SUI-USDT')));
     const minimum=(quoted:bigint)=>quoted*BigInt(10000-slippage)/10000n;

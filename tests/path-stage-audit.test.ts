@@ -158,7 +158,9 @@ test('P1 conflicting prior withdrawal cannot authorize a swap or resubmission', 
         deps.balance = async (_, type) => type === SUI_TOKEN.coinType ? 100_000_000_000n : ++reads > 2 ? 1_908_541_000_000n : 0n;
         const result = await exec.executePath1(request, deps);
         assertManual(result);
-        assert.equal(result.detail, 'withdrawal_mismatch');
+        const status = 'status' in mismatch ? mismatch.status : undefined;
+        assert.equal(result.detail, status === 'CANCELLED' ? 'withdrawal_cancelled id=prior'
+            : status === 'FAILURE' || status === 'FAILED' ? 'withdrawal_failed id=prior' : 'withdrawal_mismatch');
         assert.deepEqual(events, ['buy', 'transferFunds']);
     }
 });

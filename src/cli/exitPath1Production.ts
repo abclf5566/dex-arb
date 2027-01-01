@@ -1,3 +1,4 @@
+import { corridorOwner } from '../core/walletAddress.ts'
 import { resolve } from 'node:path'
 import { TransactionDataBuilder } from '@mysten/sui/transactions'
 import { bindWithMocks, corridorFor, primary, validateAdapters, type Connection } from '../adapters/index.ts'
@@ -66,7 +67,8 @@ async function exit(o: {
     const timeoutMs = execQuoteTimeout(deps.execQuoteTimeoutMs)
     const corridor = deps.corridor ?? (o.venue !== undefined ? corridorFor(o.venue) : primary)
     retryContext.getStore()!.trade = { tradeId:id, venue:corridor.exchange, corridor:corridor.id, path:1 }
-    const { ledgerPath: file, whitelistedSuiAddress: owner, proxyUrl } = config
+    const { ledgerPath: file, proxyUrl } = config
+    const owner = corridorOwner(corridor)
     const locks: ReturnType<typeof acquire>[] = []
     let pathLock: ReturnType<typeof acquirePathLock> | undefined
     try {
@@ -89,7 +91,7 @@ async function exit(o: {
         if (!last.assetId) throw Error('identity')
 
         const live = o.confirm === true && !deps.testPolicy
-        const policy = deps.testPolicy ?? (deps.loadPolicy ?? loadPolicy)()
+        const policy = deps.testPolicy ?? (deps.loadPolicy ?? loadPolicy)(undefined, corridor)
         if (live && (!policy.enabled || policy.owner !== owner)) throw Error('live_switches_disabled')
         const targets = deps.discoverTargets ? await deps.discoverTargets([last.symbol])
             : await validateAdapters(corridor).discover({ symbols: [last.symbol], live, proxyUrl, includeSuspended: true })

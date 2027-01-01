@@ -154,11 +154,11 @@ test('history recognizes SUI records and uses transaction hashes in preference t
     const row = { coin: 'SUI-SUI', netWork: 'SUI', address, amount: '2', txId: 'fallback', transactionFee: '0.1' }
     const { exchange } = fixture(async (_, path) => path.includes('/deposit/')
         ? reply([{ ...row, status: '5', transHash: 'digest' }, { ...row, status: 5, netWork: 'ETH' }])
-        : reply(['7', '8', '9', '1'].map((status, id) => ({ ...row, id: String(id), status }))))
+        : reply(['7', '8', '9', '10', '1'].map((status, id) => ({ ...row, id: String(id), status }))))
     const deposits = (await exchange.listDeposits('SUI')).items
     assert.deepEqual(deposits.map(x => [x.status, x.walletTxId]), [['SUCCESS', 'digest']])
     const withdrawals = (await exchange.listWithdrawals('SUI')).items
-    assert.deepEqual(withdrawals.map(x => x.status), ['SUCCESS', 'FAILED', 'CANCELLED', 'PENDING'])
+    assert.deepEqual(withdrawals.map(x => x.status), ['SUCCESS', 'FAILED', 'CANCELLED', 'PENDING', 'PENDING'])
     assert.equal(withdrawals[0].walletTxId, 'fallback')
 })
 

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import fs, { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
@@ -17,6 +18,16 @@ test('production CLI resumes a split Path 2 only with live confirmation and stop
     const cwd = process.cwd()
     process.chdir(dir)
     t.after(() => { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }) })
+    const wallets = [
+        { walletId: 'sui-test-01', chain: 'sui', enabled: true, publicAddress: '0x' + 'ab'.repeat(32) },
+        { walletId: 'sui-mexc-01', chain: 'sui', enabled: true, publicAddress: '0x' + 'cd'.repeat(32) }
+    ]
+    const read = fs.readFileSync
+    const mock = t.mock.method(fs, 'readFileSync', (path: unknown, ...args: unknown[]) =>
+        path instanceof URL && path.pathname.split('/').at(-1) === 'wallets.json'
+            ? JSON.stringify({ wallets }) : Reflect.apply(read, fs, [path, ...args]))
+    syncBuiltinESMExports()
+    t.after(() => { mock.mock.restore(); syncBuiltinESMExports() })
     const warnings: string[] = []
     t.mock.method(console, 'error', (line: unknown) => { warnings.push(String(line)) })
     const calls: string[] = []

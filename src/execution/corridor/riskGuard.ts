@@ -1,4 +1,5 @@
-import { SUI_DESTINATION } from '../../core/walletAddress.ts'
+import { corridorOwner, loadWalletsConfig, normalizeSuiHexAddress, registeredWallet } from '../../core/walletAddress.ts'
+import { primary, type Corridor } from '../../core/corridors.ts'
 import { LOCAL_SOCKS } from '../../cex/ccxtFactory.ts'
 import { fetchSuiMarket, marketRules, planMarketQuote } from './marketPlan.ts'
 import { fetchSuiReplenishMarket } from './suiReplenishPlan.ts'
@@ -7,17 +8,23 @@ import { withRedactedErrors } from '../../cex/errors.ts';
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
 import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
-import { normalizeSuiHexAddress } from '../sui/walletKey.ts';
 import { defaultLedger, hasManualReconcile,riskStats } from '../../core/ledger.ts';
 import { DEFAULT_SIZING_CONFIG } from '../../core/dynamicSizing.ts';
 import type { KucoinSuiExecConfig, LedgerRecord, Path1Request } from './types.ts';
-export const DEFAULT_KUCOIN_SUI_EXEC_CONFIG: KucoinSuiExecConfig = Object.freeze({
+const defaults = Object.freeze({
     returnSuiToCex:false, disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50,
             maxSlippageBps: 50, maxDailyLossUsd: 5, maxConsecutiveFailures: 2,
             depthSafetyMultiplier: DEFAULT_SIZING_CONFIG.depthSafetyMultiplier, depthBandBps: DEFAULT_SIZING_CONFIG.depthBandBps,
-    whitelistedSuiAddress: normalizeSuiHexAddress(SUI_DESTINATION),
     proxyUrl: LOCAL_SOCKS, ledgerPath: defaultLedger
 });
+
+export function corridorConfig(profile: Corridor = primary, overrides?: Partial<KucoinSuiExecConfig>): KucoinSuiExecConfig {
+    return { ...defaults, ...overrides, whitelistedSuiAddress: corridorOwner(profile) }
+}
+
+export const DEFAULT_KUCOIN_SUI_EXEC_CONFIG: KucoinSuiExecConfig = Object.freeze({
+    ...defaults, get whitelistedSuiAddress() { return corridorOwner(primary) }
+})
 
 export const EXCLUDED_BASE_SYMBOLS = Object.freeze(['SUI', 'USDC'] as const);
 export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecord[],path?:1|2) {
@@ -96,15 +103,21 @@ export function swapMinOut(plan: Awaited<ReturnType<typeof verify>>, input: bigi
 
 import {readFileSync} from 'node:fs'
 import {verifyTokenIdentity} from '../../rules/validation.ts'
-export function loadPolicy(paths?:{wallets:string;executor:string;rules:string}){
-    const read=(path:string)=>JSON.parse(readFileSync(paths?path:new URL(path,import.meta.url),'utf8'))
-    const w=read(paths?.wallets??'../../../config/wallets.json'), b=read(paths?.executor??'../../bots/executor/bot.config.json'),
-            r=read(paths?.rules??'../../../config/rules.json')
-    const wallet=w.wallets.find((x:{walletId:string})=>x.walletId==='sui-test-01')
-    const reserve=wallet.gasReserveSui??0.5
-    if(!Number.isFinite(reserve)||reserve<0.5) throw Error('invalid_reserve')
-    return {enabled:[w,b,r].every(x=>x.liveTradingEnabled===true)&&w.mode==='live'&&b.mode==='live'&&wallet.enabled===true,
-        owner:normalizeSuiHexAddress(wallet.publicAddress),reserve:BigInt(Math.ceil(reserve*1e9))}
+type PolicyPaths = { wallets: string; executor: string; rules: string }
+
+export function liveSwitches(w: ReturnType<typeof loadWalletsConfig>, paths?: PolicyPaths) {
+    const read = (path: string) => JSON.parse(readFileSync(paths ? path : new URL(path, import.meta.url), 'utf8'))
+    const b = read(paths?.executor ?? '../../bots/executor/bot.config.json')
+    const r = read(paths?.rules ?? '../../../config/rules.json')
+    return [w, b, r].every(x => x.liveTradingEnabled === true) && w.mode === 'live' && b.mode === 'live'
+}
+
+export function loadPolicy(paths?: PolicyPaths, profile: Corridor = primary) {
+    const registry = loadWalletsConfig(paths?.wallets)
+    const { publicAddress: owner, gasReserveSui } = registeredWallet(profile, registry)
+    const reserve = gasReserveSui ?? 0.5
+    if (!Number.isFinite(reserve) || reserve < 0.5) throw Error('invalid_reserve')
+    return { enabled: liveSwitches(registry, paths), owner, reserve: BigInt(Math.ceil(reserve * 1e9)) }
 }
 export function assertGasReserve(balance:bigint,spend:bigint,reserve=loadPolicy().reserve){
     if(balance<reserve+spend) throw Error('insufficient_sui_gas_reserve')

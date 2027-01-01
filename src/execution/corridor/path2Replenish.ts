@@ -1,6 +1,6 @@
 import type { ExchangePort, Order } from '../../core/ports.ts'
 import { decimal, raw } from './amounts.ts'
-import { matchesWithdrawal, moveFunds } from './engineHelpers.ts'
+import { matchesWithdrawal, moveFunds, readWithdrawal } from './engineHelpers.ts'
 import { buyWithFunds, type OrderContext } from '../../cex/orders.ts'
 import { clientOid } from '../../core/ledger.ts'
 import type { ReplenishMarket } from './suiReplenishPlan.ts'
@@ -101,8 +101,7 @@ export async function confirmSuiReturn(ctx: ReplenishContext, sent: Awaited<Retu
     const tolerance = market.withdrawUnit - 1n
     const minExpected = sent.expected - tolerance
     const received = await ctx.poll(async () => {
-        const item = (await ctx.k.listWithdrawals('SUI', ctx.start)).items.find(x => x.id === sent.withdrawalId)
-        if (item && ['FAILURE', 'FAILED', 'CANCELLED'].includes(item.status)) throw Error('withdrawal_failed')
+        const item = await readWithdrawal(ctx.k, 'SUI', ctx.start, sent.withdrawalId)
         if (item?.status !== 'SUCCESS') return undefined
         const digest = normalizeSuiTxDigest(item.walletTxId)
         if (digest && ctx.readTx) {

@@ -47,10 +47,12 @@ export const readBalanceBreakdown = withRedactedErrors(async function readBalanc
 });
 
 export const pollReceipt = withRedactedErrors(async function pollReceipt(read: () => Promise<bigint>, baseline: bigint,
-            minExpectedRaw: bigint, timeout: number = DEFAULT_POLL_TIMEOUT_MS, interval: number = 3000) {
+            minExpectedRaw: bigint, timeout: number = DEFAULT_POLL_TIMEOUT_MS, interval: number = 3000,
+            checkWithdrawal?: () => Promise<unknown>) {
     const end = Date.now() + timeout;
     do {
-        const delta = await read() - baseline;
+        const [balance] = await Promise.all([read(), checkWithdrawal?.()])
+        const delta = balance - baseline;
         if (delta >= minExpectedRaw)
             return delta;
         await delay(interval);

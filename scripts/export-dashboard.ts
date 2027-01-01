@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { SUI_DESTINATION } from '../src/core/walletAddress.ts'
 import { readSnapshots } from '../src/dashboard/watchSnapshot.ts'
 import { dashboardOutput, followDashboard, materialWatch, writeDashboardFile } from '../src/dashboard/events.ts'
 import { readDashboardLedger } from '../src/dashboard/ledgerCache.ts'
@@ -10,7 +9,7 @@ import { policyFor, supportedVenue } from '../src/cex/registry.ts'
 import { corridors } from '../src/core/corridors.ts'
 import { latestStates, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import { loopPolicy, legacyLoopLedger } from '../src/core/closedLoopCaps.ts'
-import { assertNoSecrets, buildDashboardStatus, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
+import { assertNoSecrets, buildDashboardStatus, dashboardWalletAddresses, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
 import { corridorRunState, corridorStages } from '../src/ops/deployStage.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
@@ -132,7 +131,8 @@ function exportOnce(args: Args, commit: string | null) {
     const stages = corridorStages(corridors.map(c => c.id), receipts)
     const required = new Set(stages.filter(s => s.required).map(s => s.id))
     const active = corridors.filter(c => c.chain === 'sui' && required.has(c.id))
-    const snapshot = args.snapshot ? readSnapshots(args.ledgerDir, active, now) : undefined
+    const walletAddresses = dashboardWalletAddresses()
+    const snapshot = args.snapshot ? readSnapshots(args.ledgerDir, active, now, walletAddresses) : undefined
     const states = Object.fromEntries(stages.map(s => {
         const exchange = corridors.find(c => c.id === s.id)!.exchange
         // A local reader may lack the watch service's credentials. A recent heartbeat proves the watcher is running.
@@ -143,11 +143,11 @@ function exportOnce(args: Args, commit: string | null) {
     const out = resolve(args.out)
     const { suiPriceUsd, ...balances } = snapshot?.live ?? {}
     const inputs = [commit, service.unit, service.active, service.subState,
-        states, balances, materialWatch(snapshot?.watch)]
+        states, walletAddresses, balances, materialWatch(snapshot?.watch)]
     const output = args.snapshot ? dashboardOutput(out, args.ledgerDir, ledgerFiles(args), inputs, suiPriceUsd ?? null, now) : undefined
     if (output?.current) return output.current
     const status = buildDashboardStatus({
-        ledgers: readLedgers(args), now, commit, service, walletAddress: SUI_DESTINATION, states, ...snapshot,
+        ledgers: readLedgers(args), now, commit, service, walletAddresses, states, ...snapshot,
     })
     if (output?.save) return output.save(status)
     const json = JSON.stringify(status, null, 2) + '\n'

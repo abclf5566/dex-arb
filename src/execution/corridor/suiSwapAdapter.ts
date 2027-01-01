@@ -8,7 +8,7 @@ import type { Swap, SuiAdapter, Effects } from './types.ts';
 import {verifyEffects,readBalance,readBalanceBreakdown,selectSuiFunding} from "./suiChecks.ts"
 export * from "./suiChecks.ts"
 import { serialize } from '../../core/concurrency.ts'
-import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
+import { normalizeSuiHexAddress, registeredWallet } from '../../core/walletAddress.ts'
 const serializeSuiSign = <T>(owner: string, submit: () => Promise<T>) => serialize('sign:sui:' + normalizeSuiHexAddress(owner), submit)
 export const executeSui = withRedactedErrors(async function executeSui(intent: Swap, adapter: SuiAdapter, live: boolean) {
     if (intent.minOutRaw <= 0n || intent.amountRaw <= 0n || intent.funding !== 'addressBalance')
@@ -43,8 +43,8 @@ export const executeSui = withRedactedErrors(async function executeSui(intent: S
 
 import {Transaction,TransactionDataBuilder} from '@mysten/sui/transactions'
 import {SuiGraphQLClient} from '@mysten/sui/graphql'
-import {loadWalletsConfig,loadSuiKeypairFromEnv,verifyWalletAddressMatch} from '../sui/walletKey.ts'
-import {loadPolicy} from './riskGuard.ts'
+import {loadWalletsConfig,loadSuiKeypairFromEnv} from '../sui/walletKey.ts'
+import {liveSwitches} from './riskGuard.ts'
 import {fetchAftermathQuote} from '../../strategies/kucoin-sui-arb/clients.ts'
 import { isTransientPreSignError, tagServiceError } from './preSignRetry.ts'
 
@@ -69,6 +69,7 @@ function rethrowGraphqlError(error: unknown): never {
 }
 
 export function createSuiAdapter(live=false,overrides?:{
+    walletId?: string
     client?: SuiGraphQLClient
     readBalance?: typeof readBalance
     readBalanceBreakdown?: typeof readBalanceBreakdown
@@ -126,13 +127,25 @@ export function createSuiAdapter(live=false,overrides?:{
             await client.waitForTransaction({ digest, timeout: 15000 })
         },
         async signAndExecute(transaction){
+            if (!live) throw Error('live_switches_disabled')
+            const registry = loadWalletsConfig()
+            const sender = TransactionDataBuilder.fromBytes(transaction).sender
+            if (!sender) throw Error('wallet_not_registered')
+            const owner = normalizeSuiHexAddress(sender)
+            const walletId = overrides?.walletId ?? registry.wallets.find(w => w.enabled && w.chain === 'sui' &&
+                w.publicAddress && normalizeSuiHexAddress(w.publicAddress) === owner)?.walletId
+            const wallet = registeredWallet({ wallet: walletId ?? '', chain: 'sui' }, registry)
+            if (wallet.publicAddress !== owner) throw Error('wallet_mismatch')
+            if (!liveSwitches(registry)) throw Error('live_switches_disabled')
             try{
-                if(!live||!loadPolicy().enabled)throw Error('live_switches_disabled')
-                const wallet=loadWalletsConfig().wallets.find(x=>x.walletId==='sui-test-01')
-                if(!wallet||!verifyWalletAddressMatch(wallet).ok)throw Error('wallet_mismatch')
-                const {signature}=await loadSuiKeypairFromEnv(wallet).signTransaction(transaction)
+                const signer = loadSuiKeypairFromEnv(wallet)
+                if (normalizeSuiHexAddress(signer.toSuiAddress()) !== wallet.publicAddress) throw Error('wallet_mismatch')
+                const {signature} = await signer.signTransaction(transaction)
                 return parseEffects(await client.executeTransaction({transaction,signatures:[signature],include}))
-            }catch{throw Error('sui_execution_failed')}
+            }catch(error){
+                if (error instanceof Error && error.message === 'wallet_mismatch') throw error
+                throw Error('sui_execution_failed')
+            }
         }
     }
 }

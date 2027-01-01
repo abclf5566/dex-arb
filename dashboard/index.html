@@ -92,8 +92,8 @@ svg{width:100%;height:200px;display:block}
       kpi(box, label + ' USDT', fmt(balance.usdt, 4));
       kpi(box, label + ' SUI', fmt(balance.sui, 4));
     });
-    kpi(box, 'Sui 錢包 SUI', fmt(w.sui, 4));
-    kpi(box, 'Sui 錢包地址', w.address ? w.address.slice(0, 10) + '…' + w.address.slice(-6) : '—');
+    kpi(box, 'Sui 錢包合計 (SUI)', fmt(w.sui, 4));
+    if (w.address) kpi(box, 'Sui 錢包地址', w.address.slice(0, 10) + '…' + w.address.slice(-6));
   }
   function uptime(s) {
     if (!isNum(s)) return '—';
@@ -114,11 +114,14 @@ svg{width:100%;height:200px;display:block}
     kpi(box, '在途交易', fmt(o.inFlightCount, 0));
     kpi(box, 'Settled / Failed / Aborted', fmt(o.settledCount, 0) + ' / ' + fmt(o.failedCount, 0) + ' / ' + fmt(o.abortedCount, 0));
     kpi(box, '需人工對帳', o.manualReconcileRequired ? '是' : '否', o.manualReconcileRequired ? 'neg' : 'pos');
-    table($('corridors'), ['走廊', '狀態', '事件取樣 (台北)', '耗時', '掃描幣數', '充提受限或未確認', '今日損益', '累計損益', 'Settled', 'Failed', 'Aborted', '勝率', '平均 bps', '在途', '需對帳'],
+    table($('corridors'), ['走廊', 'Sui 錢包地址', '狀態', '事件取樣 (台北)', '耗時', '掃描幣數', '充提受限或未確認', '今日損益', '累計損益', 'Settled', 'Failed', 'Aborted', '勝率', '平均 bps', '在途', '需對帳'],
       (o.corridors || []).map(function (c) {
         var run = (c.state || 'active') + (c.reason ? ' (' + c.reason + ')' : '');
         var tick = s.watch && s.watch.scans && s.watch.scans[c.corridorId];
-        return [td(c.corridorId, 'l'), td(run, 'l'), td(tick ? taipei(tick.at).slice(11) + (tick.ready ? '' : ' 未完成') : '—', tick && !tick.ready ? 'neg' : ''),
+        var address = c.walletAddress;
+        var wallet = td(address ? address.slice(0, 10) + '…' + address.slice(-6) : '—', 'l');
+        if (address) wallet.title = address;
+        return [td(c.corridorId, 'l'), wallet, td(run, 'l'), td(tick ? taipei(tick.at).slice(11) + (tick.ready ? '' : ' 未完成') : '—', tick && !tick.ready ? 'neg' : ''),
           tick ? fmt(tick.durationMs / 1000, 1) + ' 秒' : '—', tick ? fmt(tick.scanned, 0) : '—',
           td(tick && tick.blocks ? tick.blocks.map(function (b) { return b.replace(':deposit', ' 入金').replace(':withdraw', ' 出金'); }).join('、') || '未記錄限制' : '—',
             tick && tick.blocks && tick.blocks.length ? 'neg' : ''),

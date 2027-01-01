@@ -1,10 +1,11 @@
+import { corridorOwner } from '../../core/walletAddress.ts'
 import { budget, type Corridor } from '../../core/corridors.ts'
 import { assertStage } from '../../core/rollout.ts'
 import { toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, type loadPolicy } from './riskGuard.ts'
 
 export function liveLimits(c: Corridor, policy: ReturnType<typeof loadPolicy>, usd: number, closedLoop = false) {
-    if (policy?.enabled !== true || policy.owner !== defaults.whitelistedSuiAddress)
+    if (policy?.enabled !== true || policy.owner !== corridorOwner(c))
         throw Error('live_switches_disabled')
     const rollout = closedLoop ? 'contract' : 'loop'
     assertStage(c,rollout,policy.owner)

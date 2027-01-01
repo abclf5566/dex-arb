@@ -48,7 +48,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     if(!Number.isFinite(tickTimeoutMs)||tickTimeoutMs<=0)throw Error('invalid_tick_timeout')
     let marketRefresh=0
     const cache=new Map() as Parameters<typeof scan>[6]
-    const bound = bind(profile, { proxyUrl, owner: funding?.owner ?? config.whitelistedSuiAddress, live })
+    const bound = bind(profile, { proxyUrl, owner: config.whitelistedSuiAddress, live })
     const { exchange, chain } = bound
     const publicApi = { ...clients, fetchKucoinOrderbook: exchange.orderbook, ...observeFees(exchange,log),
         fetchAftermathQuote: chain.quote, fetchKucoinMidPrice: exchange.mid, ...d.publicClients }

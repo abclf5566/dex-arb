@@ -1,3 +1,4 @@
+import { corridorOwner, loadWalletsConfig } from '../core/walletAddress.ts'
 import { corridors as catalog } from '../core/corridors.ts'
 import { credentialNames, policyFor, venueIds, type Venue } from '../cex/registry.ts'
 import { hasManualReconcile, inFlight, latestStates, type LedgerRecord } from '../core/ledger.ts'
@@ -22,6 +23,7 @@ export interface DashboardInput {
     live?: LiveBalances
     watch?: WatchSummary
     walletAddress?: string | null
+    walletAddresses?: Record<string, string | null>
     // Per-corridor run state from corridorRunState; codes only, never credential values.
     states?: Record<string, { state: string; reason: string | null }>
 }
@@ -48,7 +50,9 @@ interface DashboardStatus {
         wallet: { sui: number | null; address: string | null }
         venues: Partial<Record<Venue, VenueBalance>>
     }
-    operations: Omit<CorridorSummary, 'corridorId'> & { corridors: (CorridorSummary & { state: string; reason: string | null })[] }
+    operations: Omit<CorridorSummary, 'corridorId'> & {
+        corridors: (CorridorSummary & { walletAddress: string | null; state: string; reason: string | null })[]
+    }
     dailySeries: DailyPoint[]
     recentTrades: RecentTrade[]
 }
@@ -81,9 +85,28 @@ function snapshot(rows: LedgerRecord[]) {
     }
 }
 
-function capital(ledgers: CorridorLedger[], live: LiveBalances | undefined, address: string | null | undefined) {
-    const snaps = ledgers.map(l => ({ id: l.corridorId, ...snapshot(l.rows) }))
-    const walletSnap = snaps.filter(s => s.walletSui !== null).sort((a, b) => b.at - a.at)[0]
+export function dashboardWalletAddresses(file?: string): Record<string, string | null> {
+    const addresses: Record<string, string | null> = {}
+    let registry: ReturnType<typeof loadWalletsConfig>
+    try { registry = loadWalletsConfig(file) } catch { return addresses }
+    for (const c of catalog) {
+        try { addresses[c.id] = corridorOwner(c, registry) }
+        catch { addresses[c.id] = null }
+    }
+    return addresses
+}
+
+function capital(input: DashboardInput) {
+    const { live, walletAddresses } = input
+    const owners = new Set(Object.values(walletAddresses ?? {}))
+    const address = walletAddresses ? (owners.size === 1 ? [...owners][0] : null) : input.walletAddress
+    const snaps = (input.watch ? [] : input.ledgers).map(l => ({ id: l.corridorId, ...snapshot(l.rows) }))
+    const wallets = new Map<string, number>()
+    for (const s of snaps.slice().sort((a, b) => b.at - a.at)) {
+        const owner = walletAddresses ? walletAddresses[s.id] : 'shared'
+        if (owner && s.walletSui !== null && !wallets.has(owner)) wallets.set(owner, s.walletSui)
+    }
+    const walletTotal = wallets.size ? [...wallets.values()].reduce((a, b) => a + b, 0) : null
     let liveUsed = false, ledgerUsed = false
     const pick = (liveValue: number | null | undefined, fallback: number | null) => {
         if (finite(liveValue)) { liveUsed = true; return round(liveValue, 9) }
@@ -99,7 +122,7 @@ function capital(ledgers: CorridorLedger[], live: LiveBalances | undefined, addr
         const usdt = pick(current?.usdt, s?.usdt ?? null), sui = pick(current?.sui, s?.cexSui ?? null)
         if (current || usdt !== null || sui !== null || !policyFor(name).requiresCredentials) venues[name] = { usdt, sui }
     }
-    const walletSui = pick(live?.walletSui, walletSnap?.walletSui ?? null)
+    const walletSui = pick(live?.walletSui, walletTotal)
     const suiPriceUsd = finite(live?.suiPriceUsd) && live.suiPriceUsd > 0 ? round(live.suiPriceUsd, 6) : null
     const balances = Object.values(venues)
     const suiParts = [...balances.map(b => b.sui), walletSui].filter(finite)
@@ -173,6 +196,7 @@ export function buildDashboardStatus(input: DashboardInput): DashboardStatus {
     const trades = tradesOf(input.ledgers)
     const corridors = input.ledgers.map(l => ({
         ...summarize(l.corridorId, l.rows, trades.filter(t => t.corridorId === l.corridorId), now),
+        walletAddress: input.walletAddresses?.[l.corridorId] ?? null,
         state: input.states?.[l.corridorId]?.state ?? 'active', reason: input.states?.[l.corridorId]?.reason ?? null,
     }))
     // Aggregate per corridor: trade ids are only unique inside one corridor ledger.
@@ -190,7 +214,7 @@ export function buildDashboardStatus(input: DashboardInput): DashboardStatus {
     const watch = input.watch && corridors.some(c => c.inFlightCount > 0)
         ? { ...input.watch, complete: false } : input.watch
     // Snapshot mode never substitutes a historic ledger balance for a missing live sample.
-    const funds = capital(input.watch ? [] : input.ledgers, input.live, input.walletAddress)
+    const funds = capital(input)
     return {
         schemaVersion: 1, generatedAt: now, generatedAtTaipei: taipeiTime(now), commit: text(input.commit, 40),
         service: {

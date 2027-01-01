@@ -7,7 +7,7 @@ import { realpathSync } from 'node:fs'
 import { proxyFor } from '../src/cex/ccxtFactory.ts'
 import { parseArgs } from 'node:util';
 import { runWatchLoop, loadPolicy, redactErrorMessage, simulateRoundTripPtb, simulateTransferPtb, simulatePtb, executePath1, executePath2,
-    DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/corridor/index.ts';
+    corridorConfig, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/corridor/index.ts';
 import {pathToFileURL} from 'node:url'
 import { resumeProduction } from '../src/cli/resumeProduction.ts'
 import { exitPath1Production } from '../src/cli/exitPath1Production.ts'
@@ -78,10 +78,10 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
             (v.path !== undefined && v.path !== '2') || v.recipient !== undefined)) throw Error('invalid_resume')
         if (exitId === undefined && v.live) {
             if (!v['confirm-live'] || v['dry-run']) throw Error('confirmation_required')
-            if (!v.watch && (deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
+            if (!v.watch && (deps.loadPolicy ?? loadPolicy)(undefined, corridor).enabled !== true) throw Error('live_switches_disabled')
         }
         const config = {
-            ...defaults, proxyUrl, returnSuiToCex:v['return-sui-to-cex']===true || deps.returnSuiToCex===true,
+            ...corridorConfig(corridor), proxyUrl, returnSuiToCex:v['return-sui-to-cex']===true || deps.returnSuiToCex===true,
             disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true,
             minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? ledger
         };
@@ -91,7 +91,7 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
             const confirm = v.confirm === true
             if (confirm) {
                 if (v['dry-run']) throw Error('confirmation_required')
-                if ((deps.loadPolicy ?? loadPolicy)().enabled !== true) throw Error('live_switches_disabled')
+                if ((deps.loadPolicy ?? loadPolicy)(undefined, corridor).enabled !== true) throw Error('live_switches_disabled')
                 if (v.ledger !== undefined && v.ledger !== ledger && !deps.corridor) throw Error('live_ledger_override_forbidden')
             }
             const result: ExitResult = await exitPath1Production({ id: exitId, venue: v.venue, confirm, config, deps: { ...deps, execQuoteTimeoutMs } })
@@ -111,12 +111,12 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
                 cooldownSec: Number(v['cooldown-sec'] ?? 30),
                 maxTicks: v['max-ticks'] === undefined ? undefined : Number(v['max-ticks']) }, deps)
         }
-        if (v['simulate-transfer']) return await simulateTransferPtb(Number(v.usd ?? 1))
+        if (v['simulate-transfer']) return await simulateTransferPtb(Number(v.usd ?? 1), undefined, corridor)
         if (resuming) return await resumeProduction({ id: v['resume-trade-id']!, venue: v.venue, symbol: v.symbol, usd: v.usd,
             config, deps: { ...deps, corridor, execQuoteTimeoutMs } })
         if (!v.symbol || !v.usd || !simulations && !['1','2'].includes(v.path ?? '')) throw Error('invalid_arguments')
-        if (v['simulate-roundtrip']) return await simulateRoundTripPtb(v.symbol, Number(v.usd), config.maxSlippageBps)
-        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps):await (v.path === '1' ?
+        if (v['simulate-roundtrip']) return await simulateRoundTripPtb(v.symbol, Number(v.usd), config.maxSlippageBps, corridor)
+        const result = v['simulate-ptb']?await simulatePtb(v.symbol,Number(v.usd),config.maxSlippageBps,corridor):await (v.path === '1' ?
                 deps.executePath1 ?? executePath1 : deps.executePath2 ?? executePath2)({ symbol: v.symbol, usd: Number(v.usd), tradeId:v['trade-id'],
                 dryRun: !v.live }, { config,execQuoteTimeoutMs,corridor:deps.corridor,sui:deps.createSuiAdapter?.(v.live ?? false) });
         return result
@@ -141,6 +141,6 @@ catch (err) {
                 'live_switches_disabled', 'exit_path1_only', 'exit_state_mismatch', 'no_wallet_inventory', 'insufficient_gas_reserve',
                 'already_closed', 'trade_not_found', 'invalid_exit_arguments', 'exit_cap_exceeded',
         'invalid_watch_budget','rollout_required_loop','rollout_required_contract','capital_not_configured','corridor_cap_exceeded',
-                'missing_account_binding'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
+                'missing_account_binding','wallet_not_registered'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
     process.exitCode = 1;
 }

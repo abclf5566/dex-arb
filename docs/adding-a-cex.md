@@ -48,7 +48,7 @@ MEXC 用 `useFetchSpotMarkets: true`。KuCoin 的 `ipv4Only: true` 只限直連�
 | --- | --- |
 | `id` | 唯一且同檔名，帳本為 `ledger/<id>-exec.jsonl`。 |
 | `adapterRevision` | 須為正整數。協定或資金語意改變時加 1 並重跑三關。 |
-| `exchange`, `chain`, `wallet` | 依序填註冊鍵、`sui`、`sui-test-01`。 |
+| `exchange`, `chain`, `wallet` | `exchange` 填註冊鍵，`chain` 填 `sui`。`wallet` 選用已啟用的 Sui 錢包。`mexc-sui` 用 `sui-mexc-01`，未註冊則失敗。 |
 | `account` | KuCoin 用 `main`，Bybit 用 `unified`，Gate、Bitget、MEXC 用 `spot`。 |
 | `allocationBps` | 1–10000，預設 2500。啟用合計限 10000，超額先請老闆分配。 |
 | `nativeFloorRaw`, `refillBelowRaw` | MIST 整數字串，後者不得較小 |

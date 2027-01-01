@@ -179,16 +179,20 @@ for (const venue of venues) test(venue+' stream binds execution clients and lega
         if (ctx!.streamDispatch) {
             assert.equal(bound.backend,backend)
             assert.ok(ctx!.balance)
-            assert.equal(bound.chain.balance,ctx!.balance)
+            fetch.mock.mockImplementationOnce(async () =>
+                Response.json({data:{address:{balance:{totalBalance:'123'}}}}))
+            assert.equal(await bound.chain.balance(defaults.whitelistedSuiAddress,asset),123n)
         }
         await bound.marketData.fetchAftermathQuote(asset,sui,100n)
         return {tradeId:request.tradeId!,path:1,symbol:first.symbol,usd:request.usd,at:Date.now(),dryRun:true,state:'planned'}
     }
     assert.equal((await runWatchLoop(options,deps)).trades,1)
     assert.deepEqual(slots,[1])
-    assert.equal(fetch.mock.callCount(),0)
+    assert.equal(fetch.mock.callCount(),1)
     const queue = events('exec_queue')
-    assert.deepEqual(queue.map(e => [e.venue,e.kind,e.limited]),[[venue,'requote_aftermath',undefined]])
+    assert.deepEqual(queue.map(e => [e.venue,e.kind,e.limited]),[
+        [venue,'exec_graphql',undefined],[venue,'requote_aftermath',undefined]
+    ])
     assert.equal(typeof queue[0].waitMs,'number')
 
     const calls = run.mock.callCount()
@@ -196,7 +200,7 @@ for (const venue of venues) test(venue+' stream binds execution clients and lega
     assert.equal(run.mock.callCount(),calls)
     assert.deepEqual(events('exec_queue'),queue)
     assert.deepEqual(slots,venue === primary.exchange ? [1,0] : [1])
-    assert.equal(fetch.mock.callCount(),venue === primary.exchange ? 0 : 1)
+    assert.equal(fetch.mock.callCount(),venue === primary.exchange ? 1 : 2)
 })
 
 async function boundRequotes(limiter:NonNullable<WatchDeps['limiter']>, fetchQuote:typeof clients.fetchAftermathQuote) {

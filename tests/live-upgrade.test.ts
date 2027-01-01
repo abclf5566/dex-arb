@@ -1,6 +1,7 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { isolatedRollout } from './rolloutFixture.ts'
@@ -57,7 +58,17 @@ test('established pair keeps the original watch amount after resizing, including
 })
 test('new deployments, changed identities and incomplete or corrupt receipts cannot inherit live access', t => {
     isolate(t)
-    for (const change of [{ id: 'new' }, { exchange: 'other' }, { chain: 'other' }, { account: 'other' }, { wallet: 'other' }, { adapterRevision: 1 }])
+    const wallets = [primary.wallet, 'other'].map(walletId => ({
+        walletId, chain: 'sui', enabled: true, publicAddress: policy.owner
+    }))
+    const read = fs.readFileSync
+    const mock = t.mock.method(fs, 'readFileSync', (path: unknown, ...args: unknown[]) =>
+        path instanceof URL && path.pathname.split('/').at(-1) === 'wallets.json'
+            ? JSON.stringify({ wallets }) : Reflect.apply(read, fs, [path, ...args]))
+    syncBuiltinESMExports()
+    t.after(() => { mock.mock.restore(); syncBuiltinESMExports() })
+    assert.throws(() => liveLimits({ ...primary, chain: 'other' }, policy, 10), /wallet_not_registered/)
+    for (const change of [{ id: 'new' }, { exchange: 'other' }, { account: 'other' }, { wallet: 'other' }, { adapterRevision: 1 }])
         assert.throws(() => liveLimits({ ...primary, ...change }, policy, 10), /rollout_required_loop/)
     assert.throws(() => liveLimits(primary, { ...policy, enabled: false }, 10), /live_switches_disabled/)
     assert.throws(() => liveLimits(primary, { ...policy, owner: 'other' }, 10), /live_switches_disabled/)

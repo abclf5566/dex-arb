@@ -1,7 +1,7 @@
 import { supportedVenue, type Venue } from '../cex/registry.ts'
 import type { SpotExchange } from '../cex/baseExchange.ts'
 import type { DexPort, Factory } from '../core/ports.ts'
-import { corridors, type Corridor } from '../core/corridors.ts'
+import { corridors, primary, type Corridor } from '../core/corridors.ts'
 import { bybit, discoverBybit } from '../cex/bybit.ts'
 import { bitget, discoverBitget } from '../cex/bitget.ts'
 import { mexc, discoverMexc } from '../cex/mexc.ts'
@@ -34,7 +34,7 @@ export const corridorFor = (venue:string, chain='sui') => {
     if (!c) throw Error('unknown_venue')
     return c
 }
-export const primary = corridors.find(c => c.id === 'kucoin-sui')!
+export { primary }
 export function validateAdapters(c: Corridor) {
     if (!corridors.includes(c)) throw Error('unknown_corridor')
     const chain = chains.get(c.chain)

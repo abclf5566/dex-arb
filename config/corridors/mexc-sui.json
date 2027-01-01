@@ -4,7 +4,7 @@
   "exchange": "mexc",
   "chain": "sui",
   "account": "spot",
-  "wallet": "sui-test-01",
+  "wallet": "sui-mexc-01",
   "allocationBps": 2500,
   "enabled": false,
   "nativeFloorRaw": "1000000000",

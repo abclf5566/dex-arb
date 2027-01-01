@@ -4,7 +4,7 @@ import { path2ResumableSwap } from '../execution/corridor/path2Deposit.ts'
 import { advance, mergeLoopPaths, verifyLoop, verifyLoopPath } from '../core/rollout.ts'
 import { loopPolicy, legacyLoopLedger, LEGACY_LOOP_CORRIDOR, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD } from '../core/closedLoopCaps.ts'
 import { corridorFor, primary, validateAdapters } from '../adapters/index.ts'
-import { loadPolicy } from '../execution/corridor/riskGuard.ts'
+import { corridorOwner } from '../core/walletAddress.ts'
 import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -112,7 +112,8 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
         const open = openTrades(loadRecords(ledgerPath).filter(row => (row.corridorId ?? corridor.id) === corridor.id))
         if (open.some(row => row.tradeId !== resumeTradeId && row.path === 2)) throw Error('unresolved_loop')
     } else if (execute && !deps.testPolicy) assertLoopClear(corridor, ledgerPath, repoRoot, loadRecords, legs.map(l => l.path))
-    const config = { ...engine.config, ledgerPath, proxyUrl, returnSuiToCex, liveTradingEnabled: execute }
+    const owner = corridorOwner(corridor)
+    const config = { ...engine.config, whitelistedSuiAddress: owner, ledgerPath, proxyUrl, returnSuiToCex, liveTradingEnabled: execute }
     const targets = await discoverTargets({ symbols: legs.map(leg => leg.symbol), live: execute && !deps.testPolicy, proxyUrl })
     // Resolve the whole run before dispatching either leg.
     const requests = legs.map(({ path, symbol, usd }) => {
@@ -152,10 +153,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
                 const only = result.results[0]
                 verifyLoopPath(corridor, rows, only.tradeId, only.path)
                 const evidence = mergeLoopPaths(corridor, only.path, only.tradeId)
-                if (evidence) advance(corridor, 'loop', evidence, loadPolicy().owner)
+                if (evidence) advance(corridor, 'loop', evidence, corridorOwner(corridor))
             } else {
                 const evidence = verifyLoop(corridor, rows, result.results.map(r => r.tradeId))
-                advance(corridor, 'loop', evidence, loadPolicy().owner)
+                advance(corridor, 'loop', evidence, corridorOwner(corridor))
             }
         }
         console.log(JSON.stringify(result))

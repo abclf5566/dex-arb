@@ -34,6 +34,10 @@
     },
     {
       "id": "RM-052",
+      "details": [
+        "各走廊依 wallet 選用 Sui 錢包及 gas 預留額，mexc-sui 指定 sui-mexc-01，維持停用",
+        "Path 1 與 Path 2 回補遇提幣取消或失敗時立即停止等待，記錄提幣 ID"
+      ],
       "title": "R1 --stream-dispatch 串流派發、依 asset 分組的 coordinator、實盤優先限流器與獨立 GraphQL 用戶端，老闆取消 24 小時等待，與 R2 合併部署，待東京驗證",
       "status": "in_progress"
     },

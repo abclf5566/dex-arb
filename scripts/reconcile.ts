@@ -20,7 +20,7 @@ const corridorOf = (r: LedgerRecord) => {
 }
 
 function connect(r: LedgerRecord, proxy?: string): ReconcilePorts {
-    const c = corridorOf(r), { owner } = loadPolicy(), proxyUrl = proxyFor(c.exchange, proxy)
+    const c = corridorOf(r), { owner } = loadPolicy(undefined, c), proxyUrl = proxyFor(c.exchange, proxy)
     const { create, discover } = validateAdapters(c)
     // Private reads need the authenticated client; only read methods leave this function.
     const k = create(c, { owner, proxyUrl, live: true })

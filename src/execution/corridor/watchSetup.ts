@@ -4,7 +4,7 @@ import { liveLimits } from './liveLimits.ts'
 import {validateSizingConfig} from '../../core/dynamicSizing.ts'
 import {validate} from './discovery.ts'
 import { proxyFor } from '../../cex/ccxtFactory.ts'
-import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, loadPolicy } from './riskGuard.ts'
+import { corridorConfig, loadPolicy } from './riskGuard.ts'
 import type { WatchDeps, WatchOptions } from './watchTypes.ts'
 
 export function watchSetup(o:WatchOptions,d:WatchDeps){
@@ -19,12 +19,12 @@ export function watchSetup(o:WatchOptions,d:WatchDeps){
     const profile = d.corridor ?? primary
     const adapter = validateAdapters(profile)
     if(live&&ledgerPath!==ledgerFor(profile)) throw Error('live_ledger_override_forbidden')
-    const funding = live ? (d.loadPolicy ?? loadPolicy)() : undefined
+    const funding = live ? (d.loadPolicy ?? loadPolicy)(undefined, profile) : undefined
     const limits = funding && liveLimits(profile, funding, usd)
     const limit = limits?.limit ?? Infinity
     const proxyUrl = proxyFor(profile.exchange,o.proxyUrl)
     const sizing=validateSizingConfig({depthSafetyMultiplier:o.depthSafetyMultiplier,depthBandBps:o.depthBandBps})
-    const config={...defaults,watchUsd:usd,proxyUrl,returnSuiToCex:o.returnSuiToCex===true,liveTradingEnabled:live,
+    const config={...corridorConfig(profile),watchUsd:usd,proxyUrl,returnSuiToCex:o.returnSuiToCex===true,liveTradingEnabled:live,
         minEdgeBps,maxSlippageBps,...sizing,ledgerPath,disableCircuitBreaker}
     return {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
         profile,adapter,funding,limits,limit,proxyUrl,sizing,config}

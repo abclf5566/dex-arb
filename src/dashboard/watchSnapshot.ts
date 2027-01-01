@@ -18,13 +18,13 @@ const validBlocks = (blocks: unknown) => Array.isArray(blocks)
     ? [...new Set(blocks.filter((v): v is string => typeof v === 'string' && /^[A-Z0-9._-]{1,32}:(deposit|withdraw)$/.test(v)))].sort()
     : []
 const file = (root: string, id: string) => join(root, '.dashboard', id + '.json')
-type Funds = { balance: bigint; accounts: Awaited<ReturnType<ExchangePort['getAccounts']>> }
+type Funds = { owner?: string; balance: bigint; accounts: Awaited<ReturnType<ExchangePort['getAccounts']>> }
 type Sample = { at: number; value: number }
 type Snapshot = {
     version: 1; id: string; at: number; ready: boolean; durationMs: number; scanned: number
     deferredByTrade?: boolean
     blocks?: string[]
-    funds?: { at: number; walletSui: number; usdt: number }; price?: Sample; sui?: Sample
+    funds?: { at: number; owner?: string; walletSui: number; usdt: number }; price?: Sample; sui?: Sample
 }
 type Tick = Pick<Snapshot, 'ready' | 'durationMs' | 'scanned'> & {
     deferred?: boolean
@@ -46,7 +46,7 @@ export function watchSnapshot(root: string, profile: Corridor, exchange: Pick<Ex
     let signalled = ''
     function material() {
         const { ready, scanned, funds, sui, blocks } = state
-        return JSON.stringify([ready, scanned, funds?.usdt, funds?.walletSui, sui?.value, blocks, state.deferredByTrade])
+        return JSON.stringify([ready, scanned, funds?.usdt, funds?.owner, funds?.walletSui, sui?.value, blocks, state.deferredByTrade])
     }
     function failed() {
         if (now() - lastWarning > 60_000) {
@@ -115,7 +115,7 @@ export function watchSnapshot(root: string, profile: Corridor, exchange: Pick<Ex
             if (t.idle && t.funds) {
                 const usdt = Number(totalBalance(t.funds.accounts, 'USDT')) / 1e18
                 const walletSui = Number(t.funds.balance) / 1e9
-                if (amount(usdt) && amount(walletSui)) state.funds = { at: t.started, usdt, walletSui }
+                if (amount(usdt) && amount(walletSui)) state.funds = { at: t.started, owner: t.funds.owner, usdt, walletSui }
             }
             if ((!retain || t.idle) && amount(t.price) && t.price > 0) state.price = { at: t.started, value: t.price }
             if (state.funds && !fresh(state.funds.at, at, 120_000)) delete state.funds
@@ -128,10 +128,11 @@ export function watchSnapshot(root: string, profile: Corridor, exchange: Pick<Ex
 }
 
 type Scan = { blocks: string[]; at: number; ready: boolean; durationMs: number; scanned: number }
-export function readSnapshots(root: string, profiles: readonly Corridor[], now: number) {
+export function readSnapshots(root: string, profiles: readonly Corridor[], now: number, addresses?: Record<string, string | null>) {
     const live: LiveBalances = { venues: {} }
     const scans: Record<string, Scan> = {}
-    let priceAt = 0, walletAt = 0, oldest = now
+    const wallets = new Map<string, Sample>()
+    let priceAt = 0, oldest = now
     const missing: string[] = [], deferredByTrade: string[] = []
     for (const c of profiles) {
         if (c.chain !== 'sui' || !supportedVenue(c.exchange)) { missing.push(c.id); continue }
@@ -152,7 +153,10 @@ export function readSnapshots(root: string, profiles: readonly Corridor[], now: 
         if (funds && fresh(funds.at, now, 120_000) && amount(funds.usdt) && amount(funds.walletSui)) {
             balance.usdt = funds.usdt
             oldest = Math.min(oldest, funds.at)
-            if (funds.at > walletAt) { walletAt = funds.at; live.walletSui = funds.walletSui }
+            const owner = addresses ? addresses[c.id] : funds.owner ?? c.wallet
+            if (owner && (!funds.owner || funds.owner === owner)) {
+                if (funds.at > (wallets.get(owner)?.at ?? 0)) wallets.set(owner, { at: funds.at, value: funds.walletSui })
+            } else if (c.enabled !== false) missing.push(c.id)
         }
         const validPrice = price && fresh(price.at, now, 120_000) && amount(price.value) && price.value > 0
         if (validPrice && price.at > priceAt) {
@@ -163,9 +167,10 @@ export function readSnapshots(root: string, profiles: readonly Corridor[], now: 
             balance.sui = sui.value
             oldest = Math.min(oldest, sui.at)
         }
-        if (balance.sui === undefined || balance.usdt === undefined) missing.push(c.id)
+        if ((balance.sui === undefined || balance.usdt === undefined) && !missing.includes(c.id)) missing.push(c.id)
         if (Object.keys(balance).length) live.venues![c.exchange] = balance
     }
-    const complete = profiles.length > 0 && !!priceAt && !!walletAt && !missing.length
-    return { live, watch: { scans, missing, deferredByTrade, complete, oldest: walletAt ? Math.min(oldest, priceAt || now) : null } }
+    if (wallets.size) live.walletSui = [...wallets.values()].reduce((sum, sample) => sum + sample.value, 0)
+    const complete = profiles.length > 0 && !!priceAt && !!wallets.size && !missing.length
+    return { live, watch: { scans, missing, deferredByTrade, complete, oldest: wallets.size ? Math.min(oldest, priceAt || now) : null } }
 }

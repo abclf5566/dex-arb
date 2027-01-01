@@ -6,7 +6,7 @@ import { tradeId } from '../../core/ledger.ts'
 import { proxyFor } from '../../cex/ccxtFactory.ts'
 import { consumeClosedLoopCapability, type ClosedLoopCapability } from './closedLoopCapability.ts'
 import type { SpotCreditWait } from './engineHelpers.ts'
-import { loadPolicy, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, type verify } from './riskGuard.ts'
+import { loadPolicy, corridorConfig, type verify } from './riskGuard.ts'
 import type { readBalance, readTxReceipt } from './suiSwapAdapter.ts'
 import type { Path1Request, KucoinSuiExecConfig, SuiAdapter } from './types.ts'
 
@@ -22,24 +22,25 @@ export interface Dependencies {
 
 export function engineSetup(path: 1 | 2, r: Path1Request, deps: Dependencies) {
     const execQuoteTimeoutMs = execQuoteTimeout(deps.execQuoteTimeoutMs)
-    const c = { ...defaults, ...deps.config };
+    const profile = deps.corridor ?? primary
+    const c = corridorConfig(profile, deps.config)
     const returnSuiToCex=r.returnSuiToCex??c.returnSuiToCex===true
     const dryRun = c.liveTradingEnabled !== true || r.dryRun === true;
     const start = Date.now();
     const file = c.ledgerPath;
     if(deps.testPolicy&&(!deps.kucoin||!deps.sui||!deps.balance||deps.corridor && deps.corridor!==primary))throw Error('test_requires_mocks')
     const cap = deps.closedLoop
-    if (cap !== undefined) consumeClosedLoopCapability(cap, path, r, file, (deps.corridor??primary).id)
-    else if (!dryRun && !deps.testPolicy && file !== ledgerFor(deps.corridor ?? primary)) throw Error('live_ledger_override_forbidden')
-    c.proxyUrl = proxyFor((deps.corridor??primary).exchange,deps.config?.proxyUrl)
-    const policy = dryRun ? undefined : deps.testPolicy ?? loadPolicy()
+    if (cap !== undefined) consumeClosedLoopCapability(cap, path, r, file, profile.id)
+    else if (!dryRun && !deps.testPolicy && file !== ledgerFor(profile)) throw Error('live_ledger_override_forbidden')
+    c.proxyUrl = proxyFor(profile.exchange,deps.config?.proxyUrl)
+    const policy = dryRun ? undefined : deps.testPolicy ?? loadPolicy(undefined, profile)
     if(!dryRun){
         if(!policy?.enabled||policy.owner!==c.whitelistedSuiAddress) throw Error('live_switches_disabled')
     }
-    const profileId = (deps.corridor ?? primary).id
+    const profileId = profile.id
     const bucketKey = profileId === primary.id ? r.symbol : profileId + ':' + r.symbol
     const id = cap?.tradeId ?? r.tradeId ?? tradeId(path, bucketKey, r.usd, Math.floor(start/60000))
     const context = retryContext.getStore()
-    if (context) context.trade = { tradeId:id, path, corridor:profileId, venue:(deps.corridor ?? primary).exchange }
+    if (context) context.trade = { tradeId:id, path, corridor:profileId, venue:profile.exchange }
     return { c, execQuoteTimeoutMs, returnSuiToCex, dryRun, start, file, cap, policy, id }
 }
