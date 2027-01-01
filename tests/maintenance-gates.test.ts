@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deadCode, fullLossWrites, lintLedger, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
+import { docSizeLimits, deadCode, fullLossWrites, lintLedger, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
 
 test('dead code gate flags unreachable files and unused exports', () => {
   const clean = {
@@ -79,4 +79,21 @@ test('loss gate forbids booking the full principal as a loss', () => {
   for (const line of ['let loss=-r.usd', 'return record("failed", { realizedUsd: -usd })', 'const x = 0 - c.usd', 'loss = -1 * usd'])
     assert.equal(fullLossWrites({ 'src/x.ts': line }).length, 1, line)
   assert.deepEqual(fullLossWrites({ 'src/x.ts': 'const realizedUsd = proceeds - c.usd\n// loss = -usd' }), [])
+})
+
+test('doc size limits count bytes for AGENTS and direct Markdown children', t => {
+  const root = mkdtempSync(join(tmpdir(), 'docs-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'docs/nested'), { recursive: true })
+  for (const file of ['docs/nested/test.md', 'docs/test.txt'])
+    writeFileSync(join(root, file), 'x'.repeat(8193))
+  writeFileSync(join(root, 'AGENTS.md'), '')
+  for (const [file, limit] of [['docs/new.md', 8192], ['AGENTS.md', 5120]] as const) {
+    const content = '文' + 'x'.repeat(limit - 3)
+    writeFileSync(join(root, file), content)
+    assert.deepEqual(docSizeLimits(root), [])
+    writeFileSync(join(root, file), content + 'x')
+    assert.deepEqual(docSizeLimits(root), [file + ' is ' + (limit + 1) + ' bytes (limit ' + limit + ' bytes)'])
+    writeFileSync(join(root, file), content)
+  }
 })

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { MEXC_STAGE2_PENDING } from '../src/cex/mexcApi.ts'
 import { isTerminal, type LedgerRecord } from '../src/core/ledger.ts'
@@ -269,23 +269,30 @@ export function docsSyncChangedFiles(root = '.'): string[] {
     throw Error('Cannot determine changed files for Docs & Roadmap sync.')
   }
 }
-// Each changed area needs at least one of its related documents, or config/roadmap.json.
-const docRules: { areas: string[]; docs: string[] }[] = [
-  { areas: ['src/cex/'], docs: ['docs/adding-a-cex.md', 'README.md'] },
-  { areas: ['src/execution/', 'src/core/'], docs: ['docs/execution-lifecycle.md', 'AGENTS.md'] },
-  { areas: ['src/ops/', 'scripts/deploy'], docs: ['docs/deploy.md'] },
-  { areas: ['src/'], docs: ['AGENTS.md', 'README.md'] },
-]
+export function docSizeLimits(root = '.') {
+  const findings: string[] = []
+  function check(file: string, limit: number) {
+    const stat = statSync(join(root, file))
+    if (stat.isFile() && stat.size > limit)
+      findings.push(file + ' is ' + stat.size + ' bytes (limit ' + limit + ' bytes)')
+  }
+  check('AGENTS.md', 5120)
+  for (const name of readdirSync(join(root, 'docs')))
+    if (name.endsWith('.md')) check('docs/' + name, 8192)
+  return findings
+}
+
 function docsChangeAllowed(changed: string[]) {
   if (changed.includes('config/roadmap.json')) return true
+  const deployDocs = changed.includes('docs/deploy.md')
   let ok = true
-  for (const rule of docRules) {
-    const affected = changed.find(f => docRules.find(r => r.areas.some(a => f.startsWith(a))) === rule)
-    if (affected && !rule.docs.some(d => changed.includes(d))) {
-      console.error('Change in ' + affected + ' requires a matching change in ' +
-        [...rule.docs, 'config/roadmap.json'].join(', '))
-      ok = false
-    }
+  for (const file of changed) {
+    if (file.startsWith('src/'))
+      console.error('Change in ' + file + ' requires a matching change in config/roadmap.json')
+    else if (file.startsWith('scripts/deploy') && !deployDocs)
+      console.error('Change in ' + file + ' requires a matching change in docs/deploy.md or config/roadmap.json')
+    else continue
+    ok = false
   }
   return ok
 }
