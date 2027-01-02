@@ -31,7 +31,10 @@ npm run watch -- --venue=all --dry-run --usd 10 --symbols CETUS,DEEP --max-ticks
 npm run test:closed-loop
 node scripts/export-dashboard.ts --out /tmp/status.json --ledger-dir ledger --watch-snapshot --include-closed-loops
 node scripts/reconcile.ts --trade-id <id>
+npm run reconcile -- --import-archive <input.json> --corridor kucoin-sui --dry-run
 ```
+
+封存匯入只讀本機檔案，預設從輸入檔旁的同名目錄下 `archives/` 讀取（可用 `--archive-dir` 指定）。請先預演，停掉監控後移除 `--dry-run` 即寫入既有帳本。
 
 省略 `--venue` 只跑 KuCoin。未加 `--live --confirm-live` 時只預演。Windows 上 `npm run check` 需要 Docker。
 

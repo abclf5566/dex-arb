@@ -12,6 +12,7 @@ import { readTxReceipt } from '../src/execution/corridor/suiChecks.ts'
 import { manualClosedLoopReconcile } from '../src/ops/manualClosedLoopReconcile.ts'
 import { loopPolicy } from '../src/core/closedLoopCaps.ts'
 import { correctSettledTrade } from '../src/ops/reconcileCorrection.ts'
+import { importArchive } from '../src/ops/archiveImport.ts'
 import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
 
 function connect(r: LedgerRecord, proxy?: string): ReconcilePorts {
@@ -43,7 +44,18 @@ export async function main(argv: string[]) {
         order: many, tx: many, withdrawal: many, 'max-dust-usd': { type: 'string' },
         'correct-settled': { type: 'string' }, reason: { type: 'string' },
         'manual-realized-usd': { type: 'string' }, note: { type: 'string' },
+        'import-archive': { type: 'string' }, corridor: { type: 'string' }, 'archive-dir': { type: 'string' }, 'dry-run': { type: 'boolean' },
     } })
+    if (v['import-archive'] !== undefined) {
+        const allowed = ['import-archive', 'corridor', 'ledger', 'archive-dir', 'reason', 'dry-run']
+        if (Object.keys(v).some(k => !allowed.includes(k))) throw Error('invalid_archive_import_arguments')
+        if (!v.corridor) throw Error('--corridor required for --import-archive')
+        const { lintLedger } = await import('./maintenance-gates.ts')
+        console.log(JSON.stringify(await importArchive(v['import-archive'], ledgerCorridor(v.corridor), v, lintLedger), null, 2))
+        return
+    }
+    if (v.corridor !== undefined || v['archive-dir'] !== undefined || v['dry-run'])
+        throw Error('invalid_reconcile_arguments')
     const correction = v['correct-settled'] !== undefined
     const id = v['correct-settled'] ?? v['trade-id']
     if (correction) {

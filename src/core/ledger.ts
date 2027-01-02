@@ -12,14 +12,26 @@ export type Path2State = Common | DepositSale | 'sui_swap_settled' | 'deposit_tr
     'kucoin_sui_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
 
 export interface LedgerRecord {
-    recordType?: 'settlement_correction';
+    recordType?: 'settlement_correction' | 'archive_import';
+    archiveImport?: {
+        kind: 'manual' | 'settled'
+        sourceFile: string
+        originalUsd: number
+        realizedUsd: number
+        evidence: { txDigests: string[]; orderIds: string[]; details?: unknown }
+        reason: string
+        originalReason?: string
+        conclusion?: string
+        treatment?: string
+    };
     supersedes?: { at: number; state: Path1State | Path2State; realizedUsd: number; reference?: string };
     previousRealizedUsd?: number;
     correctionOrderId?: string;
     correctionReason?: string;
     corridorId?: string;
     walletId?: string;
-    assetId?: string;
+    assetId?: string | null;
+    assetIdMissing?: true;
     disposition?: 'retain_native' | 'return_to_cex' | 'replenish_native' | 'manual_reconcile_liquidated';
     outcome?: 'settled' | 'aborted' | 'gas_only' | 'partial' | 'manual' | 'reconciled';
     knownMovements?: Record<string,string>;

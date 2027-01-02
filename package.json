@@ -16,6 +16,7 @@
     "check": "node scripts/check.ts",
     "verify:sui-wallet": "node src/execution/sui/verifyWalletCli.ts",
     "watch": "node scripts/watch.ts",
+    "reconcile": "node scripts/reconcile.ts",
     "rollout": "node scripts/rollout.ts"
   },
   "devDependencies": {

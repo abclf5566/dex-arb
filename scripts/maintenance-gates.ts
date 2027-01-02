@@ -130,7 +130,8 @@ const required: Record<string, (v: unknown) => boolean> = {
 }
 const optional: Record<string, (v: unknown) => boolean> = {
   ...Object.fromEntries(['corridorId', 'walletId', 'assetId', 'reason', 'detail', 'suiDeltaRaw', 'reference', 'sellSize', 'netUsdt', 'remainingSize'].map(k => [k, isStr])),
-  recordType: v => v === 'settlement_correction', previousRealizedUsd: isNum, correctionOrderId: isStr, correctionReason: isStr,
+  recordType: v => v === 'settlement_correction' || v === 'archive_import',
+  previousRealizedUsd: isNum, correctionOrderId: isStr, correctionReason: isStr,
   supersedes: v => {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false
     const { at, state, realizedUsd, reference } = v as Record<string, unknown>
@@ -150,7 +151,10 @@ export function lintLedger(text: string, corridorId?: string) {
     try { r = JSON.parse(line) } catch { return void bad('invalid JSON') }
     if (!r || typeof r !== 'object' || Array.isArray(r)) return void bad('not an object')
     for (const [k, ok] of Object.entries(required)) if (!ok(r[k])) bad('invalid ' + k)
-    for (const [k, ok] of Object.entries(optional)) if (r[k] !== undefined && !ok(r[k])) bad('invalid ' + k)
+    for (const [k, ok] of Object.entries(optional)) {
+      if (k === 'assetId' && r[k] === null && r.recordType === 'archive_import' && r.assetIdMissing === true) continue
+      if (r[k] !== undefined && !ok(r[k])) bad('invalid ' + k)
+    }
     if (corridorId && (r.corridorId ?? 'kucoin-sui') !== corridorId) bad('corridor mismatch')
     if (r.dryRun !== false) return
     const id = String(r.tradeId)
