@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-type Impact = { corridors: 'all' | string[]; reason: string }
+type Impact = { tier: 'chain' | 'cex'; corridors: 'all' | string[]; reason: string }
 type Range = { baseRef: string; targetRef?: string }
 type Target = { kind: 'worktree' } | { kind: 'staged' } | { kind: 'ref'; ref: string }
 
@@ -44,6 +44,7 @@ export function revisionGate(root = '.', range?: Range): string[] {
         const change = comparison(root, git, range)
         if (!change) return []
         const all = readdirSync(join(root, 'config/corridors')).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5))
+        const tier = change.changed.some(f => Object.hasOwn(impacts, f) && impacts[f].tier !== 'chain') ? 'cex' : 'chain'
         const affected = new Map<string, string[]>()
         for (const path of change.changed) {
             if (!Object.hasOwn(impacts, path)) continue
@@ -60,7 +61,7 @@ export function revisionGate(root = '.', range?: Range): string[] {
             const oldRev = revision(path, { kind: 'ref', ref: change.baseRef })
             const newRev = revision(path, change.target)
             if (Number.isSafeInteger(oldRev) && Number.isSafeInteger(newRev) && newRev > oldRev) continue
-            findings.push(id + ' changed ' + paths.join(', ') + ' — bump adapterRevision in ' + path)
+            findings.push(tier + '-tier: ' + id + ' changed ' + paths.join(', ') + ' — bump adapterRevision in ' + path)
         }
         return findings
     } catch { return ['Cannot determine adapter revisions from the tx-affecting file map and Git diff.'] }

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { corridorRevision } from './rollout.ts'
 
-type ReplayEntry = { revision: string; commit: string; changed: string[] }
+type ReplayEntry = { revision: string; commit: string; changed: string[]; introduced: string[] }
 export type ReplayStamp = { sha: string; corridors: Record<string, ReplayEntry[]> }
 
 export function replayHistory(root: string) {
@@ -27,7 +27,11 @@ export function replayHistory(root: string) {
         for (const path of git('ls-tree', '--name-only', sha, 'config/corridors/').split('\n')) {
             if (!path.endsWith('.json')) continue
             const id = path.slice('config/corridors/'.length, -5)
-            corridors[id] = Array.from(revisions(id, sha), entry => ({ ...entry, changed: diff(entry.commit, sha) }))
+            corridors[id] = Array.from(revisions(id, sha), entry => ({
+                ...entry, changed: diff(entry.commit, sha),
+                introduced: git('log', '-1', '--root', '--diff-merges=first-parent', '--format=', '--name-only',
+                    '--no-renames', '-z', entry.commit, '--').split('\0').filter(Boolean)
+            }))
         }
         return { sha, corridors }
     }

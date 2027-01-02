@@ -29,8 +29,8 @@ function fixture(t: TestContext) {
     const bump = (adapterRevision: unknown) => write(profile('gate-sui'), { id: 'gate-sui', adapterRevision })
     git('init', '-q')
     write('config/tx-affecting-files.json', {
-        [shared]: { corridors: 'all', reason: 'sizes transfers' },
-        [gate]: { corridors: ['gate-sui'], reason: 'places orders' },
+        [shared]: { tier: 'chain', corridors: 'all', reason: 'sizes transfers' },
+        [gate]: { tier: 'cex', corridors: ['gate-sui'], reason: 'places orders' },
     })
     bump(1)
     write(profile('kucoin-sui'), { id: 'kucoin-sui', adapterRevision: 2, enabled: false })
@@ -46,7 +46,7 @@ test('shared changes require every corridor including disabled profiles to advan
     const errors = revisionGate(root)
     assert.equal(errors.length, 2)
     for (const id of ['gate-sui', 'kucoin-sui']) {
-        assert.ok(errors.some(e => e.includes(shared) && e.includes('bump adapterRevision in ' + profile(id))))
+        assert.ok(errors.some(e => e.includes('chain-tier') && e.includes(shared) && e.includes('bump adapterRevision in ' + profile(id))))
     }
 })
 
@@ -57,7 +57,7 @@ test('Gate changes affect only gate-sui and require a safe integer increase', t 
         bump(revision)
         const errors = revisionGate(root, { baseRef: 'HEAD' })
         assert.equal(errors.length, 1)
-        assert.ok(errors[0].includes(gate) && errors[0].includes(profile('gate-sui')))
+        assert.ok(errors[0].includes('cex-tier') && errors[0].includes(gate) && errors[0].includes(profile('gate-sui')))
     }
     bump(2)
     assert.deepEqual(revisionGate(root, { baseRef: 'HEAD' }), [])

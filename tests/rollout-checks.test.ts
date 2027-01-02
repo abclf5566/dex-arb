@@ -2,10 +2,12 @@ import { inTempDir, withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { runLocal } from './runLocal.ts'
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { unlinkSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { primary } from '../src/adapters/index.ts'
-import { acceptChecks, assertStage, checkProof, mergeLoopPaths, releaseSha } from '../src/core/rollout.ts'
+import { isolatedRollout } from './rolloutFixture.ts'
+import { owner } from './closedLoopFixture.ts'
+import { corridorFor, primary } from '../src/adapters/index.ts'
+import { advance, corridorRevision, acceptChecks, assertStage, checkProof, mergeLoopPaths, releaseSha } from '../src/core/rollout.ts'
 
 const sha = 'abcdef1' + '0'.repeat(33)
 const ok = { config: () => true, credentials: () => true }
@@ -92,4 +94,44 @@ test('rollout loads shared env directly or via the release link without overridi
     check(true)
     symlinkSync(shared, join(root, '.env'))
     check(true)
+})
+
+test('simulated loops require chain-only history and a current live peer at write and startup', t => {
+    inTempDir(t, 'upgrade-')
+    isolatedRollout(t)
+    const gate = corridorFor('gate'), chain = 'src/core/amounts.ts'
+    const stamp = (introduced?: string[], changed: string[] = []) => writeFileSync('REPLAY_HISTORY.json', JSON.stringify({ sha,
+        corridors: { [primary.id]: [{ revision: corridorRevision(primary), commit: 'a'.repeat(40), changed, introduced }] } }))
+    const simulate = () => advance(primary, 'loop', { ids: ['a','b'], simulated: true }, owner)
+    const check = () => assertStage(primary, 'loop', owner)
+    advance(primary, 'checks', { passed: true })
+    advance(primary, 'contract', { created: true, balances: true, lot: '1', tick: '1', miss: { status: 400, code: '400100' } }, owner)
+    writeFileSync('RELEASE_SHA', sha)
+    stamp([chain])
+    assert.equal(simulate(), false)
+    assertStage(primary, 'contract', owner)
+    isolatedRollout(t, gate)
+    stamp([chain, 'src/cex/orders.ts'])
+    assert.equal(simulate(), false)
+    stamp([chain])
+    assert.equal(simulate(), true)
+    check()
+    writeFileSync('RELEASE_SHA', 'b'.repeat(40))
+    assert.throws(check, /rollout_required_loop/)
+    writeFileSync('RELEASE_SHA', sha)
+    stamp(undefined, [chain])
+    assert.throws(check, /rollout_required_loop/)
+    stamp(['src/cex/orders.ts'], [chain])
+    assert.throws(check, /rollout_required_loop/)
+    stamp([], [chain])
+    check()
+    unlinkSync('REPLAY_HISTORY.json')
+    assert.throws(check, /rollout_required_loop/)
+    for (const files of [[], ['docs/deploy.md'], [chain, 'src/cex/orders.ts'], [chain, 'src/cex/gate.ts']]) {
+        stamp([], files)
+        assert.throws(check, /rollout_required_loop/)
+    }
+    stamp([chain])
+    advance(gate, 'checks', { passed: true })
+    assert.throws(check, /rollout_required_loop/)
 })

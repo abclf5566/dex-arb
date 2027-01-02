@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "ledgerReasonNote": "① 帳本直接記錄原始錯誤碼或遮罩後的訊息。舊帳讀取時還原原因，保留對帳明細。新增文件路徑檢查。",
   "batchZNote": "Z：移除選額比較日誌，保留報價排名。延遲明細每十輪取一輪，慢輪、異常與復原事件保留。",
-  "deadCodeBatch6Note": "已移除非串流協調路徑與 coordinator.ts，監控一律採用串流派發。--stream-dispatch 仍可傳入，但不影響行為。移除走廊 types.ts 與 walletKey 的相容轉匯，MEXC 改用共用 isDecimal，並與 Bitget 共用市場探索、幣種映射與 USDT 交易對篩選。",
+  "deadCodeBatch6Note": "已移除非串流協調路徑與 coordinator.ts，監控一律採用串流派發。--stream-dispatch 仍可傳入，但不影響行為。移除走廊 types.ts 與 walletKey 的相容轉匯，MEXC 改用共用 isDecimal，並與 Bitget 共用市場探索、幣種映射與 USDT 交易對篩選。僅 chain 變更時，先在一所啟用走廊實跑雙路徑，其餘通過 contract 後執行 npm run test:closed-loop -- --venue <所名>（不加 --execute），兩路皆 planned 即記模擬收據。含 cex 或歷史不明時各受影響交易所都須加 --execute 實跑。部署只看階段，實盤啟動由 assertStage 複核分級與他所現版實盤收據。",
   "deadCodeDefenseNote": "K：Knip 檢查死碼，COMPAT 標記綁定保留版本，檢查未讀設定鍵，部署與手動 CLI 以 cli_invoked 記錄啟動。",
   "updatedAt": "2027-01-02",
   "rules": {

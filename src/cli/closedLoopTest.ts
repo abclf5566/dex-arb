@@ -173,8 +173,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     cliInvoked('closed-loop')
     try {
         const result = await runClosedLoopTest(process.argv.slice(2))
-        if (!result.dryRun && result.exitCode === 0) {
-            const corridor = corridorFor(result.venue)
+        const corridor = corridorFor(result.venue)
+        if (result.dryRun && result.exitCode === 0 && result.mode === 'both') {
+            const written = advance(corridor, 'loop', { simulated: true, ids: result.results.map(r => r.tradeId) }, corridorOwner(corridor))
+            Object.assign(result, { simulatedLoopReceiptWritten: written })
+        } else if (!result.dryRun && result.exitCode === 0) {
             const rows = loadRecords(result.ledgerPath)
             if (result.results.length === 1) {
                 const only = result.results[0]

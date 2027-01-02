@@ -205,6 +205,8 @@ test('archived replay resolves the historical revision and enforces its exact di
     git('commit', '-qam', 'verification')
     const history = replayHistory(root)
     const clean = history.stamp(git('rev-parse', 'HEAD'))
+    assert.deepEqual(clean.corridors[c.id][0].introduced, ['config/corridors/' + c.id + '.json'])
+    assert.deepEqual(clean.corridors[c.id][1].introduced, git('ls-tree', '-r', '--name-only', fromRef).split('\n'))
     mkdirSync(join(root, 'src/core'), { recursive: true })
     writeFileSync(join(root, 'src/core/amounts.ts'), 'change')
     git('add', 'src')

@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import type { Corridor } from './corridors.ts'
-import { exposure } from './corridors.ts'
+import type { ReplayStamp } from './replayHistory.ts'
+import { corridorOwner } from './walletAddress.ts'
+import { corridors, exposure, type Corridor } from './corridors.ts'
 import { credentialEnv, policyFor, verifiedMiss } from '../cex/registry.ts'
 import { loopPolicy, MIN_LIVE_LOOP_USD } from './closedLoopCaps.ts'
 import { openTrades, type LedgerRecord } from './ledger.ts'
@@ -30,21 +31,46 @@ function validateEvidence(stage: Stage, evidence: object, c: Corridor) {
 const dir = 'ledger/rollout'
 const receiptPath = (c: Corridor, root = dir) => join(root, c.id + '.json')
 
-export function assertStage(c: Corridor, stage: Stage, owner?: string) {
+function canSimulate(c: Corridor, owner?: string) {
+    try {
+        const stamp: ReplayStamp = JSON.parse(readFileSync('REPLAY_HISTORY.json', 'utf8'))
+        if (!fullSha(stamp.sha) || stamp.sha !== readFileSync('RELEASE_SHA', 'utf8').trim()) return false
+        const entry = stamp.corridors[c.id].find(e => e.revision === revision(c))
+        if (!entry || !fullSha(entry.commit)) return false
+        if (![entry.changed, entry.introduced].every(files => Array.isArray(files) && files.every(f => typeof f === 'string'))) return false
+        const map = JSON.parse(readFileSync(new URL('../../config/tx-affecting-files.json', import.meta.url), 'utf8'))
+        const touched = entry.changed.concat(entry.introduced).filter(f => Object.hasOwn(map, f))
+        return touched.length > 0 && touched.every(f => map[f].tier === 'chain') && corridors.some(peer => {
+            if (peer.enabled === false || peer.exchange === c.exchange) return false
+            try {
+                assertStage(peer, 'loop', peer.wallet === c.wallet ? owner : corridorOwner(peer), true)
+                return true
+            } catch { return false }
+        })
+    } catch { return false }
+}
+
+export function assertStage(c: Corridor, stage: Stage, owner?: string, liveOnly = false) {
     let receipt: Receipt
     try { receipt = JSON.parse(readFileSync(receiptPath(c), 'utf8')) }
     catch { throw Error('rollout_required_' + stage) }
     if (receipt?.stage !== stage || receipt.revision !== revision(c) || !receipt.at || !receipt.evidence ||
         (stage !== 'checks' && receipt.binding !== binding(c.exchange, owner ?? ''))) throw Error('rollout_required_' + stage)
+    if (stage === 'loop' && 'simulated' in receipt.evidence && receipt.evidence.simulated !== false &&
+        (liveOnly || receipt.evidence.simulated !== true || !canSimulate(c, owner))) throw Error('rollout_required_loop')
     validateEvidence(stage, receipt.evidence,c)
 }
 export function advance(c: Corridor, stage: Stage, evidence: object, owner?: string) {
-    if (stage !== 'checks') assertStage(c, stage === 'loop' ? 'contract' : 'checks', owner)
+    if (stage === 'loop' && 'simulated' in evidence && evidence.simulated === true) {
+        if (!canSimulate(c, owner)) return false
+        try { assertStage(c, 'contract', owner) } catch { return false } // Dry runs must preserve existing loop receipts.
+    } else if (stage !== 'checks') assertStage(c, stage === 'loop' ? 'contract' : 'checks', owner)
     validateEvidence(stage, evidence,c)
     const receipt: Receipt = { stage, revision: revision(c), at: Date.now(), evidence }
     if (stage === 'checks') rmSync(join(dir, c.id + '.paths.json'), { force: true })
     else receipt.binding = binding(c.exchange, owner ?? '')
     writeReceipt(c, receipt, dir)
+    return true
 }
 function writeReceipt(c: Corridor, data: object, root: string, file = receiptPath(c, root)) {
     mkdirSync(root, { recursive: true, mode: 0o700 })
