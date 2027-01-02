@@ -4,8 +4,7 @@ import { isTerminal, latestStates, loadRecords } from '../core/ledger.ts'
 import { acquire } from '../core/watchLock.ts'
 import { executePath2, type Dependencies } from '../execution/corridor/engine.ts'
 import { splitMetadata } from '../execution/corridor/path2Deposit.ts'
-import type { KucoinSuiExecConfig } from '../execution/corridor/watchTypes.ts'
-import type { WatchDeps } from '../execution/corridor/watchTypes.ts'
+import type { KucoinSuiExecConfig, WatchDeps } from '../execution/corridor/watchTypes.ts'
 import { canonicalCoinTypeMatches } from '../strategies/kucoin-sui-arb/tokens.ts'
 
 export async function resumeProduction(o: {
