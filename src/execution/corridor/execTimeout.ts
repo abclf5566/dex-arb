@@ -1,6 +1,6 @@
 import type { fetchAftermathQuote } from '../../strategies/kucoin-sui-arb/clients.ts'
 import { tagServiceError } from './preSignRetry.ts'
-import type { SuiAdapter } from './types.ts'
+import type { SuiAdapter } from './suiChecks.ts'
 
 const aftermath = 'aggregator(aftermath.finance)'
 

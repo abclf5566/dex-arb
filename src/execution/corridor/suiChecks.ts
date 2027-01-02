@@ -4,7 +4,40 @@ import { DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts';
 import { tagServiceError } from './preSignRetry.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
-import type { Swap, Effects } from './types.ts';
+import type { fetchAftermathQuote } from '../../strategies/kucoin-sui-arb/clients.ts'
+import type { AtomicIntent } from '../../core/ports.ts'
+
+export interface Swap extends AtomicIntent { funding: 'addressBalance' }
+
+export interface Effects {
+    success: boolean;
+    digest?: string;
+    gasEffects: {
+        /** Signed net gas in MIST, negative when storage rebates exceed costs. */
+        netRaw: bigint;
+        computationCost?: bigint;
+        storageCost?: bigint;
+        storageRebate?: bigint;
+    };
+    balanceChanges: {
+        owner: string;
+        coinType: string;
+        amount: bigint;
+    }[];
+}
+
+export interface SuiAdapter {
+    build: (intent: Swap, quote?: typeof fetchAftermathQuote) => Promise<{
+        bytes: Uint8Array;
+        onChainMinOutRaw: bigint;
+        digest?: string;
+        funding: 'addressBalance';
+    }>;
+    simulateTransaction: (bytes: Uint8Array, signal?: AbortSignal) => Promise<Effects>;
+    onSubmitted?: (digest: string, effects: Effects) => void;
+    waitForTransaction?: (digest: string) => Promise<void>;
+    signAndExecute: (bytes: Uint8Array) => Promise<Effects>;
+}
 
 type BalanceBreakdown = { totalBalance: bigint; coinBalance: bigint; addressBalance: bigint };
 

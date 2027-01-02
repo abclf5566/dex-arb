@@ -7,13 +7,35 @@ import { retryContext } from './preSignRetry.ts'
 import { execQuoteTimeout, executionQuote } from './execTimeout.ts'
 import { primary, bindWithMocks, validateAdapters, type MockExchange } from '../../adapters/index.ts'
 import { ledgerFor, exposure, inventory, type Corridor } from '../../core/corridors.ts'
-import { tradeId, loadRecords } from '../../core/ledger.ts'
+import { tradeId, loadRecords, type LedgerRecord, type Path1State, type Path2State } from '../../core/ledger.ts'
 import { proxyFor } from '../../cex/ccxtFactory.ts'
 import { consumeClosedLoopCapability, type ClosedLoopCapability } from './closedLoopCapability.ts'
 import type { SpotCreditWait } from './engineHelpers.ts'
 import { loadPolicy, corridorConfig, liveLimits, type verify } from './riskGuard.ts'
 import type { readBalance, readTxReceipt } from './suiSwapAdapter.ts'
-import type { Path1Request, KucoinSuiExecConfig, SuiAdapter } from './types.ts'
+import type { ResolvedSuiTarget } from './discovery.ts'
+import type { KucoinSuiExecConfig } from './watchTypes.ts'
+import type { SuiAdapter } from './suiChecks.ts'
+
+export interface Path1Request {
+    returnSuiToCex?: boolean
+    target?: ResolvedSuiTarget;
+    symbol: string;
+    usd: number;
+    address?: string;
+    coinType?: string;
+    dryRun?: boolean;
+    tradeId?: string;
+}
+
+export type Path1Result = LedgerRecord & {
+    path: 1;
+    state: Path1State;
+};
+export type Path2Result = LedgerRecord & {
+    path: 2;
+    state: Path2State;
+};
 
 export interface Dependencies {
     streamDispatch?: boolean

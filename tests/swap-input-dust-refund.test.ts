@@ -5,7 +5,7 @@ import { fixture, first, second } from './closedLoopFixture.ts'
 import { raw } from '../src/execution/corridor/amounts.ts'
 import { verifyEffects } from '../src/execution/corridor/suiChecks.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
-import type { Swap } from '../src/execution/corridor/types.ts'
+import type { Swap } from '../src/execution/corridor/suiChecks.ts'
 
 const owner = '0x' + 'a'.repeat(64)
 const remote = '0x' + 'b'.repeat(64)

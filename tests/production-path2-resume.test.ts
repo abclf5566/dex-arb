@@ -10,7 +10,7 @@ import { acquire } from '../src/core/watchLock.ts'
 import { deep } from './closedLoopFixture.ts'
 import type { WatchDeps } from '../src/execution/corridor/watchTypes.ts'
 import type { Dependencies } from '../src/execution/corridor/engine.ts'
-import type { Path1Request, Path2Result } from '../src/execution/corridor/types.ts'
+import type { Path1Request, Path2Result } from '../src/execution/corridor/engineSetup.ts'
 
 test('production CLI resumes a split Path 2 only with live confirmation and stopped watchers', async t => {
     inTempDir(t, 'production-resume-')

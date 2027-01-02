@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { verifyEffects } from '../src/execution/corridor/suiChecks.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
-import type { Effects, Swap } from '../src/execution/corridor/types.ts'
+import type { Effects, Swap } from '../src/execution/corridor/suiChecks.ts'
 
 const owner = '0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07'
 const remote = '0x' + 'b'.repeat(64)

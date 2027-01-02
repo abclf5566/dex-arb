@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { verifyEffects } from '../src/execution/corridor/suiSwapAdapter.ts'
 import { SUI_TOKEN, USDC_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
-import type { Effects, Swap } from '../src/execution/corridor/types.ts'
+import type { Effects, Swap } from '../src/execution/corridor/suiChecks.ts'
 
 // Mainnet read-only simulation of the CETUS exit on 2026-12-30.
 const fixture = JSON.parse(readFileSync(new URL('./fixtures-intermediate-credits.json', import.meta.url), 'utf8'))

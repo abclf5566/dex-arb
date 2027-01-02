@@ -2,7 +2,8 @@ import { KUCOIN_SUI_TARGETS, normalizeSuiCoinType } from '../../strategies/kucoi
 import { withRedactedErrors } from '../../cex/errors.ts'
 import type { CurrencyNetwork } from '../../cex/feeManager.ts'
 import { kucoinRead } from '../../cex/kucoinMarkets.ts'
-import type { ResolvedSuiTarget as Target } from './types.ts'
+
+export interface ResolvedSuiTarget { symbol: string; coinType: string; decimals: number; kucoinCurrency: string; kucoinSymbol: string }
 
 type Symbols = 'ALL' | string[]
 export function valid(symbol:string) {
@@ -34,7 +35,7 @@ export const discoverKucoinSuiTargets = withRedactedErrors(async function discov
 
 export async function resolveSuiTargets(currencies: CurrencyNetwork[], active: Set<string>, symbols: Symbols, includeSuspended: boolean,
     decimalsCache: Map<string,number>, request: typeof fetch = fetch, timeout = 8000) {
-    const targets:Target[]=[]
+    const targets:ResolvedSuiTarget[]=[]
     for(const {currency:symbol,chains} of currencies){
         const kucoinSymbol=symbol+'-USDT'
         if(!valid(symbol)||!active.has(kucoinSymbol)||symbols!=='ALL'&&!symbols.includes(symbol)) continue

@@ -6,7 +6,25 @@ import type * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import type { executePath1, executePath2 } from './engine.ts'
 import type { createSuiAdapter } from './suiSwapAdapter.ts'
 import type { loadPolicy } from './riskGuard.ts'
-import type { ResolvedSuiTarget as Target } from './types.ts'
+import type { ResolvedSuiTarget as Target } from './discovery.ts'
+
+export interface KucoinSuiExecConfig {
+    watchUsd?: number // original watch amount before balance or exposure resizing
+    returnSuiToCex?: boolean
+    disableCircuitBreaker?: boolean;
+    liveTradingEnabled: boolean;
+    maxTradeUsd: number;
+    minEdgeBps: number;
+    maxSlippageBps: number;
+    unwindSlippageBps?: number;
+    depthSafetyMultiplier?: number;
+    depthBandBps?: number;
+    maxDailyLossUsd: number;
+    maxConsecutiveFailures: number;
+    whitelistedSuiAddress: string;
+    proxyUrl: string;
+    ledgerPath: string;
+}
 
 type Symbols = 'ALL' | string[]
 type Path = 1 | 2

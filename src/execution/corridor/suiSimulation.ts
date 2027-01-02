@@ -1,6 +1,6 @@
 import { withRedactedErrors } from '../../cex/errors.ts';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts';
-import type { Swap } from './types.ts';
+import type { Swap } from './suiChecks.ts';
 import {Transaction} from '@mysten/sui/transactions'
 import {SuiGraphQLClient} from '@mysten/sui/graphql'
 import type { Corridor } from '../../core/corridors.ts'

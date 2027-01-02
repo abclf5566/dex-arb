@@ -26,6 +26,7 @@
     ],
     "fullSecurityAudit": "deferred_until_requested"
   },
+  "corridorTypesNote": "走廊 types.ts 僅保留相容性再匯出，型別分組定義於 watchTypes.ts、discovery.ts、engineSetup.ts 與 suiChecks.ts。",
   "scanPerformanceNote": "進行中：掃描快取幣種與充提狀態 30 秒，由最小額估算獲利上限，同輪跨所共用進行中的 Aftermath 報價，減少 CCXT 市場清單重複載入。掃描依各檔預估數量套用實盤 gas 保留額與兩路提幣下限檢查，watch_tick.preSkipped 分類計數。CCXT 只載入使用中的交易所類別，五所只載入現貨市場。協調器在該資產沒有通過門檻的候選時提前結束等待。watch_tick 記錄 Aftermath HTTP 次數，以及掃描層 Aftermath 限流等待的 p50 與最大值。",
   "corridorMergeNote": "合併六個走廊模組，僅調整檔案結構，交易行為不變。",
   "inProgress": [

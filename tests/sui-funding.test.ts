@@ -6,7 +6,7 @@ import { SUI_TOKEN, USDC_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.t
 import { MAX_GAS_MIST, readBalance, readBalanceBreakdown, selectSuiFunding } from '../src/execution/corridor/suiChecks.ts'
 import { buildPrefixCoinInTx, buildPtb } from '../src/execution/corridor/suiPtbBuilder.ts'
 import { createSuiAdapter } from '../src/execution/corridor/suiSwapAdapter.ts'
-import type { Swap } from '../src/execution/corridor/types.ts'
+import type { Swap } from '../src/execution/corridor/suiChecks.ts'
 
 const sui = 10n ** BigInt(SUI_TOKEN.decimals)
 const balance = { addressBalance: 4_030_000_000n, coinBalance: 85_900_000_000n, totalBalance: 89_930_000_000n }

@@ -11,7 +11,7 @@ import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { validateTokenGate } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import { verifyTokenIdentity } from '../../rules/validation.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
-import type {ResolvedSuiTarget as Target} from './types.ts'
+import type {ResolvedSuiTarget as Target} from './discovery.ts'
 type Path=1|2
 type NetworkRead = typeof clients.fetchKucoinCurrencySui
 type MetadataCache = Map<string, {

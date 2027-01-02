@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts'
-import type { Path1Request } from './types.ts'
+import type { Path1Request } from './engineSetup.ts'
 import { loopPolicy, LEGACY_LOOP_CORRIDOR } from '../../core/closedLoopCaps.ts'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))

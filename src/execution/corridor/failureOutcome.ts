@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Effects } from './types.ts'
+import type { Effects } from './suiChecks.ts'
 import type { Outcome } from '../../core/outcome.ts'
 import { SellIncompleteError } from '../../cex/orders.ts'
 import { decimal } from './amounts.ts'

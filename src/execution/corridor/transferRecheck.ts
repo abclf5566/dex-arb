@@ -1,6 +1,6 @@
 import { canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import type { ResolvedSuiTarget } from './types.ts'
+import type { ResolvedSuiTarget } from './discovery.ts'
 import { liveWithdrawalTerms } from './path2Replenish.ts'
 import type { verify } from './riskGuard.ts'
 
