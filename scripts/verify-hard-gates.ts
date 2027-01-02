@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { corridors } from '../src/core/corridors.ts'
@@ -7,6 +8,7 @@ import { primary, validateAdapters } from '../src/adapters/index.ts'
 import { docsChangeSync, docSizeLimits, maintenanceGates } from './maintenance-gates.ts'
 
 const rules: [string, RegExp][] = [
+  ['discord-webhook', /discord(?:app)?\.com\/api\/webhooks\//gi],
   ['api-key', /sk-(?:proj|live)-/g],
   ['sui-key', /suiprivkey[1]/g],
   ['raw-key', /[\w$]*(?:private_?key|secret|seed|mnemonic)[\w$]*["'`]?\s*[:=]\s*(["'`])(?:0x)?[a-f0-9]{64}\1/gi],
@@ -26,9 +28,10 @@ function logsSensitiveIdentifier(text: string, start: number) {
   return false
 }
 
-export function scanTextForSecrets(text: string, filePath: string) {
+export function scanTextForSecrets(text: string, filePath: string, webhookOnly = false) {
   const findings = []
   for (const [rule, pattern] of rules) {
+    if (webhookOnly && rule !== 'discord-webhook') continue
     for (const match of text.matchAll(pattern)) {
       if (rule === 'console' && !logsSensitiveIdentifier(text, match.index + match[0].length)) continue
       findings.push({ file: filePath, line: text.slice(0, match.index).split('\n').length, rule })
@@ -47,14 +50,15 @@ function* files(dir: string): Generator<string> {
 
 function hygiene() {
   let ok = true
-  for (const dir of ['src', 'config', 'scripts']) {
-    for (const path of files(dir)) {
-      const data = readFileSync(path)
-      if (data.includes(0)) continue
-      for (const { file, line, rule } of scanTextForSecrets(data.toString(), path)) {
-        console.error([file, line, rule].join(':'))
-        ok = false
-      }
+  const local = new Set(['src', 'config', 'scripts'].flatMap(dir => [...files(dir)]))
+  const tracked = existsSync('.git') ? execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0') : []
+  for (const path of new Set([...local, ...tracked])) {
+    if (!path || !existsSync(path) || !lstatSync(path).isFile()) continue
+    const data = readFileSync(path)
+    if (data.includes(0)) continue
+    for (const { file, line, rule } of scanTextForSecrets(data.toString(), path, !local.has(path))) {
+      console.error([file, line, rule].join(':'))
+      ok = false
     }
   }
   return ok
@@ -140,7 +144,8 @@ export function liveConfigIndependentTests(root = '.') {
   return inspect(root, ['tests'], '.test.ts', text => {
     if (/config\/wallets\.json|src\/bots\/executor\/bot\.config\.json/.test(text)) return false
     return !/config\/rules\.json/.test(text) ||
-      !/liveTradingEnabled['"\]]*\s*(?:===?|,)\s*false\b|false\s*(?:===?|,)\s*[\w.]*liveTradingEnabled|assert(?:\.ok)?\(\s*![\w.]*liveTradingEnabled/.test(text)
+      !/liveTradingEnabled['"\]]*\s*(?:===?|,)\s*false\b|false\s*(?:===?|,)\s*[\w.]*liveTradingEnabled/.test(text) &&
+      !/assert(?:\.ok)?\(\s*![\w.]*liveTradingEnabled/.test(text)
   })
 }
 

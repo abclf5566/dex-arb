@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, globSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { join, posix, relative } from 'node:path'
 import { MEXC_STAGE2_PENDING } from '../src/cex/mexcApi.ts'
 import { lintLedger } from '../src/core/ledger.ts'
 import { parseSync } from 'oxc-parser'
@@ -8,13 +8,11 @@ import { revisionGate } from './revision-gate.ts'
 import { compatMarkers, configKeys, scanProduction } from './defense-gates.ts'
 type Sources = Record<string, string>
 function loadSources(root = '.'): Sources {
+  const files = globSync(['{src,scripts,tests,config,deploy}/**/*'], { cwd: root, withFileTypes: true })
   const out: Sources = {}
-  for (const dir of ['src', 'scripts', 'tests']) {
-    if (!existsSync(join(root, dir))) continue
-    for (const name of readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })) {
-      const file = posix.join(dir, name.replaceAll('\\', '/'))
-      if (/\.(ts|sh)$/.test(file)) out[file] = readFileSync(join(root, file), 'utf8')
-    }
+  for (const f of files) if (f.isFile() && f.name !== 'wallets.json') {
+    const path = join(f.parentPath, f.name)
+    out[relative(root, path).replaceAll('\\', '/')] = readFileSync(path, 'utf8')
   }
   return out
 }
@@ -51,70 +49,51 @@ export function productionDependencies(sources = loadSources(), root = '.') {
   }
   return errors
 }
-// suiSimulation.ts calls the KuCoin discoverer directly; routing it through the registry is not a pure move.
 const deferredVenueImports = ['src/execution/corridor/discovery.ts -> src/cex/kucoinMarkets.ts']
 const sharedCex = /^src\/cex\/(baseExchange|ccxtFactory|errors|feeManager|orders|precision|rateLimiter|registry|unified)\.ts$/
-// Any src/cex module outside the shared set is venue-specific, so new venues are covered automatically.
 export function venueImports(sources: Sources, allowed = deferredVenueImports) {
-  const out: string[] = []
-  for (const [f, s] of Object.entries(sources)) {
-    if (!/^src\/(core|execution\/corridor)\//.test(f)) continue
-    for (const to of edges(f, s)) {
-      const key = f + ' -> ' + to
-      if (to.startsWith('src/cex/') && !sharedCex.test(to) && !allowed.includes(key)) out.push('venue import ' + key)
-    }
-  }
-  return out
+  return Object.entries(sources).flatMap(([f, s]) => !/^src\/(core|execution\/corridor)\//.test(f) ? [] :
+    edges(f, s).filter(to => to.startsWith('src/cex/') && !sharedCex.test(to))
+      .map(to => f + ' -> ' + to).filter(key => !allowed.includes(key)).map(key => 'venue import ' + key))
+}
+function scanLines(sources: Sources, test: (f: string, line: string, prev: string) => boolean, message: string) {
+  return Object.entries(sources).flatMap(([f, s]) => {
+    if (!/^(src|scripts|config|deploy)\//.test(f) || /\.test\.\w+$/.test(f)) return []
+    const lines = s.split('\n')
+    return lines.flatMap((line, i) => test(f, line, lines[i - 1] ?? '') ? [message + ': ' + f + ':' + (i + 1)] : [])
+  })
 }
 const capsModule = 'src/core/closedLoopCaps.ts'
-// TODO(round 5): add exact "file:line text" entries here if a frozen high-risk file trips this gate.
-const deferredCaps: string[] = []
 const capPatterns = [
-  /(?<![\w.])2\.5(?![\w.])/,
-  /\b(?:legUsd|totalUsd)\s*(?::|=(?!=)|[<>]=?)\s*[1-9]/,
-  /\b(?:MAX|MIN|DEFAULT)_\w*(?:LOOP|LEG)\w*\s*=\s*[\d.]/,
-  /['"\x60][a-z0-9]+-sui['"\x60]\s*:\s*[{[\d]/,
+  /(?<![\w.])2\.5(?![\w.])/, /\b(?:legUsd|totalUsd)\s*(?::|=(?!=)|[<>]=?)\s*[1-9]/,
+  /\b(?:MAX|MIN|DEFAULT)_\w*(?:LOOP|LEG)\w*\s*=\s*[\d.]/, /['"\x60][a-z0-9]+-sui['"\x60]\s*:\s*[{[\d]/,
   /\/tmp\/dex-arb-[\w-]*loop/,
 ]
-export function scatteredCaps(sources: Sources, allowed = deferredCaps) {
-  const out: string[] = []
-  for (const [f, s] of Object.entries(sources)) {
-    if (f === capsModule || f === 'scripts/maintenance-gates.ts' || f.startsWith('tests/')) continue
-    const loopCode = /loopPolicy|closedLoop/i.test(s)
-    s.split('\n').forEach((line, i) => {
-      if (/^\s*\/\//.test(line) || allowed.includes(f + ':' + line.trim())) return
-      if (capPatterns.some(p => p.test(line)) || (loopCode && /\busd\s*(?:<|>=)\s*1\b/.test(line)))
-        out.push('cap outside ' + capsModule + ': ' + f + ':' + (i + 1))
-    })
-  }
-  return out
+export function scatteredCaps(sources: Sources, allowed: string[] = []) {
+  return scanLines(sources, (f, line) => f !== capsModule && f !== 'scripts/maintenance-gates.ts' && /^(src|scripts)\//.test(f)
+    && !/^\s*\/\//.test(line) && !allowed.includes(f + ':' + line.trim()) && (capPatterns.some(p => p.test(line))
+    || /\busd\s*(?:<|>=)\s*1\b/.test(line) && /loopPolicy|closedLoop/i.test(sources[f])), 'cap outside ' + capsModule)
 }
-const stalePhrases = [/\brevision\s*\d+/i, /第\s*1\s*關(?:\s*Adapter)?\s*就緒/, /雙所/, /兩所都要/, /尚未建立/, /ARCHITECTURE\.md/,
-  /sui-ptb-(?:sui|usdc)-base/, /gate-fee-watch/, /scan-kucoin-sui/]
+const stalePhrases = [/\brevision\s*\d+/i, /第\s*1\s*關(?:\s*Adapter)?\s*就緒/, /雙所/, /兩所都要/, /尚未建立/,
+  /ARCHITECTURE\.md/, /sui-ptb-(?:sui|usdc)-base/, /gate-fee-watch/, /scan-kucoin-sui/]
 export function staleDocs(docs: Sources) {
   return Object.entries(docs).flatMap(([f, s]) => stalePhrases.filter(p => p.test(s)).map(p => 'stale doc ' + f + ' ' + p))
 }
 function loadDocs(root: string): Sources {
-  const files = ['README.md', 'AGENTS.md', 'config/roadmap.json',
-    ...readdirSync(join(root, 'docs')).filter(n => n.endsWith('.md')).map(n => 'docs/' + n)]
+  const files = ['README.md', 'AGENTS.md', 'config/roadmap.json', ...globSync('docs/*.md', { cwd: root })]
   return Object.fromEntries(files.map(f => [f, readFileSync(join(root, f), 'utf8')]))
 }
-
-// Only repository files, excluding host paths, generated artifacts and the dashboard's separate repo.
 const runtimeFiles = new Set(['config/wallets.json', 'CHECK_PROOF.json', 'REPLAY_HISTORY.json', 'status.json'])
 const repoDirs = ['src', 'scripts', 'tests', 'config', 'deploy', 'dashboard', 'docs', '.githooks']
 const fileName = /[\w-]\.(?:[cm]?[jt]sx?|sh|md|jsonc?|ya?ml|html|css|service|timer|path|txt)$/
-
 export function docPaths(root = '.') {
   const findings: string[] = []
   const paths = globSync(['*', ...repoDirs.map(dir => dir + '/**')], { cwd: root })
     .map(path => path.replaceAll('\\', '/'))
   const docs = ['AGENTS.md', ...paths.filter(path => /^docs\/[^/]+\.md$/.test(path))]
   for (const doc of docs) {
-    const lines = readFileSync(join(root, doc), 'utf8').split('\n')
-    lines.forEach((line, i) => {
+    readFileSync(join(root, doc), 'utf8').split('\n').forEach((line, i) => {
       const report = (path: string, problem = 'missing') => findings.push(doc + ':' + (i + 1) + ' ' + problem + ' path ' + path)
-      // Local Markdown links are relative to their document, even when the basename exists elsewhere.
       const text = line.replace(/\[[^\]]*\]\(([^)\s]+)\)/g, (_, target: string) => {
         const [path] = target.split(/[?#]/)
         if (path && !/^(?:[\w+.-]+:|\/)/.test(path) && !paths.includes(resolve(doc, path))) report(path)
@@ -136,42 +115,40 @@ export function docPaths(root = '.') {
   }
   return findings
 }
-
 export function lintLedgerDir(dir: string) {
   if (!existsSync(dir)) return []
   return readdirSync(dir).filter(n => n.endsWith('-sui-exec.jsonl'))
     .flatMap(n => lintLedger(readFileSync(join(dir, n), 'utf8'), n.slice(0, -'-exec.jsonl'.length)).map(m => n + ' ' + m))
 }
-// Booking the whole principal as a loss hides what actually happened; failures go through outcomeRecord.
-const fullLoss =
-  /(?:^|[=(,:?{]|\breturn)\s*-\s*(?:[\w$]+\.)*(?:usd|tradeUsd|principal)\b|\b0\s*-\s*(?:[\w$]+\.)*usd\b|-1\s*\*\s*(?:[\w$]+\.)*usd\b|\busd\s*\*\s*-1\b/
+const fullLoss = /(?:^|[=(,:?{]|\breturn)\s*-\s*(?:[\w$]+\.)*(?:usd|tradeUsd|principal)\b/
+const negate = /\b0\s*-\s*(?:[\w$]+\.)*usd\b|-1\s*\*\s*(?:[\w$]+\.)*usd\b|\busd\s*\*\s*-1\b/
 export function fullLossWrites(sources: Sources) {
-  return Object.entries(sources).filter(([f]) => !f.startsWith('tests/')).flatMap(([f, s]) => s.split('\n').flatMap((line, i) =>
-    !/^\s*\/\//.test(line) && fullLoss.test(line) ? ['full-principal loss write: ' + f + ':' + (i + 1)] : []))
+  return scanLines(sources, (_, l) => !/^\s*\/\//.test(l) && (fullLoss.test(l) || negate.test(l)), 'full-principal loss write')
 }
-// Credential variable names are derived only in src/cex/registry.ts. Tests keep their own fixtures.
-const credentialLiteral = /[A-Z]+_API_(?:KEY|SECRET|PASSPHRASE)/
-function hardcodedCredentialNames(sources: Sources) {
-  return Object.entries(sources).flatMap(([f, s]) => {
-    if (f === 'src/cex/registry.ts' || !(f.startsWith('src/') || f.startsWith('scripts/'))) return []
-    return s.split('\n').flatMap((line, i) => credentialLiteral.test(line) ? ['hardcoded credential name: ' + f + ':' + (i + 1)] : [])
-  })
+const rawNote = /\/\/ raw-endpoint: \S/
+export function ledgerWritePaths(sources = loadSources()) {
+  const flag = /--ledger(?:-dir)?(?:=(?!['"]\.)|\s+|['"]\s*,\s*)['"\x60]?([^\s'"\x60,;)\]]+)/g
+  const setting = /(?<![-\w])(?:ledger(?:_?(?:path|dir|file))?|defaultLedger)['"]?\s*[:=]\s*['"\x60]([^'"\x60]+)/gi
+  const literal = /['"\x60]([^'"\x60\s]*\/[^'"\x60\s]*\.jsonl)['"\x60]/g
+  const write = /(?:appendTransition\([^,]+,|(?:appendFile|writeFile)(?:Sync)?\()\s*['"\x60]([^'"\x60]+\.jsonl)['"\x60]/g
+  const root = /(?:join|resolve)\(\s*['"\x60]([^'"\x60]+)['"\x60],.*\.jsonl/g
+  const env = /\b(?:\w+_)?LEDGER(?:_DIR|_PATH|_FILE)?=([^\s'"]+)/g
+  const allowed = /^(?:\.\/)?(?:(?:\/opt\/dex-arb\/)?shared\/)?ledger(?:\/|$)/
+  return scanLines(sources, (_, line) => {
+    if (/^\s*(?:#|\/\/)/.test(line)) return false
+    if (/ledgerFor\b.*=>\s*['"\x60](?!(?:shared\/)?ledger\/)/.test(line)) return true
+    if (/\bdefaultLedger\s*(?::\s*string\s*)?=(?!=)\s*(?!\s*['"\x60]ledger\/)/.test(line)) return true
+    const paths = [flag, setting, literal, write, root, env].flatMap(re => [...line.matchAll(re)])
+    return paths.some(([, p]) => {
+      if ((p === 'f' && line.includes('[--ledger f]')) || p === '$LEDGER_DIR') return false
+      const path = p.replace(/^\$\{LEDGER_DIR:-(.+)\}$/, '$1')
+      return !allowed.test(path) || path.split('/').includes('..')
+    })
+  }, 'unsafe ledger path')
 }
-// Every implicit CCXT endpoint in src/cex/*Api.ts needs a reason on the same or previous line.
-function rawEndpointNotes(sources: Sources) {
-  const call = /\bapi\.(?:private|public)[A-Z]/
-  const note = /\/\/ raw-endpoint: \S/
-  return Object.entries(sources).flatMap(([f, s]) => {
-    if (!/^src\/cex\/[^/]+Api\.ts$/.test(f)) return []
-    const lines = s.split('\n')
-    return lines.flatMap((line, i) => call.test(line) && !note.test(line) && !note.test(lines[i - 1] ?? '')
-      ? ['raw endpoint without reason: ' + f + ':' + (i + 1)] : [])
-  })
-}
-
 export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const sources = loadSources(root)
-  const production = scanProduction(sources)
+  const production = scanProduction(Object.fromEntries(Object.entries(sources).filter(([f]) => /\.(ts|sh)$/.test(f))))
   return [
     ['Adapter revision gate', () => revisionGate(root)],
     ['MEXC Stage 2 confirmation', () => {
@@ -193,71 +170,47 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
     ['Documentation paths', () => docPaths(root)],
     ['No full-principal loss writes', () => fullLossWrites(sources)],
     ['Ledger schema', () => lintLedgerDir(join(root, 'ledger'))],
-    ['Credential names from registry', () => hardcodedCredentialNames(sources)],
-    ['Raw endpoint reasons', () => rawEndpointNotes(sources)],
+    ['Ledger write paths', () => ledgerWritePaths(sources)],
+    ['Credential names from registry', () => scanLines(sources, (f, l) => f !== 'src/cex/registry.ts' &&
+      /^(src|scripts)\//.test(f) && /[A-Z]+_API_(?:KEY|SECRET|PASSPHRASE)/.test(l), 'hardcoded credential name')],
+    ['Raw endpoint reasons', () => scanLines(sources, (f, l, prev) => /^src\/cex\/[^/]+Api\.ts$/.test(f) &&
+      /\bapi\.(?:private|public)[A-Z]/.test(l) && !rawNote.test(l) && !rawNote.test(prev), 'raw endpoint without reason')],
   ]
 }
-
-// Match the code that the current check will commit, is developing, or has already committed.
 export function docsSyncChangedFiles(root = '.'): string[] {
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
-  const list = (s: string) => s.split('\0').filter(Boolean)
+  const list = (...args: string[]) => git(...args).split('\0').filter(Boolean)
   try {
-    let changed: string[]
-    const snapshot = process.env.ARB_CHECK_CHANGED_FILES
-    if (snapshot !== undefined && !existsSync(join(root, '.git'))) {
-      changed = JSON.parse(snapshot)
-    } else {
-      if (!existsSync(join(root, '.git'))) throw Error('missing_git_metadata')
-      const diff = (...args: string[]) => list(git('diff', '--name-only', '-z', '--no-renames', ...args, '--'))
-      changed = diff('--cached')
-      if (!changed.length && !process.env.ARB_CHECK_STAGED) {
-        const head = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, stdio: 'ignore' }).status === 0
-        changed = [...(head ? diff('HEAD') : diff()), ...list(git('ls-files', '--others', '--exclude-standard', '-z'))]
-        if (!changed.length && head) {
-          const parent = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD~1'], { cwd: root, stdio: 'ignore' }).status === 0
-          changed = parent ? diff('HEAD~1', 'HEAD') :
-            list(git('diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD'))
-        }
-      }
+    if (!existsSync(join(root, '.git'))) {
+      const changed = JSON.parse(process.env.ARB_CHECK_CHANGED_FILES ?? '')
+      if (!Array.isArray(changed) || changed.some(f => typeof f !== 'string')) throw Error('invalid_changed_files')
+      return changed
     }
-    if (!Array.isArray(changed) || changed.some(f => typeof f !== 'string')) throw Error('invalid_changed_files')
-    return changed
-  } catch {
-    throw Error('Cannot determine changed files for Docs & Roadmap sync.')
-  }
+    const diff = (...args: string[]) => list('diff', '--name-only', '-z', '--no-renames', ...args, '--')
+    const staged = diff('--cached')
+    if (staged.length || process.env.ARB_CHECK_STAGED) return staged
+    const has = (r: string) => spawnSync('git', ['rev-parse', '--verify', '--quiet', r], { cwd: root, stdio: 'ignore' }).status === 0
+    const head = has('HEAD'), working = [...(head ? diff('HEAD') : diff()), ...list('ls-files', '--others', '--exclude-standard', '-z')]
+    if (working.length || !head) return working
+    return has('HEAD~1') ? diff('HEAD~1', 'HEAD') : list('diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD')
+  } catch { throw Error('Cannot determine changed files for Docs & Roadmap sync.') }
 }
 export function docSizeLimits(root = '.') {
-  const findings: string[] = []
-  function check(file: string, limit: number) {
-    const stat = statSync(join(root, file))
-    if (stat.isFile() && stat.size > limit)
-      findings.push(file + ' is ' + stat.size + ' bytes (limit ' + limit + ' bytes)')
-  }
-  check('AGENTS.md', 5120)
-  for (const name of readdirSync(join(root, 'docs')))
-    if (name.endsWith('.md')) check('docs/' + name, 8192)
-  return findings
-}
-
-function docsChangeAllowed(changed: string[]) {
-  if (changed.includes('config/roadmap.json')) return true
-  const deployDocs = changed.includes('docs/deploy.md')
-  let ok = true
-  for (const file of changed) {
-    if (file.startsWith('src/'))
-      console.error('Change in ' + file + ' requires a matching change in config/roadmap.json')
-    else if (file.startsWith('scripts/deploy') && !deployDocs)
-      console.error('Change in ' + file + ' requires a matching change in docs/deploy.md or config/roadmap.json')
-    else continue
-    ok = false
-  }
-  return ok
+  return ['AGENTS.md', ...globSync('docs/*.md', { cwd: root })].flatMap(file => {
+    const stat = statSync(join(root, file)), limit = file === 'AGENTS.md' ? 5120 : 8192
+    return stat.isFile() && stat.size > limit ? [file + ' is ' + stat.size + ' bytes (limit ' + limit + ' bytes)'] : []
+  })
 }
 export function docsChangeSync(root = '.') {
-  try { return docsChangeAllowed(docsSyncChangedFiles(root)) }
-  catch (e) {
+  try {
+    const changed = docsSyncChangedFiles(root)
+    if (changed.includes('config/roadmap.json')) return true
+    const missing = changed.filter(f => f.startsWith('src/') || f.startsWith('scripts/deploy') && !changed.includes('docs/deploy.md'))
+    for (const file of missing) console.error('Change in ' + file + ' requires a matching change in config/roadmap.json' +
+      (file.startsWith('src/') ? '' : ' or docs/deploy.md'))
+    return !missing.length
+  } catch (e) {
     console.error(e instanceof Error ? e.message : 'Cannot determine changed files for Docs & Roadmap sync.')
     return false
   }

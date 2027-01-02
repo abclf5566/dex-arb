@@ -1,3 +1,4 @@
+import { checkReconcileDrift } from '../src/ops/assetWatchdog.ts'
 import { cliInvoked } from '../src/cli/cliInvoked.ts'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -24,11 +25,13 @@ function connect(r: LedgerRecord, proxy?: string): ReconcilePorts {
     return {
         owner,
         async asset(symbol, assetId) {
-            const t = (await discover({ symbols: [symbol], includeSuspended: true, live: true, proxyUrl })).find(x => x.coinType === assetId)
+            const t = (await discover({ symbols: [symbol], includeSuspended: true, live: true, proxyUrl }))
+                .find(x => x.coinType === assetId)
             if (!t) throw Error('target_unavailable')
             return { currency: t.kucoinCurrency, market: t.kucoinSymbol, coinType: t.coinType, decimals: t.decimals }
         },
-        order: (market, oid, id) => !id ? k.getOrderByClientOid(oid, market) : k.findOrder ? k.findOrder(market, oid, id) : k.getOrder(id, market),
+        order: (market, oid, id) => !id ? k.getOrderByClientOid(oid, market)
+            : k.findOrder ? k.findOrder(market, oid, id) : k.getOrder(id, market),
         deposits: (currency, start) => k.listDeposits(currency, start),
         withdrawals: (currency, start) => k.listWithdrawals(currency, start),
         receipt: readTxReceipt,
@@ -39,18 +42,25 @@ function connect(r: LedgerRecord, proxy?: string): ReconcilePorts {
 export async function main(argv: string[]) {
     const many = { type: 'string', multiple: true } as const
     const { values: v } = parseArgs({ args: argv, options: {
+        'check-drift': { type: 'boolean' }, 'ledger-dir': { type: 'string' },
         'trade-id': { type: 'string' }, ledger: { type: 'string' }, confirm: { type: 'boolean' }, proxy: { type: 'string' },
         order: many, tx: many, withdrawal: many, 'max-dust-usd': { type: 'string' },
         'correct-settled': { type: 'string' }, reason: { type: 'string' },
         'manual-realized-usd': { type: 'string' }, note: { type: 'string' },
     } })
+    if (v['check-drift']) {
+        const result = checkReconcileDrift(v['ledger-dir'] ?? 'ledger', Date.now(), { dryRun: false })
+        console.log(JSON.stringify(result, null, 2))
+        return
+    }
     const correction = v['correct-settled'] !== undefined
     const id = v['correct-settled'] ?? v['trade-id']
     if (correction) {
         if ([v['trade-id'], v['manual-realized-usd'], v.note, v.tx, v.withdrawal, v['max-dust-usd']].some(x => x !== undefined))
             throw Error('invalid_correction_arguments')
         if (!id || !v.reason?.trim() || !v.order?.length)
-            throw Error('usage: reconcile --correct-settled <tradeId> --order SUI:<clientOid>=<orderId> --reason "<text>" [--ledger f] [--confirm]')
+            throw Error('usage: reconcile --correct-settled <tradeId> --order SUI:<clientOid>=<orderId>' +
+                ' --reason "<text>" [--ledger f] [--confirm]')
     }
     if (!id) throw Error('usage: reconcile --trade-id <id> [--ledger f] [--order [CUR:]oid=id] [--tx d] [--withdrawal w] [--confirm]')
     const orders: Record<string, string> = Object.create(null)
@@ -72,7 +82,8 @@ export async function main(argv: string[]) {
     }
     const result = correction
         ? await correctSettledTrade(file, id, r => connect(r, v.proxy), { orders, reason: v.reason! }, v.confirm === true)
-        : await reconcile(file, id, r => connect(r, v.proxy), { orders, txs: v.tx, withdrawals: v.withdrawal, maxDustUsd }, v.confirm === true)
+        : await reconcile(file, id, r => connect(r, v.proxy),
+            { orders, txs: v.tx, withdrawals: v.withdrawal, maxDustUsd }, v.confirm === true)
     console.log(JSON.stringify(result, null, 2))
     if (result.status === 'blocked') process.exitCode = 2
 }

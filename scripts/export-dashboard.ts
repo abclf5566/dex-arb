@@ -1,3 +1,4 @@
+import { readWatchdogAlerts } from '../src/ops/assetWatchdog.ts'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -114,15 +115,21 @@ function exportOnce(args: Args, commit: string | null) {
     const out = resolve(args.out)
     const { suiPriceUsd, ...balances } = snapshot?.live ?? {}
     const files = ledgerFiles(args)
-    const inputs = [files.map(f => f.closedLoop), commit, service.unit, service.active, service.subState,
+    const alerts = readWatchdogAlerts(args.ledgerDir, now)
+    const inputs = [alerts, files.map(f => f.closedLoop), commit, service.unit, service.active, service.subState,
         states, walletAddresses, balances, materialWatch(snapshot?.watch)]
-    const output = args.snapshot ? dashboardOutput(out, args.ledgerDir, files.map(f => f.file), inputs, suiPriceUsd ?? null, now) : undefined
+    const output = args.snapshot
+        ? dashboardOutput(out, args.ledgerDir, files.map(f => f.file), inputs, suiPriceUsd ?? null, now) : undefined
     if (output?.current) return output.current
     const status = buildDashboardStatus({
         ledgers: files.map(f => ({ ...f, rows: args.snapshot ? readDashboardLedger(args.ledgerDir, f.file, f) : loadRecords(f.file) })),
-        corridorIds: corridors.map(c => c.id), now, commit, service, walletAddresses, states, ...snapshot,
+        corridorIds: corridors.map(c => c.id), now, commit, service, walletAddresses, states, alerts, ...snapshot,
     })
-    if (output?.save) return output.save(status)
+    if (output?.save) {
+        // The shared material-change comparison predates alerts. Publish alert-only changes too.
+        const saved = output.save(status)
+        if (JSON.stringify(saved.alerts) === JSON.stringify(alerts)) return saved
+    }
     const json = JSON.stringify(status, null, 2) + '\n'
     assertNoSecrets(json)
     writeDashboardFile(out, json, 0o644)
@@ -138,7 +145,7 @@ function follow(argv: string[]) {
     const commit = resolveCommit()
     const files = corridors.flatMap(c => ['rollout', '.dashboard'].map(dir => join(args.ledgerDir, dir, c.id + '.json')))
     followDashboard([...ledgerFiles(args).map(f => f.file), ...files, join(args.ledgerDir, '*.jsonl'),
-        join(closedLoopDir(args.ledgerDir), '*.jsonl')], () => {
+        join(args.ledgerDir, 'watchdog-alerts.jsonl'), join(closedLoopDir(args.ledgerDir), '*.jsonl')], () => {
         try { exportOnce(args, commit) }
         catch (error) {
             process.stderr.write(JSON.stringify({ event: 'dashboard_refresh_failed', reason: redactErrorMessage(error) }) + '\n')

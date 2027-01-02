@@ -1,37 +1,26 @@
+import type { WatchdogAlert } from '../ops/assetWatchdog.ts'
 import { corridorOwner, loadWalletsConfig } from '../core/walletAddress.ts'
 import { corridors as catalog } from '../core/corridors.ts'
 import { credentialNames, policyFor, venueIds, type Venue } from '../cex/registry.ts'
 import { hasManualReconcile, inFlight, type LedgerRecord } from '../core/ledger.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
 import { finite, OFFSET, round, unifiedPnl, type CorridorLedger, type PnlInput } from './unifiedPnl.ts'
-
+type Alerts = { redFlag: boolean; items: WatchdogAlert[] }
 type WatchSummary = ReturnType<typeof import('./watchSnapshot.ts').readSnapshots>['watch']
 interface VenueBalance { usdt: number | null; sui: number | null }
 interface WalletBalance { address: string; sui: number }
 export interface LiveBalances {
-    suiPriceUsd?: number | null
-    walletSui?: number | null
-    wallets?: WalletBalance[]
+    suiPriceUsd?: number | null; walletSui?: number | null; wallets?: WalletBalance[]
     venues?: Partial<Record<Venue, Partial<VenueBalance>>>
 }
 export interface ServiceStatus {
     active: string | null; subState: string | null; uptimeSec: number | null; rssMb: number | null; unit: string | null
 }
 export interface DashboardInput extends PnlInput {
-    now?: number
-    commit?: string | null
-    service?: Partial<ServiceStatus>
-    live?: LiveBalances
-    watch?: WatchSummary
-    walletAddress?: string | null
-    walletAddresses?: Record<string, string | null>
-    // Per-corridor run state from corridorRunState; codes only, never credential values.
+    now?: number; commit?: string | null; service?: Partial<ServiceStatus>
+    live?: LiveBalances; watch?: WatchSummary; alerts?: Alerts
+    walletAddress?: string | null; walletAddresses?: Record<string, string | null>
     states?: Record<string, { state: string; reason: string | null }>
-}
-interface RecentTrade {
-    tradeId: string; corridorId: string; path: 1 | 2; symbol: string; usd: number; state: string
-    disposition: string | null; at: number; realizedUsd: number | null; realizedBps: number | null
-    edgeBps: number | null; reference: string | null; reason: string | null
 }
 interface CorridorSummary {
     corridorId: string; manualReconcileRequired: boolean; inFlightCount: number; dailyPnlUsd: number
@@ -40,37 +29,27 @@ interface CorridorSummary {
 }
 interface DailyPoint { date: string; trades: number; settled: number; realizedUsd: number; volumeUsd: number }
 interface DashboardStatus {
-    schemaVersion: 1
-    generatedAt: number
-    generatedAtTaipei: string
-    commit: string | null
-    watch?: WatchSummary
-    service: ServiceStatus
+    schemaVersion: 1; generatedAt: number; generatedAtTaipei: string; commit: string | null
+    watch?: WatchSummary; service: ServiceStatus; alerts: Alerts
     capital: {
         totalUsd: number | null; suiPriceUsd: number | null; balanceSource: 'live' | 'mixed' | 'ledger' | 'unavailable'
-        wallet: { sui: number | null; address: string | null }
-        wallets: WalletBalance[]
+        wallet: { sui: number | null; address: string | null }; wallets: WalletBalance[]
         venues: Partial<Record<Venue, VenueBalance>>
     }
     operations: Omit<CorridorSummary, 'corridorId'> & {
-        closedLoopRealizedUsd: number
-        manualReconcile: { count: number; realizedUsd: number }
+        closedLoopRealizedUsd: number; manualReconcile: { count: number; realizedUsd: number }
         corridors: (CorridorSummary & { walletAddress: string | null; walletSui: number | null; state: string; reason: string | null })[]
     }
-    dailySeries: DailyPoint[]
-    recentTrades: RecentTrade[]
+    dailySeries: DailyPoint[]; recentTrades: ReturnType<typeof recentTrade>[]
 }
-
 const DAY = 86400000
 const num = (n: unknown) => finite(n) ? n : null
 const taipeiTime = (at: number) => new Date(at + OFFSET).toISOString().slice(0, 19).replace('T', ' ') + ' UTC+8'
-
 // Ledger snapshots store raw integers as strings: CEX balances at 18 decimals, wallet SUI in MIST (9).
 function rawAmount(value: unknown, decimals: number) {
     if (typeof value !== 'string' || !/^\d+$/.test(value)) return null
     return Number(value) / 10 ** decimals
 }
-
 function snapshot(rows: LedgerRecord[]) {
     let latest: LedgerRecord | undefined, cexSui: LedgerRecord | undefined
     for (const r of rows) {
@@ -78,24 +57,18 @@ function snapshot(rows: LedgerRecord[]) {
         if (!latest || r.at >= latest.at) latest = r
         if (r.after.kucoinSui !== undefined && (!cexSui || r.at >= cexSui.at)) cexSui = r
     }
-    return {
-        usdt: rawAmount(latest?.after?.usdt, 18),
-        cexSui: rawAmount(cexSui?.after?.kucoinSui, 18),
-    }
+    return { usdt: rawAmount(latest?.after?.usdt, 18), cexSui: rawAmount(cexSui?.after?.kucoinSui, 18) }
 }
-
 export function dashboardWalletAddresses(file?: string): Record<string, string | null> {
     const addresses: Record<string, string | null> = {}
     let registry: ReturnType<typeof loadWalletsConfig>
     try { registry = loadWalletsConfig(file) } catch { return addresses }
     for (const c of catalog) {
         if (c.enabled === false) continue
-        try { addresses[c.id] = corridorOwner(c, registry) }
-        catch { addresses[c.id] = null }
+        try { addresses[c.id] = corridorOwner(c, registry) } catch { addresses[c.id] = null }
     }
     return addresses
 }
-
 function ledgerWallets(ledgers: CorridorLedger[], input: DashboardInput) {
     const enabled = catalog.filter(c => c.chain === 'sui' && c.enabled !== false)
     const owners = new Map(enabled.map(c => [c.wallet, input.walletAddresses?.[c.id]]))
@@ -113,7 +86,6 @@ function ledgerWallets(ledgers: CorridorLedger[], input: DashboardInput) {
     }
     return Array.from(latest, ([address, s]) => ({ address, sui: s.sui }))
 }
-
 function capital(input: DashboardInput) {
     const { live, walletAddresses } = input
     const owners = new Set(Object.values(walletAddresses ?? {}).filter(Boolean))
@@ -140,15 +112,13 @@ function capital(input: DashboardInput) {
     for (const name of venueIds) {
         const corridor = catalog.find(c => c.exchange === name && c.chain === 'sui')
         if (!corridor) continue
-        const s = snaps.find(x => x.id === corridor.id)
-        const current = live?.venues?.[name]
+        const s = snaps.find(x => x.id === corridor.id), current = live?.venues?.[name]
         const usdt = pick(current?.usdt, s?.usdt ?? null), sui = pick(current?.sui, s?.cexSui ?? null)
         if (current || usdt !== null || sui !== null || !policyFor(name).requiresCredentials) venues[name] = { usdt, sui }
     }
     const walletSui = pick(live?.walletSui, walletTotal)
     const suiPriceUsd = finite(live?.suiPriceUsd) && live.suiPriceUsd > 0 ? round(live.suiPriceUsd, 6) : null
-    const balances = Object.values(venues)
-    const suiParts = [...balances.map(b => b.sui), walletSui].filter(finite)
+    const balances = Object.values(venues), suiParts = [...balances.map(b => b.sui), walletSui].filter(finite)
     const usdtParts = balances.map(b => b.usdt).filter(finite)
     const totalUsd = !usdtParts.length && !suiParts.length ? null
         : suiParts.length && suiPriceUsd === null ? null
@@ -157,23 +127,19 @@ function capital(input: DashboardInput) {
     const wallet = { sui: walletSui, address: typeof address === 'string' && /^0x[0-9a-f]{64}$/.test(address) ? address : null }
     return { totalUsd, suiPriceUsd, balanceSource, wallet, wallets, venues } as const
 }
-
 function summarize(trades: LedgerRecord[]) {
     const settled = trades.filter(r => r.state === 'settled')
     const wins = settled.filter(r => (r.realizedUsd ?? 0) > 0).length
     const bps = settled.map(r => r.realizedBps).filter(finite)
     return {
         settledCount: settled.length,
-        failedCount: trades.filter(r => r.state === 'failed').length,
-        abortedCount: trades.filter(r => r.state === 'aborted').length,
+        failedCount: trades.filter(r => r.state === 'failed').length, abortedCount: trades.filter(r => r.state === 'aborted').length,
         winRatePct: settled.length ? round(wins / settled.length * 100, 2) : null,
         avgRealizedBps: bps.length ? round(bps.reduce((a, b) => a + b, 0) / bps.length, 2) : null,
     }
 }
-
 function dailySeries(trades: LedgerRecord[], now: number, days: Map<string, number>): DailyPoint[] {
-    const today = Math.floor((now + OFFSET) / DAY)
-    const groups = new Map<number, LedgerRecord[]>()
+    const today = Math.floor((now + OFFSET) / DAY), groups = new Map<number, LedgerRecord[]>()
     for (const r of trades) {
         const day = Math.floor((r.at + OFFSET) / DAY)
         if (day < today - 13 || day > today) continue
@@ -190,45 +156,38 @@ function dailySeries(trades: LedgerRecord[], now: number, days: Map<string, numb
         }
     })
 }
-
 const text = (v: unknown, max: number) => typeof v === 'string' && v ? v.slice(0, max) : null
-function recentTrade(r: LedgerRecord & { corridorId: string }): RecentTrade {
+function recentTrade(r: LedgerRecord & { corridorId: string }) {
     const reason = r.reason ?? r.detail
     return {
-        tradeId: String(r.tradeId).slice(0, 64), corridorId: r.corridorId, path: r.path === 2 ? 2 : 1,
+        tradeId: String(r.tradeId).slice(0, 64), corridorId: r.corridorId, path: r.path === 2 ? 2 as const : 1 as const,
         symbol: String(r.symbol ?? '').slice(0, 20), usd: finite(r.usd) ? r.usd : 0, state: String(r.state).slice(0, 40),
         disposition: text(r.disposition, 32), at: r.at, realizedUsd: num(r.realizedUsd), realizedBps: num(r.realizedBps),
         edgeBps: num(r.edgeBps), reference: text(r.reference, 80),
         reason: reason === undefined ? null : redactErrorMessage(String(reason)).slice(0, 80),
     }
 }
-
 export function buildDashboardStatus(input: DashboardInput): DashboardStatus {
-    const now = input.now ?? Date.now()
-    const pnl = unifiedPnl(input, now)
-    const trades = [...pnl.ledgers.values()].flat()
+    const now = input.now ?? Date.now(), pnl = unifiedPnl(input, now)
+    const trades = [...pnl.ledgers.values()].flat(), s = input.service ?? {}
     // Snapshot mode never substitutes a historic ledger balance for a missing live sample.
     const funds = capital(input)
-    // Operations are included in dashboard material changes even if the wallet total is unchanged.
     const balances = new Map(funds.wallets.map(w => [w.address, w.sui]))
     const corridors = Array.from(pnl.ledgers, ([id, rows]) => ({
         corridorId: id, ...summarize(rows),
         manualReconcileRequired: hasManualReconcile(rows), inFlightCount: inFlight(rows).length,
         dailyPnlUsd: round(pnl.daily.get(id) ?? 0), totalRealizedUsd: round(pnl.totals.get(id) ?? 0),
-        walletAddress: input.walletAddresses?.[id] ?? null,
-        walletSui: balances.get(input.walletAddresses?.[id] ?? '') ?? null,
+        walletAddress: input.walletAddresses?.[id] ?? null, walletSui: balances.get(input.walletAddresses?.[id] ?? '') ?? null,
         state: input.states?.[id]?.state ?? 'active', reason: input.states?.[id]?.reason ?? null,
     }))
-    const s = input.service ?? {}
-    const watch = input.watch && corridors.some(c => c.inFlightCount > 0)
-        ? { ...input.watch, complete: false } : input.watch
+    const watch = input.watch && corridors.some(c => c.inFlightCount > 0) ? { ...input.watch, complete: false } : input.watch
     return {
         schemaVersion: 1, generatedAt: now, generatedAtTaipei: taipeiTime(now), commit: text(input.commit, 40),
         service: {
             active: text(s.active, 32), subState: text(s.subState, 32), uptimeSec: num(s.uptimeSec),
             rssMb: num(s.rssMb), unit: text(s.unit, 64),
         },
-        ...(watch && { watch }),
+        ...(watch && { watch }), alerts: input.alerts ?? { redFlag: false, items: [] },
         capital: watch && !watch.complete
             ? { ...funds, totalUsd: null, balanceSource: funds.balanceSource === 'ledger' ? 'unavailable' : funds.balanceSource }
             : funds,
@@ -237,25 +196,19 @@ export function buildDashboardStatus(input: DashboardInput): DashboardStatus {
             manualReconcileRequired: corridors.some(c => c.manualReconcileRequired),
             inFlightCount: corridors.reduce((n, c) => n + c.inFlightCount, 0), corridors,
         },
-        dailySeries: dailySeries(trades, now, pnl.days),
-        recentTrades: trades.sort((a, b) => b.at - a.at).slice(0, 50).map(recentTrade),
+        dailySeries: dailySeries(trades, now, pnl.days), recentTrades: trades.sort((a, b) => b.at - a.at).slice(0, 50).map(recentTrade),
     }
 }
-
 const SENSITIVE_ENV = Object.freeze([
-    ...credentialNames,
+    ...credentialNames, 'DISCORD_' + 'WEBHOOK_URL',
     'OPENAI_' + 'API_KEY', 'SUI_ARB_TEST_01_' + 'PRIVATE_KEY', 'GH_TOKEN', 'GITHUB_TOKEN',
 ])
 // Patterns are assembled so this source itself never matches the repository secret scanner.
 const SECRET_PATTERNS = [
-    new RegExp('sui' + 'privkey1[a-z0-9]+', 'i'),
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-    /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/,
-    /\bsk-[A-Za-z0-9_-]{20,}\b/,
-    /KC-API-[A-Z-]+/,
+    /discord(?:app)?\.com\/api\/webhooks\//i, new RegExp('sui' + 'privkey1[a-z0-9]+', 'i'),
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/, /\bsk-[A-Za-z0-9_-]{20,}\b/, /KC-API-[A-Z-]+/,
     /(API_KEY|API_SECRET|PASSPHRASE|PRIVATE_KEY)\s*[:=]/,
 ]
-
 export function assertNoSecrets(serializedJson: string, extraSecrets: readonly string[] = [], env = process.env) {
     const values = [...SENSITIVE_ENV.map(name => env[name] ?? ''), ...extraSecrets]
     if (values.some(v => typeof v === 'string' && v.length >= 6 && serializedJson.includes(v)) ||

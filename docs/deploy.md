@@ -3,11 +3,19 @@
 限授權套利錢包執行官部署。新所在正式目錄跑 `npm run rollout -- checks／contract`，禁複製測試收據。
 僅改驗證、Path 1、2 均在 7 天內結算，可用 `npm run rollout -- replay --venue <venue>`。改資金流程或重播遭拒須實盤重跑三關。
 
-`config/tx-affecting-files.json` 將影響交易的檔案標為 `chain` 或 `cex`。本次修訂若所有影響交易的變更皆為 `chain`，選一個啟用中的交易所實跑 Path 1 與 Path 2。其餘受影響交易所先通過 `contract`，再執行 `npm run test:closed-loop -- --venue <venue> --mode both --path1-symbol A --path2-symbol B --usd N`（不加 `--execute`），兩路均完成規劃即記錄模擬 `loop` 收據。若涉及任何 `cex` 變更（如 `orders.ts`、`baseExchange.ts`、`precision.ts`）或歷史不明，所有受影響交易所都須加 `--execute` 實跑。只有其他啟用中的交易所持有其目前修訂版的有效實盤 `loop` 收據時，模擬收據才有效，實盤啟動時由 `assertStage` 再次核對。
+`config/tx-affecting-files.json` 將影響交易的檔案標為 `chain` 或 `cex`。
+本次修訂若所有影響交易的變更皆為 `chain`，選一個啟用中的交易所實跑 Path 1 與 Path 2。
+其餘受影響交易所先通過 `contract`，再執行
+`npm run test:closed-loop -- --venue <venue> --mode both --path1-symbol A --path2-symbol B --usd N`
+（不加 `--execute`），兩路均完成規劃即記錄模擬 `loop` 收據。
+若涉及任何 `cex` 變更（如 `orders.ts`、`baseExchange.ts`、`precision.ts`）或歷史不明，所有受影響交易所都須加 `--execute` 實跑。
+只有其他啟用中的交易所持有其目前修訂版的有效實盤 `loop` 收據時，模擬收據才有效，實盤啟動時由 `assertStage` 再次核對。
 
 ## 環境
 
-`grok-arb-2gb`（Ubuntu 24.04，2 GB），帳號 `ubuntu`，Node `v24.24.0`，固定 IP `57.182.164.160`。禁跑 `npm run check` 或完整測試，以免 `tick_timeout`。冒煙只載入 `watch`、看板與閉環入口。`scripts/watch.ts $WATCH_ARGS` 讀 `shared/.env` 和 `shared/watch.env`。
+`grok-arb-2gb`（Ubuntu 24.04，2 GB），帳號 `ubuntu`，Node `v24.24.0`，固定 IP `57.182.164.160`。
+禁跑 `npm run check` 或完整測試，以免 `tick_timeout`。
+冒煙只載入 `watch`、看板與閉環入口。`scripts/watch.ts $WATCH_ARGS` 讀 `shared/.env` 和 `shared/watch.env`。
 
 ```sh
 WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1,2 --usd 50 --min-edge-bps 50 \
@@ -16,7 +24,8 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 多走廊隔 3 秒啟動，逾時 60 秒（單所 30 秒），可設 `--tick-timeout-sec 90`。KuCoin 回充用 `--return-sui-to-cex`。
 
-`scripts/deploy-vps.sh` 支援 `[<sha>]`、`--prepare-only [<sha>]`、`--dry-run`、`--dry-run-local`、`--status`、`--rollback [<sha>] [--force]`。
+`scripts/deploy-vps.sh` 支援 `[<sha>]`、
+`--prepare-only [<sha>]`、`--dry-run`、`--dry-run-local`、`--status`、`--rollback [<sha>] [--force]`。
 `--prepare-only` 印出預備版本路徑供 replay 使用，再以相同 SHA 執行一般部署即可切換。
 `--dry-run` 回 0 仍須看報告。
 
@@ -57,7 +66,12 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 各所首筆 Path 2 記兩筆 `digest`、gas、入帳時間（UTC+8）。第二筆須符 `walletTxId`／`recordId`，異常停該所 Path 2 並回報。
 
-閉環預設 `ledger/closed-loop/<venue>.jsonl`，禁進 git。`--ledger` 優先於 `CLOSED_LOOP_LEDGER_DIR`（限絕對路徑）。看板預設讀取並去重閉環帳本，損益另列，保留 `--include-closed-loops` 相容舊指令。自訂用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>`。
+`depositCreditTimeoutMin` 是入帳告警門檻，KuCoin 30 分鐘、Gate 與 Bitget 15 分鐘、Bybit 與 MEXC 10 分鐘。
+調整前以同一筆交易的 digest 核對帳本提交時間與交易所入帳時間，按交易所留存延遲樣本。逾時只告警，禁止據此重送。
+
+閉環預設 `ledger/closed-loop/<venue>.jsonl`，禁進 git。`--ledger` 優先於 `CLOSED_LOOP_LEDGER_DIR`（限絕對路徑）。
+看板預設讀取並去重閉環帳本，損益另列，保留 `--include-closed-loops` 相容舊指令。
+自訂用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>`。
 
 ## 回滾
 
@@ -85,14 +99,21 @@ sudo systemctl restart dex-arb-dashboard.{path,timer}
 systemctl status --no-pager dex-arb-dashboard.{path,timer}
 ```
 
-`.path` 閒置為 `waiting`。`PathExists` 須符 `LEDGER_DIR`。回滾至無標記版前執行 `sudo systemctl disable --now dex-arb-dashboard.path`，保留 `timer`。
+`.path` 閒置為 `waiting`。`PathExists` 須符 `LEDGER_DIR`。
+回滾至無標記版前執行 `sudo systemctl disable --now dex-arb-dashboard.path`，保留 `timer`。
 
 - 看板合併交易與狀態變更事件，心跳不觸發發布（`tests/dashboard-events.test.ts`）。
-- 匯出、抓取、推送限 40、20、25 秒，含等待限 180 秒。只推三個公開檔與遠端原有 `.github/`，禁止洩密。`main` 未變才推單一提交，失敗下輪重抓，禁止強推。相同略過，遠端確認才記 `DASHBOARD_DIR/.published`，重同步先移走再啟動。遠端已有提交但缺少紀錄時也會拒絕發布。遇 `dashboard_remote_unknown` 須核對來源與內容，確認可覆蓋才將完整 SHA 獨行追加至 `DASHBOARD_DIR/.published-commits`。
-- `journalctl -u dex-arb-dashboard.service` 查 `dashboard_export_seconds`、`total_seconds`。核對 `status.json` 版本、`watch.complete`、`oldest`、`missing` 與 `watch.scans`。查 `operations.corridors[].state` 和 `reason`。
+- 匯出、抓取、推送限 40、20、25 秒，含等待限 180 秒。只推三個公開檔與遠端原有 `.github/`，禁止洩密。
+  `main` 未變才推單一提交，失敗下輪重抓，禁止強推。相同略過，遠端確認才記 `DASHBOARD_DIR/.published`，重同步先移走再啟動。
+  遠端已有提交但缺少紀錄時也會拒絕發布。
+  遇 `dashboard_remote_unknown` 須核對來源與內容，確認可覆蓋才將完整 SHA 獨行追加至 `DASHBOARD_DIR/.published-commits`。
+- `journalctl -u dex-arb-dashboard.service` 查 `dashboard_export_seconds`、`total_seconds`。
+  核對 `status.json` 版本、`watch.complete`、`oldest`、`missing` 與 `watch.scans`。
+  查 `operations.corridors[].state` 和 `reason`。
 異常只停看板 `path`、`timer`。
 
-金鑰為 `/opt/dex-arb/shared/dashboard_deploy_key`。複製 `deploy/dashboard-pages.yml` 至看板庫 `.github/workflows/pages.yml`，在 `main` 觸發 Pages 的 `workflow_dispatch`。
+金鑰為 `/opt/dex-arb/shared/dashboard_deploy_key`。複製 `deploy/dashboard-pages.yml` 至看板庫 `.github/workflows/pages.yml`，
+在 `main` 觸發 Pages 的 `workflow_dispatch`。
 
 ### 本機預覽
 

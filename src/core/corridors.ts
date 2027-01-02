@@ -17,6 +17,7 @@ export interface Corridor {
         marketSharing?: 'loadMarkets' | 'fetchSpotMarkets'
         spotMarketsOnly?: boolean
     }
+    depositCreditTimeoutMin: number
     adapterRevision: number
     id: string
     exchange: string
@@ -49,6 +50,7 @@ export function catalog(dir = root): readonly Readonly<Corridor>[] {
             !['public','missing_or_estimated'].includes(a.preview?.withdrawal) ||
             a.marketSharing !== undefined && !['loadMarkets','fetchSpotMarkets'].includes(a.marketSharing) ||
             [a.useFetchSpotMarkets, a.spotMarketsOnly].some(x => x !== undefined && typeof x !== 'boolean') ||
+            !Number.isFinite(c.depositCreditTimeoutMin) || c.depositCreditTimeoutMin <= 0 ||
             !Number.isSafeInteger(c.adapterRevision) || c.adapterRevision < 1 ||
             ![c.id, c.exchange, c.chain, c.account, c.wallet].every(validId) || file !== c.id + '.json' ||
             (c.enabled !== undefined && typeof c.enabled !== 'boolean') ||

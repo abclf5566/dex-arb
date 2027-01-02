@@ -1,3 +1,5 @@
+import { dirname } from 'node:path'
+import { startAssetWatchdog } from '../src/ops/assetWatchdog.ts'
 import { parseArgs } from 'node:util'
 import { createPriorityLimiter } from '../src/core/priorityLimiter.ts'
 import { coordinatorWait, streamCoordinator } from '../src/execution/corridor/streamCoordinator.ts'
@@ -89,6 +91,8 @@ async function main() {
     const { aftermathConcurrency } = streamLimits(values)
     const limiter = createPriorityLimiter({ serviceLimits: { aftermath: aftermathConcurrency } })
     const streamRouter = streamCoordinator(profiles.length, { waitMs: coordinatorWaitMs, limiter })
+    const stop = mode === 'live' && !args.includes('--preflight')
+        ? startAssetWatchdog(dirname(ledgerFor(profiles[0]))) : undefined
     const results = await supervise(profiles, async corridor => {
         try {
             const delay = startupDelayMs(profiles.indexOf(corridor))
@@ -107,7 +111,7 @@ async function main() {
             console.error(JSON.stringify({ event: 'corridor_paused', corridor: corridor.id, reason }))
         }
         return false
-    })
+    }).finally(stop)
     streamRouter.stop()
     const passed = results.filter(result => result.status === 'fulfilled' && result.value).length
     if (!passed || (args.includes('--preflight') && passed < results.length)) process.exitCode = 2

@@ -6,20 +6,20 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join, resolve } from 'node:path'
 import { assertNoSecrets, buildDashboardStatus, type DashboardInput } from '../src/dashboard/exportStatus.ts'
 import type { LedgerRecord } from '../src/core/ledger.ts'
-import { resolveCommit } from '../scripts/export-dashboard.ts'
-
+import { exportDashboard, resolveCommit } from '../scripts/export-dashboard.ts'
 // 2026-12-27 12:00:00 UTC+8
 const NOW = Date.UTC(2026, 11, 27, 4, 0, 0)
 const HOUR = 3600000
 const row = (x: Partial<LedgerRecord> & { tradeId: string }): LedgerRecord =>
     ({ path: 1, symbol: 'CETUS', usd: 10, dryRun: false, at: NOW, state: 'settled', ...x })
 const lines = (rows: LedgerRecord[]) => rows.map(r => JSON.stringify(r)).join('\n') + '\n'
-
 function fixture(): DashboardInput {
     const kucoin: LedgerRecord[] = [
         row({ tradeId: 'k1', at: NOW - 3 * HOUR, state: 'planned' }),
-        row({ tradeId: 'k1', at: NOW - 2 * HOUR, realizedUsd: 0.5, realizedBps: 50, edgeBps: 80, reference: 'CzPqnUJ9bFE6sevYUX1rKexV3K67Rs1HmocaJPBrwufV',
-            disposition: 'return_to_cex', after: { usdt: '120500000000000000000', sui: '4500000000', kucoinSui: '2000000000000000000', token: '0', target: '0' } }),
+        row({ tradeId: 'k1', at: NOW - 2 * HOUR, realizedUsd: 0.5, realizedBps: 50, edgeBps: 80,
+            reference: 'CzPqnUJ9bFE6sevYUX1rKexV3K67Rs1HmocaJPBrwufV',
+            disposition: 'return_to_cex',
+            after: { usdt: '120500000000000000000', sui: '4500000000', kucoinSui: '2000000000000000000', token: '0', target: '0' } }),
         row({ tradeId: 'k2', path: 2, symbol: 'DEEP', at: NOW - 26 * HOUR, realizedUsd: -0.2, realizedBps: -20,
             after: { usdt: '100000000000000000000', sui: '4000000000', token: '0', target: '0' } }),
         row({ tradeId: 'k3', at: NOW - HOUR, state: 'aborted', reason: 'edge_or_slippage' }),
@@ -38,7 +38,6 @@ function fixture(): DashboardInput {
         ledgers: [{ corridorId: 'kucoin-sui', rows: kucoin }, { corridorId: 'gate-sui', rows: gate }],
     }
 }
-
 test('dashboard aggregates ledger snapshot capital, operations, 14-day series and recent trades', () => {
     const s = buildDashboardStatus(fixture())
     assert.equal(s.schemaVersion, 1)
@@ -51,7 +50,6 @@ test('dashboard aggregates ledger snapshot capital, operations, 14-day series an
     assert.equal(s.capital.wallet.address, '0x' + '2b'.repeat(32))
     assert.equal(s.capital.suiPriceUsd, null)
     assert.equal(s.capital.totalUsd, null)
-
     const o = s.operations
     assert.equal(o.manualReconcileRequired, true)
     assert.equal(o.inFlightCount, 1)
@@ -64,14 +62,12 @@ test('dashboard aggregates ledger snapshot capital, operations, 14-day series an
     assert.equal(o.avgRealizedBps, 13.33)
     assert.deepEqual(o.corridors.map(c => [c.corridorId, c.manualReconcileRequired, c.inFlightCount, c.settledCount]),
         [['kucoin-sui', false, 0, 3], ['gate-sui', true, 1, 0]])
-
     assert.equal(s.dailySeries.length, 14)
     assert.equal(s.dailySeries[13].date, '2026-12-27')
     assert.equal(s.dailySeries[0].date, '2026-12-14')
     assert.deepEqual(s.dailySeries[13], { date: '2026-12-27', trades: 4, settled: 1, realizedUsd: 0.5, volumeUsd: 40 })
     assert.deepEqual(s.dailySeries[12], { date: '2026-12-26', trades: 1, settled: 1, realizedUsd: -0.2, volumeUsd: 10 })
     assert.equal(s.dailySeries.reduce((n, d) => n + d.trades, 0), 5)
-
     assert.deepEqual(s.recentTrades.map(t => t.tradeId), ['g1', 'k3', 'k1', 'g2', 'k2', 'k4'])
     const k1 = s.recentTrades.find(t => t.tradeId === 'k1')!
     assert.deepEqual(k1, {
@@ -83,10 +79,9 @@ test('dashboard aggregates ledger snapshot capital, operations, 14-day series an
     assert.equal(g1.corridorId, 'gate-sui')
     assert.ok(g1.reason && !g1.reason.includes('abc') && g1.reason.length <= 80)
     assert.ok(!JSON.stringify(s).includes('"dry"'))
-    assert.deepEqual(Object.keys(s).sort(), ['capital', 'commit', 'dailySeries', 'generatedAt', 'generatedAtTaipei', 'operations',
-        'recentTrades', 'schemaVersion', 'service'])
+    assert.deepEqual(Object.keys(s).sort(), ['alerts', 'capital', 'commit', 'dailySeries', 'generatedAt', 'generatedAtTaipei',
+        'operations', 'recentTrades', 'schemaVersion', 'service'])
 })
-
 test('dashboard prefers live balances and caps recent trades at 50 newest first', () => {
     const input = fixture()
     input.live = { suiPriceUsd: 2, walletSui: 10, venues: { kucoin: { usdt: 200, sui: 3 }, gate: { usdt: 60 } } }
@@ -97,7 +92,6 @@ test('dashboard prefers live balances and caps recent trades at 50 newest first'
     assert.equal(s.capital.totalUsd, 200 + 60 + (3 + 1 + 10) * 2)
     input.live = { suiPriceUsd: 2, walletSui: 10, venues: { kucoin: { usdt: 200, sui: 3 }, gate: { usdt: 60, sui: 0 } } }
     assert.equal(buildDashboardStatus(input).capital.balanceSource, 'live')
-
     const many = Array.from({ length: 60 }, (_, i) => row({ tradeId: 'm' + i, realizedUsd: 0, at: NOW - i * 60000 }))
     const capped = buildDashboardStatus({ now: NOW, ledgers: [{ corridorId: 'kucoin-sui', rows: many }] })
     assert.equal(capped.recentTrades.length, 50)
@@ -105,7 +99,6 @@ test('dashboard prefers live balances and caps recent trades at 50 newest first'
     assert.equal(capped.recentTrades[49].tradeId, 'm49')
     assert.equal(capped.operations.manualReconcileRequired, false)
 })
-
 test('assertNoSecrets blocks secret values and patterns but allows public addresses and digests', () => {
     const safe = JSON.stringify(buildDashboardStatus(fixture()))
     assert.doesNotThrow(() => assertNoSecrets(safe, [], {}))
@@ -113,7 +106,9 @@ test('assertNoSecrets blocks secret values and patterns but allows public addres
     assert.throws(() => assertNoSecrets('{"x":"fixture-secret-value-123"}', [], env), /dashboard_secret_leak_blocked/)
     assert.throws(() => assertNoSecrets('{"x":"extra-secret-abcdef"}', ['extra-secret-abcdef'], {}), /dashboard_secret_leak_blocked/)
     assert.doesNotThrow(() => assertNoSecrets('{"x":"short"}', [], { GATE_API_KEY: 'short' }))
+    assert.throws(() => assertNoSecrets('hook-fixture', [], { DISCORD_WEBHOOK_URL: 'hook-fixture' }), /dashboard_secret_leak/)
     const leaks = [
+        ...['discord.com', 'discordapp.com'].map(host => 'https://' + host + '/api/webhooks/fixture'),
         'sui' + 'privkey1' + 'q'.repeat(30),
         '-----BEGIN ' + 'PRIVATE KEY-----',
         'gh' + 'o_' + 'A'.repeat(36),
@@ -125,7 +120,15 @@ test('assertNoSecrets blocks secret values and patterns but allows public addres
     for (const ok of ['0x' + '2b'.repeat(32), '7zwYZmqdzbfq7jgYUjNcq2voTEFm8MjeMrhnGVhHJhrA', 'sk-short'])
         assert.doesNotThrow(() => assertNoSecrets(JSON.stringify({ ok }), [], {}), ok)
 })
-
+test('cached dashboard refresh publishes alert-only changes', async t => {
+    const dir = withTempDir('alerts-', t), out = join(dir, 'status.json')
+    const args = ['--watch-snapshot', '--out', out, '--ledger-dir', dir]
+    assert.deepEqual((await exportDashboard(args)).alerts, { redFlag: false, items: [] })
+    const alert = { event: 'reconcile_drift', corridorId: 'all', at: Date.now(), diffUsd: 2 }
+    writeFileSync(join(dir, 'watchdog-alerts.jsonl'), JSON.stringify(alert) + '\n')
+    await exportDashboard(args)
+    assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).alerts, { redFlag: true, items: [alert] })
+})
 test('export CLI writes status.json atomically from a fixture ledger without live calls', t => {
     const dir = withTempDir('dashboard-', t)
     const input = fixture()
@@ -145,10 +148,10 @@ test('export CLI writes status.json atomically from a fixture ledger without liv
     assert.equal(run('--out', out, '--bogus').status, 1)
     assert.ok(existsSync(out))
 })
-
 test('export CLI refuses to write when the ledger reason leaks an environment secret', t => {
     const dir = withTempDir('dashboard-', t)
-    writeFileSync(join(dir, 'kucoin-sui-exec.jsonl'), lines([row({ tradeId: 'leak', state: 'failed', reason: 'boom fixture-gh-token-xyz' })]))
+    writeFileSync(join(dir, 'kucoin-sui-exec.jsonl'), lines([
+        row({ tradeId: 'leak', state: 'failed', reason: 'boom fixture-gh-token-xyz' })]))
     const out = join(dir, 'status.json')
     const result = runLocal(process.execPath, [resolve('scripts/export-dashboard.ts'), '--out', out, '--ledger-dir', dir],
         { cwd: dir, env: { PATH: process.env.PATH ?? '', HOME: dir, GH_TOKEN: 'fixture-gh-token-xyz' } })
@@ -157,14 +160,12 @@ test('export CLI refuses to write when the ledger reason leaks an environment se
     assert.ok(!result.stderr.includes('fixture-gh-token-xyz'))
     assert.equal(existsSync(out), false)
 })
-
 test('dashboard page is static, dependency free and renders untrusted text safely', () => {
     const html = readFileSync(resolve('dashboard/index.html'), 'utf8')
     assert.doesNotMatch(html, /<script[^>]+src=|<link[^>]+stylesheet|https?:\/\/[^"']*cdn/i)
     assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|document\.write/)
     assert.match(html, /fetch\('\.\/status\.json', \{ cache: 'no-cache' \}/)
 })
-
 test('export CLI runs through a symlinked release path such as /opt/dex-arb/current', t => {
     const dir = withTempDir('dashboard-', t)
     const input = fixture()
@@ -181,7 +182,6 @@ test('export CLI runs through a symlinked release path such as /opt/dex-arb/curr
     assert.deepEqual(s.capital.venues.kucoin, { usdt: 120.5, sui: 2 })
     assert.match(s.commit ?? '', /^[0-9a-f]{7,40}$/)
 })
-
 test('resolveCommit falls back to a hex release directory name when git is unavailable', t => {
     const dir = withTempDir('dashboard-', t)
     const short = join(dir, 'd3c0eb0')
@@ -205,7 +205,6 @@ test('resolveCommit falls back to a hex release directory name when git is unava
     assert.equal(resolveCommit(link), 'd3c0eb0')
     assert.match(resolveCommit() ?? '', /^[0-9a-f]{7,40}$/)
 })
-
 test('corridor run state is exported and the dashboard shows it', () => {
     const input = fixture()
     const s = buildDashboardStatus({ ...input, states: { 'gate-sui': { state: 'skipped', reason: 'gate_credentials_missing' } } })
