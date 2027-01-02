@@ -64,15 +64,13 @@ test('snapshot writes retain material changes but only readiness and transfer ch
     const updated = tick(now)
     updated.price = 2.01
     updated.funds.accounts[0].available = '12.01'
-    now += 1000
-    await write(updated)
-    assert.equal(at(), now)
-    check(false)
-    updated.funds.balance++
-    now += 1000
-    await write(updated)
-    assert.equal(at(), now)
-    check(false)
+    for (const change of ['account balance', 'fund balance']) {
+        if (change === 'fund balance') updated.funds.balance++
+        now += 1000
+        await write(updated)
+        assert.equal(at(), now, 'case: ' + change)
+        check(false)
+    }
     now += 1000
     await write({ ...updated, scanned: 17 })
     assert.equal(readSnapshots(root, [c], now).watch.scans[c.id].scanned, 17)

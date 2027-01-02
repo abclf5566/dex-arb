@@ -1,5 +1,5 @@
-import { inTempDir, withTempDir, restoreAfter } from './tempDir.ts'
-import test, { type TestContext } from 'node:test'
+import { inTempDir, withTempDir, isolateUpgrade } from './tempDir.ts'
+import test from 'node:test'
 import assert from 'node:assert/strict'
 import { runLocal } from './runLocal.ts'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -13,8 +13,7 @@ import { appendTransition } from '../src/core/ledger.ts'
 import { liveLimits } from '../src/execution/corridor/riskGuard.ts'
 import { runWatchLoop, type WatchDeps } from '../src/execution/corridor/watch.ts'
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
-import { advance, corridorRevision, acceptChecks, assertStage, checkProof, mergeLoopPaths, releaseSha,
-    rolloutMode } from '../src/core/rollout.ts'
+import { advance, corridorRevision, acceptChecks, assertStage, checkProof, mergeLoopPaths, releaseSha, rolloutMode } from '../src/core/rollout.ts'
 
 const sha = 'abcdef1' + '0'.repeat(33)
 const ok = { config: () => true, credentials: () => true }
@@ -116,14 +115,8 @@ test('rollout loads shared env directly or via the release link without overridi
 
 const policy = { enabled: true, owner, reserve: 500000000n }
 const previous = (c = primary) => ({ ...c, adapterRevision: c.adapterRevision - 1 })
-function isolate(t: TestContext) {
-    inTempDir(t, 'upgrade-')
-    restoreAfter(t, ['ARB_TOTAL_USD_CENTS'])
-    delete process.env.ARB_TOTAL_USD_CENTS
-}
-
 test('only valid loop evidence bound to the owner and API key permits canary', t => {
-    isolate(t)
+    isolateUpgrade(t)
     const mode = () => rolloutMode(primary, owner)
     assert.throws(mode, /rollout_required_loop/)
     advance(primary, 'checks', { passed: true })
@@ -144,7 +137,7 @@ test('only valid loop evidence bound to the owner and API key permits canary', t
 })
 
 test('canary caps both watch and allocation budgets at the venue leg limit', t => {
-    isolate(t)
+    isolateUpgrade(t)
     for (const [c, limit] of [[primary, 250], [corridorFor('gate'), 500]] as const) {
         isolatedRollout(t, previous(c))
         assert.deepEqual(liveLimits(c, policy, 10), { limit: Math.min(1000, limit * 2), perTradeLimit: limit, normalLimit: 1000, source: 'watch_usd', rollout: 'canary' })
@@ -155,7 +148,7 @@ test('canary caps both watch and allocation budgets at the venue leg limit', t =
 })
 
 test('watch stays capped when idle, halts on failure and restores full size after both paths settle', async t => {
-    isolate(t)
+    isolateUpgrade(t)
     isolatedRollout(t, previous())
     const target = KUCOIN_SUI_TARGETS[0], sizes: number[] = [], events: { event: string; limitCents: number }[] = []
     let fail = true

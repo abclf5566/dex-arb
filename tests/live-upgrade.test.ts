@@ -1,15 +1,14 @@
-import { loopPolicy } from '../src/core/corridors.ts'
-import { inTempDir, restoreAfter } from './tempDir.ts'
-import test, { type TestContext } from 'node:test'
+import { mockWallets } from './walletFixture.ts'
+import { loopPolicy, ledgerFor } from '../src/core/corridors.ts'
+import { isolateUpgrade } from './tempDir.ts'
+import test from 'node:test'
 import assert from 'node:assert/strict'
-import fs, { existsSync, writeFileSync } from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isolatedRollout } from './rolloutFixture.ts'
 import { watchArgs } from '../scripts/watch.ts'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
 import { primary, corridorFor } from '../src/adapters/index.ts'
-import { ledgerFor } from '../src/core/corridors.ts'
 import { advance } from '../src/core/rollout.ts'
 import { liveLimits, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/corridor/riskGuard.ts'
 import { session } from '../src/execution/corridor/engineSetup.ts'
@@ -17,12 +16,6 @@ import { session } from '../src/execution/corridor/engineSetup.ts'
 const ledger = ledgerFor(primary)
 const args = ['--usd','10','--live','--confirm-live','--paths','1,2','--proxy','direct','--return-sui-to-cex']
 const policy = { enabled: true, owner: defaults.whitelistedSuiAddress, reserve: 500000000n }
-function isolate(t: TestContext) {
-    inTempDir(t, 'upgrade-')
-    restoreAfter(t, ['ARB_TOTAL_USD_CENTS'])
-    delete process.env.ARB_TOTAL_USD_CENTS
-}
-
 test('legacy service arguments accept only the canonical single-corridor ledger', () => {
     for (const form of [['--ledger', ledger], ['--ledger=' + ledger]]) {
         assert.deepEqual(watchArgs(['--watch', ...args, ...form]), ['--watch', ...args])
@@ -32,7 +25,7 @@ test('legacy service arguments accept only the canonical single-corridor ledger'
         assert.throws(() => watchArgs([...args, ...bad]))
 })
 test('established pair keeps the original watch amount after resizing, including the execution gate', t => {
-    isolate(t)
+    isolateUpgrade(t)
     assert.throws(()=>liveLimits(primary,policy,10),/rollout_required_loop/)
     isolatedRollout(t)
     const canary = liveLimits({ ...primary, adapterRevision: 1 }, policy, 10)
@@ -54,16 +47,11 @@ test('established pair keeps the original watch amount after resizing, including
     }
 })
 test('new deployments, changed identities and incomplete or corrupt receipts cannot inherit live access', t => {
-    isolate(t)
+    isolateUpgrade(t)
     const wallets = [primary.wallet, 'other'].map(walletId => ({
         walletId, chain: 'sui', enabled: true, publicAddress: policy.owner
     }))
-    const read = fs.readFileSync
-    const mock = t.mock.method(fs, 'readFileSync', (path: unknown, ...args: unknown[]) =>
-        path instanceof URL && path.pathname.split('/').at(-1) === 'wallets.json'
-            ? JSON.stringify({ wallets }) : Reflect.apply(read, fs, [path, ...args]))
-    syncBuiltinESMExports()
-    t.after(() => { mock.mock.restore(); syncBuiltinESMExports() })
+    mockWallets(t, wallets)
     assert.throws(() => liveLimits({ ...primary, chain: 'other' }, policy, 10), /wallet_not_registered/)
     for (const change of [{ id: 'new' }, { exchange: 'other' }, { account: 'other' }, { wallet: 'other' }, { adapterRevision: 1 }])
         assert.throws(() => liveLimits({ ...primary, ...change }, policy, 10), /rollout_required_loop/)
@@ -75,7 +63,7 @@ test('new deployments, changed identities and incomplete or corrupt receipts can
     assert.throws(() => liveLimits(primary, policy, 10), /rollout_required_loop/)
 })
 test('preflight uses live validation without taking locks, scanning or dispatching', async t => {
-    isolate(t)
+    isolateUpgrade(t)
     let calls = 0
     const options = { loadPolicy: () => policy, discoverTargets: async () => { calls++; return [] } }
     const validate = (...extra: string[]) => runCli(watchArgs([...args, '--preflight', ...extra]), options)
@@ -95,7 +83,7 @@ test('preflight uses live validation without taking locks, scanning or dispatchi
 })
 
 test('both venues enforce their own rollout and use the same capital policy',t=>{
-    isolate(t)
+    isolateUpgrade(t)
     const gate=corridorFor('gate')
     isolatedRollout(t)
     assert.throws(()=>liveLimits(gate,policy,100),/rollout_required_loop/)

@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BASELINE_LOOP_CORRIDORS, corridorRunState, corridorStages, evaluateStages, idleProblems,
-    idleScope, receiptStage } from '../src/ops/deployStage.ts'
+import { BASELINE_LOOP_CORRIDORS, corridorRunState, corridorStages, evaluateStages, idleProblems, idleScope, receiptStage } from '../src/ops/deployStage.ts'
 
 const tick = (corridor: string, extra: object = {}) => ({ event: 'watch_tick', corridor, ready: true, mode: 'live', scanned: 20, ...extra })
 const three = (corridor: string, extra: object = {}) => [tick(corridor, extra), tick(corridor, extra), tick(corridor, extra)]

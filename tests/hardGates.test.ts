@@ -1,7 +1,7 @@
 import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { scanTextForSecrets, typescriptOnly } from '../scripts/verify-hard-gates.ts'
+import { scanTextForSecrets, typescriptOnly, docsAndRoadmapSync, docsGate, moduleSizeAndReadability, archiveBoundary, liveConfigIndependentTests } from '../scripts/verify-hard-gates.ts'
 
 const hex = '0x' + 'a'.repeat(64)
 for (const [rule, sample] of [
@@ -25,8 +25,8 @@ test('public addresses and safe logs', () => {
     assert.deepEqual(scanTextForSecrets(input, 'file'), [])
 })
 
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
 
 test('TypeScript-only gate rejects .mjs in src, tests and scripts', async t => {
   const root = withTempDir('typescript-', t)
@@ -41,10 +41,7 @@ test('TypeScript-only gate rejects .mjs in src, tests and scripts', async t => {
   }
 })
 
-import { docsAndRoadmapSync, docsGate, moduleSizeAndReadability, archiveBoundary, liveConfigIndependentTests } from '../scripts/verify-hard-gates.ts'
 import { docsChangeSync } from '../scripts/maintenance-gates.ts'
-import { dirname } from 'node:path'
-import { readFileSync } from 'node:fs'
 
 function fixture(t: import('node:test').TestContext) {
   const root = withTempDir('gate-', t)

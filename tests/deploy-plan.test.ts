@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { expectedScanned as defaults } from '../src/ops/deployStage.ts'
-import { checkRelease, dashboardProblem, evaluateService, idleBlockers, parseEvents,
-    parseScanned, sharedModules, rollbackGate } from '../src/ops/deployPlan.ts'
+import { checkRelease, dashboardProblem, evaluateService, idleBlockers, parseEvents, parseScanned, sharedModules, rollbackGate } from '../src/ops/deployPlan.ts'
 import type { LedgerRecord } from '../src/core/ledger.ts'
 
 const row = (tradeId: string, state: string, extra: object = {}) => ({ tradeId, state, dryRun: false, ...extra }) as unknown as LedgerRecord

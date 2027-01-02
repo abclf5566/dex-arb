@@ -8,8 +8,7 @@ import * as exec from '../src/execution/corridor/index.ts';
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts';
 const defaults = exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG;
 const { request, target, publicClients } = makeNavxMarket({ asks: [[.01, 1000], [.010243, 100000]], output: 10360900000n })
-import {computeDynamicSlippage as compute, formatExecutionDiagnostics, parseExecutionDiagnostics}
-    from '../src/core/dynamicSlippage.ts'
+import {computeDynamicSlippage as compute, formatExecutionDiagnostics, parseExecutionDiagnostics} from '../src/core/dynamicSlippage.ts'
 
 test('budget and outward tick rounding',()=>{
     for(const [edge,b,k,d] of [[50,35,17,18],[347,242,121,121],[1000,300,150,150]]){

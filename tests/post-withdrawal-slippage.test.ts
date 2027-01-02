@@ -2,8 +2,7 @@ import { wrapMock } from './mockFixture.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { MAX_SELL_ORDERS } from '../src/cex/orders.ts'
-import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify,
-    type Dependencies } from '../src/execution/corridor/index.ts'
+import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify, type Dependencies } from '../src/execution/corridor/index.ts'
 import { POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS, unwindFloor, unwindSwap } from '../src/execution/corridor/unwindSlippage.ts'
 import { fixture, first, second, sui, address, owner } from './closedLoopFixture.ts'
 
@@ -92,22 +91,19 @@ test('configured unwind tolerance is bounded by the 5000 bps empty-pool cap', as
         /invalid_limits/)
 })
 
-for (const [label, bid] of [['1 tick', 0.6999], ['5 ticks', 0.6995], ['50 bps', 0.6965], ['100 bps', 0.693]] as const) {
-    test('Path 1 SUI-USDT sell-back after ' + label + ' drift fills with a market sell', async t => {
+for (const [label, bid] of [
+    ['after 1 tick drift', 0.6999], ['after 5 tick drift', 0.6995], ['after 50 bps drift', 0.6965], ['after 100 bps drift', 0.693],
+    ['while the fresh bid stays above the planned limit', undefined]
+] as const) {
+    test('Path 1 SUI-USDT sell-back uses a market sell ' + label, async t => {
         const f = setup(t, 0, bid)
         const result = await executePath1(atomic, f.deps)
-        assert.equal(result.state, 'settled', result.detail ?? result.reason)
+        assert.equal(result.state, 'settled', 'case: ' + label + ': ' + (result.detail ?? result.reason ?? ''))
         const sell = f.sells().find(x => x.symbol === 'SUI-USDT')!
-        assert.deepEqual([sell.type, sell.price, sell.timeInForce], ['market', undefined, undefined])
+        assert.deepEqual([sell.type, sell.price], ['market', undefined], 'case: ' + label)
+        if (bid !== undefined) assert.equal(sell.timeInForce, undefined, 'case: ' + label)
     })
 }
-
-test('Path 1 SUI-USDT sell-back uses a market sell while the fresh bid stays above the planned limit', async t => {
-    const f = setup(t, 0)
-    assert.equal((await executePath1(atomic, f.deps)).state, 'settled')
-    const sell = f.sells().find(x => x.symbol === 'SUI-USDT')!
-    assert.deepEqual([sell.type, sell.price], ['market', undefined])
-})
 
 for (const mode of ['partial', 'unknown'] as const) {
     test('Path 2 thin book: ' + mode + ' sale stops before SUI buy-back and is never resubmitted', async t => {
@@ -173,12 +169,13 @@ test('Path 2 post-deposit token sell fills with a market sell on a moderate fres
     assert.deepEqual([sell.type, sell.price], ['market', undefined])
 })
 
+const plan = { amount: 1000n, minimumOutputRaw: 10n, quote: { coinOutRaw: 1_000_000n }, coinIn: 'a', coinOut: sui, dexSlippageBps: 20 }
+const fresh = (out: bigint) => ({ fetchAftermathQuote: async () => ({ coinOutRaw: out, protocols: [], completeRoute: route(out) }) })
+
 test('unwind floor and fresh-route minimum follow the specified bounds', async () => {
-    const plan = { amount: 1000n, minimumOutputRaw: 10n, quote: { coinOutRaw: 1_000_000n }, coinIn: 'a', coinOut: sui, dexSlippageBps: 20 }
     assert.equal(unwindFloor(plan, 1000n, 200), 980_000n)
     assert.equal(unwindFloor({ ...plan, minimumOutputRaw: 990_000n }, 1000n, 200), 990_000n)
     assert.equal(unwindFloor(plan, 500n, 200), 490_000n)
-    const fresh = (out: bigint) => ({ fetchAftermathQuote: async () => ({ coinOutRaw: out, protocols: [], completeRoute: route(out) }) })
     const ok = await unwindSwap(plan, 1000n, 200, fresh(990_000n))
     assert.equal(ok.minOutRaw, 988_020n)
     // An unchanged fresh quote keeps the entry DEX buffer (20 bps) below itself.
@@ -187,8 +184,6 @@ test('unwind floor and fresh-route minimum follow the specified bounds', async (
 })
 
 test('Path 1 unwind logs the fresh quote, floor and entry slippage on proceed and on slippage_exceeded', async t => {
-    const plan = { amount: 1000n, minimumOutputRaw: 10n, quote: { coinOutRaw: 1_000_000n }, coinIn: 'a', coinOut: sui, dexSlippageBps: 20 }
-    const fresh = (out: bigint) => ({ fetchAftermathQuote: async () => ({ coinOutRaw: out, protocols: [], completeRoute: route(out) }) })
     const lines: string[] = []
     t.mock.method(console, 'error', (line: string) => { lines.push(line) })
     assert.equal(POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS, 5000)

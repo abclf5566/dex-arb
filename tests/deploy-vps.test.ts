@@ -4,10 +4,7 @@ import test, {type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {execFileSync} from 'node:child_process'
-import {
-    lstatSync, chmodSync, renameSync, existsSync, mkdirSync, readlinkSync, realpathSync,
-    symlinkSync, readFileSync, rmSync, statSync, writeFileSync
-} from 'node:fs'
+import { lstatSync, chmodSync, renameSync, existsSync, mkdirSync, readlinkSync, realpathSync, symlinkSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import {dirname, join, resolve} from 'node:path'
 import {systemIo, type Io} from '../src/ops/deployHost.ts'
 import {sharedModules} from '../src/ops/deployPlan.ts'

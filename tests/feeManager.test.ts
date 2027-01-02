@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cachedRead, fixedFee, tradeRate } from '../src/cex/feeManager.ts'
+import { cachedRead, fixedFee, tradeRate, observeFees } from '../src/cex/feeManager.ts'
 import { kucoinFees } from '../src/cex/kucoinMarkets.ts'
-import { gateApi, gateFees } from '../src/cex/gateApi.ts'
+import { gateApi, gateFees, gateMarkets } from '../src/cex/gateApi.ts'
 
 test('expired fees are discarded, parallel consumers share one refresh, failures retry',async()=>{
     let now=0, count=0
@@ -43,7 +43,6 @@ test('Gate fee reader signs wallet endpoints and isolates SUI terms',async()=>{
 })
 
 import type {GateCall} from '../src/cex/gateApi.ts'
-import {gateMarkets} from '../src/cex/gateApi.ts'
 test('Gate isolates withdrawal fees by currency and rejects cross-chain fallback',async()=>{
     const sui={chain:'SUI',decimal:'9',is_tag:0,is_disabled:0,is_deposit_disabled:0,is_withdraw_disabled:0}
     const gate:GateCall=async<T>(path:string,query?:Record<string,string>,auth?:boolean)=>{
@@ -77,7 +76,6 @@ test('Gate execution reads fresh account terms every time',async()=>{
     for (const caseValue of [10, 20] as const) assert.equal((await api.market('SUI-USDT')).takerFeeBps,caseValue, 'case: ' + String(caseValue))
 })
 
-import {observeFees} from '../src/cex/feeManager.ts'
 test('fee diagnostics report changed terms and expose no other response fields',async()=>{
     const entries:string[]=[]
     let fee='0.05'

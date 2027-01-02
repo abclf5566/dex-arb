@@ -1,8 +1,8 @@
+import { mockWallets } from './walletFixture.ts'
 import { inTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import fs, { existsSync } from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
+import { existsSync } from 'node:fs'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
 import { appendTransition, type LedgerRecord } from '../src/core/ledger.ts'
 import { corridors, ledgerFor } from '../src/core/corridors.ts'
@@ -18,12 +18,7 @@ test('production CLI resumes a split Path 2 only with live confirmation and stop
         { walletId: 'sui-test-01', chain: 'sui', enabled: true, publicAddress: '0x' + 'ab'.repeat(32) },
         { walletId: 'sui-mexc-01', chain: 'sui', enabled: true, publicAddress: '0x' + 'cd'.repeat(32) }
     ]
-    const read = fs.readFileSync
-    const mock = t.mock.method(fs, 'readFileSync', (path: unknown, ...args: unknown[]) =>
-        path instanceof URL && path.pathname.split('/').at(-1) === 'wallets.json'
-            ? JSON.stringify({ wallets }) : Reflect.apply(read, fs, [path, ...args]))
-    syncBuiltinESMExports()
-    t.after(() => { mock.mock.restore(); syncBuiltinESMExports() })
+    mockWallets(t, wallets)
     const calls: string[] = []
     for (const c of corridors) {
         const row: LedgerRecord = { tradeId: 'trade-2', path: 2, symbol: 'DEEP', usd: 2, dryRun: false, at: Date.now(),

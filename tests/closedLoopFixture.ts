@@ -4,9 +4,7 @@ import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { withSuiLoop } from './suiLoopFixture.ts'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
-import {
-    appendTransition, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, type Dependencies, type Swap, type SuiAdapter
-} from '../src/execution/corridor/index.ts'
+import { appendTransition, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, type Dependencies, type Swap, type SuiAdapter } from '../src/execution/corridor/index.ts'
 import { normalizeSuiCoinType, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 import { suiMarket } from './suiSellFixture.ts'
 
