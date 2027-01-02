@@ -31,7 +31,7 @@ Path 2 首筆異常報 PM／老闆，停 `dex-arb-watch.service`，將 `shared/w
 |`corridor_paused`,`watch_rejected`|`reason`|
 |`live_switches_disabled`|開關與錢包|
 |`confirmation_required`|`--live` 須加 `--confirm-live`，禁用 `--dry-run`|
-|`rollout_required_*`,`missing_account_binding`|收據與綁定|
+|`missing_account_binding`|查錢包地址與該所 API 金鑰是否已設定|
 |`invalid_watch_budget`,`capital_not_configured`|`--usd` 或 `ARB_TOTAL_USD_CENTS`|
 |`watch_daemon_already_running`|另有 `watch`|
 |`tick_timeout`|`--tick-timeout-sec`(單所30、多所60秒)|
@@ -90,14 +90,16 @@ Path 2 首筆異常報 PM／老闆，停 `dex-arb-watch.service`，將 `shared/w
 
 unexpected_credit 只用 `createSuiAdapter(false)` 和公開地址模擬，以原路由跑 `verifyEffects`，核對 `balanceChanges`。未授權勿出清。
 
-## 驗收
+## 閉環
 
-|代碼|位置|
+`loop_request_rejected` 記錄檔名、路徑與原因。查拒絕佇列，確認未動款再決定是否重送。
+
+|代碼|處置|
 |---|---|
-|`unverified_order_miss`,`transfer_contract_unverified`,`deposit_readback_mismatch`,`dirty_checkout`,`local_checkout_required`,`run_from_release_root`|`scripts/rollout.ts`|
-|`invalid_total_usd`,`invalid_leg_usd`,`production_ledger_forbidden`|`closedLoopCapability.ts`|
-|`release_sha_unknown`,`invalid_check_proof`,`check_*_mismatch`,`check_config_invalid`,`incomplete_loop`,`unresolved_loop`,`invalid_rollout_evidence`|`src/core/rollout.ts`|
-|`unresolved_production_trade`,`invalid_live_loop`|`src/cli/closedLoopTest.ts`|
+|`invalid_total_usd`,`invalid_leg_usd`,`invalid_live_loop`|查走廊額度及交易所下限|
+|`deposit_readback_mismatch`|核對充值地址與合約|
+|`production_ledger_forbidden`,`live_ledger_override_forbidden`|核對隔離帳本路徑及連結|
+|`unresolved_loop`,`resume_state_mismatch`|查原交易與金額，依[續跑流程](execution-lifecycle.md#p2-續跑)處理|
 
 ## Path 1 更正
 

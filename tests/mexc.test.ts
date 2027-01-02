@@ -3,12 +3,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { maintenanceGates } from '../scripts/maintenance-gates.ts'
 import { corridorFor } from '../src/adapters/index.ts'
 import { type Transport } from '../src/cex/ccxtFactory.ts'
 import { ExchangeError } from '../src/cex/errors.ts'
 import { mexc, discoverMexc } from '../src/cex/mexc.ts'
-import { mexcApi, mexcMarkets, mexcPair, mexcSpotPairs, MEXC_STAGE2_PENDING, type MexcInvoke } from '../src/cex/mexcApi.ts'
+import { mexcApi, mexcMarkets, mexcPair, mexcSpotPairs, type MexcInvoke } from '../src/cex/mexcApi.ts'
 import { catalog } from '../src/core/corridors.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 
@@ -261,10 +260,8 @@ test('MEXC is enabled for watch with its full wallet allocation', () => {
     assert.equal(profile.allocationBps, 10000)
 })
 
-test('Stage 2 confirmations clear the gate and the catalog still rejects non-boolean enabled', t => {
-    assert.deepEqual(MEXC_STAGE2_PENDING, { suiNetwork: false, missCodes: false })
+test('corridor catalog rejects non-boolean enabled', t => {
     const dir = withTempDir('mexc-gate-', t)
-    assert.ok(maintenanceGates(dir).some(([name]) => name === 'MEXC Stage 2 confirmation'))
     writeFileSync(join(dir, 'mexc-sui.json'), JSON.stringify({ ...profile, enabled: 'false' }))
     assert.throws(() => catalog(dir), /invalid_corridor/)
 })

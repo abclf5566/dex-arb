@@ -17,7 +17,6 @@ export interface Corridor {
         spotMarketsOnly?: boolean
     }
     depositCreditTimeoutMin: number
-    adapterRevision: number
     id: string
     exchange: string
     chain: string
@@ -50,7 +49,6 @@ export function catalog(dir = root): readonly Readonly<Corridor>[] {
             a.marketSharing !== undefined && !['loadMarkets','fetchSpotMarkets'].includes(a.marketSharing) ||
             [a.useFetchSpotMarkets, a.spotMarketsOnly].some(x => x !== undefined && typeof x !== 'boolean') ||
             !Number.isFinite(c.depositCreditTimeoutMin) || c.depositCreditTimeoutMin <= 0 ||
-            !Number.isSafeInteger(c.adapterRevision) || c.adapterRevision < 1 ||
             ![c.id, c.exchange, c.chain, c.account, c.wallet].every(validId) || file !== c.id + '.json' ||
             (c.enabled !== undefined && typeof c.enabled !== 'boolean') ||
             !Number.isSafeInteger(c.allocationBps) || c.allocationBps < 1 || c.allocationBps > 10000 ||
@@ -121,7 +119,6 @@ export async function supervise<T>(profiles: readonly Corridor[], run: (profile:
 }
 export const MIN_LIVE_LOOP_USD = 1
 export const DEFAULT_LOOP_USD = 2
-export const LEGACY_LOOP_CORRIDOR = 'kucoin-sui'
 export function loopPolicy(id: string, ledgerDir?: string) {
     const policy = corridors.find(c => c.id === id)?.loop
     if (!policy) throw Error('missing_loop_policy')

@@ -91,13 +91,10 @@ export function linkModules(app: string, shared: string, releases: string, stage
     }
 }
 
-export function refreshMetadata(app: string, stage: string, proof: string, history: string) {
-    for (const [name, content] of [['REPLAY_HISTORY.json', history], ['CHECK_PROOF.json', proof]]) {
-        if (!content) continue
-        const next = join(stage, name)
-        writeFileSync(next, content)
-        renameSync(next, join(app, name))
-    }
+export function refreshMetadata(app: string, stage: string, proof: string) {
+    const next = join(stage, 'CHECK_PROOF.json')
+    writeFileSync(next, proof)
+    renameSync(next, join(app, 'CHECK_PROOF.json'))
 }
 
 // Validate the archived policy before activation. Prune only after verification.

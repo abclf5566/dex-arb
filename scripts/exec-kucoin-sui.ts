@@ -138,7 +138,7 @@ catch (err) {
                 'watch_daemon_already_running','invalid_limits','live_ledger_override_forbidden','manual_reconcile_required','confirmation_required',
                 'live_switches_disabled', 'exit_path1_only', 'exit_state_mismatch', 'no_wallet_inventory', 'insufficient_gas_reserve',
                 'already_closed', 'trade_not_found', 'invalid_exit_arguments', 'exit_cap_exceeded',
-        'invalid_watch_budget','rollout_required_loop','rollout_required_contract','capital_not_configured','corridor_cap_exceeded',
+        'invalid_watch_budget','missing_account_binding','capital_not_configured','corridor_cap_exceeded',
                 'missing_account_binding','wallet_not_registered'].includes(message) ? message : 'invalid_arguments_or_preflight_failed' }));
     process.exitCode = 1;
 }

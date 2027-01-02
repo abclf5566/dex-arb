@@ -44,7 +44,7 @@ for (const returnSuiToCex of [true, false]) {
         await p2InCredit
         assert.equal(reservedSui(owner), 0n, 'reservedSui must be released once Path 2 on-chain spend is confirmed')
 
-        const p1Result = await executePath1({ ...first, returnSuiToCex: true }, f.deps)
+        const p1Result = await executePath1(first, { ...f.deps, config: { ...f.deps.config, returnSuiToCex: true } })
         releaseP2Credit()
         const p2Result = await p2Promise
 
@@ -74,7 +74,7 @@ test('closed-loop Path 1 forces return_to_cex even when wallet SUI is below refi
 
     const fLive = fixture(t)
     wrapMock(fLive.deps, 'balance', liveBaseBalance => async (a, coin) => coin === sui ? lowBalance : liveBaseBalance(a, coin))
-    const liveResult = await executePath1({ ...first, returnSuiToCex: true }, fLive.deps)
+    const liveResult = await executePath1(first, { ...fLive.deps, config: { ...fLive.deps.config, returnSuiToCex: true } })
     assert.equal(liveResult.state, 'settled', liveResult.detail)
     assert.equal(liveResult.disposition, 'retain_native')
 

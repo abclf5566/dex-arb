@@ -1,3 +1,4 @@
+import { mockWallets } from './walletFixture.ts'
 import { withTempDir } from './tempDir.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -120,6 +121,9 @@ test('only durable live ledger events trigger publishing, coalescing without los
 
 test('an hour of healthy five-second ticks causes zero further publish events, JSON rewrites or ledger reparses', async t => {
     const { root, file, row, out, pending, run } = fixture(t)
+    mockWallets(t, [...new Set(corridors.map(c => c.wallet))].map((walletId, index) => ({
+        walletId, enabled: true, chain: 'sui', publicAddress: '0x' + (index + 1).toString(16).repeat(64)
+    })))
     let now = Date.UTC(2026, 11, 30, 1)
     t.mock.method(Date, 'now', () => now)
     writeFileSync(file, JSON.stringify({ ...row, at: now, state: 'settled', realizedUsd: 1 }) + '\n')

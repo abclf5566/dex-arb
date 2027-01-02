@@ -1,8 +1,7 @@
 import { cliInvoked } from './cliInvoked.ts'
 import { latestStates, loadRecords, loopRequestsDir, openTrades, isTerminal } from '../core/ledger.ts'
 import { path2ResumableSwap } from '../execution/corridor/path2Deposit.ts'
-import { advance, mergeLoopPaths, verifyLoop, verifyLoopPath } from '../core/rollout.ts'
-import { loopPolicy, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD, type Corridor } from '../core/corridors.ts'
+import { cents, loopPolicy, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD, type Corridor } from '../core/corridors.ts'
 import * as clients from '../strategies/kucoin-sui-arb/clients.ts'
 import type { SpotExchange } from '../cex/baseExchange.ts'
 import { bindWithMocks, corridorFor, primary, validateAdapters } from '../adapters/index.ts'
@@ -11,14 +10,14 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { assertIsolatedTestLedgerPath, checkClosedLoopLimits, createClosedLoopCapability } from '../execution/corridor/closedLoopCapability.ts'
 import { discoverKucoinSuiTargets, validate } from '../execution/corridor/discovery.ts'
-import { executePath1, executePath2, type Dependencies } from '../execution/corridor/engine.ts'
+import { assertIsolatedTestLedgerPath } from '../execution/corridor/engineSetup.ts'
+import { runCorridorTrade, type Dependencies } from '../execution/corridor/engine.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
 import { proxyFor } from '../cex/ccxtFactory.ts'
 const str = { type: 'string' } as const
 const flag = { type: 'boolean' } as const
-export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
+export function parseClosedLoopArgs(argv: string[], repoRoot?: string, defaultProxy?: string) {
     const { values: v } = parseArgs({
         args: argv, options: {
             venue: str, mode: str, symbol: str, 'path1-symbol': str, 'path2-symbol': str,
@@ -27,7 +26,7 @@ export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
         }
     })
     const corridor = corridorFor(v.venue ?? primary.exchange)
-    const { sequential, ledger } = loopPolicy(corridor.id)
+    const { sequential, ledger, legUsd, totalUsd: maxTotal } = loopPolicy(corridor.id)
     const mode = v.mode ?? 'both'
     if (mode !== 'path1' && mode !== 'path2' && mode !== 'both') throw Error('invalid_mode')
     if (mode === 'both' && v.symbol !== undefined) throw Error('invalid_symbols')
@@ -39,16 +38,21 @@ export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
     validate(symbols)
     if (new Set(symbols).size !== symbols.length) throw Error('duplicate_symbol_not_allowed')
     const totalUsd = legs.reduce((sum, leg) => sum + leg.usd, 0)
-    for (const leg of legs) checkClosedLoopLimits(leg.usd, sequential ? leg.usd : totalUsd, corridor.id)
+    for (const leg of legs) {
+        const total = sequential ? leg.usd : totalUsd
+        if (!Number.isFinite(total) || total <= 0 || total > maxTotal) throw Error('invalid_total_usd')
+        if (!Number.isFinite(leg.usd) || leg.usd <= 0 || leg.usd > legUsd || leg.usd > total) throw Error('invalid_leg_usd')
+    }
     const ledgerPath = v.ledger ?? ledger
     assertIsolatedTestLedgerPath(ledgerPath, repoRoot)
-    const proxyUrl = proxyFor(corridor.exchange, v.proxy)
+    const proxyUrl = proxyFor(corridor.exchange, v.proxy ?? defaultProxy)
     return {
         corridor, sequential, mode, legs, totalUsd, ledgerPath, proxyUrl, execute: v.execute === true,
         allowLossTest: v['allow-loss-test'] === true, returnSuiToCex: true, resumeTradeId: v['resume-trade-id']
     }
 }
-interface TestDependencies extends Omit<Dependencies, 'closedLoop'> {
+interface TestDependencies extends Dependencies {
+    reserveLegs?: (legs: { path: 1 | 2; usd: number }[], sequential: boolean) => void
     discoverTargets?: typeof discoverKucoinSuiTargets
     repoRoot?: string
 }
@@ -85,9 +89,9 @@ async function marketFloor(exchange: SpotExchange, pair: string, withdraw?: stri
         minimum(info.baseMinSize ?? 0) * price, withdraw ? minimum(chain?.withdrawalMinSize) * price : 0)
 }
 export async function runClosedLoopTest(argv: string[], deps: TestDependencies = {}) {
-    const options = parseClosedLoopArgs(argv, deps.repoRoot)
+    const options = parseClosedLoopArgs(argv, deps.repoRoot, deps.config?.proxyUrl)
     const {corridor,sequential} = options
-    const {discoverTargets = validateAdapters(corridor).discover,repoRoot,...engine} = deps
+    const {discoverTargets = validateAdapters(corridor).discover,repoRoot,reserveLegs,...engine} = deps
     const { mode, legs, ledgerPath, proxyUrl, execute, allowLossTest, returnSuiToCex, resumeTradeId } = options
     const dryRun = !execute
     if (resumeTradeId !== undefined && (mode !== 'path2' || !execute || !/^cl2-[0-9a-f]{20}$/.test(resumeTradeId)))
@@ -112,7 +116,6 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
         if (open.some(row => row.tradeId !== resumeTradeId && row.path === 2)) throw Error('unresolved_loop')
     } else if (execute && !deps.testPolicy) assertLoopClear(corridor, ledgerPath, repoRoot, loadRecords, legs.map(l => l.path))
     const owner = corridorOwner(corridor)
-    const config = { ...engine.config, whitelistedSuiAddress: owner, ledgerPath, proxyUrl, returnSuiToCex, liveTradingEnabled: execute }
     const targets = await discoverTargets({ symbols: legs.map(leg => leg.symbol), live: execute && !deps.testPolicy, proxyUrl })
     // Resolve the whole run before dispatching either leg.
     const resolved = legs.map(leg => {
@@ -134,16 +137,18 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
     }
     const totalUsd = resolved.reduce((sum, leg) => sum + leg.usd, 0)
     if (!sequential && totalUsd > caps.totalUsd) throw Error('venue_minimum_exceeds_closed_loop_total_cap')
+    assertIsolatedTestLedgerPath(ledgerPath, repoRoot)
+    reserveLegs?.(resolved, sequential)
+    const sizes = resolved.map(l => cents(l.usd))
+    const watchUsd = engine.config?.watchUsd ?? (sequential ? Math.max(...sizes) : sizes.reduce((a, b) => a + b)) / 100
+    const config = { ...engine.config, watchUsd, ledgerPath, proxyUrl, liveTradingEnabled: execute }
     const requests = resolved.map(({ path, symbol, usd, target }) => {
         const tradeId = resumeTradeId ?? 'cl' + path + '-' + randomBytes(10).toString('hex')
-        const closedLoop = createClosedLoopCapability({ corridorId:corridor.id,tradeId, path, symbol, allowLossTest, ledgerPath,
-            legUsd: usd, totalUsd: sequential ? usd : totalUsd, repoRoot })
-        return { path, request: { symbol, usd, target, dryRun, tradeId }, closedLoop }
+        return { path, request: { symbol, usd, target, dryRun, tradeId, returnSuiToCex } }
     })
-    const dispatch = async ({path,request,closedLoop}:typeof requests[number]) => {
+    const dispatch = async ({ path, request }: typeof requests[number]) => {
         try {
-            const run = path === 1 ? executePath1 : executePath2
-            return await run(request, { ...engine, corridor, config, closedLoop, resumeDeposit: resumeTradeId !== undefined })
+            return await runCorridorTrade(path, request, { ...engine, corridor, config, allowLossTest, resumeDeposit: resumeTradeId !== undefined })
         } catch (error) {
             const { symbol, usd, tradeId } = request
             return { path, symbol, usd, tradeId, dryRun, state: 'rejected' as const, reason: redactErrorMessage(error) }
@@ -208,20 +213,9 @@ if (import.meta.main) {
             console.log(JSON.stringify(enqueueClosedLoopRequest(argv)))
             process.exitCode = 0
         } else {
-        const result = await runClosedLoopTest(argv)
-        if (!result.dryRun && result.exitCode === 0) {
-            const corridor = corridorFor(result.venue), rows = loadRecords(result.ledgerPath)
-            const [first, second] = result.results
-            let evidence
-            if (second) evidence = verifyLoop(corridor, rows, [first.tradeId, second.tradeId])
-            else {
-                verifyLoopPath(corridor, rows, first.tradeId, first.path)
-                evidence = mergeLoopPaths(corridor, first.path, first.tradeId)
-            }
-            if (evidence) advance(corridor, 'loop', evidence, corridorOwner(corridor))
-        }
-        console.log(JSON.stringify(result))
-        process.exitCode = result.exitCode
+            const result = await runClosedLoopTest(argv)
+            console.log(JSON.stringify(result))
+            process.exitCode = result.exitCode
         }
     } catch (error) {
         const message = redactErrorMessage(error)

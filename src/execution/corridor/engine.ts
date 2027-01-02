@@ -27,7 +27,7 @@ import type { Effects, SuiAdapter } from './suiChecks.ts'
 export type { Dependencies }
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
     const setup = engineSetup(path, r, deps)
-    const { c, execQuoteTimeoutMs: execMs, dryRun, start, file, allowLossTest, assertPlan, policy, id } = setup
+    const { c, execQuoteTimeoutMs: execMs, dryRun, start, file, allowLossTest, checkLedger, policy, id } = setup
     let { returnSuiToCex } = setup
     const ctx = session(c, deps, path, r, dryRun, policy)
     const { profile, exchange: k, backend, chain, floor } = ctx, { balance } = chain
@@ -43,7 +43,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const plan = await withPreSignRetry(() => verify(path, { ...r, returnSuiToCex }, c, rows, ctx.marketData,
                 allowLossTest, deps.resumeDeposit === true), { ...retry, stage: 'planning',
                 shouldRetry: e => !deps.resumeDeposit && isExecQuoteTimeout(e) })
-            assertPlan?.(plan)
+            checkLedger()
             return plan
         }
     })
@@ -213,7 +213,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 known.proceedsUsdt=String(recovered)
                 return await settle(transfer.digest!, result.gas + transfer.gas, recovered - spent, dust)
             }
-            const recipient = await k.depositAddress(currency, owner)
+            const recipient = await k.depositAddress(currency, owner, coinOut)
             const prior = history.filter(row => row.tradeId === id)
             path2 = path2Deposit({
                 owner, coin: coinOut, recipient, decimals: d,
@@ -285,3 +285,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
 const safeRun = withRedactedErrors((...args: Parameters<typeof run>) => retryContext.run({}, run, ...args))
 export const executePath1 = (r: Path1Request, deps: Dependencies = {}) => safeRun(1, { ...r }, deps) as Promise<Path1Result>;
 export const executePath2 = (r: Path1Request, deps: Dependencies = {}) => safeRun(2, { ...r }, deps) as Promise<Path2Result>;
+
+export function runCorridorTrade(path: 1 | 2, request: Path1Request, deps: Dependencies) {
+    return path === 1 ? executePath1(request, deps) : executePath2(request, deps)
+}

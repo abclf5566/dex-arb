@@ -7,7 +7,6 @@ import type { OrderRequest } from '../core/ports.ts'
 import { SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
 
 export const MEXC_SUI_NETWORK = 'SUI'
-export const MEXC_STAGE2_PENDING = Object.freeze({ suiNetwork: false, missCodes: false })
 export const mexcPair = (symbol: string) => symbol.replace('-', '').toUpperCase()
 
 type Client = InstanceType<typeof import('ccxt').mexc>

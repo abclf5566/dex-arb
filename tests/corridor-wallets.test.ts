@@ -161,6 +161,23 @@ test('corridor wallet selects the execution owner and reserve, preserving all th
     }
 })
 
+test('live test mode accepts only isolated loop files and keeps loss opt-in off production', t => {
+    registry(t)
+    const root = withTempDir('loop-ledger-', t)
+    restoreAfter(t, ['CLOSED_LOOP_LEDGER_DIR'])
+    process.env.CLOSED_LOOP_LEDGER_DIR = join(root, 'isolated')
+    const setup = (ledgerPath: string, allowLossTest?: boolean) => engineSetup(2, request, {
+        corridor: profile, config: { liveTradingEnabled: true, ledgerPath }, allowLossTest,
+    })
+    const file = join(root, 'isolated', 'mexc.jsonl')
+    assert.equal(setup(file, false).allowLossTest, false)
+    assert.equal(setup(file, true).allowLossTest, true)
+    assert.equal(setup(join(root, 'closed-loop', 'test.jsonl'), false).dryRun, false)
+    assert.throws(() => setup(file), /live_ledger_override_forbidden/)
+    assert.throws(() => setup(ledgerFor(profile), true), /live_ledger_override_forbidden/)
+    assert.throws(() => setup(join(root, 'arbitrary.jsonl'), true), /live_ledger_override_forbidden/)
+})
+
 test('missing, disabled, wrong-chain and addressless wallets cannot fall back to a shared wallet', t => {
     const files = registry(t, [shared])
     const error = { message: 'wallet_not_registered' }
@@ -271,11 +288,11 @@ test('dashboard displays each owner and sums only the latest sample per address'
     assert.equal(status.capital.totalUsd, 22)
 })
 
-test('optional enabled MEXC adds its dedicated wallet without becoming required for watch completeness', async t => {
+test('enabled MEXC is required for watch completeness and adds its dedicated wallet', async t => {
     const files = registry(t)
     assert.equal(profile.enabled, true)
     assert.equal(profile.wallet, 'sui-mexc-01')
-    const root = withTempDir('optional-wallet-', t)
+    const root = withTempDir('enabled-wallet-', t)
     fs.mkdirSync(join(root, '.dashboard'))
     const now = Date.now()
     function sample(id: string, walletSui: number, owner = shared.publicAddress, at = now) {
@@ -287,12 +304,14 @@ test('optional enabled MEXC adds its dedicated wallet without becoming required 
     const read = () => exportDashboard(['--ledger-dir', root, '--out', join(root, 'status.json'), '--watch-snapshot'])
     sample('kucoin-sui', 4)
     for (const [case0, case1, case2] of [['gate-sui', 99, 100], ['bybit-sui', 88, 200]] as const) sample(case0, case1, shared.publicAddress, now - case2)
+    sample('bitget-sui', 88, shared.publicAddress, now - 300)
     const initial = await read()
-    assert.equal(initial.watch?.complete, true)
-    assert.deepEqual(initial.watch?.missing, [])
-    assert.equal(initial.capital.totalUsd, 8)
+    assert.equal(initial.watch?.complete, false)
+    assert.deepEqual(initial.watch?.missing, [profile.id])
+    assert.equal(initial.capital.totalUsd, null)
     sample(profile.id, 7, separate.publicAddress)
     const both = await read()
+    assert.equal(both.watch?.complete, true)
     assert.equal(both.capital.totalUsd, 22)
     assert.deepEqual(both.capital.wallets, [
         { address: shared.publicAddress, sui: 4 }, { address: separate.publicAddress, sui: 7 },
@@ -301,7 +320,7 @@ test('optional enabled MEXC adds its dedicated wallet without becoming required 
     sample(profile.id, 6, separate.publicAddress)
     assert.deepEqual((await read()).capital.wallets.map(w => w.sui), [5, 6])
     sample(profile.id, 99, separate.publicAddress, now - 121000)
-    assert.equal((await read()).capital.totalUsd, 10)
+    assert.equal((await read()).capital.totalUsd, null)
     files.set('wallets.json', { wallets: [shared, { ...separate, publicAddress: shared.publicAddress }] })
     sample(profile.id, 9, shared.publicAddress, now - 100)
     assert.equal((await read()).capital.totalUsd, 10)

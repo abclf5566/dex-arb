@@ -120,9 +120,7 @@ test('snapshot export uses no CCXT, Sui SDK or network and never presents partia
     t.after(() => { mock.mock.restore(); syncBuiltinESMExports() })
 
     const args = ['--out', out, '--ledger-dir', dir, '--watch-snapshot']
-    mkdirSync(join(dir, 'rollout'))
     for (const c of corridors) {
-        writeFileSync(join(dir, 'rollout', c.id + '.json'), JSON.stringify({ stage: 'loop' }))
         await watchSnapshot(dir, c, { getAccounts: async () => [account] }, () => {})(tick(Date.now()))
     }
     const code = [

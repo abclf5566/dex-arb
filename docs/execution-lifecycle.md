@@ -17,7 +17,8 @@
 
 ## 派單
 
-帳戶、錢包各限一程序，每所一筆。跨所逐腿結算，未結即停。並行前修 `acquireAssetLock`與 `reserveSuiCapacity`競態。
+watch 自動候選與閉環每腿都經 `runCorridorTrade` 進入同一交易生命週期。閉環指定交易所、路徑、代幣與金額，沿用實盤開關、帳戶綁定、資產鎖、預算及重報價。
+閉環預設只規劃。`--execute` 交由 watch 共用槽位及執行用戶端，結果寫入 `ledger/closed-loop/<venue>.jsonl`。`--allow-loss-test` 只放寬利差，須先獲授權。
 
 ## Path 1
 
@@ -29,7 +30,7 @@ planned→[kucoin_transfer_pending]→kucoin_order_placed→kucoin_order_filled
 →[sell_slice_filled]→settled (return_to_cex)
 ```
 
-- 多所、串流、`returnSuiToCex` 或閉環回充，手動 `--return-sui-to-cex`。不回充或未達 `refillBelowRaw` 按 `retain_native` 估值結算。
+- watch 依庫存決定是否回充。明確指定 `returnSuiToCex: true` 的候選（含閉環）回充交易所。留在錢包時按 `retain_native` 估值結算。
 
 ## Path 2
 
@@ -70,15 +71,11 @@ Path 2 到帳後若深度不足或均價低於計畫限價 `cexLimitPrice`，先
 
 ## P2 續跑
 
-限換幣結算後。實盤先停 `watch`，鎖全走廊。
+限換幣結算後。閉環交由 watch 以原交易 ID、代幣及金額續跑。正式帳本續跑先停 `watch`，鎖全走廊。
 
 ```sh
 npm run test:closed-loop -- --venue bitget --mode path2 --path2-symbol AIA --usd <原腿金額> --execute --resume-trade-id <id>
 npm run exec:kucoin-sui -- --venue <venue> --path 2 --resume-trade-id <id> --live --confirm-live
-```
-
-```sh
-npm run test:closed-loop -- --venue bitget --mode path1 --path1-symbol DEEP --usd <金額> --execute
 ```
 
 ## 簽前重試

@@ -40,7 +40,7 @@ function repo(t:TestContext, initializeGit=true) {
     }
     put('git','#!/bin/sh\n[ "$1" != archive ] || echo archive >> calls\nexec /usr/bin/git "$@"')
     put('ssh','#!/bin/sh\nprintf "%s\\n" "$@" >> calls\ncat >/dev/null\n/bin/sh -n -c "$2"')
-    put('npm','#!/bin/sh\necho "$*" >> "$HOME/checks"\n[ ! -e "$HOME/fail" ] || exit 1\n[ "$2" != rollout ] || echo {} > "$6"')
+    put('npm','#!/bin/sh\necho "$*" >> "$HOME/checks"\n[ ! -e "$HOME/fail" ] || exit 1')
     const run=(...args:string[])=>runLocal(resolve('scripts/deploy-vps.sh'),args,options)
     return {git,put,log,run,cwd,options}
 }
@@ -55,7 +55,7 @@ test('tracked changes and failed checks stop before archive or SSH',t=>{
     git('reset','--hard','HEAD')
     put('fail','')
     assert.equal(run().status,1)
-    assert.match(log('checks'),/^run rollout -- local-checks --proof /)
+    assert.match(log('checks'),/^run check\s*$/)
     assert.equal(log('calls'),'')
 })
 
@@ -66,7 +66,7 @@ test('local dry run checks origin/master, prints the plan and never contacts the
     assert.equal(r.status,0,r.stderr)
     for(const step of ['git archive --format=tar.gz '+sha,'grok-arb-2gb','/opt/dex-arb/releases/',
         '/opt/dex-arb/shared/config/{wallets.json,rules.json,bot.config.json}','/opt/dex-arb/current','npm ci --omit=dev','watch_tick','rollback',
-        'scan_deferred_active_trade','REPLAY_HISTORY.json'])
+        'scan_deferred_active_trade','CHECK_PROOF.json'])
         assert.ok(r.stdout.includes(step),step)
     assert.equal(log('calls'),'')
     put('tracked','changed')
@@ -125,9 +125,7 @@ function remote(t:TestContext, initializeGit=true){
     Object.assign(options.env,{VPS_APP_ROOT:root})
     put('ssh','#!/bin/bash\nexec /bin/bash -c "$2"')
     const shared=join(root,'shared')
-    for(const dir of ['config','ledger','ledger/rollout']) mkdirSync(join(shared,dir),{recursive:true})
-    // The fixture corridor stands for a corridor that finished the rollout.
-    writeFileSync(join(shared,'ledger/rollout/x-sui.json'),JSON.stringify({stage:'loop'}))
+    for(const dir of ['config','ledger']) mkdirSync(join(shared,dir),{recursive:true})
     for(const file of [wallet,rules,bot,'.env']) writeFileSync(join(shared,file),'fixture',{mode:0o600})
     const old=join(root,'releases/aaaaaaa'), current=join(root,'current')
     put('app/releases/aaaaaaa/config/corridors/x-sui.json','{}')
@@ -200,14 +198,12 @@ function host(t:TestContext){
 test('prepare leaves activation to deploy and both reuse the prepared release',t=>{
     const {root,old,current,target,shared,bundle,state,io,deploy}=host(t)
     const prepare=()=>remoteDeploy('prepare','ccccccc',bundle,{VPS_APP_ROOT:root},io)
-    writeFileSync(join(bundle,'REPLAY_HISTORY.json'),JSON.stringify({sha}))
     prepare()
     for(const file of [wallet,rules,executor,'ledger','.env'])
         assert.equal(readlinkSync(join(target,file)),join(shared,file===executor?bot:file))
     assert.equal(readlinkSync(join(target,'node_modules')),sharedModules(shared,'{}'))
     assert.equal(readFileSync(join(target,'RELEASE_SHA'),'utf8').trim(),sha)
-    for(const file of ['REPLAY_HISTORY.json','CHECK_PROOF.json'])
-        assert.deepEqual(readFileSync(join(target,file)),readFileSync(join(bundle,file)))
+    assert.deepEqual(readFileSync(join(target,'CHECK_PROOF.json')),readFileSync(join(bundle,'CHECK_PROOF.json')))
     const marker=join(target,'marker')
     writeFileSync(marker,'keep')
     prepare()
@@ -401,11 +397,11 @@ test('missing ticks block deployment',t=>{
 
 test('inspection reports live state without changing anything',t=>{
     const {root,old,state,io}=host(t)
-    const r=inspect({ref:'ccccccc',sha,corridors:['x-sui'],scanned:{'x-sui':6},lock:'{}'},{VPS_APP_ROOT:root},io)
+    const r=inspect({ref:'ccccccc',sha,corridors:[{id:'x-sui',required:true}],scanned:{'x-sui':6},lock:'{}'},{VPS_APP_ROOT:root},io)
     assert.equal(r.current,old)
     assert.equal(r.nodeModules,'npm ci --omit=dev')
     assert.deepEqual(r.idle,{ok:true,blockers:[],optional:[]})
-    assert.deepEqual(r.liveHealth,{pid:100,problems:['ticks:x-sui:0'],fatal:false,corridors:['x-sui: required (stage=loop)'],optional:[]})
+    assert.deepEqual(r.liveHealth,{pid:100,problems:['ticks:x-sui:0'],fatal:false,corridors:['x-sui: required'],optional:[]})
     assert.deepEqual(r.dashboard,{result:'success',published:'ok'})
     assert.ok(state.calls.every(c=>/^(systemctl show|journalctl|curl) /.test(c)),state.calls.join('\n'))
 })
@@ -426,8 +422,8 @@ test('remote dry run streams the inspector over SSH and takes no lock',t=>{
 test('idle and dry-run ignore an optional corridor that never ticks',t=>{
     const {root,old,shared,state,io}=host(t)
     mkdirSync(join(old,'config/corridors'),{recursive:true})
-    writeFileSync(join(old,'config/corridors/bitget-sui.json'),'{}')
-    const candidate={ref:'ccccccc',sha,corridors:['x-sui','bitget-sui'],scanned:{'x-sui':5,'bitget-sui':6},
+    writeFileSync(join(old,'config/corridors/bitget-sui.json'),'{"enabled":false}')
+    const candidate={ref:'ccccccc',sha,corridors:[{id:'x-sui',required:true},{id:'bitget-sui',required:true}],scanned:{'x-sui':5,'bitget-sui':6},
         lock:'{}'}
     const r=inspect(candidate,{VPS_APP_ROOT:root},io)
     const idle=r.idle as {ok:boolean,blockers:string[],optional:string[]}
@@ -441,7 +437,7 @@ test('idle and dry-run ignore an optional corridor that never ticks',t=>{
 
 test('dry-run treats a corridor absent from the live release as optional',t=>{
     const {root,io}=host(t)
-    const candidate={ref:'ccccccc',sha,corridors:['x-sui','bitget-sui'],scanned:{'x-sui':5,'bitget-sui':6},
+    const candidate={ref:'ccccccc',sha,corridors:[{id:'x-sui',required:true},{id:'bitget-sui',required:true}],scanned:{'x-sui':5,'bitget-sui':6},
         lock:'{}'}
     const r=inspect(candidate,{VPS_APP_ROOT:root},io)
     const health=r.liveHealth as {problems:string[],optional:string[]}
@@ -540,15 +536,12 @@ test('reusing a release rejects every incorrect shared or dependency symlink',t=
     assert.equal(readFileSync(join(target,'CHECK_PROOF.json'),'utf8'),readFileSync(join(bundle,'CHECK_PROOF.json'),'utf8'))
 })
 
-test('active reuse restores the bot link and history and migrates legacy dependencies once',t=>{
-    const {target,shared,old,bundle,deploy,state}=host(t)
-    const history=JSON.stringify({sha,corridors:{}})
-    writeFileSync(join(bundle,'REPLAY_HISTORY.json'),history)
+test('active reuse restores the bot link and migrates legacy dependencies once',t=>{
+    const {target,shared,old,deploy,state}=host(t)
     deploy()
-    for(const name of [executor,'node_modules','REPLAY_HISTORY.json']) rmSync(join(target,name))
+    for(const name of [executor,'node_modules']) rmSync(join(target,name))
     symlinkSync(join(old,'node_modules'),join(target,'node_modules'))
     deploy()
-    assert.equal(readFileSync(join(target,'REPLAY_HISTORY.json'),'utf8'),history)
     assert.equal(readlinkSync(join(target,executor)),join(shared,bot))
     assert.equal(readlinkSync(join(target,'node_modules')),sharedModules(shared,'{}'))
     assert.ok(lstatSync(join(old,'node_modules')).isDirectory())
@@ -578,25 +571,20 @@ test('a package under the hashed path resolves hoisted dependencies by realpath'
     assert.equal(createRequire(join(target,'entry.cjs'))('parent'),42)
 })
 
-test('the local deploy bundle includes replay history for the archived SHA',t=>{
+test('the local deploy bundle includes a passing check proof for the archived SHA',t=>{
     const {git,put,run,log}=repo(t)
     put('config/corridors/x-sui.json','{"id":"x-sui"}')
     git('add','config')
     git('commit','-qm','profile')
-    const commit=git('rev-parse','HEAD')
     put('tracked','v2')
     git('commit','-qam','new release')
     for(const flag of ['--dry-run','--dry-run-local','--rollback','--status'])
         assert.match(run('--prepare-only',flag).stderr,/Invalid arguments/)
-    put('ssh','#!/bin/sh\necho "$2" > "$HOME/command"\ntar -xOf - ./REPLAY_HISTORY.json > "$HOME/history"')
+    put('ssh','#!/bin/sh\necho "$2" > "$HOME/command"\ntar -xOf - ./CHECK_PROOF.json > "$HOME/proof"')
     for(const mode of ['deploy','prepare']){
         const result=mode==='deploy'?run():run('--prepare-only',git('rev-parse','HEAD'))
         assert.equal(result.status,0,result.stderr)
         assert.ok(log('command').includes('deploy-remote.ts '+mode+' '+git('rev-parse','--short=7','HEAD')))
-        const history=JSON.parse(log('history'))
-        assert.equal(history.sha,git('rev-parse','HEAD'))
-        const [entry]=history.corridors['x-sui']
-        assert.equal(entry.commit,commit)
-        assert.deepEqual(entry.changed,['tracked'])
+        assert.deepEqual(JSON.parse(log('proof')), {sha:git('rev-parse','HEAD'),passed:true})
     }
 })

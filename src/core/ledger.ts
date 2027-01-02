@@ -23,7 +23,7 @@ export interface LedgerRecord {
     supersedes?: { at: number; state: Path1State | Path2State; realizedUsd: number; reference?: string };
     previousRealizedUsd?: number;
     correctionOrderId?: string; correctionReason?: string;
-    corridorId?: string; corridorRevision?: string;
+    corridorId?: string;
     walletId?: string;
     assetId?: string | null;
     assetIdMissing?: true;
@@ -138,7 +138,7 @@ const optional: Record<string, (v: unknown) => boolean> = {
     'corridorId', 'walletId', 'assetId', 'reason', 'detail', 'suiDeltaRaw', 'reference', 'sellSize', 'netUsdt', 'remainingSize', 'dustRaw'
   ].map(k => [k, isStr])),
   recordType: v => v === 'settlement_correction' || v === 'archive_import',
-  corridorRevision: isStr, previousRealizedUsd: isNum, correctionOrderId: isStr, correctionReason: isStr,
+  previousRealizedUsd: isNum, correctionOrderId: isStr, correctionReason: isStr,
   supersedes: v => {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false
     const { at, state, realizedUsd, reference } = v as Record<string, unknown>

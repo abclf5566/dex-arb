@@ -4,20 +4,18 @@ import { execQuoteTimeout } from './execTimeout.ts'
 import { aftermathConcurrency, createPriorityLimiter } from '../../core/priorityLimiter.ts'
 import { coordinatorWait, streamCoordinator } from './streamCoordinator.ts'
 import { createRoleSuiGraphql } from './suiClients.ts'
-import { runStreamTick, type StreamResult } from './watchStream.ts'
+import { runStreamTick, watchExecution, type StreamResult } from './watchStream.ts'
 import { latencyTick } from '../../core/latencyLog.ts'
 import { dirname } from 'node:path'
 import { watchSnapshot } from '../../dashboard/watchSnapshot.ts'
 import {feeTTL,observeFees} from '../../cex/feeManager.ts'
 import { bind } from '../../adapters/index.ts'
-import { cleanCanaryPaths, recordCanarySettlement } from '../../core/rollout.ts'
-import { cents, exposure, loopPolicy } from '../../core/corridors.ts'
+import { cents, exposure } from '../../core/corridors.ts'
 import {parseExecutionDiagnostics} from "../../core/dynamicSlippage.ts"
 import { valid, discoverKucoinSuiTargets, type ResolvedSuiTarget as Target } from './discovery.ts'
 export {discoverKucoinSuiTargets}
 import { acquire, signals } from '../../core/watchLock.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { readTxReceipt } from './suiSwapAdapter.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts'
 import {scan, reportStatus} from './watchScanner.ts'
 import { loadRecords, riskStats } from '../../core/ledger.ts'
@@ -32,9 +30,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const aftermath=aftermathConcurrency(o.aftermathConcurrency)
     const scanQuoteTimeoutMs=clients.scanQuoteTimeout(o.scanQuoteTimeoutMs)
     const {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
-        profile,adapter,funding,limits,limit,proxyUrl,sizing,config}=watchSetup(o,d)
-    const now=d.now??Date.now, fullLimit=limits?.normalLimit??limit
-    let inCanary=limits?.rollout==='canary', activeLimit=limit, activeTradeCap=limits?.perTradeLimit??limit
+        profile,adapter,funding,source,limit,proxyUrl,sizing,config}=watchSetup(o,d)
+    const now=d.now??Date.now
     const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),corridor:profile.id,event,...data}))
     const rejected = (requestFile:string, reason:string, paths:number[]=[]) =>
         log('loop_request_rejected', {requestFile, paths, reason})
@@ -55,6 +52,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const streamRouter=d.streamRouter??streamCoordinator(1,{waitMs,limiter,now})
     const ownedRouter=d.streamRouter ? undefined : streamRouter
     const scanGql=createRoleSuiGraphql('scan',limiter), execGql=createRoleSuiGraphql('execution',limiter)
+    const execution = watchExecution(d, profile, config, execGql, limiter, signal, publicApi, execQuoteTimeoutMs)
     const levels=watchLevels(d,profile,funding,!d.getPoolAvailableUsd && !d.publicClients ?
         {exchange,chain:{...chain,balance:scanGql.readBalance}} : bound,log)
     const slots:Slot[]=[1,2].map(()=>({reservedUsd:0,cooldownUntil:0}))
@@ -70,8 +68,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         if (state.paused) return halt('manual_reconcile_required')
         for (const assetId of state.blocked) if (!blocked.has(assetId)) log('asset_paused', {assetId})
         blocked = state.blocked
-        const unposted = slots.filter(s => s.tradeId && !rows.some(r => r.tradeId === s.tradeId))
-        remaining = activeLimit - state.used - unposted.reduce((sum, s) => sum + cents(s.reservedUsd), 0)
+        const unposted = slots.filter(s => s.reservedUsd > 0 && !rows.some(r => r.tradeId === s.tradeId))
+        remaining = limit - state.used - unposted.reduce((sum, s) => sum + cents(s.reservedUsd), 0)
         if(!disableCircuitBreaker){
             const stats=riskStats(state.riskRows,now(),{ignoreActiveInFlight:true})
             if(stats.dailyPnl<=-defaults.maxDailyLossUsd||stats.failures>=defaults.maxConsecutiveFailures)halt('breaker')
@@ -91,12 +89,6 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             lastResult=result.reason===undefined?result:{...result,reason}
             halt(state==='manual_reconcile_required'?state:reason)
         }
-        if (live && funding && inCanary && state === 'settled' && result.tradeId &&
-            recordCanarySettlement(profile, path, result.tradeId, funding.owner, undefined, ledgerPath)) {
-            inCanary = false; activeLimit = activeTradeCap = fullLimit
-            check()
-            log('canary_promoted', { corridor: profile.id, limitCents: fullLimit })
-        }
         slot.cooldownUntil=now()+cooldownSec*1000
         log(failed?'watch_warning':'watch_trade',{state,reason,path,symbol,...(result.detail !== undefined ? {detail:result.detail} : {})})
     }
@@ -109,7 +101,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         log('execution_error',{reason,path,symbol,venue:profile.exchange,
             tradeId:slots[path-1].tradeId,...parseExecutionDiagnostics(reason)})
     }
-    const startup = { mode:live?'live':'dry-run', limitCents:limits?.limit, source:limits?.source, rollout:limits?.rollout,
+    const startup = { mode:live?'live':'dry-run', limitCents:live ? limit : undefined, source,
         privateEgress:proxyUrl==='direct'?'direct':'socks5' }
     if (o.preflight) {
         check()
@@ -125,7 +117,6 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const timer=setInterval(()=>{try{lock.pulse()}catch{halt('lock_lost')}},10000)
     try {
         unregister=(d.registerSignals??signals)(()=>{ownedRouter?.stop();stop()})
-        if (live && inCanary) cleanCanaryPaths(profile, [ledgerPath, loopPolicy(profile.id).ledger])
         if (live) log('watch_start', startup)
         while(!signal.aborted&&ticks<(maxTicks??Infinity)){
             const tickStart=now(), beforeTrades=trades, tickStartedAt=Date.now()
@@ -142,16 +133,15 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     slots[l.path - 1].active = new Promise<void>(r => { finishes.push(r) })
                 }
                 void runClosedLoopTest(req.argv, {
-                    execQuoteTimeoutMs, publicClients: d.publicClients, balance: execGql.readBalance, readTx: readTxReceipt,
-                    sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live, profile.wallet),
-                }).then(out => {
-                    for (const r of out.results) {
-                        if (inCanary && r.state === 'settled' &&
-                            recordCanarySettlement(profile, r.path, r.tradeId, funding.owner, undefined, [ledgerPath, out.ledgerPath])) {
-                            inCanary = false; activeLimit = fullLimit; activeTradeCap = fullLimit
-                            log('canary_promoted', { corridor: profile.id, limitCents: fullLimit })
-                        }
+                    ...execution(),
+                    reserveLegs(legs, sequential) {
+                        const maximum = Math.max(...legs.map(l => l.usd))
+                        for (const [i, leg] of legs.entries())
+                            slots[leg.path - 1].reservedUsd = sequential ? (i ? 0 : maximum) : leg.usd
+                        check()
+                        if (haltReason || remaining < 0) throw Error(haltReason ?? 'corridor_cap_exceeded')
                     }
+                }).then(out => {
                     const failure = out.results.find(r => r.state === 'rejected') ??
                         (out.exitCode !== 0 ? out.results.find(r => r.state !== 'settled') : undefined)
                     if (failure || out.exitCode !== 0) throw Error(failure?.reason ?? failure?.state ?? 'loop_failed')
@@ -195,18 +185,18 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     funds = await bounded(latency.run(levels))
                     const candidates = targets.filter(t => !blocked.has(t.coinType))
                     scanned = candidates.length
-                    const size = Math.min(usd, activeTradeCap / 100, remaining / 100)
-                    if (size >= Math.min(5, usd, activeTradeCap / 100) && scanned) {
+                    const size = Math.min(usd, limit / 100, remaining / 100)
+                    if (size >= Math.min(5, usd, limit / 100) && scanned) {
                         const args:Parameters<typeof scan>=[candidates,freePaths,size,minEdgeBps,publicApi,abort,cache,workers,
                             config.returnSuiToCex && !funds?.native.retain,
                             {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,now,...sizing,
                                 wallet: funds && funding ? { balanceMist: funds.native.free, reserveMist: funding.reserve,
                                     path2FloorMist: funds.native.floor, readAt } : undefined}]
                         report=await latency.run(()=>runStreamTick({
-                            args,d,profile,config,streamRouter,limiter,execGql,signal,bounded,latency,log,now,slots,
+                            args,d,profile,config,streamRouter,limiter,execution,signal,bounded,latency,log,now,slots,
                             tickId:profile.id+':'+ticks,
                             get blocked(){return blocked},get remaining(){return remaining},getRemaining(){check();return remaining},
-                            pulse:lock.pulse,onResult,onError,scanQuoteTimeoutMs,execQuoteTimeoutMs
+                            pulse:lock.pulse,onResult,onError,scanQuoteTimeoutMs
                         }))
                     }
                 }

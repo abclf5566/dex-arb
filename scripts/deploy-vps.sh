@@ -59,12 +59,14 @@ if [[ $mode != rollback ]]; then
     git fetch -q origin master
     [[ $FULL_SHA == "$(git rev-parse origin/master)" ]] || die "$FULL_SHA is not origin/master"
     ref=$(git rev-parse --short=7 "$FULL_SHA")
-    npm run rollout -- local-checks --proof "$bundle/CHECK_PROOF.json" || die "npm run check failed"
+    npm run check || die "npm run check failed"
+    [[ $FULL_SHA == "$(git rev-parse HEAD)" ]] && git diff --quiet && git diff --cached --quiet || die "Checkout changed during checks"
+    printf '{"sha":"%s","passed":true}\n' "$FULL_SHA" >"$bundle/CHECK_PROOF.json"
     if [[ $dry ]]; then
         cat <<PLAN
 git archive --format=tar.gz $FULL_SHA | ssh $host
 Extract into $root/releases/$ref, verify every file against its sha256, write RELEASE_SHA and CHECK_PROOF.json
-Write REPLAY_HISTORY.json and link shared/node_modules/<package-lock.json sha256>, installing with npm ci --omit=dev on cache miss
+Link shared/node_modules/<package-lock.json sha256>, installing with npm ci --omit=dev on cache miss
 Smoke-import entry points (no full check on the VPS)
 Link $root/shared/config/{wallets.json,rules.json,bot.config.json}, $root/shared/ledger and $root/shared/.env into release
 Wait for idle (no open tradeId, no recent scan_deferred_active_trade, a fresh watch_tick with activeSlots 0 per corridor), abort on timeout
@@ -83,13 +85,6 @@ PLAN
         exit 0
     fi
     echo "$FULL_SHA" >"$bundle/sha"
-    node --input-type=module - "$here" "$FULL_SHA" "$bundle/REPLAY_HISTORY.json" <<'JS'
-import { writeFileSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
-const [, , here, sha, out] = process.argv
-const { replayHistory } = await import(pathToFileURL(here + '/src/core/replayHistory.ts'))
-writeFileSync(out, JSON.stringify(replayHistory(process.cwd()).stamp(sha)))
-JS
     git archive --format=tar.gz -o "$bundle/release.tgz" "$FULL_SHA"
     mkdir "$work/tree"
     tar -xzf "$bundle/release.tgz" -C "$work/tree"

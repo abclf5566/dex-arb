@@ -47,14 +47,16 @@ test('Path 1 return_to_cex swaps to the wallet, then sends a clean SUI transfer 
 })
 
 test('Path 1 retain_native executes only the swap to the wallet', async t => {
-    for (const request of [first, { ...first, returnSuiToCex: false }, atomic]) {
+    for (const mode of ['default', 'disabled', 'low']) {
         const f = fixture(t, 3_056_950_444n, '3.05695044', 0.7)
         const build = t.mock.method(f.adapter, 'build')
-        if (request === atomic) {
+        const request = mode === 'disabled' ? { ...first, returnSuiToCex: false } : first
+        if (mode === 'low') {
             const { balance } = f.deps
             f.deps.balance = async (a, coin) => coin === sui ? 950_000_000n : balance(a, coin)
         }
-        const result = await executePath1(request, f.deps)
+        const config = { ...f.deps.config, returnSuiToCex: mode !== 'default' }
+        const result = await executePath1(request, { ...f.deps, config })
         assert.equal(result.state, 'settled', result.detail)
         assert.equal(result.disposition, 'retain_native')
         assert.deepEqual(build.mock.calls.map(c => [c.arguments[0].kind, c.arguments[0].recipient]), [['swap', owner]])

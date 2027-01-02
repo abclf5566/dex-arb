@@ -19,14 +19,14 @@ test('malformed COMPAT markers fail', () => {
   assert.match(compatMarkers(scan, ['b2eb705']).join(), /malformed COMPAT/)
 })
 
-test('config checks nested keys, excluding only dynamic paths, comments and test references', t => {
+test('config checks nested keys, including top-level names, excluding comments and test references', t => {
   const root = withTempDir('config-keys-', t)
   const dir = join(root, 'config')
   mkdirSync(join(dir, 'corridors'), { recursive: true })
   writeFileSync(join(dir, 'corridors', 'sample.json'), JSON.stringify({ settings: [{ unread: true, quoted: false }] }))
-  writeFileSync(join(dir, 'tx-affecting-files.json'), JSON.stringify({ 'src/example.ts': { corridors: [], reason: '' } }))
+  writeFileSync(join(dir, 'example.json'), JSON.stringify({ routing: { corridors: [], reason: '' } }))
   const { names } = scanProduction({
-    'src/example.ts': "config.settings['quoted']; config.corridors // unread",
+    'src/example.ts': "config.routing.settings['quoted']; config.corridors // unread",
     'tests/example.ts': 'config.unread; config.reason',
   })
   const findings = configKeys(names, root)
@@ -49,8 +49,8 @@ test('exec entry emits one redacted stderr event and keeps stdout JSON', () => {
   assert.ok(event.args.includes('--bogus'))
 })
 
-test('importing the four CLI modules emits no invocation', () => {
-  const scripts = ['./scripts/rollout.ts', './scripts/reconcile.ts', './scripts/exec-kucoin-sui.ts', './src/cli/closedLoopTest.ts']
+test('importing the CLI modules emits no invocation', () => {
+  const scripts = ['./scripts/reconcile.ts', './scripts/exec-kucoin-sui.ts', './src/cli/closedLoopTest.ts']
   const result = runLocal(process.execPath, ['--input-type=module', '-e', scripts.map(file => "import '" + file + "'").join('\n')])
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stderr, '')

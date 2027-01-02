@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { corridorsOf, host, real, type Env, type Io } from './deployHost.ts'
 import { sharedModules } from './deployPlan.ts'
 
-type Candidate = { ref: string; sha: string; corridors: string[]; scanned: Record<string, number>
+type Candidate = { ref: string; sha: string; corridors: ReturnType<typeof corridorsOf>; scanned: Record<string, number>
     lock: string }
 
 // Remote dry run. Reads only: no files, locks, links or service actions.

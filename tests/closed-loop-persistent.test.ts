@@ -6,7 +6,7 @@ import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loopPolicy } from '../src/core/corridors.ts'
-import { assertIsolatedTestLedgerPath } from '../src/execution/corridor/closedLoopCapability.ts'
+import { assertIsolatedTestLedgerPath } from '../src/execution/corridor/engineSetup.ts'
 import { assertLoopClear, parseClosedLoopArgs } from '../src/cli/closedLoopTest.ts'
 import { corridorFor } from '../src/adapters/index.ts'
 
@@ -35,7 +35,7 @@ test('closed-loop defaults persist under the shared ledger and support environme
         assert.throws(() => assertIsolatedTestLedgerPath(join(shared, venue + '-sui-exec.jsonl'), repo), /production_ledger_forbidden/)
     }
     assert.throws(() => assertIsolatedTestLedgerPath(join(shared, 'closed-loop', 'nested', 'a.jsonl'), repo), /production_ledger_forbidden/)
-    assert.throws(() => assertIsolatedTestLedgerPath(join(shared, 'rollout', 'a.jsonl'), repo), /production_ledger_forbidden/)
+    assert.throws(() => assertIsolatedTestLedgerPath(join(shared, 'private', 'a.jsonl'), repo), /production_ledger_forbidden/)
 
     process.env.CLOSED_LOOP_LEDGER_DIR = join(dir, 'override')
     assert.equal(loopPolicy('gate-sui').ledger, join(dir, 'override', 'gate.jsonl'))

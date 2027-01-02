@@ -3,7 +3,6 @@
 *.seed
 .env
 .env.*
-ledger/rollout/
 ledger/*.json
 ledger/*.jsonl
 ledger/closed-loop/

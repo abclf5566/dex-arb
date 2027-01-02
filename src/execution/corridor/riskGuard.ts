@@ -1,4 +1,4 @@
-import { rolloutMode } from '../../core/rollout.ts'
+import { credentialEnv } from '../../cex/registry.ts'
 import { corridorOwner, loadWalletsConfig, normalizeSuiHexAddress, registeredWallet } from '../../core/walletAddress.ts'
 import { primary, budget, type Corridor } from '../../core/corridors.ts'
 import { LOCAL_SOCKS } from '../../cex/ccxtFactory.ts'
@@ -147,14 +147,16 @@ export function availableSuiSwapMist(balanceMist: bigint, reserveMist: bigint): 
     return available > 0n ? available : 0n
 }
 
+export function assertLiveAccountBinding(c: Corridor, owner: string) {
+    if (!owner?.trim() || c.capabilities.requiresCredentials && !process.env[credentialEnv(c.exchange).key]?.trim())
+        throw Error('missing_account_binding')
+}
+
 export function liveLimits(c: Corridor, policy: ReturnType<typeof loadPolicy>, usd: number) {
     if (policy?.enabled !== true || policy.owner !== corridorOwner(c))
         throw Error('live_switches_disabled')
-    const rollout = rolloutMode(c, policy.owner)
     const allocated = process.env.ARB_TOTAL_USD_CENTS !== undefined
     const normalLimit = allocated ? budget(c) : Number(toRawUnits(usd, 2))
     if (!allocated && (usd > defaults.maxTradeUsd || normalLimit < 1 || usd !== normalLimit / 100)) throw Error('invalid_watch_budget')
-    const perTradeLimit = rollout === 'canary' ? Math.min(normalLimit, Number(toRawUnits(c.loop.legUsd, 2))) : normalLimit
-    const limit = rollout === 'canary' ? Math.min(normalLimit, perTradeLimit * 2) : normalLimit
-    return { limit, perTradeLimit, normalLimit, source: allocated ? 'allocation' : 'watch_usd', rollout } as const
+    return { limit: normalLimit, perTradeLimit: normalLimit, normalLimit, source: allocated ? 'allocation' : 'watch_usd' } as const
 }

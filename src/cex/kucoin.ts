@@ -1,3 +1,4 @@
+import { canonicalCoinTypeMatches } from '../strategies/kucoin-sui-arb/tokens.ts'
 import { hasCredentials } from './ccxtFactory.ts'
 import type { ExchangePort } from '../core/ports.ts'
 import * as clients from './kucoinMarkets.ts'
@@ -19,14 +20,6 @@ export function kucoin(profile: Corridor, options: Connection, mock?: KucoinPriv
         if(account)return {...info,...await account(symbol)}
         return mock ? {priceIncrement:'0.0000000001',quoteIncrement:'0.0001',...info} : {...info,tradeSource:'category' as const}
     },options.live)
-    let created=false
-    async function depositAddress(currency:string,owner:string) {
-        const client=created ? {...k,createDepositAddress:undefined} : k
-        return resolveLiveDepositAddress(client,currency,owner,options.onAddressCreated && (()=>{
-            created=true
-            options.onAddressCreated?.()
-        }))
-    }
     // Test doubles may emulate a singleAccount venue (Gate); the real KuCoin client never sets this.
     const singleAccount = (mock as ExchangePort | undefined)?.singleAccount
     const exchange = {
@@ -34,7 +27,8 @@ export function kucoin(profile: Corridor, options: Connection, mock?: KucoinPriv
         orderbook: api.fetchKucoinOrderbook, market, listDeposits: k.listDeposits, listWithdrawals: k.listWithdrawals,
         getAccounts: k.getAccounts, getOrderByClientOid: k.getOrderByClientOid, getOrder: k.getOrder,
         innerTransfer: k.innerTransfer, submitWithdrawal: k.submitWithdrawal,
-        depositAddress,
+        depositAddress: (currency, owner, coinType?: string) => resolveLiveDepositAddress(k, currency, owner,
+            options.live && profile.capabilities.addressProof === 'depositVerified' ? coinType : undefined),
         async placeOrder(order) {
             const {snapped,info} = await prepare(order)
             return k.placeOrder(snapped,info)
@@ -43,11 +37,18 @@ export function kucoin(profile: Corridor, options: Connection, mock?: KucoinPriv
     return { ...exchange, network: api.fetchKucoinCurrencySui, mid: api.fetchKucoinMidPrice } satisfies SpotExchange
 }
 
-export async function resolveLiveDepositAddress(k: KucoinPrivateClient, currency:string, owner:string, onCreated?:()=>void):Promise<string> {
-    const list = await k.getDepositAddress(currency, 'sui');
-    const entry = list.find(x => (x.chainId ?? x.chain)?.toLowerCase() === 'sui' && (x.to ?? 'main').toLowerCase() === 'main' &&
-        (!x.currency || x.currency === currency) && (x.memo == null || x.memo === ''));
-    if (entry) return assertValidLiveDepositAddress(entry.address, owner);
+export async function resolveLiveDepositAddress(k: KucoinPrivateClient, currency:string, owner:string, coinType?:string):Promise<string> {
+    const read = async () => {
+        const list = await k.getDepositAddress(currency, 'sui')
+        const entry = list.find(x => (x.chainId ?? x.chain)?.toLowerCase() === 'sui' && (x.to ?? 'main').toLowerCase() === 'main' &&
+            (!x.currency || x.currency === currency) && (x.memo == null || x.memo === ''))
+        if (!entry) return
+        if (coinType && (entry.currency !== currency || !('contractAddress' in entry) || typeof entry.contractAddress !== 'string' ||
+            !canonicalCoinTypeMatches(entry.contractAddress, coinType))) throw Error('deposit_readback_mismatch')
+        return assertValidLiveDepositAddress(entry.address, owner)
+    }
+    const existing = await read()
+    if (existing) return existing
     let address: string | undefined;
     if (typeof k.createDepositAddress === 'function') {
         try {
@@ -56,12 +57,13 @@ export async function resolveLiveDepositAddress(k: KucoinPrivateClient, currency
                 (!('currency' in created) || created.currency === currency) &&
                 [created.chain, created.chainId].every(v => v == null || v.toLowerCase() === 'sui'))
                 address = created.address
-            if (address) onCreated?.()
         } catch (error) {
             const code = /\bcode=([0-9]+)\b/.exec(redactErrorMessage(error))
             throw Error('deposit_address_missing' + (code ? ' code=' + code[1] : ''));
         }
     }
     if (!address) throw Error('deposit_address_missing');
-    return assertValidLiveDepositAddress(address, owner);
+    const normalized = assertValidLiveDepositAddress(address, owner)
+    if (coinType && await read() !== normalized) throw Error('deposit_readback_mismatch')
+    return normalized
 }

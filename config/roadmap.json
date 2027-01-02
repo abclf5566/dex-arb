@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "executionNote": "已移除試行期與分階段解鎖。閉環與 watch 共用實盤執行、額度及帳戶檢查，閉環帳本維持隔離。",
   "updatedAt": "2027-01-03T00:37:05+08:00",
   "rules": {
     "writers": [
@@ -19,11 +20,6 @@
       "npm_run_check",
       "changed_files_review"
     ],
-    "newCorridorGates": [
-      "checks",
-      "live_contract",
-      "funded_closed_loop"
-    ],
     "fullSecurityAudit": "deferred_until_requested"
   },
   "scanPerformanceNote": "本機每輪報價 36→36、42→41.8，恢復選額上限，取消跨所共用報價。保留充提快取 30 秒與現貨市場共用。依檔位預檢 gas 與提幣下限，無候選即結束等待。watch_tick 記跳過原因、HTTP 次數與限流等待。",
@@ -41,26 +37,7 @@
     {
       "id": "RM-039",
       "title": "四所 Path 2 分段，閉環帳本 /tmp → /opt/dex-arb/shared/ledger/closed-loop/，東京移除 --atomic-deposit-ptb，驗首筆實盤。支援 --prepare-only，保留版比數量",
-      "status": "in_progress",
-      "adapterRevisionExemptions": [
-        {
-          "commit": "c437008",
-          "change": "Path 2 拆成兩筆交易",
-          "status": "PM 2026-12-30 核准豁免",
-          "scope": "只適用 c437008",
-          "reason": "升級 adapterRevision 會讓四所的 loop 收據失效、實盤暫停，須等四所重跑三關，代價太高。這次只是把同一個轉帳動作拆成兩筆，每一筆都有 simulate、verifyEffects、冪等續跑和測試保護。",
-          "postDeployVerification": "每所第一筆實盤 Path 2 都要記錄兩段交易的 digest，確認第二筆 digest 等於 walletTxId／recordId，並記錄入帳時間。",
-          "onAnomaly": "任何一所出現異常，先停用該所的 Path 2 並回報。"
-        }
-      ],
-      "adapterRevisionNotes": [
-        {
-          "commit": "8bb2c55",
-          "change": "Path 1 拆成兩筆交易",
-          "status": "事後發現漏升級，已由第一筆實盤 Path 1 驗證",
-          "isExemptionPrecedent": false
-        }
-      ]
+      "status": "in_progress"
     }
   ],
   "backlog": [

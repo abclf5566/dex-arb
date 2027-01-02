@@ -6,7 +6,7 @@ import { fixture, deep, address, owner, sui } from './closedLoopFixture.ts'
 import { runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
 import { loadRecords } from '../src/core/ledger.ts'
 
-const tradeId = 'cl2-5e292f18aefc6773181b'
+const tradeId = 'cl2-30fd524d15c5ae37fb06'
 const swapDigest = 'DCjsVYSBJin1YRQAz49x5c1e2f26DeF1Wui8VMfB5ukH'
 const digest = 'DCjsVYSBJin1YRQAz49x5c1e2f26DeF1Wui8VMfB5ukG'
 

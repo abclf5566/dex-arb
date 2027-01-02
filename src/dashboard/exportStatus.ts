@@ -5,6 +5,12 @@ import { credentialNames, policyFor, venueIds, type Venue } from '../cex/registr
 import { hasManualReconcile, inFlight, type LedgerRecord } from '../core/ledger.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
 import { finite, OFFSET, round, unifiedPnl, type CorridorLedger, type PnlInput } from './unifiedPnl.ts'
+export function corridorRunState(c: { exchange: string; enabled?: boolean }, credentialsMissing: boolean) {
+    if (c.enabled === false) return { state: 'skipped', reason: 'corridor_disabled' }
+    if (credentialsMissing) return { state: 'skipped', reason: c.exchange + '_credentials_missing' }
+    return { state: 'active', reason: null }
+}
+
 type Alerts = { redFlag: boolean; items: WatchdogAlert[] }
 type WatchSummary = ReturnType<typeof import('./watchSnapshot.ts').readSnapshots>['watch']
 interface VenueBalance { usdt: number | null; sui: number | null }

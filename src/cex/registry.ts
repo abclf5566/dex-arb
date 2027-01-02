@@ -13,7 +13,7 @@ type Policy = Corridor['capabilities'] & {
     msg: (data?: RawResponse) => unknown
     failure: (code: string, reason: string) => string
     missCodes: readonly string[]
-    numericCode?: boolean; emptyLookup?: string
+    numericCode?: boolean
     missMessage?: (msg: unknown) => boolean
     classicUnsupportedCode?: string
 }
@@ -27,7 +27,7 @@ const protocols = {
         success: (s, d) => s === 200 && d?.code === '200000',
         code: d => d?.code, msg: d => d?.msg,
         failure: (_, reason) => 'KuCoin request failed (' + reason + ')',
-        missCodes: ['400100'], emptyLookup: '200000',
+        missCodes: ['400100'],
         missMessage: msg => typeof msg === 'string' && (/^(?:the\s+)?order\s+(?:does\s+)?not\s+exist\.?$/i.test(msg.trim()) ||
             /^(?:order_not_exist|(?:validation\.queryOrder\.)?orderNotExist)$/i.test(msg.trim())),
     },
@@ -46,21 +46,21 @@ const protocols = {
         success: (s, d) => s === 200 && d?.retCode === 0,
         code: d => d?.retCode, msg: d => d?.retMsg,
         failure: (code, reason) => 'bybit_' + code + ' (' + reason + ')',
-        missCodes: ['110001'], numericCode: true, emptyLookup: '0',
+        missCodes: ['110001'], numericCode: true,
     },
     mexc: {
         proxy: DIRECT, passphrase: false, options: { defaultType: 'spot' as const }, separator: '', orderParams: null,
         success: (s, d) => s >= 200 && s < 300 && d != null && (d.code === undefined || d.code === 0 || d.code === 200),
         code: d => d?.code, msg: d => d?.msg,
         failure: (code, reason) => 'mexc_' + code + ' (' + reason + ')',
-        missCodes: ['-2013'], numericCode: true, // Stage 2 confirmed HTTP 400 for both orderId and origClientOrderId.
+        missCodes: ['-2013'], numericCode: true, // HTTP 400 for both orderId and origClientOrderId.
     },
     bitget: {
         proxy: DIRECT, passphrase: true, options: { defaultType: 'spot' as const, fetchMarkets: { types: ['spot'] } }, separator: '', orderParams: null,
         success: (s, d) => s === 200 && d?.code === '00000',
         code: d => d?.code, msg: d => d?.msg,
         failure: (code, reason) => 'bitget_' + code + ' (' + reason + ')',
-        missCodes: ['25204'], emptyLookup: '00000', classicUnsupportedCode: '40085',
+        missCodes: ['25204'], classicUnsupportedCode: '40085',
     },
 } satisfies Record<string, Omit<Policy, keyof Corridor['capabilities']>>
 export type Venue = keyof typeof protocols
@@ -88,8 +88,4 @@ export function policyFor(id: string): Policy {
 export function missCode(policy: Policy, status: number, code: unknown) {
     return [200, 400, 404].includes(status) && (typeof code === 'string' || (policy.numericCode === true && typeof code === 'number')) &&
         policy.missCodes.includes(String(code))
-}
-export function verifiedMiss(policy: Policy, miss?: { status: number; code: string }) {
-    return !!miss && typeof miss.code === 'string' &&
-        (missCode(policy, miss.status, miss.code) || (miss.status === 200 && miss.code === policy.emptyLookup))
 }

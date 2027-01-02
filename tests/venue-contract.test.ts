@@ -10,7 +10,7 @@ import { normalizeSuiCoinType } from '../src/strategies/kucoin-sui-arb/tokens.ts
 import { withTempDir } from './tempDir.ts'
 import { assertNoSecrets } from '../src/dashboard/exportStatus.ts'
 
-test('every configured corridor binds both adapters and has a distinct explicit rollout policy', () => {
+test('every configured corridor binds both adapters and has a distinct explicit closed-loop policy', () => {
     const ledgers = new Set(corridors.map(ledgerFor))
     assert.equal(ledgers.size, corridors.length)
     for (const c of corridors) {
@@ -34,7 +34,7 @@ test('all venue credentials are excluded from dashboard output', () => {
 })
 
 test('shared entry points must not branch on exchange IDs or bypass the order lifecycle', () => {
-    const shared = ['scripts/watch.ts', 'scripts/rollout.ts', 'scripts/export-dashboard.ts', 'dashboard/index.html',
+    const shared = ['scripts/watch.ts', 'scripts/export-dashboard.ts', 'dashboard/index.html',
         ...['baseExchange','orders','ccxtFactory','errors','unified','feeManager'].map(name => 'src/cex/' + name + '.ts')]
     for (const dir of ['src/core', 'src/cli', 'src/execution', 'src/dashboard']) {
         for (const path of readdirSync(dir, { recursive: true, encoding: 'utf8' })) if (path.endsWith('.ts')) shared.push(dir + '/' + path)
@@ -77,6 +77,7 @@ test('catalog rejects unsafe thresholds and malformed capabilities', t => {
     const c = corridors[0]
     for (const patch of [{ expectedScanned: 0 }, { baseline: 'false' }, { loop: { ...c.loop, totalUsd: 0 } },
         { capabilities: { ...c.capabilities, preview: { trade: 'account', withdrawal: 'public' } } },
+        { capabilities: { ...c.capabilities, addressProof: 'unknown' } },
         { capabilities: { ...c.capabilities, marketSharing: 'all' } }]) {
         writeFileSync(dir + '/' + c.id + '.json', JSON.stringify({ ...c, ...patch }))
         assert.throws(() => catalog(dir), /invalid_corridor/)

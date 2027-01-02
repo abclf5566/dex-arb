@@ -5,7 +5,7 @@ import { raw } from '../src/execution/corridor/amounts.ts'
 import type { ExchangePort } from '../src/core/ports.ts'
 import type { ReplenishMarket } from '../src/execution/corridor/suiReplenishPlan.ts'
 
-// gate-sui Path 2 DEEP Stage 3 (cl2-16cb124e0296956ce104): planned SUI terms before the ~2.5 minute deposit wait.
+// gate-sui Path 2 DEEP closed loop (cl2-16cb124e0296956ce104): planned SUI terms before the ~2.5 minute deposit wait.
 const planned = { withdrawFeeMist: 89_600_000n, withdrawMinMist: 17_337_030n }
 const market: ReplenishMarket = { asks: [['0.57', '1000']], entryAsk: 0.57, takerFeeBps: 15, minFunds: 3, lot: 100_000_000n,
     quoteIncrement: 100_000_000_000_000n, withdrawUnit: 10_000_000n, ...planned }

@@ -55,10 +55,10 @@ test('watch stream dispatch passes the receipt reader alongside the execution ba
 })
 
 test('in-watch closed loops pass the receipt reader alongside the execution balance reader', () => {
-    // WatchDeps has no injection point for runClosedLoopTest.
-    const source = readFileSync(new URL('../src/execution/corridor/watch.ts', import.meta.url), 'utf8')
-    const deps = source.match(/runClosedLoopTest\(req\.argv,\s*\{([^}]+)\}/)?.[1]
-    assert.ok(deps)
+    const watch = readFileSync(new URL('../src/execution/corridor/watch.ts', import.meta.url), 'utf8')
+    const deps = readFileSync(new URL('../src/execution/corridor/watchStream.ts', import.meta.url), 'utf8')
+    assert.match(watch, /runClosedLoopTest\(req\.argv,\s*\{\s*\.\.\.execution\(\)/)
+    assert.match(deps, /runCorridorTrade\(path, request, execution\(\)\)/)
     assert.match(deps, /balance:\s*execGql\.readBalance\b/)
     assert.match(deps, /readTx:\s*readTxReceipt\b/)
 })

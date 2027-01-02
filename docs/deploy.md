@@ -1,26 +1,15 @@
 # 部署與回滾
 
-限授權套利錢包執行官部署。禁止複製或手填驗收收據。
+限授權套利錢包執行官部署。建立地址及動用資金須另取得明確授權。
 
-## 走廊驗收與 canary
+## 實盤預檢
 
-新走廊須在正式目錄依序通過 `checks`、`contract` 與兩路實盤閉環。建立地址及動用資金前須取得明確授權。
-閉環使用專用帳本，只有加上 `--execute` 並通過結算驗證才會寫入 `loop` 收據。試跑只做規劃。
+部署在本機執行 `npm run check`，核對工作區與提交後寫入 `CHECK_PROOF.json`。遠端核對 SHA 和通過結果。
+部署驗證讀取受檢版本的走廊設定，`enabled` 未填或為 `true` 時必須通過。缺憑證而跳過的啟用走廊會使驗證失敗。
 
-```sh
-npm run rollout -- checks --venue <venue>
-npm run rollout -- contract --venue <venue> --symbol A --create-address
-npm run test:closed-loop -- --venue <venue> --mode both --path1-symbol A --path2-symbol B --usd N --execute
-```
-
-既有走廊升版改用 canary，無須逐版重跑專用閉環。保留原有 `loop` 收據，重跑 `checks` 會覆寫收據並清除分路進度。
-收據須有效且綁定相同錢包地址和交易所 API 金鑰。缺件或綁定不符會阻擋啟動，須重新驗收。
-
-- `watch_start` 的 `rollout` 為 `loop` 表示收據符合本版，使用正常額度。
-- 舊版收據啟動 `canary`，額度取正常預算與走廊 `loop.legUsd` 的較小值，KuCoin 為 2.5 美元，Gate 為 5 美元。
-- 監控沿用現有交易條件與停機規則。若要交易失敗即停，請勿使用 `--disable-circuit-breaker`。沒有機會或只結算一路時，持續限額監控。
-- 各路只計首筆實盤紀錄為本版 `planned` 的首次結算，交易 ID 存於 `ledger/rollout/<id>.paths.json`。啟動與結算時會清除不符的進度。
-  兩路均結算且 ID 相異時，自動寫入本版 `loop` 收據、清除進度並恢復正常額度。查 `canary_promoted` 的 `limitCents` 確認。
+- 用 `watch_start` 的 `source` 與 `limitCents` 核對正常額度。設定 `ARB_TOTAL_USD_CENTS` 時按 `allocationBps` 分配，否則取 `--usd`。單筆最高 100 USDT。
+- 閉環預設只規劃。授權後加 `--execute` 交由 watch 執行，與自動交易共用路徑槽位、限流器、執行報價和資金檢查。
+- `--direct` 在呼叫程序中執行。直接動款前先停同帳戶的 watch，以免跨程序競用資金。
 
 ## 環境
 
@@ -37,7 +26,7 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 `scripts/deploy-vps.sh` 支援 `[<sha>]`、
 `--prepare-only [<sha>]`、`--dry-run`、`--dry-run-local`、`--status`、`--rollback [<sha>] [--force]`。
-`--prepare-only` 印出預備版本路徑供 replay 使用，再以相同 SHA 執行一般部署即可切換。
+`--prepare-only` 印出預備版本路徑，再以相同 SHA 執行一般部署即可切換。
 `--dry-run` 回 0 仍須看報告。
 
 | 變數 | 預設 |
@@ -52,7 +41,7 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 | `VERIFY_MODE` | `live` |
 | `DEPLOY_ALLOW_PARKED` | 0（1 略過待對帳交易） |
 
-`mexc-sui` 已啟用，專用錢包 `sui-mexc-01`，首次實盤須過三關。
+`mexc-sui` 已啟用，專用錢包 `sui-mexc-01`。
 
 ## 上線
 
@@ -73,8 +62,6 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 快取內用 `node_modules -> .` 解析間接依賴。
 
-部署附帶重播歷史，`rollout` 載入環境值時不覆寫或輸出（`tests/rollout-checks.test.ts`）。
-
 `liveHealth` 分別檢查必過與選填走廊（`tests/deploy-stage.test.ts`）。
 
 各所首筆 Path 2 記兩筆 `digest`、gas、入帳時間（UTC+8）。第二筆須符 `walletTxId`／`recordId`，異常停該所 Path 2 並回報。
@@ -82,7 +69,7 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 `depositCreditTimeoutMin` 是入帳告警門檻，KuCoin 30 分鐘、Gate 與 Bitget 15 分鐘、Bybit 與 MEXC 10 分鐘。
 調整前以同一筆交易的 digest 核對帳本提交時間與交易所入帳時間，按交易所留存延遲樣本。逾時只告警，禁止據此重送。
 
-閉環預設 `ledger/closed-loop/<venue>.jsonl`，禁進 git。`--ledger` 優先於 `CLOSED_LOOP_LEDGER_DIR`（限絕對路徑）。
+閉環預設 `ledger/closed-loop/<venue>.jsonl`，禁進 git。`--ledger` 優先於 `CLOSED_LOOP_LEDGER_DIR`（限絕對路徑）。實盤限該走廊的設定檔名，或隔離的 `closed-loop` 目錄下的 JSONL 檔。
 看板預設讀取並去重閉環帳本，損益另列，保留 `--include-closed-loops` 相容舊指令。
 自訂用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>`。
 
@@ -90,14 +77,7 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 - `--rollback` 預設回 `previous`。先驗設定與帳本相容性。舊版不支援分筆須先處理 `sui_swap_settled`、`deposit_transfer_pending`、`deposit_transfer_failed` 並確認可讀。勿刪舊版。
 
-## 補證（40 碼 SHA 以目錄名開頭）
-
-```sh
-git switch --detach <sha>
-npm run rollout -- local-checks --proof /tmp/CHECK_PROOF.json
-git rev-parse HEAD >/tmp/RELEASE_SHA
-scp /tmp/CHECK_PROOF.json /tmp/RELEASE_SHA grok-arb-2gb:/opt/dex-arb/releases/<短sha>/
-```
+## 啟動前檢查
 
 `node scripts/watch.ts --venue=all --preflight --live --confirm-live --usd 10` 移除 `--preflight` 即實盤。
 

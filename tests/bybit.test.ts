@@ -1,5 +1,5 @@
 import { makeSpotCase } from './spotFixture.ts'
-import { withTempDir, restoreAfter } from './tempDir.ts'
+import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -8,7 +8,6 @@ import { bybitFeeSource, bybitApi, bybitMarkets, bybitPair } from '../src/cex/by
 import { bybit, discoverBybit } from '../src/cex/bybit.ts'
 import { corridorFor } from '../src/adapters/index.ts'
 import { isOrderNotFound } from '../src/cex/errors.ts'
-import { advance, assertStage } from '../src/core/rollout.ts'
 import { buildDashboardStatus } from '../src/dashboard/exportStatus.ts'
 import { exportDashboard } from '../scripts/export-dashboard.ts'
 
@@ -134,7 +133,7 @@ test('Bybit adapter handles markets, lot/minOrderAmt, marketUnit orders, cumFeeD
     assert.equal((await ex.listWithdrawals('SUI')).items[0].status, 'SUCCESS')
 })
 
-test('Bybit order miss 110001 maps to OrderNotFoundError and rollout contract validates Bybit evidence', async t => {
+test('Bybit order miss 110001 maps to OrderNotFoundError', async () => {
     const call = bybitApi(true, undefined, {
         ...noDelay, credentials: fake,
         transport: async () => ({ status: 200, headers: {}, body: JSON.stringify({ retCode: 110001, retMsg: 'Order does not exist' }) }),
@@ -143,17 +142,6 @@ test('Bybit order miss 110001 maps to OrderNotFoundError and rollout contract va
     try { await call('/v5/order/realtime', { category: 'spot', symbol: 'CETUSUSDT', orderLinkId: 'x' }, true) }
     catch (e) { err = e }
     assert.equal(isOrderNotFound(err), true)
-
-    restoreAfter(t, ['BYBIT_API_KEY'], true)
-    process.env.BYBIT_API_KEY = 'fixture-bybit'
-    process.chdir(withTempDir('dex-arb-bybit-', t))
-    advance(profile, 'checks', { passed: true })
-    advance(profile, 'contract', { addressVerified: true, balances: true, lot: '0.1', tick: '0.0001', miss: { status: 200, code: '0' } }, owner)
-    assertStage(profile, 'contract', owner)
-    process.chdir(withTempDir('dex-arb-bybit-', t))
-    advance(profile, 'checks', { passed: true })
-    assert.throws(() => advance(profile, 'contract', { addressVerified: false, balances: true, lot: '0.1', tick: '0.0001', miss: { status: 200, code: '0' } }, owner),
-        /invalid_rollout_evidence/)
 })
 
 test('discoverBybit resolves canonical Sui coinType and decimals via GraphQL', async () => {

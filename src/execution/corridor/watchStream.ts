@@ -4,7 +4,8 @@ import type { latencyTick } from '../../core/latencyLog.ts'
 import { tradeId } from '../../core/ledger.ts'
 import type { PriorityLimiter } from '../../core/priorityLimiter.ts'
 import { readTxReceipt } from './suiSwapAdapter.ts'
-import { executePath1, executePath2 } from './engine.ts'
+import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
+import { runCorridorTrade } from './engine.ts'
 import type { StreamAssetSubmission } from './streamCoordinator.ts'
 import { wrapAftermathQuote, type createRoleSuiGraphql } from './suiClients.ts'
 import type { ResolvedSuiTarget as Target } from './discovery.ts'
@@ -13,7 +14,7 @@ import type { watchSetup } from './watchSetup.ts'
 import type { tickDeadline } from './watchReport.ts'
 import type { Slot, WatchDeps } from './watchTypes.ts'
 
-export type StreamResult = Awaited<ReturnType<typeof executePath1 | typeof executePath2>>
+export type StreamResult = Awaited<ReturnType<typeof runCorridorTrade>>
 type StreamTick = {
     args: Parameters<typeof scanStream>
     d: WatchDeps
@@ -22,8 +23,7 @@ type StreamTick = {
     streamRouter: NonNullable<WatchDeps['streamRouter']>
     limiter: PriorityLimiter
     scanQuoteTimeoutMs: number
-    execQuoteTimeoutMs: number
-    execGql: ReturnType<typeof createRoleSuiGraphql>
+    execution: ReturnType<typeof watchExecution>
     signal: AbortSignal
     bounded: ReturnType<typeof tickDeadline>['bounded']
     tickId: string
@@ -39,8 +39,39 @@ type StreamTick = {
     onError: (error: unknown, path: 1 | 2, target: Target) => void
 }
 
+export function watchExecution(d: WatchDeps, profile: StreamTick['profile'], config: StreamTick['config'],
+    execGql: ReturnType<typeof createRoleSuiGraphql>, limiter: PriorityLimiter, signal: AbortSignal,
+    api: StreamTick['args'][4], execQuoteTimeoutMs: number) {
+    const live = config.liveTradingEnabled
+    const fetchAftermathQuote: typeof api.fetchAftermathQuote = async (from, to, amount, options) => {
+        const asset = from === SUI_TOKEN.coinType ? to : from
+        const parent = options?.signal ? AbortSignal.any([signal, options.signal]) : signal
+        const requestQuote = (sig: AbortSignal) => {
+            const combined = sig === parent ? sig : AbortSignal.any([parent, sig])
+            return abortable(combined, () => api.fetchAftermathQuote(from, to, amount, {
+                timeoutMs: options?.timeoutMs ?? execQuoteTimeoutMs, signal: combined,
+                onStatus(status) {
+                    limiter.reportServiceStatus('aftermath', status)
+                    options?.onStatus?.(status)
+                }
+            }))
+        }
+        try {
+            return await wrapAftermathQuote(requestQuote, limiter, 'execution', 'requote_aftermath', asset, parent)
+        } catch (error) {
+            if (signal.aborted) throw Error('execution_cancelled')
+            throw error
+        }
+    }
+    return () => ({
+        config, execQuoteTimeoutMs, corridor: profile, sharedWallet: true,
+        sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live, profile.wallet),
+        balance: execGql.readBalance, readTx: readTxReceipt, publicClients: { ...d.publicClients, fetchAftermathQuote }
+    })
+}
+
 export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
-    const { args, d, profile, config, streamRouter, limiter, execGql, signal, tickId, latency, log, now, slots } = ctx
+    const { args, d, profile, config, streamRouter, limiter, execution, signal, tickId, latency, log, now, slots } = ctx
     const [targets, paths, size, threshold, api, abort, cache, workers, returnSuiToCex, options] = args
     const { exchange: venue } = profile
     const { liveTradingEnabled: live, watchUsd: usd } = config
@@ -107,33 +138,10 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
                     if (signal.aborted) return blocked('stopped')
                     if (ctx.blocked.has(asset)) return blocked('asset_paused')
                     ctx.pulse()
-                    const execute = path === 1 ? d.executePath1 ?? executePath1 : d.executePath2 ?? executePath2
+                    const override = path === 1 ? d.executePath1 : d.executePath2
                     const request = { tradeId: id, symbol: target.symbol, target, usd: leg.usd, dryRun: !live,
                         returnSuiToCex: path === 1 && returnSuiToCex }
-                    const fetchAftermathQuote: typeof api.fetchAftermathQuote = async (from, to, amount, options) => {
-                        const parent = options?.signal ? AbortSignal.any([signal, options.signal]) : signal
-                        const requestQuote = (sig: AbortSignal) => {
-                            const combined = sig === parent ? sig : AbortSignal.any([parent, sig])
-                            return abortable(combined, () => api.fetchAftermathQuote(from, to, amount, {
-                                timeoutMs: options?.timeoutMs ?? ctx.execQuoteTimeoutMs, signal: combined,
-                                onStatus(status) {
-                                    limiter.reportServiceStatus('aftermath', status)
-                                    options?.onStatus?.(status)
-                                }
-                            }))
-                        }
-                        try {
-                            return await wrapAftermathQuote(requestQuote, limiter, 'execution', 'requote_aftermath', asset, parent)
-                        } catch (error) {
-                            if (signal.aborted) throw Error('execution_cancelled')
-                            throw error
-                        }
-                    }
-                    const result = await latency.run(() => execute(request, {
-                        config, execQuoteTimeoutMs: ctx.execQuoteTimeoutMs, corridor: profile, sharedWallet: true,
-                        sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live, profile.wallet),
-                        balance: execGql.readBalance, readTx: readTxReceipt, publicClients: { ...d.publicClients, fetchAftermathQuote }
-                    }))
+                    const result = await latency.run(() => override ? override(request, execution()) : runCorridorTrade(path, request, execution()))
                     ctx.onResult(result, path, target)
                     return live ? result.state === 'settled' : result.state === 'planned'
                 } catch (error) {

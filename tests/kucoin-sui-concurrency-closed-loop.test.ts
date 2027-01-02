@@ -2,12 +2,11 @@ import { wrapMock } from './mockFixture.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import test, { type TestContext } from 'node:test'
+import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { parseClosedLoopArgs, runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
 import { acquireAssetLock, reserveSuiCapacity } from '../src/execution/corridor/concurrencyGuards.ts'
 import { loopPolicy } from '../src/core/corridors.ts'
-import { assertClosedLoopPlan, createClosedLoopCapability } from '../src/execution/corridor/closedLoopCapability.ts'
 import {
     appendTransition, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, executeSui,
     guard, hasManualReconcile, loadRecords, type Swap
@@ -192,21 +191,13 @@ test('ledger isolation rejects a production directory and symlinked ancestors be
     assert.deepEqual(readdirSync(production), [])
 })
 
-test('production floors, ledger override and issued capability identity remain mandatory', async t => {
+test('live execution rejects arbitrary ledger overrides even with loss opt-in', async t => {
     const f = fixture(t)
     assert.throws(() => guard(first, { ...defaults, minEdgeBps: 9 }, []), /invalid_limits/)
     await assert.rejects(executePath1(first, { config: f.deps.config }), /live_ledger_override_forbidden/)
-    const cap = createClosedLoopCapability({
-        tradeId: first.tradeId, path: 1, symbol: first.symbol, ledgerPath: f.ledgerPath, legUsd: 2, totalUsd: 4, allowLossTest: false
-    })
-    assert.ok(Object.isFrozen(cap))
-    const deps = { ...f.deps, closedLoop: cap }
-    await assert.rejects(executePath1(first, { ...deps, closedLoop: { ...cap, allowLossTest: true } }), /invalid_closed_loop_capability/)
-    await assert.rejects(executePath1({ ...first, usd: 2.51 }, deps), /invalid_closed_loop_capability/)
-    await assert.rejects(executePath2(first, deps), /invalid_closed_loop_capability/)
-    await assert.rejects(executePath1({ ...second, tradeId: first.tradeId }, deps), /invalid_closed_loop_capability/)
-    const config = { ...deps.config, ledgerPath: join(f.dir, 'wrong') }
-    await assert.rejects(executePath1(first, { ...deps, config }), /invalid_closed_loop_capability/)
+    for (const allowLossTest of [false, true])
+        await assert.rejects(executePath1(first, { config: f.deps.config, allowLossTest }), /live_ledger_override_forbidden/)
+    const deps = f.deps
     await assert.rejects(executePath1(first, { ...deps, testPolicy: { ...deps.testPolicy, enabled: false } }), /live_switches_disabled/)
     assert.ok(!existsSync(f.ledgerPath))
 })
@@ -220,29 +211,6 @@ test('appendTransition refuses a ledger replaced by a symlink', t => {
     symlinkSync(target, f.ledgerPath)
     assert.throws(() => appendTransition(record, f.ledgerPath), { code: 'ELOOP' })
     assert.deepEqual(loadRecords(target), [record])
-})
-
-function closedLoopFixture(t: TestContext) {
-    const f = fixture(t)
-    const closedLoop = createClosedLoopCapability({
-        tradeId: first.tradeId, path: 1, symbol: first.symbol, ledgerPath: f.ledgerPath, legUsd: 2, totalUsd: 2, allowLossTest: true
-    })
-    const deps = { ...f.deps, closedLoop }
-    return { f, deps }
-}
-
-test('a closed-loop capability rejects a substituted tradeId before first use', async t => {
-    const { f, deps } = closedLoopFixture(t)
-    await assert.rejects(executePath1({ ...first, tradeId: 'substitute' }, deps), /invalid_closed_loop_capability/)
-    assert.ok(!existsSync(f.ledgerPath))
-    assert.deepEqual(f.events, [])
-})
-
-test('a closed-loop capability cannot authorize a second trade with a new ID', async t => {
-    const { f, deps } = closedLoopFixture(t)
-    assert.equal((await executePath1(first, deps)).state, 'settled')
-    await assert.rejects(executePath1({ ...first, tradeId: 'again' }, deps), /closed_loop_capability_reused/)
-    assert.equal(f.events.filter(x => x === 'buy').length, 1)
 })
 
 test('untrusted orderbook fields cannot increase a 2 USDT closed-loop Path 2 swap', async t => {
@@ -262,14 +230,6 @@ test('untrusted orderbook fields cannot increase a 2 USDT closed-loop Path 2 swa
     assert.equal(swap.amountRaw, 1_000_000_000n) // Trusted mid is 2 USDT per SUI.
     const plans = loadRecords(f.ledgerPath).filter(row => row.state === 'planned')
     assert.equal(plans[1].edgeBps, plans[0].edgeBps)
-})
-
-test('closed-loop Path 2 independently rejects a plan one MIST above the authorized amount', t => {
-    const { ledgerPath } = fixture(t)
-    const cap = createClosedLoopCapability({
-        tradeId: second.tradeId, path: 2, symbol: second.symbol, ledgerPath, legUsd: 2, totalUsd: 2, allowLossTest: true
-    })
-    assert.throws(() => assertClosedLoopPlan(cap, { mid: 2, amount: 1_000_000_001n }), /closed_loop_amount_mismatch/)
 })
 
 test('loss opt-in permits negative edge with independent results per leg', async t => {

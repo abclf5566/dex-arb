@@ -17,7 +17,7 @@ function inline(entry: string) {
         if (seen.has(file)) return ''
         seen.add(file)
         if (file === join(root, 'src/core/corridors.ts'))
-            return 'const corridors = ' + JSON.stringify(corridors.map(({ id, baseline, expectedScanned }) => ({ id, baseline, expectedScanned }))) + '\n'
+            return 'const corridors = ' + JSON.stringify(corridors.map(({ id, expectedScanned }) => ({ id, expectedScanned }))) + '\n'
         const deps: string[] = []
         const js = stripTypeScriptTypes(readFileSync(file, 'utf8'))
         const body = js.replace(/^import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"];?/gm, (_, names: string, spec: string) => {

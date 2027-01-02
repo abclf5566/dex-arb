@@ -10,7 +10,6 @@ export type Connection = {
     proxyUrl:string
     live:boolean
     onLookupMiss?:(status:number,code:string)=>void
-    onAddressCreated?:()=>void
 }
 // The current execution recipe requires the extra market data and finality capabilities defined here.
 type Chain = Omit<DexPort, 'quote' | 'buildAtomic'> & Pick<ReturnType<typeof sui>, 'backend' | 'quote' | 'buildAtomic'>

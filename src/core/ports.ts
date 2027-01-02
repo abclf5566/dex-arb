@@ -42,7 +42,7 @@ export interface ExchangePort {
     getOrder(id: string, symbol?: string): Promise<Order>
     innerTransfer(input: Transfer): Promise<{ orderId: string; transferredAmount?: string }>
     submitWithdrawal(input: Withdrawal): Promise<{ withdrawalId: string }>
-    depositAddress(currency: string, owner: string): Promise<string>
+    depositAddress(currency: string, owner: string, coinType?: string): Promise<string>
     placeOrder(input: OrderRequest): Promise<{ orderId: string }>
 }
 export type OrderRequest = {

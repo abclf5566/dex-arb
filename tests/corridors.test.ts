@@ -1,4 +1,3 @@
-import { restoreAfter } from './tempDir.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
@@ -8,8 +7,7 @@ import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { resolveLiveDepositAddress } from '../src/cex/kucoin.ts'
 import { appendTransition, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import { budget, catalog, exposure, inventory, supervise } from '../src/core/corridors.ts'
-import { advance, assertStage, verifyLoop } from '../src/core/rollout.ts'
-import { primary, corridorFor } from '../src/adapters/index.ts'
+import { primary } from '../src/adapters/index.ts'
 import { quantize } from '../src/cex/precision.ts'
 import { runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
 import { fixture, first, second, owner, sui, address } from './closedLoopFixture.ts'
@@ -79,7 +77,7 @@ for (const midTrade of [false, true]) test('atomic Path 1 retains SUI when low, 
     const build = t.mock.method(f.adapter, 'build')
     const deposits = t.mock.method(f.kucoin, 'getDepositAddress')
     f.deps.balance = async (a, coin) => coin === sui && (!midTrade || f.events.includes('withdraw')) ? 950_000_000n : balance(a, coin)
-    const result = await executePath1({ ...first, returnSuiToCex: true }, f.deps)
+    const result = await executePath1(first, { ...f.deps, config: { ...f.deps.config, returnSuiToCex: true } })
     assert.equal(result.state, 'settled', result.detail)
     assert.equal(result.disposition, 'retain_native')
     assert.equal(build.mock.calls[0].arguments[0].recipient, owner)
@@ -121,29 +119,32 @@ test('V3 creates only a missing MAIN address and reports the exchange lookup cod
     assert.equal(await client.getOrderByClientOid('missing', 'NAVX-USDT'), null)
     assert.deepEqual(misses, [[400, '400100']])
 })
-test('rollout receipts bind to the corridor, revision and account, in order', t => {
-    restoreAfter(t, ['KUCOIN_API_KEY'], true)
-    process.chdir(fixture(t).dir)
-    process.env.KUCOIN_API_KEY = 'fixture'
-    assert.throws(() => advance(primary, 'loop', {}, owner), /rollout_required_contract/)
-    advance(primary, 'checks', { passed: true })
-    assert.throws(() => advance(primary, 'contract', {}, owner), /invalid_rollout_evidence/)
-    advance(primary, 'contract', { depositVerified: true, balances: true, lot: '0.01', tick: '0.01', miss: { status: 400, code: '400100' } }, owner)
-    assert.throws(() => assertStage(primary, 'loop', owner), /rollout_required_loop/)
-    advance(primary, 'loop', { ids: ['a','b'] }, owner)
-    assertStage(primary, 'loop', owner)
-    assert.throws(() => assertStage(primary, 'loop', 'other'), /rollout_required_loop/)
-    assert.throws(() => assertStage({ ...primary, adapterRevision: primary.adapterRevision+1 }, 'loop', owner), /rollout_required_loop/)
+test('a token deposit proof must identify the requested contract and an external address', async t => {
+    const { kucoin } = fixture(t)
+    const { coinType } = first.target
+    const entry = { chain: 'sui', currency: first.symbol, address, contractAddress: coinType }
+    const verify = () => resolveLiveDepositAddress(kucoin, first.symbol, owner, coinType)
+    kucoin.getDepositAddress = async () => [entry]
+    assert.equal(await verify(), address)
+    entry.contractAddress = second.target.coinType
+    await assert.rejects(verify(), /deposit_readback_mismatch/)
+    entry.contractAddress = coinType
+    entry.address = owner
+    await assert.rejects(verify(), /invalid_deposit_address/)
 })
-test('only both fully accounted paths with real deposit and sale transitions qualify', async t => {
+
+test('closed loops record both deposits and sales through the trade lifecycle', async t => {
     const f = fixture(t)
     const result = await runClosedLoopTest([...f.args, '--execute'], f.deps)
     const ids = result.results.map(r => r.tradeId)
     const rows = loadRecords(f.ledgerPath)
-    assert.deepEqual(verifyLoop(primary, rows, ids), { ids })
-    assert.throws(() => verifyLoop(primary, rows.filter(r => r.state !== 'kucoin_deposit_credited'), ids), /incomplete_loop/)
-    assert.throws(() => verifyLoop(primary, rows.map(r => ({ ...r, dryRun: true })), ids), /incomplete_loop/)
-    assert.throws(() => verifyLoop(primary, [...rows, pending], ids), /unresolved_loop/)
+    assert.equal(result.exitCode, 0)
+    assert.equal(ids.length, 2)
+    for (const id of ids) {
+        const states = rows.filter(r => r.tradeId === id).map(r => r.state)
+        assert.ok(states.includes('kucoin_deposit_credited') && states.includes('kucoin_sell_submitted'))
+        assert.equal(states.at(-1), 'settled')
+    }
 })
 
 test('a generic 404 from a stale route cannot pass the contract or authorize an order', async () => {
@@ -155,52 +156,4 @@ test('a generic 404 from a stale route cannot pass the contract or authorize an 
     })
     await assert.rejects(client.getOrderByClientOid('missing', 'NAVX-USDT'), /status=404 code=404000/)
     assert.equal(observed, false)
-})
-
-test('KuCoin contract accepts the HF data:null miss only with HTTP 200 and keeps legacy 400100', t => {
-    restoreAfter(t, ['KUCOIN_API_KEY'], true)
-    process.env.KUCOIN_API_KEY = 'fixture'
-    const base = { depositVerified: true, balances: true, lot: '0.01', tick: '0.01' }
-    const contract = (miss: { status: number; code: string }) => {
-        process.chdir(fixture(t).dir)
-        advance(primary, 'checks', { passed: true })
-        advance(primary, 'contract', { ...base, miss }, owner)
-        assertStage(primary, 'contract', owner)
-    }
-    contract({ status: 200, code: '200000' })
-    for (const status of [200, 400, 404]) contract({ status, code: '400100' })
-    for (const miss of [{ status: 400, code: '200000' }, { status: 404, code: '200000' }, { status: 200, code: '400006' }]) {
-        process.chdir(fixture(t).dir)
-        advance(primary, 'checks', { passed: true })
-        assert.throws(() => advance(primary, 'contract', { ...base, miss }, owner), /invalid_rollout_evidence/)
-    }
-    process.chdir(fixture(t).dir)
-    advance(primary, 'checks', { passed: true })
-    assert.throws(() => advance(primary, 'contract', { ...base, depositVerified: false, miss: { status: 200, code: '200000' } }, owner),
-        /invalid_rollout_evidence/)
-})
-
-test('Gate contract accepts ORDER_NOT_FOUND and CLIENT_ID_NOT_FOUND misses only with 200/400/404 and a verified address', t => {
-    restoreAfter(t, ['GATE_API_KEY'], true)
-    process.env.GATE_API_KEY = 'fixture'
-    const gateProfile = corridorFor('gate')
-    const base = { addressVerified: true, balances: true, lot: '0.01', tick: '0.01' }
-    for (const code of ['ORDER_NOT_FOUND', 'CLIENT_ID_NOT_FOUND']) for (const status of [200, 400, 404]) {
-        process.chdir(fixture(t).dir)
-        advance(gateProfile, 'checks', { passed: true })
-        advance(gateProfile, 'contract', { ...base, miss: { status, code } }, owner)
-        assertStage(gateProfile, 'contract', owner)
-    }
-    const rejected = [
-        { ...base, miss: { status: 500, code: 'CLIENT_ID_NOT_FOUND' } },
-        { ...base, miss: { status: 404, code: 'INVALID_PARAM_VALUE' } },
-        { ...base, miss: { status: 404, code: 'ORDER_NOT_FOUND ' } },
-        { ...base, addressVerified: false, miss: { status: 404, code: 'CLIENT_ID_NOT_FOUND' } },
-        { ...base }
-    ]
-    for (const evidence of rejected) {
-        process.chdir(fixture(t).dir)
-        advance(gateProfile, 'checks', { passed: true })
-        assert.throws(() => advance(gateProfile, 'contract', evidence, owner), /invalid_rollout_evidence/)
-    }
 })

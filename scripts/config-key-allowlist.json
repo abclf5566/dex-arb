@@ -14,9 +14,8 @@
   {
     "file": "roadmap.json",
     "reason": "Human handoff instructions, historical decisions and release verification notes.",
-    "keys": ["ledgerReasonNote", "batchZNote", "deadCodeBatch6Note", "deadCodeDefenseNote", "updatedAt", "writers", "notifyPmOnlyOn", "handoffGates", "newCorridorGates", "fullSecurityAudit",
-      "deployReplayNote", "kucoinSuiArbTypesNote", "corridorTypesNote", "scanPerformanceNote", "corridorMergeNote", "inProgress", "title",
-      "adapterRevisionExemptions", "postDeployVerification", "onAnomaly", "adapterRevisionNotes", "isExemptionPrecedent", "backlog"]
+    "keys": ["executionNote", "updatedAt", "writers", "notifyPmOnlyOn", "handoffGates", "fullSecurityAudit",
+      "scanPerformanceNote", "inProgress", "title", "backlog"]
   },
   {
     "file": "rules.json",

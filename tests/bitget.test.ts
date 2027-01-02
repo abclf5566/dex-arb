@@ -29,9 +29,8 @@ const publicPair = (baseCoin: string, status = 'online') => ({
 const publicMarkets = (coins: unknown[], pair: unknown = instrument()): typeof fetch =>
     async url => Response.json({ code: '00000', data: String(url).includes('/coins') ? coins : [pair] })
 
-test('Bitget spot account, revision and loop caps', () => {
+test('Bitget spot account and loop caps', () => {
     assert.equal(profile.account, 'spot')
-    assert.equal(profile.adapterRevision, 13)
     assert.deepEqual(loopPolicy('bitget-sui'), { legUsd: 6, totalUsd: 12, sequential: false,
         ledger: new URL('../ledger/closed-loop/bitget.jsonl', import.meta.url).pathname })
 })

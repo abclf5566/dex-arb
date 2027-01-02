@@ -41,9 +41,3 @@ export function restoreAfter(t: TestContext, keys: string[], restoreCwd = false)
         restore()
     })
 }
-
-export function isolateUpgrade(t: TestContext) {
-    inTempDir(t, 'upgrade-')
-    restoreAfter(t, ['ARB_TOTAL_USD_CENTS'])
-    delete process.env.ARB_TOTAL_USD_CENTS
-}

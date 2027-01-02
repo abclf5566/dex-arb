@@ -56,15 +56,15 @@ export function configKeys(names: Set<string>, root = '.') {
   }
   for (const file of globSync(['*.json', 'corridors/*.json'], { cwd: join(root, 'config') })) {
     const keys = new Set<string>()
-    function visit(value: unknown, top = false) {
+    function visit(value: unknown) {
       if (Array.isArray(value)) return value.forEach(child => visit(child))
       if (!value || typeof value !== 'object') return
       for (const [key, child] of Object.entries(value)) {
-        if (!top || file !== 'tx-affecting-files.json') keys.add(key)
+        keys.add(key)
         visit(child)
       }
     }
-    try { visit(JSON.parse(readFileSync(join(root, 'config', file), 'utf8')), true) }
+    try { visit(JSON.parse(readFileSync(join(root, 'config', file), 'utf8'))) }
     catch { findings.push(file + ' invalid or unreadable JSON'); continue }
     for (const key of keys) {
       if (!names.has(key) && !allowed.has(file + ':' + key)) findings.push(file + ' unread key ' + key)

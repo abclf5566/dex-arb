@@ -1,17 +1,16 @@
 import { readWatchdogAlerts } from '../src/ops/assetWatchdog.ts'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readSnapshots } from '../src/dashboard/watchSnapshot.ts'
 import { dashboardOutput, followDashboard, materialWatch, writeDashboardFile } from '../src/dashboard/events.ts'
 import { readDashboardLedger } from '../src/dashboard/ledgerCache.ts'
-import { policyFor, supportedVenue } from '../src/cex/registry.ts'
+import { supportedVenue } from '../src/cex/registry.ts'
 import { corridors } from '../src/core/corridors.ts'
 import { closedLoopDir, loadRecords } from '../src/core/ledger.ts'
-import { assertNoSecrets, buildDashboardStatus, dashboardWalletAddresses, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
+import { assertNoSecrets, corridorRunState, buildDashboardStatus, dashboardWalletAddresses, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
-import { corridorRunState, corridorStages } from '../src/ops/deployStage.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 
 type Args = { out: string; ledgerDir: string; service?: string; snapshot: boolean; closedLoopLedgers: string[] }
@@ -91,21 +90,14 @@ function ledgerFiles(args: Args) {
 }
 
 function exportOnce(args: Args, commit: string | null) {
-    // Same shared rollout receipts the deploy check reads: <ledgerDir>/rollout/<corridor>.json.
-    const receipts = Object.fromEntries(corridors.map(c => {
-        try { return [c.id, readFileSync(join(args.ledgerDir, 'rollout', c.id + '.json'), 'utf8')] } catch { return [c.id, undefined] }
-    }))
     const now = Date.now()
-    const stages = corridorStages(corridors.map(c => c.id), receipts)
-    const required = new Set(stages.filter(s => s.required).map(s => s.id))
-    const active = corridors.filter(c => c.chain === 'sui' && (c.enabled !== false || required.has(c.id)))
+    const active = corridors.filter(c => c.chain === 'sui' && c.enabled !== false)
     const walletAddresses = dashboardWalletAddresses()
-    const snapshot = args.snapshot ? readSnapshots(args.ledgerDir, active, now, walletAddresses, required) : undefined
-    const states = Object.fromEntries(stages.map(s => {
-        const exchange = corridors.find(c => c.id === s.id)!.exchange
-        // A local reader may lack the watch service's credentials. A recent heartbeat proves the watcher is running.
-        const missing = !snapshot?.watch.scans[s.id] && supportedVenue(exchange) && policyFor(exchange).requiresCredentials && !hasCredentials(exchange)
-        return [s.id, corridorRunState(exchange, s.required, missing)]
+    const snapshot = args.snapshot ? readSnapshots(args.ledgerDir, active, now, walletAddresses) : undefined
+    const states = Object.fromEntries(corridors.map(c => {
+        // A recent heartbeat proves the watch service has credentials even when this reader lacks them.
+        const missing = !snapshot?.watch.scans[c.id] && supportedVenue(c.exchange) && c.capabilities.requiresCredentials && !hasCredentials(c.exchange)
+        return [c.id, corridorRunState(c, missing)]
     }))
     const service = readService(args.service)
     const out = resolve(args.out)
@@ -139,7 +131,7 @@ export async function exportDashboard(argv: string[]) {
 function follow(argv: string[]) {
     const args = parseArgs([...argv.filter(x => x !== '--follow'), '--watch-snapshot'])
     const commit = resolveCommit()
-    const files = corridors.flatMap(c => ['rollout', '.dashboard'].map(dir => join(args.ledgerDir, dir, c.id + '.json')))
+    const files = corridors.map(c => join(args.ledgerDir, '.dashboard', c.id + '.json'))
     followDashboard([...ledgerFiles(args).map(f => f.file), ...files, join(args.ledgerDir, '*.jsonl'),
         join(args.ledgerDir, 'watchdog-alerts.jsonl'), join(closedLoopDir(args.ledgerDir), '*.jsonl')], () => {
         try { exportOnce(args, commit) }

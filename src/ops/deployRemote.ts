@@ -29,8 +29,6 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
         if (mode === 'deploy' || mode === 'prepare') {
             const sha = file('sha').trim(), proof = file('CHECK_PROOF.json')
             checkRelease(sha, proof, ref)
-            const history = file('REPLAY_HISTORY.json')
-            if (history && JSON.parse(history).sha !== sha) throw Error('Replay history SHA mismatch')
             const existing = lstatSync(target, { throwIfNoEntry: false })
             const app = existing ? target : join(stage, 'app')
             if (existing) {
@@ -49,9 +47,8 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
             }
             retain = retentionPlan(app, releases, current, previous, io.log)
             linkModules(app, shared, releases, stage, must)
-            refreshMetadata(app, stage, proof, history)
+            refreshMetadata(app, stage, proof)
             if (!existing) {
-                must(process.execPath, ['--check', 'scripts/rollout.ts'], app)
                 must(process.execPath, ['--input-type=module', '-e', smokeEntries.map(f => "await import('./" + f + "')").join(';') + ';process.exit(0)'], app)
                 mkdirSync(join(app, 'src/bots/executor'), { recursive: true })
                 for (const [from, to] of links) {
@@ -84,8 +81,9 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
                 io.sleep(5000)
             }
         }
-        const beforeRollback = (corridors: string[], parked?: boolean, force = false) => () => {
-            const gate = rollbackGate(h.props(service).ActiveState, corridors, h.blockers(corridors, parked).blockers, force)
+        const beforeRollback = (corridors: ReturnType<typeof corridorsOf>, parked?: boolean, force = false) => () => {
+            const required = corridors.filter(c => c.required).map(c => c.id)
+            const gate = rollbackGate(h.props(service).ActiveState, required, h.blockers(corridors, parked).blockers, force)
             if (gate.skipped) io.log('WARNING rolling back without waiting (' + gate.skipped + ')')
             return gate.wait
         }

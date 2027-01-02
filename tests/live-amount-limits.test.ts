@@ -5,7 +5,6 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fixture, request } from './engineFixture.ts'
 import { dryPaths } from './dryPaths.ts'
-import { isolatedRollout } from './rolloutFixture.ts'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
 import { executePath1, executePath2 } from '../src/execution/corridor/engine.ts'
 import { loadPolicy, liveLimits } from '../src/execution/corridor/riskGuard.ts'
@@ -74,7 +73,6 @@ test('live trades above the 100 USDT hard cap remain blocked before any funds mo
     delete process.env.ARB_TOTAL_USD_CENTS
     process.chdir(dir)
     try {
-        isolatedRollout(t)
         assert.equal(liveLimits(primary, f.deps.testPolicy!, 100).limit, 10000)
         assert.throws(() => liveLimits(primary, f.deps.testPolicy!, 100.01), /invalid_watch_budget/)
     } finally {

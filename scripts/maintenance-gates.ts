@@ -1,10 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, globSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, posix, relative } from 'node:path'
-import { MEXC_STAGE2_PENDING } from '../src/cex/mexcApi.ts'
 import { lintLedger } from '../src/core/ledger.ts'
 import { parseSync, Visitor, type Node } from 'oxc-parser'
-import { revisionGate } from './revision-gate.ts'
 import { compatMarkers, configKeys, scanProduction } from './defense-gates.ts'
 type Sources = Record<string, string>
 function loadSources(root = '.'): Sources {
@@ -83,7 +81,7 @@ function loadDocs(root: string): Sources {
   const files = ['README.md', 'AGENTS.md', 'config/roadmap.json', ...globSync('docs/*.md', { cwd: root })]
   return Object.fromEntries(files.map(f => [f, readFileSync(join(root, f), 'utf8')]))
 }
-const runtimeFiles = new Set(['config/wallets.json', 'CHECK_PROOF.json', 'REPLAY_HISTORY.json', 'status.json'])
+const runtimeFiles = new Set(['config/wallets.json', 'CHECK_PROOF.json', 'status.json'])
 const repoDirs = ['src', 'scripts', 'tests', 'config', 'deploy', 'dashboard', 'docs', '.githooks']
 const fileName = /[\w-]\.(?:[cm]?[jt]sx?|sh|md|jsonc?|ya?ml|html|css|service|timer|path|txt)$/
 export function docPaths(root = '.') {
@@ -254,14 +252,7 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const sources = loadSources(root)
   const production = scanProduction(Object.fromEntries(Object.entries(sources).filter(([f]) => /\.(ts|sh)$/.test(f))))
   return [
-    ['Adapter revision gate', () => revisionGate(root)],
     ['Corridors retained', () => corridorsRetained(root)],
-    ['MEXC Stage 2 confirmation', () => {
-      if (!Object.values(MEXC_STAGE2_PENDING).some(Boolean)) return []
-      const file = join(root, 'config/corridors/mexc-sui.json')
-      if (existsSync(file) && JSON.parse(readFileSync(file, 'utf8'))?.enabled === false) return []
-      return ['mexc-sui must set enabled=false while Stage 2 is pending']
-    }],
     ['Knip dead code', () => {
       const result = spawnSync(process.execPath, ['node_modules/knip/bin/knip.js'], { cwd: root, encoding: 'utf8' })
       return result.status === 0 ? [] : [result.error?.message || result.stdout + result.stderr || 'Knip failed']

@@ -159,7 +159,7 @@ test('caps gate flags thresholds outside the caps module', () => {
 })
 
 test('stale docs gate flags revision history and outdated status', () => {
-  assert.deepEqual(staleDocs({ 'README.md': '三所實盤，提升 adapterRevision' }), [])
+  assert.deepEqual(staleDocs({ 'README.md': '五所實盤，共用執行入口' }), [])
   for (const text of ['KuCoin revision 5', 'Bybit（第 1 關就緒）', '雙所實盤', '公開倉庫尚未建立'])
     assert.equal(staleDocs({ 'docs/x.md': text }).length, 1, text)
 })

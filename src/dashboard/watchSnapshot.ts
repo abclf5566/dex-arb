@@ -116,8 +116,7 @@ export function watchSnapshot(root: string, profile: Corridor, exchange: Pick<Ex
 }
 
 type Scan = Pick<Snapshot, 'at' | 'ready' | 'durationMs' | 'scanned'> & { blocks: string[] }
-export function readSnapshots(root: string, profiles: readonly Corridor[], now: number, addresses?: Record<string, string | null> | 'snapshot',
-    required?: ReadonlySet<string>) {
+export function readSnapshots(root: string, profiles: readonly Corridor[], now: number, addresses?: Record<string, string | null> | 'snapshot') {
     const live: LiveBalances = { venues: {} }
     const scans: Record<string, Scan> = {}
     const wallets = new Map<string, Sample>()
@@ -125,9 +124,7 @@ export function readSnapshots(root: string, profiles: readonly Corridor[], now: 
     const missing = new Set<string>(), deferredByTrade: string[] = [], estimatedCorridors: string[] = []
     let issue: { reason: string; corridor: string; ageMs: number | null } | undefined
     for (const c of profiles) {
-        const monitored = required?.has(c.id) ?? true
         function miss(reason: string, at?: number) {
-            if (!monitored) return
             missing.add(c.id)
             issue ??= { reason, corridor: c.id, ageMs: at && fresh(at, now, Infinity) ? now - at : null }
         }
@@ -141,14 +138,13 @@ export function readSnapshots(root: string, profiles: readonly Corridor[], now: 
             !amount(s.durationMs) || !Number.isSafeInteger(s.scanned) || s.scanned < 0) { miss('dashboard_unreadable'); continue }
         if (!fresh(s.at, now, 120_000)) { miss('snapshot_stale', s.at); continue }
         const { funds, price, sui, at, ready, durationMs, scanned } = s
-        const busy = monitored && s.deferredByTrade === true
+        const busy = s.deferredByTrade === true
         const validFunds = funds && fresh(funds.at, now, busy ? Infinity : 120_000) && amount(funds.usdt) && amount(funds.walletSui)
         if (validFunds && c.enabled !== false) {
             const owner = addresses && addresses !== 'snapshot' ? addresses[c.id] : funds.owner ?? c.wallet
             if (typeof owner !== 'string' || !owner || (funds.owner && funds.owner !== owner)) miss('funds_missing')
             else if (funds.at > (wallets.get(owner)?.at ?? 0)) wallets.set(owner, { at: funds.at, value: funds.walletSui })
         }
-        if (!monitored) continue
         if (busy) deferredByTrade.push(c.id)
         scans[c.id] = { blocks: validBlocks(s.blocks), at, ready, durationMs, scanned }
         const balance: { usdt?: number; sui?: number } = {}

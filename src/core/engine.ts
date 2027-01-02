@@ -2,7 +2,6 @@ import { observation } from './latencyLog.ts'
 import { acquirePathLock } from './concurrency.ts'
 import { exposure, cents, type Corridor } from './corridors.ts'
 import { tradeWallet } from './walletAddress.ts'
-import { corridorRevision } from './rollout.ts'
 import { appendTransition, hasManualReconcile, hasTrade, inFlight, latestStates, loadRecords, type LedgerRecord } from './ledger.ts'
 
 type Trade = Pick<LedgerRecord, 'path' | 'tradeId' | 'symbol' | 'usd' | 'dryRun'>
@@ -65,7 +64,7 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
         if (state.paused) throw Error('manual_reconcile_required')
         if (state.used + cents(trade.usd) > o.limit) throw Error('corridor_cap_exceeded')
         assetId = asset
-        return { history, rows: state.riskRows, resumeDeposit, firstLive: !dryRun && !live.length }
+        return { history, rows: state.riskRows, resumeDeposit }
     }
     const lock = acquirePathLock(file + '.path' + path + '.lock')
     async function plan() {
@@ -87,10 +86,9 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
             lock.assertLock()
             const bucket = acquirePathLock(file + '.budget.lock')
             try {
-                const { history, resumeDeposit, firstLive } = check()
+                const { history, resumeDeposit } = check()
                 if (!dryRun) unlock = o.acquireAsset(quote)
-                const stamp = firstLive ? { corridorRevision: corridorRevision(corridor) } : {}
-                const planned = resumeDeposit ? latestStates(history).get(id)! : record('planned', { edgeBps: quote.edge, ...stamp })
+                const planned = resumeDeposit ? latestStates(history).get(id)! : record('planned', { edgeBps: quote.edge })
                 if (!resumeDeposit) plannedAt=planned.at
                 return { quote, history, planned, resumeDeposit }
             } finally { bucket.release() }
