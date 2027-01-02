@@ -70,7 +70,7 @@ test('CCXT loads spot only and caches exchangeInfo and currency config per clien
         assert.equal((await markets.network('ABC'))?.contractAddress, '0xAbC::token::T')
     })
     assert.ok(!seen.some(p => p.includes('contract/detail')))
-    for (const caseValue of ['/exchangeInfo', '/config/getall'] as const) assert.equal(seen.filter(p => p.endsWith(caseValue)).length, 1)
+    for (const caseValue of ['/exchangeInfo', '/config/getall'] as const) assert.equal(seen.filter(p => p.endsWith(caseValue)).length, 1, 'case: ' + String(caseValue))
 })
 
 test('missing or zero base minimum falls back to the lot without changing the step or minimum value', async () => {
@@ -111,7 +111,7 @@ test('GET by coin accepts Sui in either field and never creates a missing addres
     const { exchange, seen } = fixture(async (_, path) => {
         const params = new URL(path, 'https://test.invalid').searchParams
         assert.equal(params.get('coin'), 'SUI')
-        for (const caseValue of ['network', 'netWork'] as const) assert.equal(params.has(caseValue), false)
+        for (const caseValue of ['network', 'netWork'] as const) assert.equal(params.has(caseValue), false, 'case: ' + String(caseValue))
         return reply(rows.shift())
     }, false)
     for (const [, expected] of cases) {
@@ -148,7 +148,7 @@ test('withdrawal requires owner, sends netWork and never retries rejection or un
     await assert.rejects(exchange.submitWithdrawal({ ...withdrawal, address }), /invalid_destination/)
     assert.equal(seen.length, 0)
     assert.deepEqual(await exchange.submitWithdrawal(withdrawal), { withdrawalId: 'w1' })
-    for (const caseValue of [/mexc_withdraw_address_not_whitelisted \(code=10212\)/, /status=429/] as const) await assert.rejects(exchange.submitWithdrawal(withdrawal), caseValue)
+    for (const caseValue of [/mexc_withdraw_address_not_whitelisted \(code=10212\)/, /status=429/] as const) await assert.rejects(exchange.submitWithdrawal(withdrawal), caseValue, 'case: ' + String(caseValue))
     assert.equal(seen.filter(p => p.startsWith('POST ')).length, 3)
 })
 
@@ -241,7 +241,7 @@ test('HTTP 400 with -2013 proves a missing order, while 503 and -2011 do not', a
     })
     const exchange = mexc(profile, { ...options, onLookupMiss: (...args) => misses.push(args) }, invoke)
     assert.equal(await exchange.getOrderByClientOid('missing', symbol), null)
-    for (const caseValue of [/status=503/, /status=400/] as const) await assert.rejects(exchange.getOrderByClientOid('missing', symbol), caseValue)
+    for (const caseValue of [/status=503/, /status=400/] as const) await assert.rejects(exchange.getOrderByClientOid('missing', symbol), caseValue, 'case: ' + String(caseValue))
     assert.deepEqual(misses, [[400, '-2013']])
 })
 

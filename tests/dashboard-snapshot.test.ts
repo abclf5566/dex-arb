@@ -73,14 +73,12 @@ test('late SUI replies never overwrite a newer trade and sampling errors back of
     await first
     assert.equal(readSnapshots(dir, [one], now).watch.complete, false)
     await write({ ...tick(now), trades: 1 })
-    await write({ ...tick(now), trades: 1 })
-    assert.equal(calls, 2)
-    assert.equal(warnings, 1)
-    now += 60001
-    await write({ ...tick(now), trades: 1 })
-    assert.equal(calls, 3)
-    assert.equal(warnings, 2)
-    now += 60001
+    for (const [table0, table1] of [[2, 1], [3, 2]] as const) {
+        await write({ ...tick(now), trades: 1 })
+        assert.equal(calls, table0, 'case: ' + [table0, table1].map(String).join(', '))
+        assert.equal(warnings, table1, 'case: ' + [table0, table1].map(String).join(', '))
+        now += 60001
+    }
     const blocked = join(dir, 'not-directory')
     writeFileSync(blocked, 'fixture')
     await watchSnapshot(blocked, one, { getAccounts: async () => [] }, () => warnings++, () => now)({ ...tick(now), idle: false })

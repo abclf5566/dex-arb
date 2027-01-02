@@ -59,7 +59,7 @@ test('Path 1 skips the buy when the expected fill cannot cover the withdrawal mi
 })
 
 test('empty thrown errors are named at the source', async () => {
-    for (const [case0, case1, case2] of [['bad', 8, /invalid_decimal/], ['1.123', 2, /decimal_precision_exceeded/]] as const) assert.throws(() => raw(case0, case1), case2)
+    for (const [case0, case1, case2] of [['bad', 8, /invalid_decimal/], ['1.123', 2, /decimal_precision_exceeded/]] as const) assert.throws(() => raw(case0, case1), case2, 'case: ' + [case0, case1, case2].map(String).join(', '))
 })
 
 test('expected buy size ignores asks above the IOC limit', async () => {

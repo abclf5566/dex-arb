@@ -218,7 +218,7 @@ test('Bybit dry-run uses the API credentials and skips only when they are missin
     const select = (env: Record<string, string>, mode: 'live' | 'dry-run' | 'implicit') =>
         selectWatchCorridors('--venue=all', env, [profile], mode)
     assert.equal(select({}, 'dry-run').skipped[0].reason, 'bybit_credentials_missing')
-    for (const caseValue of ['dry-run', 'live'] as const) assert.equal(select(trade, caseValue).profiles[0], profile)
+    for (const caseValue of ['dry-run', 'live'] as const) assert.equal(select(trade, caseValue).profiles[0], profile, 'case: ' + String(caseValue))
     assert.equal(select(trade, 'implicit').skipped[0].reason, 'explicit_dry_run_required')
 })
 

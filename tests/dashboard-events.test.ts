@@ -45,14 +45,12 @@ test('snapshot writes retain material changes but only readiness and transfer ch
         assert.equal(at(), first)
         check(false)
     }
-    now += 5000
-    await write({ ...tick(now), price: 2.008 })
-    assert.equal(at(), now)
-    check(false)
-    now += 5000
-    await write({ ...tick(now), price: 2.01 })
-    assert.equal(at(), now)
-    check(false)
+    for (const tableValue of [2.008, 2.01] as const) {
+        now += 5000
+        await write({ ...tick(now), price: tableValue })
+        assert.equal(at(), now, 'case: ' + String(tableValue))
+        check(false)
+    }
     await write({ ...tick(now), price: 2.01, blocks: ['TEST:deposit', 'TOKEN:deposit'] })
     check(true)
     await write({ ...tick(now), price: 2.01, blocks: [] })
@@ -179,5 +177,5 @@ test('material comparison ignores system metrics and tiny price moves but preser
     assert.equal(save(2.01, 'active', 'v1', 3).capital.suiPriceUsd, 2.01)
     assert.equal(save(2, 'failed', 'v1', 4).service.active, 'failed')
     assert.equal(save(2, 'failed', 'v2', 5).commit, 'v2')
-    for (const [case0, case1, case2] of [[1.99, 'failed', 6], [null, 'active', 7]] as const) assert.equal(save(case0, case1, 'v2', case2).capital.suiPriceUsd, case0)
+    for (const [case0, case1, case2] of [[1.99, 'failed', 6], [null, 'active', 7]] as const) assert.equal(save(case0, case1, 'v2', case2).capital.suiPriceUsd, case0, 'case: ' + [case0, case1, case2].map(String).join(', '))
 })

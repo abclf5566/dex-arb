@@ -59,11 +59,11 @@ test('fillableDepthUsd sums only levels within depthBandBps for asks and bids', 
   assert.equal(fillableDepthUsd([[1.0, 30], [0.99, 20], [0.98, 500]], 'bids', 150), 30 + 19.8)
   // Malformed or unsorted books fail closed with 0 depth
   assert.equal(fillableDepthUsd([], 'asks', 150), 0)
-  for (const [case0, case1] of [[1.01, 'asks'], [0.99, 'bids']] as const) assert.equal(fillableDepthUsd([[case0, 100], [1.0, 100]], case1, 150), 0)
+  for (const [case0, case1] of [[1.01, 'asks'], [0.99, 'bids']] as const) assert.equal(fillableDepthUsd([[case0, 100], [1.0, 100]], case1, 150), 0, 'case: ' + [case0, case1].map(String).join(', '))
 })
 
 test('generateCandidateTiers produces clean deduplicated tiers respecting floor and cap', () => {
-  for (const [case0, case1, case2, case3] of [[100, 25, 50, 75], [50, 12.5, 25, 37.5]] as const) assert.deepEqual(generateCandidateTiers(case0, 5), [case1, case2, case3, case0])
+  for (const [case0, case1, case2, case3] of [[100, 25, 50, 75], [50, 12.5, 25, 37.5]] as const) assert.deepEqual(generateCandidateTiers(case0, 5), [case1, case2, case3, case0], 'case: ' + [case0, case1, case2, case3].map(String).join(', '))
   assert.deepEqual(generateCandidateTiers(100, 30), [50, 75, 100])
   assert.deepEqual(generateCandidateTiers(10, 8), [10])
   assert.deepEqual(generateCandidateTiers(4, 5), [])
@@ -83,7 +83,7 @@ test('filterTiersByDepth and validateSizingConfig enforce safety multiplier boun
   const blocked = filterTiersByDepth(tiers, [[1.0, 30], [1.05, 500]], 1, DEFAULT_SIZING_CONFIG)
   assert.deepEqual(blocked.passingTiers, [])
   assert.equal(blocked.blockReason, 'insufficient_depth_safety')
-  for (const [case0, case1] of [[37.5, true], [37.4, false]] as const) assert.equal(passesDepthSafety(case0, 25, 1.5), case1)
+  for (const [case0, case1] of [[37.5, true], [37.4, false]] as const) assert.equal(passesDepthSafety(case0, 25, 1.5), case1, 'case: ' + [case0, case1].map(String).join(', '))
 
   assert.throws(() => validateSizingConfig({ depthSafetyMultiplier: 0.9 }), /invalid_depth_safety_multiplier/)
   assert.throws(() => validateSizingConfig({ depthBandBps: 0 }), /invalid_depth_band_bps/)
@@ -169,8 +169,8 @@ test('thick-book token (Path 1 & Path 2): selects $100 highest netUsd even when 
     },
   })
   const report = await scan([target], [1, 2], 100, 50, api, new AbortController().signal, new Map(), 1)
-  for (const caseValue of [1, 2] as const) assert.equal(report.winnerByPath[caseValue]?.usd, 100)
-  for (const caseValue of [1, 2] as const) assert.ok((report.winnerByPath[caseValue]?.profit ?? 0) > 0.8)
+  for (const caseValue of [1, 2] as const) assert.equal(report.winnerByPath[caseValue]?.usd, 100, 'case: ' + String(caseValue))
+  for (const caseValue of [1, 2] as const) assert.ok((report.winnerByPath[caseValue]?.profit ?? 0) > 0.8, 'case: ' + String(caseValue))
 })
 
 test('insufficient depth safety across all tiers rejects cleanly with 0 DEX calls (Path 1 & Path 2)', async () => {
@@ -188,7 +188,7 @@ test('insufficient depth safety across all tiers rejects cleanly with 0 DEX call
   const report = await scan([target], [1, 2], 100, 50, api, new AbortController().signal, new Map(), 1)
   assert.equal(dexCalls, 0)
   assert.equal(report.depthBlocked, 2)
-  for (const caseValue of [1, 2] as const) assert.equal(report.winnerByPath[caseValue], undefined)
+  for (const caseValue of [1, 2] as const) assert.equal(report.winnerByPath[caseValue], undefined, 'case: ' + String(caseValue))
 })
 
 test('Path 2 return-leg SUI withdrawal fee amortizes on larger tier without false short-circuit', async () => {
@@ -232,7 +232,7 @@ test('routine unprofitable scan short-circuits to 1 DEX call per (token, path)',
   })
   const report = await scan(fiveTargets, [1, 2], 100, 50, api, new AbortController().signal, new Map(), 2)
   assert.equal(dexCalls, fiveTargets.length * 2)
-  for (const caseValue of [1, 2] as const) assert.equal(report.winnerByPath[caseValue], undefined)
+  for (const caseValue of [1, 2] as const) assert.equal(report.winnerByPath[caseValue], undefined, 'case: ' + String(caseValue))
 })
 
 test('runWatchLoop dispatches stepped-down optimal size and logs bestUsd + depthBlocked', async () => {

@@ -185,7 +185,7 @@ test('ledger gate checks production literals and flags and secret gate covers bo
         assert.equal(ledgerWritePaths({ 'scripts/run.sh': 'node watch --ledger=' + path }).length, 1)
         assert.equal(ledgerWritePaths({ 'config/x.json': JSON.stringify({ ledgerPath: path }) }).length, 1)
     }
-    for (const caseValue of ["appendTransition(row, '/tmp/a.jsonl')", "const defaultLedger = 'shared/ledger/a.jsonl'"] as const) assert.equal(ledgerWritePaths({ 'src/x.ts': caseValue }).length, 1)
+    for (const caseValue of ["appendTransition(row, '/tmp/a.jsonl')", "const defaultLedger = 'shared/ledger/a.jsonl'"] as const) assert.equal(ledgerWritePaths({ 'src/x.ts': caseValue }).length, 1, 'case: ' + String(caseValue))
     assert.equal(ledgerWritePaths({ 'deploy/x.service': 'ExecStart=node watch --ledger /tmp/out' }).length, 1)
     assert.deepEqual(ledgerWritePaths({ 'tests/a.ts': '--ledger ~/bad', 'deploy/x': '--ledger shared/ledger/a.jsonl' }), [])
     assert.deepEqual(ledgerWritePaths({

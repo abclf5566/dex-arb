@@ -54,7 +54,7 @@ test('SUI funding prioritizes address funds, then supports coin-only and mixed b
     assert.equal(selectSuiFunding({ addressBalance: sui, totalBalance: sui, coinBalance: 0n }, sui), "addressBalance")
     assert.equal(selectSuiFunding(balance, sui), 'addressBalance')
     assert.equal(selectSuiFunding(balance, balance.addressBalance), 'addressBalance')
-    for (const caseValue of [84n, 87n] as const) assert.equal(selectSuiFunding(balance, caseValue * sui), 'gas')
+    for (const caseValue of [84n, 87n] as const) assert.equal(selectSuiFunding(balance, caseValue * sui), 'gas', 'case: ' + String(caseValue))
     const coinsOnly = { ...balance, addressBalance: 0n, totalBalance: balance.coinBalance }
     assert.equal(selectSuiFunding(coinsOnly, 84n * sui), 'gas')
     assert.throws(() => selectSuiFunding(balance, 89_900_000_000n), /insufficient_balance/)

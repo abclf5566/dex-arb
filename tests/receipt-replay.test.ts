@@ -101,8 +101,8 @@ test('both split paths rebind an owner-bound loop receipt with exact replay evid
 function replayChecker(t: TestContext) {
     const fx = fixture(t)
     async function fails(reason: string, overrides: Parameters<typeof fx.run>[0] = {}) {
-        assert.deepEqual(await fx.run(overrides), { ok: false, corridor: c.id, reason })
-        assert.ok(!existsSync(fx.file))
+        assert.deepEqual(await fx.run(overrides), { ok: false, corridor: c.id, reason }, 'case: ' + reason)
+        assert.ok(!existsSync(fx.file), 'case: ' + reason)
     }
     return { ...fx, fails }
 }

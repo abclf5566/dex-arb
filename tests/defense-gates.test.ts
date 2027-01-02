@@ -31,7 +31,7 @@ test('config checks nested keys, excluding only dynamic paths, comments and test
   })
   const findings = configKeys(names, root)
   assert.equal(findings.length, 2)
-  for (const caseValue of [/unread key unread/, /unread key reason/] as const) assert.match(findings.join(), caseValue)
+  for (const caseValue of [/unread key unread/, /unread key reason/] as const) assert.match(findings.join(), caseValue, 'case: ' + String(caseValue))
   for (const caseValue of ['reason', 'unread'] as const) names.add(caseValue)
   assert.deepEqual(configKeys(names, root), [])
 })

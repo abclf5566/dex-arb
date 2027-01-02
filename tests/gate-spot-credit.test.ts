@@ -46,7 +46,7 @@ for (const [venue, type] of [['Gate', 'trade'], ['MEXC', 'main']] as const) {
             return [...spot('SUI', '100'), ...spot('USDT', '10', type)]
         })
         const beforeTransfer = () => assert.fail('unexpected moveFunds call')
-        for (const [case0, case1] of [[10, true], [11, false]] as const) assert.equal(await fundUsdtTrade(k, case0, 'buy', 0, beforeTransfer), case1)
+        for (const [case0, case1] of [[10, true], [11, false]] as const) assert.equal(await fundUsdtTrade(k, case0, 'buy', 0, beforeTransfer), case1, 'case: ' + [case0, case1].map(String).join(', '))
         assert.equal(reads, 2)
     })
 }

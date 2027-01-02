@@ -50,7 +50,7 @@ function makeContext(overrides: Partial<ReplenishContext> & {
 test('normalizeSuiTxDigest trims whitespace, strips KuCoin :index suffix, and rejects invalid strings', () => {
     assert.equal(normalizeSuiTxDigest(`  ${DIGEST}:0  `), DIGEST)
     assert.equal(normalizeSuiTxDigest(DIGEST), DIGEST)
-    for (const invalid of ['', '0x1234', undefined] as const) assert.equal(normalizeSuiTxDigest(invalid), undefined)
+    for (const invalid of ['', '0x1234', undefined] as const) assert.equal(normalizeSuiTxDigest(invalid), undefined, 'case: ' + String(invalid))
 })
 
 test('confirmSuiReturn verifies by walletTxId despite concurrent Path 1 SUI outflow dropping balance below baseline', async () => {
@@ -109,8 +109,8 @@ test('confirmSuiReturn fails fast on reverted tx or shortfall / wrong owner', as
                 status, balanceChanges: status === 'FAILURE' ? [] : [{ owner, coinType: FULL_SUI, amount }],
             }),
         })
-        await assert.rejects(() => confirmSuiReturn(ctx, { baseline: 0n, expected: 10_000_000_000n, withdrawalId: id }), error)
-        if (checkPolls) assert.equal(polls(), 1)
+        await assert.rejects(() => confirmSuiReturn(ctx, { baseline: 0n, expected: 10_000_000_000n, withdrawalId: id }), error, 'case: ' + String(id))
+        if (checkPolls) assert.equal(polls(), 1, 'case: ' + String(id))
     }
     assert.equal(receivedFromTxReceipt({ status: 'SUCCESS', balanceChanges: [] }, OWNER, SUI_TOKEN.coinType), 0n)
 })

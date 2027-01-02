@@ -61,6 +61,6 @@ test('withdrawal limits, breakeven and losses', () => {
   }
 })
 test('raw units truncate fractions and support large TURBOS quantities', () => {
-  for (const [case0, case1, case2] of [[12345678.1234567, 9, 12345678123456700n], [1.239, 2, 123n], [1e-9, 9, 1n]] as const) assert.equal(arb.toRawUnits(case0, case1), case2)
+  for (const [case0, case1, case2] of [[12345678.1234567, 9, 12345678123456700n], [1.239, 2, 123n], [1e-9, 9, 1n]] as const) assert.equal(arb.toRawUnits(case0, case1), case2, 'case: ' + [case0, case1, case2].map(String).join(', '))
   for (const amount of [0, -1, NaN, Infinity]) assert.equal(arb.toRawUnits(amount, 9), 0n)
 })

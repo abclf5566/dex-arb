@@ -97,7 +97,7 @@ test('parallel paths count rejected tiers on watch_tick and keep the other sizes
     const { report, quotes } = await run([1, 2], {
         parallelPaths: true, tierFractions: [0.5, 1], wallet: wallet(6_000_000_000n)
     }, false, '5')
-    for (const [case0, case1] of [[1, 10], [2, 5]] as const) assert.equal(report.winnerByPath[case0]?.usd, case1)
+    for (const [case0, case1] of [[1, 10], [2, 5]] as const) assert.equal(report.winnerByPath[case0]?.usd, case1, 'case: ' + [case0, case1].map(String).join(', '))
     assert.equal(quotes, 2)
     const tick = tickReport({ report, slots: [], mode: 'live', ready: true, ticks: 1, now: () => 0, tickStart: 0, scanned: 1 })
     assert.deepEqual(tick.preSkipped, { gas_reserve: 1, min_withdraw: 1 })

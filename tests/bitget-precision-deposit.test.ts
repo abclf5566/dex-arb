@@ -29,7 +29,7 @@ test('Bitget private orders load market precision without a prior loadMarkets or
         clientOid: 'lm', symbol: 'DEEP-USDT', side: 'sell', type: 'limit', size: '12.34', price: '0.12345',
     })
     assert.equal(bodies.length, 3)
-    for (const [case0, case1] of [[0, '10.1234'], [1, '12.34'], [2, '12.34']] as const) assert.equal(bodies[case0].qty, case1)
+    for (const [case0, case1] of [[0, '10.1234'], [1, '12.34'], [2, '12.34']] as const) assert.equal(bodies[case0].qty, case1, 'case: ' + [case0, case1].map(String).join(', '))
     assert.equal(bodies[2].price, '0.12345')
 })
 

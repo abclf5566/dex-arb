@@ -112,7 +112,7 @@ test('a busy venue loses its waiting quote and stop releases waiting and compari
         return true
     }
     await router.submitAsset(fast)
-    for (const [case0, case1] of [[1, true], [2, false]] as const) assert.equal(router.busy('A', case0), case1)
+    for (const [case0, case1] of [[1, true], [2, false]] as const) assert.equal(router.busy('A', case0), case1, 'case: ' + [case0, case1].map(String).join(', '))
     assert.equal(router.busy('A'), false)
     t.mock.timers.tick(399)
     assert.deepEqual(blocked, [])
@@ -285,7 +285,7 @@ test('same venue executes Path 1 and Path 2 concurrently on distinct assets whil
     router.registerTick('A', 't1', ['X', 'Y', 'Z'])
     await router.submitAsset(make('X', 1, g1))
     await router.submitAsset(make('Y', 2, g2))
-    for (const caseValue of [1, 2] as const) assert.equal(router.busy('A', caseValue), true)
+    for (const caseValue of [1, 2] as const) assert.equal(router.busy('A', caseValue), true, 'case: ' + String(caseValue))
     assert.equal(router.busy('A'), true)
     assert.equal(maxActive, 2)
     await router.submitAsset(item('A', 'Z', 1))

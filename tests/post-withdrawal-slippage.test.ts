@@ -182,7 +182,7 @@ test('unwind floor and fresh-route minimum follow the specified bounds', async (
     const ok = await unwindSwap(plan, 1000n, 200, fresh(990_000n))
     assert.equal(ok.minOutRaw, 988_020n)
     // An unchanged fresh quote keeps the entry DEX buffer (20 bps) below itself.
-    for (const [case0, case1] of [[1_000_000n, 998_000n], [985_000n, 983_030n]] as const) assert.equal((await unwindSwap(plan, 1000n, 200, fresh(case0))).minOutRaw, case1)
+    for (const [case0, case1] of [[1_000_000n, 998_000n], [985_000n, 983_030n]] as const) assert.equal((await unwindSwap(plan, 1000n, 200, fresh(case0))).minOutRaw, case1, 'case: ' + [case0, case1].map(String).join(', '))
     await assert.rejects(unwindSwap(plan, 1000n, 200, fresh(979_999n)), /slippage_exceeded/)
 })
 

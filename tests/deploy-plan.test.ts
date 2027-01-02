@@ -50,7 +50,7 @@ test('shipped scanned minimums apply unless overridden', () => {
 })
 
 test('dashboard commit and check proof must match the release', () => {
-    for (const [case0, case1] of [['{"commit":"abcdef1"}', ''], ['{"commit":"1234567"}', 'dashboard_commit:1234567']] as const) assert.equal(dashboardProblem(case0, 'abcdef1'), case1)
+    for (const [case0, case1] of [['{"commit":"abcdef1"}', ''], ['{"commit":"1234567"}', 'dashboard_commit:1234567']] as const) assert.equal(dashboardProblem(case0, 'abcdef1'), case1, 'case: ' + [case0, case1].map(String).join(', '))
     assert.equal(dashboardProblem('<html>', 'abcdef1'), 'dashboard_status_unreadable')
     const sha = 'abcdef1' + '0'.repeat(33)
     checkRelease(sha, JSON.stringify({ sha, passed: true }), 'abcdef1')

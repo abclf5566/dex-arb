@@ -290,7 +290,7 @@ test('Bitget loads spot markets once per client and never requests mix contracts
         await markets.network('CETUS')
         await markets.network('CETUS')
         const symbols = paths.filter(p => p.includes('/spot/public/symbols') || p.includes('/market/instruments')).length
-        for (const [case0, case1] of [['/mix/', 0], ['/spot/public/symbols', 1]] as const) assert.equal(paths.filter(p => p.includes(case0)).length, case1, paths.join(' '))
+        for (const [case0, case1] of [['/mix/', 0], ['/spot/public/symbols', 1]] as const) assert.equal(paths.filter(p => p.includes(case0)).length, case1, 'case: ' + [case0, case1].map(String).join(', ') + ': ' + paths.join(' '))
         assert.ok(symbols >= 1)
     } finally {
         globalThis.fetch = original

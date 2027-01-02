@@ -114,7 +114,7 @@ for (const returnSuiToCex of [false, true]) {
 
         const rows = x.rows()
         assert.equal(rows.find(r => r.state === 'sui_swap_settled')?.reference, swapDigest)
-        for (const caseValue of ['deposit_transfer_pending', 'sui_deposit_submitted'] as const) assert.equal(rows.find(r => r.state === caseValue)?.reference, transferDigest)
+        for (const caseValue of ['deposit_transfer_pending', 'sui_deposit_submitted'] as const) assert.equal(rows.find(r => r.state === caseValue)?.reference, transferDigest, 'case: ' + String(caseValue))
         assert.equal(rows.find(r => r.state === 'kucoin_deposit_credited')?.reference, transferDigest)
         assert.equal(result.reference, transferDigest)
         assert.equal(result.knownMovements?.gasPaidMist, '5')

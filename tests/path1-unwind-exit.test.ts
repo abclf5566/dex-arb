@@ -47,7 +47,7 @@ async function slices(run: () => Promise<unknown>) {
 }
 
 test('widened DEX slippage is bounded between 300 and 500 bps', () => {
-    for (const [case0, case1] of [[50, 300], [200, 400], [400, 500]] as const) assert.equal(widenedDexSlippageBps(case0), case1)
+    for (const [case0, case1] of [[50, 300], [200, 400], [400, 500]] as const) assert.equal(widenedDexSlippageBps(case0), case1, 'case: ' + [case0, case1].map(String).join(', '))
 })
 
 test('Path 1 full swap quote failure retries once with a fresh quote and widened slippage, then settles', async t => {

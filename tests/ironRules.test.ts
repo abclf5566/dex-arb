@@ -21,7 +21,7 @@ test("rules.json encodes every iron rule", () => {
 test("same ticker but no canonical IDs is rejected (name matching forbidden)", () => {
   const res = verifyTokenIdentity("sui", { symbol: "ABC" }, { symbol: "ABC" });
   assert.equal(res.ok, false);
-  for (const caseValue of ["missing_canonical_id_dex_a", "name_match_not_accepted"] as const) assert.ok(res.reasons.includes(caseValue));
+  for (const caseValue of ["missing_canonical_id_dex_a", "name_match_not_accepted"] as const) assert.ok(res.reasons.includes(caseValue), 'case: ' + String(caseValue));
 });
 
 test("same ticker with different canonical IDs (fake duplicate token) is rejected", () => {
@@ -39,7 +39,7 @@ test("Sui: full coin type required and matched; short vs padded package address 
   assert.equal(verifyTokenIdentity("sui", { decimals: 9, coinType: SUI_SUI }, { decimals: 9, coinType: SUI_SUI }).ok, true);
   const padded = "0x" + "0".repeat(63) + "2::sui::SUI";
   assert.equal(verifyTokenIdentity("sui", { coinType: SUI_SUI, decimals: 9 }, { coinType: padded, decimals: 9 }).ok, true);
-  for (const caseValue of ["0x2::sui", "2::sui::SUI", "SUI"] as const) assert.equal(isValidCanonicalId("sui", caseValue), false);
+  for (const caseValue of ["0x2::sui", "2::sui::SUI", "SUI"] as const) assert.equal(isValidCanonicalId("sui", caseValue), false, 'case: ' + String(caseValue));
 });
 
 test("unsupported chain rejected; one side missing ID rejected", () => {

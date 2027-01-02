@@ -178,12 +178,10 @@ test('source changes require roadmap updates in staged, working and committed ch
   assert.equal(docsGate(root), false)
   git('commit', '-qm', 'undocumented move')
   assert.equal(docsGate(root), false)
-  put('src/sub/new.ts', 'untracked')
-  assert.equal(docsGate(root), false)
-  put('AGENTS.md', 'another change')
-  assert.equal(docsGate(root), false)
-  put('config/roadmap.json', '{}')
-  assert.equal(docsGate(root), true)
+  for (const [table0, table1, table2] of [['src/sub/new.ts', 'untracked', false], ['AGENTS.md', 'another change', false], ['config/roadmap.json', '{}', true]] as const) {
+      put(table0, table1)
+      assert.equal(docsGate(root), table2, 'case: ' + [table0, table1, table2].map(String).join(', '))
+  }
   rmSync(join(root, 'src/sub/new.ts'))
   put('AGENTS.md', 'unstaged documentation')
   git('restore', '--', 'config/roadmap.json')

@@ -53,7 +53,7 @@ test('watch_tick counts each Aftermath fetch once across success, HTTP, JSON and
     const quote = () => tick.run(() => fetchAftermathQuote('in', 'out', 1n))
     assert.equal(report(tick).aftermathHttpCalls, 0)
     await quote()
-    for (const caseValue of [/HTTP 429/, /request_failed/, /timeout/] as const) await assert.rejects(quote(), caseValue)
+    for (const caseValue of [/HTTP 429/, /request_failed/, /timeout/] as const) await assert.rejects(quote(), caseValue, 'case: ' + String(caseValue))
     assert.equal(report(tick).aftermathHttpCalls, 4)
     assert.equal(tick.counters.aftermath429, 1)
     assert.equal(tick.counters.aftermathTimeout, 1)

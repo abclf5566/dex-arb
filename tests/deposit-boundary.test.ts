@@ -135,7 +135,7 @@ test('atomic P1 rounds the scaled credit up even when input exceeds the planned 
 
 test('credit permits full output or the currency floor, rejecting coarser truncation, zero and intermediate remainders', () => {
     const check = (amount: string) => validateDepositAmount(amount, 3_056_950_444n, 9, 8)
-    for (const [case0, case1] of [['3.056950444', 3_056_950_444n], ['3.05695044', 3_056_950_440n]] as const) assert.equal(check(case0).creditedRaw, case1)
+    for (const [case0, case1] of [['3.056950444', 3_056_950_444n], ['3.05695044', 3_056_950_440n]] as const) assert.equal(check(case0).creditedRaw, case1, 'case: ' + [case0, case1].map(String).join(', '))
     for (const amount of ['0', '3.05695', '3.05695043', '3.056950441', '3.056950445']) {
         assert.throws(() => check(amount), /deposit_amount_mismatch/)
     }

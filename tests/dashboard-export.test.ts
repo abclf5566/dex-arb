@@ -58,7 +58,7 @@ test('dashboard aggregates ledger snapshot capital, operations, 14-day series an
     assert.deepEqual(o.corridors.map(c => [c.corridorId, c.manualReconcileRequired, c.inFlightCount, c.settledCount]),
         [['kucoin-sui', false, 0, 3], ['gate-sui', true, 1, 0]])
     assert.equal(s.dailySeries.length, 14)
-    for (const [case0, case1] of [[13, '2026-12-27'], [0, '2026-12-14']] as const) assert.equal(s.dailySeries[case0].date, case1)
+    for (const [case0, case1] of [[13, '2026-12-27'], [0, '2026-12-14']] as const) assert.equal(s.dailySeries[case0].date, case1, 'case: ' + [case0, case1].map(String).join(', '))
     assert.deepEqual(s.dailySeries[13], { date: '2026-12-27', trades: 4, settled: 1, realizedUsd: 0.5, volumeUsd: 40 })
     assert.deepEqual(s.dailySeries[12], { date: '2026-12-26', trades: 1, settled: 1, realizedUsd: -0.2, volumeUsd: 10 })
     assert.equal(s.dailySeries.reduce((n, d) => n + d.trades, 0), 5)
@@ -89,7 +89,7 @@ test('dashboard prefers live balances and caps recent trades at 50 newest first'
     const many = Array.from({ length: 60 }, (_, i) => row({ tradeId: 'm' + i, realizedUsd: 0, at: NOW - i * 60000 }))
     const capped = buildDashboardStatus({ now: NOW, ledgers: [{ corridorId: 'kucoin-sui', rows: many }] })
     assert.equal(capped.recentTrades.length, 50)
-    for (const [case0, case1] of [[0, 'm0'], [49, 'm49']] as const) assert.equal(capped.recentTrades[case0].tradeId, case1)
+    for (const [case0, case1] of [[0, 'm0'], [49, 'm49']] as const) assert.equal(capped.recentTrades[case0].tradeId, case1, 'case: ' + [case0, case1].map(String).join(', '))
     assert.equal(capped.operations.manualReconcileRequired, false)
 })
 test('assertNoSecrets blocks secret values and patterns but allows public addresses and digests', () => {
@@ -155,7 +155,7 @@ test('export CLI refuses to write when the ledger reason leaks an environment se
 })
 test('dashboard page is static, dependency free and renders untrusted text safely', () => {
     const html = readFileSync(resolve('dashboard/index.html'), 'utf8')
-    for (const caseValue of [/<script[^>]+src=|<link[^>]+stylesheet|https?:\/\/[^"']*cdn/i, /innerHTML|insertAdjacentHTML|document\.write/] as const) assert.doesNotMatch(html, caseValue)
+    for (const caseValue of [/<script[^>]+src=|<link[^>]+stylesheet|https?:\/\/[^"']*cdn/i, /innerHTML|insertAdjacentHTML|document\.write/] as const) assert.doesNotMatch(html, caseValue, 'case: ' + String(caseValue))
     assert.match(html, /fetch\('\.\/status\.json', \{ cache: 'no-cache' \}/)
 })
 test('export CLI runs through a symlinked release path such as /opt/dex-arb/current', t => {

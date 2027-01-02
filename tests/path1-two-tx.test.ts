@@ -37,7 +37,7 @@ test('Path 1 return_to_cex swaps to the wallet, then sends a clean SUI transfer 
     ])
     assert.equal(rows.find(r => r.state === 'sui_swap_confirmed')?.reference, 'p1')
     assert.deepEqual(signing[1], ['deposit_transfer_pending', 'transfer'])
-    for (const caseValue of ['sui_deposit_submitted', 'kucoin_deposit_credited'] as const) assert.equal(rows.find(r => r.state === caseValue)?.reference, 'transfer')
+    for (const caseValue of ['sui_deposit_submitted', 'kucoin_deposit_credited'] as const) assert.equal(rows.find(r => r.state === caseValue)?.reference, 'transfer', 'case: ' + String(caseValue))
     assert.equal(result.reference, 'transfer')
     // Both Sui transactions pay 1 mist of gas in the fixture.
     assert.ok(f.events.includes('wait-p1') && f.events.includes('wait-transfer'))

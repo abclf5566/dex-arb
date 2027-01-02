@@ -295,7 +295,7 @@ test('transfer verifies exact sender, gas and recipient deltas',()=>{
             ]})
         assert.equal(check().output,10n)
         assert.throws(()=>check(-9n))
-        for (const caseValue of [8n, 12n] as const) assert.throws(()=>check(-10n,caseValue))
+        for (const caseValue of [8n, 12n] as const) assert.throws(()=>check(-10n,caseValue), 'case: ' + String(caseValue))
         assert.throws(()=>check(-10n,10n,0n))
     }
 })
@@ -347,7 +347,7 @@ test('disabled circuit breaker still blocks inFlight and manual_reconcile_requir
         deps.config = { ...deps.config, disableCircuitBreaker: true };
         exec.appendTransition({ ...request, tradeId: 'stuck', path: 1, state, at: Date.now() }, ledgerPath);
         await assert.rejects(exec.executePath1({ ...request, tradeId: 'fresh1' }, deps), state==='manual_reconcile_required'?/manual_reconcile_required/:/duplicate_or_inflight/);
-        for (const caseValue of ['swap', 'withdraw'] as const) assert.ok(!events.includes(caseValue));
+        for (const caseValue of ['swap', 'withdraw'] as const) assert.ok(!events.includes(caseValue), 'case: ' + String(caseValue));
     }
 
     const rows: exec.LedgerRecord[] = [{ ...request, path: 1, state: 'settled', at: Date.now(), realizedUsd: -5 }];

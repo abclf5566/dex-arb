@@ -248,7 +248,7 @@ test('no inventory and insufficient gas stop before signing', async t => {
 test('a lost transfer response cannot trigger another signature', async t => {
     const f = fixture(t)
     f.stop.at = 'signed-transfer'
-    for (const caseValue of [/interrupted_signed-transfer/, /exit_state_mismatch/] as const) await assert.rejects(f.confirm(), caseValue)
+    for (const caseValue of [/interrupted_signed-transfer/, /exit_state_mismatch/] as const) await assert.rejects(f.confirm(), caseValue, 'case: ' + String(caseValue))
     assert.equal(f.events.filter(e => e === 'transfer').length, 1)
     f.unlocked()
 })

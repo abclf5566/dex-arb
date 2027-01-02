@@ -87,7 +87,7 @@ for (const blocked of [true,false]) {
         assert.deepEqual(decisions,(await run(blocked,false)).decisions)
         assert.equal(decisions.calls.length,1)
         const rows=(name:string)=>events.filter(row=>row.event==='latency_'+name)
-        for (const caseValue of ['quote', 'tick', 'dispatch', 'coordinator'] as const) assert.equal(rows(caseValue).length,1)
+        for (const caseValue of ['quote', 'tick', 'dispatch', 'coordinator'] as const) assert.equal(rows(caseValue).length,1, 'case: ' + String(caseValue))
         for (const tick of rows('tick')) {
             assert.equal(tick.tickId,tick.corridor+':1')
             assert.ok(tick.tickStartedAt>0 && tick.durationMs>=0)

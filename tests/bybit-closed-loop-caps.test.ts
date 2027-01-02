@@ -17,7 +17,7 @@ test('Bybit closed-loop allows 6 USDT per leg and 12 USDT for mode both', () => 
         assert.deepEqual(parsed.legs.map(l => l.usd), [Number(usd), Number(usd)])
         assert.equal(parsed.totalUsd, 2 * Number(usd))
     }
-    for (const caseValue of [12, 6] as const) assert.doesNotThrow(() => checkClosedLoopLimits(6, caseValue, 'bybit-sui'))
+    for (const caseValue of [12, 6] as const) assert.doesNotThrow(() => checkClosedLoopLimits(6, caseValue, 'bybit-sui'), 'case: ' + String(caseValue))
     assert.partialDeepStrictEqual(loopPolicy('bybit-sui'), { legUsd: 6, totalUsd: 12 })
     const cap = createClosedLoopCapability({ corridorId: 'bybit-sui', tradeId: 'cl1-bybit', path: 1, symbol: 'DEEP',
         allowLossTest: false, ledgerPath: '/tmp/dex-arb-bybit-cap-test.jsonl', legUsd: 6, totalUsd: 12 })
@@ -29,11 +29,11 @@ test('Bybit closed-loop rejects legs above 6 and totals above 12', () => {
     assert.throws(() => parseClosedLoopArgs([...bybit, '--path1-usd', '6', '--path2-usd', '6.5']), /invalid_total_usd/)
     assert.throws(() => parseClosedLoopArgs([...bybit, '--path1-usd', '6.5', '--path2-usd', '5']), /invalid_leg_usd/)
     assert.throws(() => parseClosedLoopArgs([...bybit, '--mode', 'path1', '--symbol', 'DEEP', '--usd', '6.01']), /invalid_leg_usd/)
-    for (const [case0, case1, case2] of [[6, 12.01, /invalid_total_usd/], [6.01, 12, /invalid_leg_usd/]] as const) assert.throws(() => checkClosedLoopLimits(case0, case1, 'bybit-sui'), case2)
+    for (const [case0, case1, case2] of [[6, 12.01, /invalid_total_usd/], [6.01, 12, /invalid_leg_usd/]] as const) assert.throws(() => checkClosedLoopLimits(case0, case1, 'bybit-sui'), case2, 'case: ' + [case0, case1, case2].map(String).join(', '))
 })
 
 test('KuCoin and Gate closed-loop caps are unchanged', () => {
-    for (const [case0, case1] of [['kucoin-sui', 2.5], ['gate-sui', 5]] as const) assert.partialDeepStrictEqual(loopPolicy(case0), { legUsd: case1, totalUsd: 5 })
+    for (const [case0, case1] of [['kucoin-sui', 2.5], ['gate-sui', 5]] as const) assert.partialDeepStrictEqual(loopPolicy(case0), { legUsd: case1, totalUsd: 5 }, 'case: ' + [case0, case1].map(String).join(', '))
     assert.throws(() => loopPolicy('unknown-sui'), /missing_loop_policy/)
     assert.equal(parseClosedLoopArgs(['--usd', '2.5']).totalUsd, 5)
     assert.throws(() => parseClosedLoopArgs(['--usd', '2.51']), /invalid_total_usd/)
@@ -41,7 +41,7 @@ test('KuCoin and Gate closed-loop caps are unchanged', () => {
     assert.throws(() => parseClosedLoopArgs(['--path1-usd', '2.5', '--path2-usd', '3']), /invalid_total_usd/)
     const gate = parseClosedLoopArgs(['--venue', 'gate', '--usd', '5'])
     assert.ok(gate.sequential && gate.totalUsd === 10)
-    for (const caseValue of ['5.01', '6'] as const) assert.throws(() => parseClosedLoopArgs(['--venue', 'gate', '--usd', caseValue]))
+    for (const caseValue of ['5.01', '6'] as const) assert.throws(() => parseClosedLoopArgs(['--venue', 'gate', '--usd', caseValue]), 'case: ' + String(caseValue))
 })
 
 test('loop evidence accepts Bybit 6 USDT legs and keeps KuCoin and Gate leg caps', () => {
@@ -58,12 +58,10 @@ test('loop evidence accepts Bybit 6 USDT legs and keeps KuCoin and Gate leg caps
         after: { sui: '11' }, reference: 'digest', realizedUsd: 0.02, at: 1, path, state, tradeId: 'id' + path
     })))
     const ids = ['id1', 'id2']
-    assert.deepEqual(verifyLoop(corridorFor('bybit'), rows('bybit-sui', 6), ids), { ids })
-    assert.throws(() => verifyLoop(corridorFor('bybit'), rows('bybit-sui', 6.01), ids), /incomplete_loop/)
-    assert.deepEqual(verifyLoop(corridorFor('gate'), rows('gate-sui', 5), ids), { ids })
-    assert.throws(() => verifyLoop(corridorFor('gate'), rows('gate-sui', 5.01), ids), /incomplete_loop/)
-    assert.deepEqual(verifyLoop(corridorFor('kucoin'), rows('kucoin-sui', 2.5), ids), { ids })
-    assert.throws(() => verifyLoop(corridorFor('kucoin'), rows('kucoin-sui', 2.51), ids), /incomplete_loop/)
+    for (const [table0, table1, table2, table3] of [['bybit', 'bybit-sui', 6, 6.01], ['gate', 'gate-sui', 5, 5.01], ['kucoin', 'kucoin-sui', 2.5, 2.51]] as const) {
+        assert.deepEqual(verifyLoop(corridorFor(table0), rows(table1, table2), ids), { ids }, 'case: ' + [table0, table1, table2, table3].map(String).join(', '))
+        assert.throws(() => verifyLoop(corridorFor(table0), rows(table1, table3), ids), /incomplete_loop/, 'case: ' + [table0, table1, table2, table3].map(String).join(', '))
+    }
 })
 
 test('Bybit migration keeps unresolved legacy tests blocked without inheriting other corridors', () => {

@@ -31,10 +31,10 @@ const reads: [string, (k: ReturnType<typeof createKucoinPrivateClient>) => Promi
 
 test('rate-limit detector matches status, codes and summarized messages', () => {
     assert.ok(isRateLimitError(undefined, 429))
-    for (const caseValue of ['429001', 429000] as const) assert.ok(isRateLimitError(undefined, 200, caseValue))
-    for (const caseValue of ['KuCoin request failed (status=429, code=429001, msg=Too many requests.)', 'HTTP 429'] as const) assert.ok(isRateLimitError(Error(caseValue)))
+    for (const caseValue of ['429001', 429000] as const) assert.ok(isRateLimitError(undefined, 200, caseValue), 'case: ' + String(caseValue))
+    for (const caseValue of ['KuCoin request failed (status=429, code=429001, msg=Too many requests.)', 'HTTP 429'] as const) assert.ok(isRateLimitError(Error(caseValue)), 'case: ' + String(caseValue))
     assert.ok(isRateLimitError(Error('KuCoin request failed (code=429000)')))
-    for (const caseValue of ['KuCoin request failed (status=400, code=400100, msg=orderNotExist)', 'HTTP 500'] as const) assert.ok(!isRateLimitError(Error(caseValue)))
+    for (const caseValue of ['KuCoin request failed (status=400, code=400100, msg=orderNotExist)', 'HTTP 500'] as const) assert.ok(!isRateLimitError(Error(caseValue)), 'case: ' + String(caseValue))
     assert.deepEqual([0, 1, 2, 3, 9].map(n => rateLimitBackoffMs(n, undefined, () => 0)), [1000, 2000, 4000, 8000, 8000])
     assert.equal(rateLimitBackoffMs(0, 5000, () => 0), 5000)
 })
