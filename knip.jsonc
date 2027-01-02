@@ -1,21 +1,12 @@
 {
   "entry": [
-    "scripts/exec-kucoin-sui.ts",
-    "src/cli/closedLoopTest.ts",
-    "scripts/verify-hard-gates.ts",
-    "scripts/check.ts",
-    "src/execution/sui/verifyWalletCli.ts",
-    "scripts/watch.ts",
-    "scripts/rollout.ts",
     "scripts/deploy-inspect.ts",
     "scripts/deploy-remote.ts",
     "scripts/export-dashboard.ts",
-    "scripts/reconcile.ts",
     "scripts/latency-report.ts",
     "src/cex/gate.ts"
   ],
   "project": ["src/**/*.ts", "scripts/**/*.ts"],
-  "ignore": ["tests/**"],
   "ignoreExportsUsedInFile": true,
   "ignoreDependencies": [
     // src/cex/ccxtFactory.ts loads undici dynamically from the ccxt dependency tree.
