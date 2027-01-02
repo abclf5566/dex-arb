@@ -236,7 +236,7 @@ test('watch CLI validates Aftermath concurrency and scan timeout boundaries', as
     assert.deepEqual(streamLimits({}), { aftermathConcurrency: 10, scanQuoteTimeoutMs: 3500 })
     const ledgerPath = withTempDir('r2-watch-', t) + '/rows'
     function parse(limit: number, ms: number) {
-        const flags = ['--stream-dispatch', '--aftermath-concurrency', String(limit), '--scan-quote-timeout-ms', String(ms)]
+        const flags = ['--aftermath-concurrency', String(limit), '--scan-quote-timeout-ms', String(ms)]
         return runCli([...watchArgs(flags), '--dry-run', '--preflight', '--ledger', ledgerPath, '--usd', '50'])
     }
     for (const ms of [3000, 3500, 4000]) assert.equal((await parse(10, ms)).state, 'preflight_ok')

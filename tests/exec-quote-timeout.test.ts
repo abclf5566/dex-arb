@@ -16,15 +16,13 @@ import { first, second, fixture, owner, sui } from './closedLoopFixture.ts'
 const flag = '--exec-quote-timeout-ms'
 const invalid = /invalid_exec_quote_timeout/
 
-test('CLI rejects invalid execution deadlines before doing any work with or without the compatibility flag', async () => {
-    for (const mode of [[], ['--stream-dispatch']]) {
-        for (const value of ['2999', '10001', '0', '-1', '', 'x', 'Infinity']) {
-            await assert.rejects(runCli([...mode, flag, value]), invalid)
-            await assert.rejects(runCli([...mode, flag + '=' + value]), invalid)
-        }
-        await assert.rejects(runCli([...mode, flag]), invalid)
-        await assert.rejects(runCli([flag, '--live', ...mode]), invalid)
+test('CLI rejects invalid execution deadlines before doing any work', async () => {
+    for (const value of ['2999', '10001', '0', '-1', '', 'x', 'Infinity']) {
+        await assert.rejects(runCli([flag, value]), invalid)
+        await assert.rejects(runCli([flag + '=' + value]), invalid)
     }
+    await assert.rejects(runCli([flag]), invalid)
+    await assert.rejects(runCli([flag, '--live']), invalid)
     await assert.rejects(executePath2(second, { execQuoteTimeoutMs: NaN }), invalid)
     await assert.rejects(runWatchLoop({
         execQuoteTimeoutMs: 10001, usd: 5, live: false, minEdgeBps: 50, maxSlippageBps: 50, ledgerPath: ''
@@ -225,7 +223,7 @@ for (const scenario of ['queued', 'active', 'stop']) {
         let stop!: () => void, release!: () => void
         let executing = false, reads = 0, requests = 0
         let signal: AbortSignal | undefined
-        const run = runCli(['--watch', '--stream-dispatch', '--max-ticks', '1', '--paths', '1', '--usd', '5', ...args], {
+        const run = runCli(['--watch', '--max-ticks', '1', '--paths', '1', '--usd', '5', ...args], {
             limiter, registerSignals: fn => { stop = fn }, latency: false, log: () => {}, discoverTargets: async () => [first.target],
             publicClients: {
                 ...deps.publicClients,

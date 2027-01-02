@@ -180,7 +180,7 @@ test('a manual ledger entry arriving during scanning blocks the selected asset o
 
 test('both CLI parsers accept stream dispatch at 300–500 ms and reject waits outside the range', async t => {
     for (const wait of [299, 300, 400, 500, 501]) {
-        const flags = ['--stream-dispatch', '--coordinator-wait-ms', String(wait)]
+        const flags = ['--coordinator-wait-ms', String(wait)]
         const { options, deps, events } = fixture(t)
         const args = [...watchArgs(flags), '--dry-run', '--ledger', options.ledgerPath, '--usd', '50', '--paths', '1', '--max-ticks', '1']
         const valid = wait >= 300 && wait <= 500

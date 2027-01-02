@@ -11,7 +11,7 @@ import { corridors, ledgerFor, supervise, type Corridor } from '../src/core/corr
 import { primary } from '../src/adapters/index.ts'
 import { policyFor } from '../src/cex/registry.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
-import { parseExecQuoteTimeout, runCli, streamLimits } from './exec-kucoin-sui.ts'
+import { parseExecQuoteTimeout, runCli, streamLimits, stripRemovedFlags } from './exec-kucoin-sui.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 
 // Carry forward the original systemd flags without ever sharing a ledger across corridors.
@@ -62,7 +62,7 @@ export function startupDelayMs(index: number) {
 }
 
 async function main() {
-    const argv = process.argv.slice(2)
+    const argv = stripRemovedFlags(process.argv.slice(2))
     parseExecQuoteTimeout(argv)
     observeGraphql()
     const selector = argv.find(arg => arg.startsWith('--venue='))
@@ -83,7 +83,7 @@ async function main() {
         }
     }
     const { values } = parseArgs({ args, strict: false, allowPositionals: true, options: {
-        'stream-dispatch': { type: 'boolean' }, 'coordinator-wait-ms': { type: 'string' },
+        'coordinator-wait-ms': { type: 'string' },
         'aftermath-concurrency': { type: 'string' }, 'scan-quote-timeout-ms': { type: 'string' }
     } })
     const wait = values['coordinator-wait-ms']

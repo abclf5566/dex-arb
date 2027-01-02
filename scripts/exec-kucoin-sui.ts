@@ -33,8 +33,28 @@ export function parseExecQuoteTimeout(args: string[]) {
     }
     return ms
 }
-export async function runCli(args:string[], deps: Parameters<typeof exitPath1Production>[0]['deps'] = {}) {
+const removedFlags = ['--disable-circuit-breaker', '--stream-dispatch']
+let warnedRemovedFlags = false
+
+export function stripRemovedFlags(argv: readonly string[]) {
+    const present = new Set<string>()
+    const args = argv.filter(arg => {
+        const flag = arg.replace(/=(true|false)$/, '')
+        if (!removedFlags.includes(flag)) return true
+        present.add(flag)
+        return false
+    })
+    if (present.size && !warnedRemovedFlags) {
+        warnedRemovedFlags = true
+        const names = removedFlags.filter(flag => present.has(flag)).join(', ')
+        process.stderr.write(`warning: ${names} removed and ignored\n`)
+    }
+    return args
+}
+
+export async function runCli(argv:string[], deps: Parameters<typeof exitPath1Production>[0]['deps'] = {}) {
     try {
+        const args = stripRemovedFlags(argv)
         const execQuoteTimeoutMs = parseExecQuoteTimeout(args)
         const str = { type: 'string' } as const, flag = { type: 'boolean' } as const;
         for (const [name, reason] of [
@@ -46,7 +66,7 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
         }
         const { values: v } = parseArgs({
             args, options: {
-                'stream-dispatch':flag, 'coordinator-wait-ms':str,
+                'coordinator-wait-ms':str,
                 'aftermath-concurrency':str, 'scan-quote-timeout-ms':str, 'exec-quote-timeout-ms':str,
                 preflight:flag, proxy:str, concurrency:str,'tick-timeout-sec':str,'depth-safety-multiplier':str,'depth-band-bps':str,
                 'return-sui-to-cex': flag, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str,
