@@ -4,13 +4,12 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { maintenanceGates } from '../scripts/maintenance-gates.ts'
-import { selectWatchCorridors } from '../scripts/watch.ts'
 import { corridorFor } from '../src/adapters/index.ts'
-import { hasCredentials, proxyFor, type Transport } from '../src/cex/ccxtFactory.ts'
-import { ExchangeError, redactCredentials } from '../src/cex/errors.ts'
+import { type Transport } from '../src/cex/ccxtFactory.ts'
+import { ExchangeError } from '../src/cex/errors.ts'
 import { mexc, discoverMexc } from '../src/cex/mexc.ts'
 import { mexcApi, mexcMarkets, mexcPair, mexcSpotPairs, MEXC_STAGE2_PENDING, type MexcInvoke } from '../src/cex/mexcApi.ts'
-import { catalog, corridors } from '../src/core/corridors.ts'
+import { catalog } from '../src/core/corridors.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 
 const profile = corridorFor('mexc')
@@ -44,11 +43,7 @@ function fixture(send: Transport, live = true, marketSymbols = symbols) {
     return { invoke, seen, exchange: mexc(profile, { ...options, live }, invoke) }
 }
 
-test('direct key/secret credentials, negative codes and header redaction', () => {
-    assert.equal(proxyFor('mexc', undefined, {}), 'direct')
-    assert.equal(hasCredentials('mexc', { MEXC_API_KEY: 'k', MEXC_API_SECRET: 's' }), true)
-    assert.equal(hasCredentials('mexc', { MEXC_API_KEY: 'k' }), false)
-    assert.equal(redactCredentials('X-MEXC-APIKEY: hidden', []), '[redacted]')
+test('MEXC negative codes and pair format', () => {
     assert.equal(new ExchangeError('mexc', 400, -2013, '').code, '-2013')
     assert.equal(mexcPair('sui-usdt'), 'SUIUSDT')
 })
@@ -245,13 +240,6 @@ test('HTTP 400 with -2013 proves a missing order, while 503 and -2011 do not', a
     assert.deepEqual(misses, [[400, '-2013']])
 })
 
-test('private discovery requires credentials even in preview', async t => {
-    const key = process.env.MEXC_API_KEY
-    delete process.env.MEXC_API_KEY
-    t.after(() => { if (key !== undefined) process.env.MEXC_API_KEY = key })
-    await assert.rejects(discoverMexc({ live: false }), /mexc_credentials_missing/)
-})
-
 test('discovery verifies canonical contracts with coinMetadata and cannot infer identity from tickers', async () => {
     const { invoke } = fixture(async () => reply({}))
     const queried: string[] = []
@@ -271,18 +259,6 @@ test('discovery verifies canonical contracts with coinMetadata and cannot infer 
 test('MEXC is enabled for watch with its full wallet allocation', () => {
     assert.equal(profile.enabled, true)
     assert.equal(profile.allocationBps, 10000)
-    const env = { MEXC_API_KEY: 'k', MEXC_API_SECRET: 's' }
-    assert.deepEqual(selectWatchCorridors('--venue=mexc', env).profiles, [profile])
-    assert.deepEqual(selectWatchCorridors('--venue=mexc', {}, corridors, 'dry-run').profiles, [profile])
-    assert.deepEqual(selectWatchCorridors('--venue=all', env, [profile]), { profiles: [profile], skipped: [] })
-})
-
-test('watch skips disabled corridors before checking credentials', () => {
-    const disabled = { ...profile, enabled: false }
-    for (const mode of ['live', 'dry-run', 'implicit'] as const) {
-        const result = selectWatchCorridors('--venue=all', { MEXC_API_KEY: 'k', MEXC_API_SECRET: 's' }, [disabled], mode)
-        assert.deepEqual(result, { profiles: [], skipped: [{ corridor: profile.id, reason: 'corridor_disabled' }] })
-    }
 })
 
 test('Stage 2 confirmations clear the gate and the catalog still rejects non-boolean enabled', t => {

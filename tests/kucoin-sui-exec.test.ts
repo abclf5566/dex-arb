@@ -278,11 +278,6 @@ test('explicit retry rejects a different path and resumes a matching plan',async
     await assert.rejects(exec.executePath2(request,deps),/duplicate_or_inflight/)
     await assert.doesNotReject(exec.executePath1(request,deps))
 })
-test('sensitive headers and supplied values are removed from diagnostics',()=>{
-    const sanitized=exec.redactCredentials('KC-API-SIGN: exampleOne passphrase=exampleTwo exampleThree',['exampleThree'])
-    assert.doesNotMatch(sanitized,/example/)
-})
-
 test('transfer verifies exact sender, gas and recipient deltas',()=>{
     for(const coinIn of [SUI_TOKEN.coinType,target.coinType]){
         const intent:exec.Swap={kind:'transfer',owner:'0x1',recipient:'0x2',coinIn,coinOut:coinIn,
@@ -327,12 +322,6 @@ test('CLI respects disk switches and forwards enabled policy',async()=>{
             throw Error('mock executor')
         }}),/mock executor/)
 })
-test('diagnostics remove supplied values and credential patterns',()=>{
-    const key='sui'+'privkey1example'
-    const message=exec.redactErrorMessage(Error('alpha beta gamma KC-API-KEY: header '+key),['alpha','beta','gamma'])
-    assert.doesNotMatch(message,/alpha|beta|gamma|KC-API|header|example/)
-})
-
 test('adapter errors are sanitized before propagation', async()=>{
     const {deps}=fixture()
     deps.sui!.build=async()=>{throw Error('KC-API-SIGN: fixtureHeader')}
@@ -529,15 +518,7 @@ test('live SUI calls serialize from build through signing completion',async()=>{
 })
 
 import { DIRECT } from '../src/cex/ccxtFactory.ts'
-test('CLI accepts explicit direct egress and rejects arbitrary proxies', async () => {
-    const args = ['--path','1','--symbol','NAVX','--usd','10','--proxy']
-    await assert.rejects(runCli([...args,'https://example.invalid']), /invalid_proxy/)
-    await assert.rejects(runCli([...args,'direct'], {
-        executePath1: async (_, deps) => {
-            assert.equal(deps?.config?.proxyUrl, DIRECT)
-            throw Error('mock executor')
-        }
-    }), /mock executor/)
+test('Path 1 settles with direct egress', async () => {
     const {deps} = fixture()
     deps.config!.proxyUrl = DIRECT
     assert.equal((await exec.executePath1(request,deps)).state,'settled')

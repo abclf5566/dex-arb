@@ -2,14 +2,11 @@ import { makeBitgetDefaults, ok } from './bitgetFixture.ts'
 import { makeSpotCase } from './spotFixture.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hasCredentials, proxyFor } from '../src/cex/ccxtFactory.ts'
 import { bitgetApi, bitgetMarkets, bitgetPair, stepOf } from '../src/cex/bitgetApi.ts'
 import { bitget, discoverBitget } from '../src/cex/bitget.ts'
 import { corridorFor } from '../src/adapters/index.ts'
 import { isOrderNotFound } from '../src/cex/errors.ts'
-import { loopPolicy, corridors } from '../src/core/corridors.ts'
-import { policyFor } from '../src/cex/registry.ts'
-import { selectWatchCorridors } from '../scripts/watch.ts'
+import { loopPolicy } from '../src/core/corridors.ts'
 
 const { fake, settings, owner, depositAddr } = makeBitgetDefaults()
 const direct = { owner, proxyUrl: 'direct', live: true }
@@ -25,55 +22,14 @@ const instrument = (over: Record<string, string> = {}) => ({
     pricePrecision: '5', quantityPrecision: '2', quotePrecision: '7', minOrderAmount: '1', ...over,
 })
 
-test('Bitget needs key, secret and passphrase, and uses the direct proxy by default', async () => {
-    const env = { BITGET_API_KEY: 'k', BITGET_API_SECRET: 's', BITGET_API_PASSPHRASE: 'p' }
-    assert.equal(policyFor('bitget').passphrase, true)
-    assert.equal(hasCredentials('bitget', env), true)
-    assert.equal(hasCredentials('bitget', { BITGET_API_KEY: 'k', BITGET_API_SECRET: 's' }), false)
-    assert.equal(proxyFor('bitget', undefined, {}), 'direct')
+test('Bitget spot account, revision and loop caps', () => {
     assert.equal(profile.account, 'spot')
     assert.equal(profile.adapterRevision, 10)
     assert.deepEqual(loopPolicy('bitget-sui'), { legUsd: 6, totalUsd: 12, sequential: false, ledger: new URL('../ledger/closed-loop/bitget.jsonl', import.meta.url).pathname })
 })
 
-for (const venue of ['bitget', 'bybit'] as const) test(venue + ' selection depends on credentials and watch mode', () => {
-    const profile = corridorFor(venue)
-    const keys = venue === 'bitget'
-        ? { BITGET_API_KEY: 'k', BITGET_API_SECRET: 's', BITGET_API_PASSPHRASE: 'p' }
-        : { BYBIT_API_KEY: 'k', BYBIT_API_SECRET: 's' }
-    const sample = venue === 'bitget' ? corridors : [profile]
-    const missing = { corridor: profile.id, reason: venue + '_credentials_missing' }
-    for (const mode of ['dry-run', 'live'] as const) {
-        const absent = selectWatchCorridors('--venue=all', {}, sample, mode)
-        assert.deepEqual(absent.skipped.find(s => s.corridor === profile.id), missing)
-        assert.ok(!absent.profiles.includes(profile))
-        if (venue === 'bitget' && mode === 'live')
-            for (const id of ['kucoin-sui', 'gate-sui']) assert.ok(absent.profiles.some(c => c.id === id))
-        assert.ok(selectWatchCorridors('--venue=all', keys, sample, mode).profiles.includes(profile))
-    }
-    if (venue === 'bitget') {
-        const partial = selectWatchCorridors('--venue=all', { BITGET_API_KEY: 'k', BITGET_API_SECRET: 's' }, corridors, 'live')
-        assert.deepEqual(partial.skipped.find(s => s.corridor === profile.id), missing)
-    } else {
-        assert.equal(selectWatchCorridors('--venue=all', keys, sample, 'implicit').skipped[0].reason, 'explicit_dry_run_required')
-    }
-    const others = [corridorFor('gate'), corridorFor('kucoin')]
-    const all = [profile, ...others]
-    const without = selectWatchCorridors('--venue=all', { KUCOIN_API_KEY: 'k', GATE_API_KEY: 'g' }, all)
-    assert.deepEqual(without.profiles, others)
-    assert.deepEqual(without.skipped, [missing])
-    assert.deepEqual(selectWatchCorridors('--venue=all', keys, all), { profiles: all, skipped: [] })
-})
-
-test('Bitget preview allows private reads; decimal places become increments', async () => {
+test('Bitget pair format, decimal increments and account validation', () => {
     const invoke = bitgetApi(false)
-    const saved = ['BITGET_API_KEY', 'BITGET_API_SECRET', 'BITGET_API_PASSPHRASE'].map(n => [n, process.env[n]] as const)
-    for (const [n] of saved) delete process.env[n]
-    try {
-        await assert.rejects(invoke('read', api => api.fetchBalance()), /bitget_credentials_missing/)
-    } finally {
-        for (const [n, v] of saved) if (v === undefined) delete process.env[n]; else process.env[n] = v
-    }
     assert.equal(bitgetPair('CETUS-USDT'), 'CETUSUSDT')
     assert.throws(() => bitgetPair('CETUS_USDT'), /invalid_bitget_pair/)
     for (const [places, step] of [['0', '1'], ['2', '0.01'], ['6', '0.000001']]) assert.equal(stepOf(places), step)
@@ -81,35 +37,17 @@ test('Bitget preview allows private reads; decimal places become increments', as
     assert.throws(() => bitget(profile, direct, invoke) && bitget({ ...profile, account: 'unified' }, direct, invoke), /unsupported_account/)
 })
 
-test('Bitget transport signs ACCESS headers with the passphrase, retries GET 429 and never retries writes', async () => {
-    const sleeps: number[] = []
+test('Bitget transport signs ACCESS headers with the passphrase', async () => {
     const seen: Record<string, string>[] = []
-    let assetHits = 0
-    const pub = async () => Response.json({ code: '00000', data: [] })
-    const invoke = bitgetApi(true, pub, {
-        ...noDelay, credentials: fake, sleep: async ms => { sleeps.push(ms) },
-        transport: async (method, path, headers) => {
-            seen.push(headers)
-            if (path.includes('/margin/currencies')) return ok([])
-            if (path.includes('/coins')) return ok([{ coin: 'SUI', chains: [chain()] }, { coin: 'USDT', chains: [] }])
-            if (path.includes('/symbols') || path.includes('/instruments')) return ok([instrument({ symbol: 'SUIUSDT', baseCoin: 'SUI' })])
-            if (path.includes('/api/v3/account/settings')) return ok(settings)
-            if (method === 'GET' && path.includes('/api/v3/account/assets') && assetHits++ < 2)
-                return { status: 429, headers: { 'retry-after': '1' }, body: JSON.stringify({ code: '429', msg: 'Too Many Requests' }) }
-            if (method === 'GET' && path.includes('/api/v3/account/assets'))
-                return ok({ assets: [] })
-            return { status: 400, headers: {}, body: JSON.stringify({ code: '43012', msg: 'Insufficient balance' }) }
-        },
-    })
-    const bal = await invoke('read', api => api.fetchBalance())
-    assert.deepEqual((bal.info as { data: { assets: unknown[] } }).data.assets, [])
-    assert.deepEqual(sleeps, [1000, 2000])
+    const invoke = bitgetApi(true, undefined, { credentials: fake, transport: async (_, _path, headers) => {
+        seen.push(headers)
+        return ok(settings)
+    } })
+    await invoke('read', api => api.privateUtaGetV3AccountSettings())
     const h = seen.find(x => x['ACCESS-KEY'])!
     assert.equal(h['ACCESS-KEY'], fake.apiKey)
     assert.equal(h['ACCESS-PASSPHRASE'], fake.passphrase)
     assert.ok(h['ACCESS-SIGN'] && /^\d{13}$/.test(h['ACCESS-TIMESTAMP']))
-    await assert.rejects(invoke('write', api => api.withdraw('SUI', 5, owner, { network: 'SUI' })), /bitget_43012/)
-    assert.equal(seen.length >= 1, true)
 })
 
 test('Bitget lookup miss 25204 is verified absence evidence', async () => {

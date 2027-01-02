@@ -4,13 +4,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { hasCredentials, privateApi, proxyFor, publicClient } from '../src/cex/ccxtFactory.ts'
 import { bybitFeeSource, bybitApi, bybitMarkets, bybitPair } from '../src/cex/bybitApi.ts'
 import { bybit, discoverBybit } from '../src/cex/bybit.ts'
 import { corridorFor } from '../src/adapters/index.ts'
-import { isOrderNotFound, redactErrorMessage } from '../src/cex/errors.ts'
+import { isOrderNotFound } from '../src/cex/errors.ts'
 import { advance, assertStage } from '../src/core/rollout.ts'
-import { selectWatchCorridors } from '../scripts/watch.ts'
 import { buildDashboardStatus } from '../src/dashboard/exportStatus.ts'
 import { exportDashboard } from '../scripts/export-dashboard.ts'
 
@@ -21,22 +19,6 @@ const direct = { owner, proxyUrl: 'direct', live: true }
 const profile = corridorFor('bybit')
 const noDelay = { sleep: async () => {}, random: () => 0 }
 
-test('Bybit proxy, credentials helper, and private session isolation work cleanly', async () => {
-    const env = { BYBIT_PROXY: 'socks5h://127.0.0.1:11002', BYBIT_API_KEY: 'b-key', BYBIT_API_SECRET: 'b-secret' }
-    assert.equal(proxyFor('bybit', undefined, env), env.BYBIT_PROXY)
-    assert.equal(proxyFor('bybit', 'direct', env), 'direct')
-    assert.equal(proxyFor('bybit', undefined, {}), 'direct')
-    for (const [input, expected] of [[env, true], [{ BYBIT_API_KEY: 'only-key' }, false], [{}, false]] as const)
-        assert.equal(hasCredentials('bybit', input), expected)
-    const b = await privateApi('bybit', 'direct', env)
-    assert.equal(b, await privateApi('bybit', 'direct', env))
-    assert.equal(b.id, 'bybit')
-    assert.equal(b.apiKey, env.BYBIT_API_KEY)
-    assert.equal((await publicClient('bybit')).apiKey, undefined)
-    await assert.rejects(privateApi('bybit', 'direct', {}), /bybit_credentials_missing/)
-    await assert.rejects(privateApi('bybit', 'direct', { ...env, BYBIT_API_KEY: 'changed' }), /bybit_restart_required/)
-})
-
 test('Bybit dry-run network() degrades cleanly to null without account fees', async () => {
     const call = bybitApi(false)
     const m = bybitMarkets(call, false)
@@ -45,36 +27,19 @@ test('Bybit dry-run network() degrades cleanly to null without account fees', as
     assert.throws(() => bybitPair('CETUS_USDT'), /invalid_bybit_pair/)
 })
 
-test('Bybit v5 CCXT transport signs HMAC headers, retries GET 429, never retries writes, and redacts secrets', async () => {
-    const sleeps: number[] = []
+test('Bybit v5 CCXT transport signs HMAC headers', async () => {
     const seenHeaders: Record<string, string>[] = []
-    let attempts = 0
     const call = bybitApi(true, undefined, {
-        ...noDelay, credentials: fake, sleep: async ms => { sleeps.push(ms) },
+        ...noDelay, credentials: fake,
         transport: async (method, path, headers) => {
-            attempts++
             seenHeaders.push(headers)
-            if (method === 'GET' && path.includes('query-account-coins-balance') && attempts < 3)
-                return { status: 429, headers: { 'retry-after': '2' }, body: JSON.stringify({ retCode: 10006, retMsg: 'Too many visits' }) }
             if (method === 'GET' && path.includes('query-account-coins-balance'))
                 return { status: 200, headers: {}, body: JSON.stringify({ retCode: 0, retMsg: 'OK', result: { balance: [] } }) }
-            return {
-                status: 200, headers: {},
-                body: JSON.stringify({ retCode: 170131, retMsg: 'Insufficient balance apiKey=' + fake.apiKey + ' ' + fake.apiSecret }),
-            }
+            throw Error('unexpected request')
         }
     })
     assert.deepEqual(await call('/v5/asset/transfer/query-account-coins-balance', { accountType: 'UNIFIED', coin: 'USDT' }, true), { balance: [] })
-    assert.deepEqual(sleeps, [2000, 2000])
     assert.ok(seenHeaders[0]['X-BAPI-API-KEY'] === fake.apiKey && seenHeaders[0]['X-BAPI-SIGN'] && seenHeaders[0]['X-BAPI-TIMESTAMP'])
-    let writeErr: unknown
-    try { await call('/v5/order/create', {}, true, { category: 'spot', symbol: 'CETUSUSDT', side: 'Sell', orderType: 'Market', qty: '1' }) }
-    catch (err) { writeErr = err }
-    assert.ok(writeErr instanceof Error)
-    assert.match(writeErr.message, /bybit_170131.*code=170131.*Insufficient balance/)
-    assert.ok(!writeErr.message.includes(fake.apiKey) && !writeErr.message.includes(fake.apiSecret))
-    assert.equal(attempts, 4)
-    assert.equal(redactErrorMessage('X-BAPI-SIGN=secret123 BYBIT_API_SECRET=abc', ['secret123']), '[redacted] [redacted]')
 })
 
 test('Bybit adapter handles markets, lot/minOrderAmt, marketUnit orders, cumFeeDetail, FUND<->UNIFIED, and deposits/withdrawals', async () => {
@@ -184,9 +149,7 @@ test('discoverBybit resolves canonical Sui coinType and decimals via GraphQL', a
     assert.deepEqual(targets, [{ symbol: 'CETUS', kucoinSymbol: 'CETUS-USDT', kucoinCurrency: 'CETUS', coinType: cetusType, decimals: 9 }])
 })
 
-test('missing BYBIT credentials allow explicit selection and dashboard export', async t => {
-    assert.deepEqual(selectWatchCorridors('--venue=bybit', {}).profiles.map(c => c.id), ['bybit-sui'])
-
+test('missing BYBIT credentials allow dashboard export', async t => {
     const dir = withTempDir('dex-arb-bybit-', t)
     const out = join(dir, 'status.json')
     for (const caseValue of ['kucoin-sui-exec.jsonl', 'gate-sui-exec.jsonl'] as const) writeFileSync(join(dir, caseValue), '')

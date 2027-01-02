@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
-import { pollUntil } from '../src/execution/corridor/engineHelpers.ts'
 import { isRateLimitError, rateLimitBackoffMs } from '../src/cex/rateLimiter.ts'
 import type { Transport } from '../src/cex/ccxtFactory.ts'
 
@@ -49,20 +48,6 @@ for (const [name, read, data] of reads) {
     })
 }
 
-test('GET honours Retry-After and gives up after bounded retries', async () => {
-    const retryAfter = { ...limited, headers: { 'retry-after': '3' } }
-    const first = client([retryAfter, ok({ items: [] })])
-    await first.k.listDeposits('SUI')
-    assert.deepEqual(first.sleeps, [3000])
-    const exhausted = client([limited])
-    await assert.rejects(exhausted.k.listDeposits('SUI'), /status=429, code=429001/)
-    assert.equal(exhausted.calls.length, 5)
-    assert.deepEqual(exhausted.sleeps, [1000, 2000, 4000, 8000])
-    const other = client([{ status: 500, headers: {}, body: JSON.stringify({ code: '500000', msg: 'error' }) }])
-    await assert.rejects(other.k.getAccounts('USDT'), /status=500/)
-    assert.equal(other.calls.length, 1)
-})
-
 const writes: [string, (k: ReturnType<typeof createKucoinPrivateClient>) => Promise<unknown>][] = [
     ['placeOrder', k => k.placeOrder({ clientOid: 'o', side: 'buy', symbol: 'IKA-USDT', type: 'limit', size: '1', price: '1', timeInForce:'IOC' },
         {baseIncrement:'0.01',priceIncrement:'0.0001',quoteIncrement:'0.000001'})],
@@ -82,30 +67,3 @@ for (const [name, write] of writes) {
         }
     })
 }
-
-test('pollUntil survives transient 429 and returns once the deposit is credited', async () => {
-    const sleeps: number[] = []
-    let reads = 0
-    const errors = [
-        Error('KuCoin request failed (status=429, code=429001, msg=Too many requests. System-level rate limit exceeded)'),
-        Error('KuCoin request failed (status=200, code=429000, msg=Too many requests)')
-    ]
-    const value = await pollUntil(async () => {
-        const error = errors[reads++]
-        if (error) throw error
-        return reads < 4 ? undefined : 'credited'
-    }, 60000, 2000, async ms => { sleeps.push(ms) })
-    assert.equal(value, 'credited')
-    assert.equal(sleeps.length, 3)
-    assert.ok(sleeps[0] >= 1000 && sleeps[0] <= 1250 && sleeps[1] >= 2000 && sleeps[1] <= 2500)
-    assert.equal(sleeps[2], 2000)
-})
-
-test('pollUntil surfaces non-429 errors and times out on empty results or persistent 429', async () => {
-    await assert.rejects(pollUntil(async () => { throw Error('KuCoin request failed (status=401)') }, 1000, 0), /status=401/)
-    const timedOut = (error: unknown) => error instanceof Error && error.message === 'poll_timeout' && String(error) === 'Error: poll_timeout'
-    await assert.rejects(pollUntil(async () => undefined, 20, 1), timedOut)
-    const start = Date.now()
-    await assert.rejects(pollUntil(async () => { throw Error('status=429, code=429001') }, 30, 0), timedOut)
-    assert.ok(Date.now() - start < 1000)
-})

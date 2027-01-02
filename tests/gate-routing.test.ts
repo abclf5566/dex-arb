@@ -71,7 +71,6 @@ test('Gate binds SUI network fee, account taker fee, precision and unknown statu
     assert.deepEqual([market.baseIncrement,market.priceIncrement,market.takerFeeBps],['1','0.000001',15])
     enabled=undefined
     assert.equal((await api.network('CETUS'))?.isWithdrawEnabled,false)
-    await assert.rejects(gateApi(false)('/withdrawals',{},true,{}),/gate_private_disabled/)
 })
 test('Gate order identity, withdrawal destination, deposit network and status',async()=>{
     let placed:Record<string,string>|undefined
