@@ -19,7 +19,7 @@ npm run test:closed-loop -- --venue <venue> --mode both --path1-symbol A --path2
 - `watch_start` 的 `rollout` 為 `loop` 表示收據符合本版，使用正常額度。
 - 舊版收據啟動 `canary`，額度取正常預算與走廊 `loop.legUsd` 的較小值，KuCoin 為 2.5 美元，Gate 為 5 美元。
 - 監控沿用現有交易條件與停機規則。若要交易失敗即停，請勿使用 `--disable-circuit-breaker`。沒有機會或只結算一路時，持續限額監控。
-- 每版各路首次實盤結算的交易 ID 存於 `ledger/rollout/<id>.paths.json`。重啟可續接，跨版不累計。
+- 各路只計首筆實盤紀錄為本版 `planned` 的首次結算，交易 ID 存於 `ledger/rollout/<id>.paths.json`。啟動與結算時會清除不符的進度。
   兩路均結算且 ID 相異時，自動寫入本版 `loop` 收據、清除進度並恢復正常額度。查 `canary_promoted` 的 `limitCents` 確認。
 
 ## 環境

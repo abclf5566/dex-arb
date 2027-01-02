@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { exposure, type Corridor } from './corridors.ts'
+import { exposure, ledgerFor, type Corridor } from './corridors.ts'
 import { credentialEnv, policyFor, verifiedMiss } from '../cex/registry.ts'
 import { loopPolicy, MIN_LIVE_LOOP_USD } from './closedLoopCaps.ts'
-import { openTrades, type LedgerRecord } from './ledger.ts'
+import { loadRecords, openTrades, type LedgerRecord } from './ledger.ts'
 
 type Stage = 'checks' | 'contract' | 'loop'
 type Receipt = { stage: Stage; revision: string; binding?: string; at: number; evidence: object }
@@ -138,25 +138,42 @@ function verifyLeg(c: Corridor, rows: LedgerRecord[], id: string, path: 1 | 2) {
     return final
 }
 
-function savePath(c: Corridor, path: 1 | 2, id: string, root: string, canary: boolean) {
+type Leg = { path: 1 | 2; id: string }
+function savePath(c: Corridor, root: string, leg?: Leg, ledgerPath?: string) {
     const file = join(root, c.id + '.paths.json'), current = revision(c)
     let saved: { revision: string; path1?: string; path2?: string } = { revision: current }
     try {
         const prior = JSON.parse(readFileSync(file, 'utf8'))
         if (prior?.revision === current) saved = prior
     } catch (error) {
+        if (!leg && (error as NodeJS.ErrnoException).code === 'ENOENT') return
         if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    const key = path === 1 ? 'path1' : 'path2'
-    if (!canary || !saved[key]) saved[key] = id
-    writeReceipt(c, saved, root, file)
-    if (saved.path1 && saved.path2 && saved.path1 !== saved.path2) return { ids: [saved.path1, saved.path2] }
+    if (ledgerPath !== undefined) {
+        const rows = loadRecords(ledgerPath)
+        const valid = (path: 1 | 2, id?: string) => {
+            const first = id && rows.find(r => r.tradeId === id && r.dryRun !== true)
+            return first && first.state === 'planned' && first.dryRun === false && first.path === path &&
+                (first.corridorId ?? c.id) === c.id && first.corridorRevision === current
+        }
+        if (!valid(1, saved.path1)) delete saved.path1
+        if (!valid(2, saved.path2)) delete saved.path2
+        if (leg && !valid(leg.path, leg.id)) leg = undefined
+    }
+    if (leg) {
+        const key = leg.path === 1 ? 'path1' : 'path2'
+        if (ledgerPath === undefined || !saved[key]) saved[key] = leg.id
+    }
+    if (saved.path1 || saved.path2) writeReceipt(c, saved, root, file)
+    else rmSync(file, { force: true })
+    if (leg && saved.path1 && saved.path2 && saved.path1 !== saved.path2) return { ids: [saved.path1, saved.path2] }
 }
 export function mergeLoopPaths(c: Corridor, path: 1 | 2, id: string, root = dir) {
-    return savePath(c, path, id, root, false)
+    return savePath(c, root, { path, id })
 }
-export function recordCanarySettlement(c: Corridor, path: 1 | 2, tradeId: string, owner: string, root = dir): boolean {
-    const evidence = savePath(c, path, tradeId, root, true)
+export const cleanCanaryPaths = (c: Corridor, ledgerPath: string, root = dir) => savePath(c, root, undefined, ledgerPath)
+export function recordCanarySettlement(c: Corridor, path: 1 | 2, id: string, owner: string, root = dir, ledgerPath = ledgerFor(c)) {
+    const evidence = savePath(c, root, { path, id }, ledgerPath)
     if (!evidence) return false
     writeStage(c, 'loop', { ...evidence, canary: true }, owner, root)
     rmSync(join(root, c.id + '.paths.json'), { force: true })

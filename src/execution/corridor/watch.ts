@@ -8,7 +8,7 @@ import { dirname } from 'node:path'
 import { watchSnapshot } from '../../dashboard/watchSnapshot.ts'
 import {feeTTL,observeFees} from '../../cex/feeManager.ts'
 import { bind } from '../../adapters/index.ts'
-import { recordCanarySettlement } from '../../core/rollout.ts'
+import { cleanCanaryPaths, recordCanarySettlement } from '../../core/rollout.ts'
 import { cents, exposure } from '../../core/corridors.ts'
 import {parseExecutionDiagnostics} from "../../core/dynamicSlippage.ts"
 import {valid,discoverKucoinSuiTargets} from './discovery.ts'
@@ -89,7 +89,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             halt(state==='manual_reconcile_required'?state:reason)
         }
         if (live && funding && inCanary && state === 'settled' && result.tradeId &&
-            recordCanarySettlement(profile, path, result.tradeId, funding.owner)) {
+            recordCanarySettlement(profile, path, result.tradeId, funding.owner, undefined, ledgerPath)) {
             inCanary = false
             activeLimit = fullLimit
             check()
@@ -122,6 +122,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const timer=setInterval(()=>{try{lock.pulse()}catch{halt('lock_lost')}},10000)
     try {
         unregister=(d.registerSignals??signals)(()=>{ownedRouter?.stop();stop()})
+        if (live && inCanary) cleanCanaryPaths(profile, ledgerPath)
         if (live) log('watch_start', startup)
         while(!signal.aborted&&ticks<(maxTicks??Infinity)){
             const tickStart=now(), beforeTrades=trades, tickStartedAt=Date.now()

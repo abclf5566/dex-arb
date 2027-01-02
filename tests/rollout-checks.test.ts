@@ -9,11 +9,12 @@ import { isolatedRollout } from './rolloutFixture.ts'
 import { owner } from './closedLoopFixture.ts'
 import { corridorFor, primary } from '../src/adapters/index.ts'
 import { ledgerFor } from '../src/core/corridors.ts'
+import { appendTransition } from '../src/core/ledger.ts'
 import { liveLimits } from '../src/execution/corridor/riskGuard.ts'
 import { runWatchLoop, type WatchDeps } from '../src/execution/corridor/watch.ts'
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 import { advance, corridorRevision, acceptChecks, assertStage, checkProof, mergeLoopPaths, releaseSha,
-    recordCanarySettlement, rolloutMode } from '../src/core/rollout.ts'
+    rolloutMode } from '../src/core/rollout.ts'
 
 const sha = 'abcdef1' + '0'.repeat(33)
 const ok = { config: () => true, credentials: () => true }
@@ -158,28 +159,20 @@ test('canary caps both watch and allocation budgets at the venue leg limit', t =
     assert.deepEqual(liveLimits(primary, policy, 10), { limit: 250, normalLimit: 3000, source: 'allocation', rollout: 'canary' })
 })
 
-test('only the first settlement per path in this revision counts toward promotion', t => {
-    isolate(t)
-    isolatedRollout(t, previous())
-    writeFileSync(paths, JSON.stringify({ revision: corridorRevision(previous()), path2: 'stale' }))
-    for (const id of ['first', 'another']) assert.equal(recordCanarySettlement(primary, 1, id, owner), false)
-    const revision = corridorRevision(primary)
-    assert.deepEqual(JSON.parse(readFileSync(paths, 'utf8')), { revision, path1: 'first' })
-    assert.equal(rolloutMode(primary, owner), 'canary')
-    assert.equal(recordCanarySettlement(primary, 2, 'second', owner), true)
-    assert.equal(existsSync(paths), false)
-    assertStage(primary, 'loop', owner)
-    assert.deepEqual(JSON.parse(readFileSync(receipt, 'utf8')).evidence, { ids: ['first', 'second'], canary: true })
-    assert.equal(liveLimits(primary, policy, 10).limit, 1000)
-    for (const path of [2, 1] as const) assert.equal(recordCanarySettlement(newer, path, 'same', owner), false)
-    assert.equal(rolloutMode(newer, owner), 'canary')
-})
-
 test('watch stays capped when idle, halts on failure and restores full size after both paths settle', async t => {
     isolate(t)
     isolatedRollout(t, previous())
     const target = KUCOIN_SUI_TARGETS[0], sizes: number[] = [], events: { event: string; limitCents: number }[] = []
     let fail = true
+    const execute = <P extends 1 | 2>(path: P, id: string, usd: number) => {
+        sizes.push(usd)
+        const row = { path, tradeId: id, usd, symbol: target.symbol, dryRun: false, corridorId: primary.id }
+        if (fail) return { ...row, at: 1, state: 'failed' as const }
+        appendTransition({ ...row, at: 1, state: 'planned', corridorRevision: corridorRevision(primary) }, ledgerFor(primary))
+        const result = { ...row, at: 2, state: 'settled', realizedUsd: 0 } as const
+        appendTransition(result, ledgerFor(primary))
+        return result
+    }
     const deps: WatchDeps = {
         loadPolicy: () => policy, getPoolAvailableUsd: async () => 100, sleep: async () => {},
         discoverTargets: async () => [target],
@@ -191,21 +184,17 @@ test('watch stays capped when idle, halts on failure and restores full size afte
             fetchKucoinMidPrice: async () => 1,
             fetchAftermathQuote: async (_, _out, amount) => ({ protocols: ['Momentum'], coinOutRaw: amount * 12n / 10n })
         },
-        executePath1: async r => {
-            sizes.push(r.usd)
-            return { ...r, path: 1, tradeId: r.tradeId!, dryRun: false, at: 1, state: fail ? 'failed' : 'settled' }
-        },
-        executePath2: async r => {
-            sizes.push(r.usd)
-            return { ...r, path: 2, tradeId: r.tradeId!, dryRun: false, at: 2, state: 'settled' }
-        },
+        executePath1: async r => execute(1, r.tradeId!, r.usd),
+        executePath2: async r => execute(2, r.tradeId!, r.usd),
         log: line => events.push(JSON.parse(line))
     }
     const watch = (path: 1 | 2, maxTicks = 1, minEdgeBps = 50) => runWatchLoop({
         live: true, ledgerPath: ledgerFor(primary), usd: 10, paths: [path], cooldownSec: 0, maxTicks,
         minEdgeBps, maxSlippageBps: 50, disableCircuitBreaker: false
     }, deps)
+    writeFileSync(paths, JSON.stringify({ revision: corridorRevision(primary), path2: 'stale' }))
     assert.deepEqual(await watch(1, 2, 5000), { state: 'stopped', exitCode: 0, ticks: 2, trades: 0 })
+    assert.equal(existsSync(paths), false)
     assert.equal(rolloutMode(primary, owner), 'canary')
     assert.equal((await watch(1)).state, 'halted')
     assert.equal(existsSync(paths), false)

@@ -2,6 +2,7 @@ import { observation } from './latencyLog.ts'
 import { acquirePathLock } from './concurrency.ts'
 import { exposure, cents, type Corridor } from './corridors.ts'
 import { tradeWallet } from './walletAddress.ts'
+import { corridorRevision } from './rollout.ts'
 import { appendTransition, hasManualReconcile, hasTrade, inFlight, latestStates, loadRecords, type LedgerRecord } from './ledger.ts'
 
 type Trade = Pick<LedgerRecord, 'path' | 'tradeId' | 'symbol' | 'usd' | 'dryRun'>
@@ -46,11 +47,13 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
                 (anchor.state === 'sui_swap_confirmed' && anchor.knownMovements?.path2Flow === 'split')) &&
             !anchor.dryRun && anchor.path === 2 && anchor.symbol === trade.symbol && anchor.usd === trade.usd
         if (o.resumeDeposit && (!resumeDeposit || !anchor)) throw Error('resume_state_mismatch')
-        if (resume || resumeDeposit) walletId = tradeWallet(progress.filter(row => !row.dryRun), corridor).walletId
+        const live = progress.filter(row => !row.dryRun)
+        if (resume || resumeDeposit) walletId = tradeWallet(live, corridor).walletId
         const rows = resume || resumeDeposit ? history.filter(row => row.tradeId !== id) : history
         const state = exposure(rows, corridor.id)
         if (hasManualReconcile(state.riskRows)) throw Error('manual_reconcile_required')
-        if (!/^[a-zA-Z0-9_-]{1,30}$/.test(id) || hasTrade(rows, id) || inFlight(state.riskRows, path).length) throw Error('duplicate_or_inflight')
+        if (!/^[a-zA-Z0-9_-]{1,30}$/.test(id) || hasTrade(rows, id) || inFlight(state.riskRows, path).length)
+            throw Error('duplicate_or_inflight')
         const asset = o.validate(state.riskRows)
         if (resumeDeposit && anchor?.knownMovements && asset &&
             progress.some(row => row.assetId && row.assetId !== asset)) throw Error('identity')
@@ -62,7 +65,7 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
         if (state.paused) throw Error('manual_reconcile_required')
         if (state.used + cents(trade.usd) > o.limit) throw Error('corridor_cap_exceeded')
         assetId = asset
-        return { history, rows: state.riskRows, resumeDeposit }
+        return { history, rows: state.riskRows, resumeDeposit, firstLive: !dryRun && !live.length }
     }
     const lock = acquirePathLock(file + '.path' + path + '.lock')
     async function plan() {
@@ -84,9 +87,10 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
             lock.assertLock()
             const bucket = acquirePathLock(file + '.budget.lock')
             try {
-                const { history, resumeDeposit } = check()
+                const { history, resumeDeposit, firstLive } = check()
                 if (!dryRun) unlock = o.acquireAsset(quote)
-                const planned = resumeDeposit ? latestStates(history).get(id)! : record('planned', { edgeBps: quote.edge })
+                const stamp = firstLive ? { corridorRevision: corridorRevision(corridor) } : {}
+                const planned = resumeDeposit ? latestStates(history).get(id)! : record('planned', { edgeBps: quote.edge, ...stamp })
                 if (!resumeDeposit) plannedAt=planned.at
                 return { quote, history, planned, resumeDeposit }
             } finally { bucket.release() }

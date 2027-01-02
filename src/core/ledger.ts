@@ -2,14 +2,13 @@ import { closeSync, constants, fsyncSync, mkdirSync, openSync, readFileSync, wri
 import { basename, dirname } from 'node:path';
 import { dashboardResult, signalDashboard } from './dashboardEvent.ts';
 import { createHash } from 'node:crypto';
-type Common = 'planned' | 'sui_swap_submitted' | 'settled' | 'aborted' | 'failed' | 'manual_reconcile_required';
-type DepositSale = 'sell_slice_filled' |
+type Common = 'planned' | 'sui_swap_submitted' | 'settled' | 'aborted' | 'failed' | 'manual_reconcile_required' |
+    'sell_slice_filled' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain' |
     'sui_swap_confirmed' | 'sui_deposit_submitted' | 'kucoin_deposit_credited' | 'kucoin_sell_transfer_pending' | 'kucoin_sell_submitted'
-export type Path1State = Common | DepositSale | 'kucoin_transfer_pending' | 'unreferenced_deposit_cleared'
-     | 'kucoin_order_placed' | 'kucoin_order_filled' | 'kucoin_withdraw_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
-export type Path2State = Common | DepositSale | 'sui_swap_settled' | 'deposit_transfer_pending' | 'deposit_transfer_failed'
-    | 'kucoin_sui_buy_submitted' | 'kucoin_sui_bought' |
-    'kucoin_sui_transfer_pending' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain';
+export type Path1State = Common | 'kucoin_transfer_pending' | 'unreferenced_deposit_cleared'
+     | 'kucoin_order_placed' | 'kucoin_order_filled' | 'kucoin_withdraw_transfer_pending';
+export type Path2State = Common | 'sui_swap_settled' | 'deposit_transfer_pending' | 'deposit_transfer_failed'
+    | 'kucoin_sui_buy_submitted' | 'kucoin_sui_bought' | 'kucoin_sui_transfer_pending';
 
 export interface LedgerRecord {
     recordType?: 'settlement_correction' | 'archive_import';
@@ -18,6 +17,7 @@ export interface LedgerRecord {
     correctionOrderId?: string;
     correctionReason?: string;
     corridorId?: string;
+    corridorRevision?: string;
     walletId?: string;
     assetId?: string | null;
     assetIdMissing?: true;
@@ -56,9 +56,7 @@ export function appendTransition(record: LedgerRecord, path = defaultLedger) {
     try {
         writeFileSync(fd, JSON.stringify(record) + '\n');
         fsyncSync(fd);
-    } finally {
-        closeSync(fd);
-    }
+    } finally { closeSync(fd) }
     // Fire only after durable live writes. Monitoring must never change the result of an append.
     const dir = dirname(path)
     const root = basename(dir) === 'closed-loop' ? dirname(dir) : dir
@@ -74,8 +72,7 @@ export function ledgerFailureInfo(message: string) {
 }
 
 export function parseRecords(data: string): LedgerRecord[] {
-    if (data && !data.endsWith('\n'))
-        throw Error('incomplete ledger');
+    if (data && !data.endsWith('\n')) throw Error('incomplete ledger');
     return data.trimEnd().split('\n').filter(Boolean).map(line => {
         const row: LedgerRecord = JSON.parse(line)
         if (row.reason === 'execution_failed' && typeof row.detail === 'string' && row.detail.trim())
@@ -85,12 +82,9 @@ export function parseRecords(data: string): LedgerRecord[] {
 }
 
 export function loadRecords(path = defaultLedger): LedgerRecord[] {
-    try {
-        return parseRecords(readFileSync(path, 'utf8'));
-    }
+    try { return parseRecords(readFileSync(path, 'utf8')) }
     catch (e) {
-        if ((e as NodeJS.ErrnoException).code === 'ENOENT')
-            return [];
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
         throw e;
     }
 }
@@ -103,29 +97,25 @@ export function latestStates(rows: LedgerRecord[]) {
     }
     return states
 }
-// Single definition of a closed trade, shared by exposure, the ledger lint, deploy idle checks and reconciliation.
 export const isTerminal = (r: Pick<LedgerRecord, 'state' | 'realizedUsd'>) =>
     r.state === 'settled' || r.state === 'aborted' || (r.state === 'failed' && Number.isFinite(r.realizedUsd));
 export const openTrades = (rows: LedgerRecord[]) => [...latestStates(rows).values()].filter(r => !r.dryRun && !isTerminal(r));
 export const hasTrade = (rows: LedgerRecord[], id: string) => latestStates(rows).has(id);
 export const inFlight = (rows: LedgerRecord[],path?:1|2) =>
-    [...latestStates(rows).values()].filter(r => (!path||r.path===path) && !r.dryRun && !['settled', 'failed', 'aborted'].includes(r.state));
+    [...latestStates(rows).values()].filter(r => (!path||r.path===path) && !r.dryRun && !['settled', 'failed', 'aborted'].includes(r.state))
 const day = (at: number) => Math.floor((at + 28800000) / 86400000);
 
 export const hasManualReconcile=(rows:LedgerRecord[])=>[...latestStates(rows.filter(r=>!r.dryRun)).values()].some(r=>
     r.state==="manual_reconcile_required"||r.state==="failed"&&r.realizedUsd===undefined)
 export function riskStats(rows:LedgerRecord[],now=Date.now(),options?:{path?:1|2;ignoreActiveInFlight?:boolean}){
-    if(hasManualReconcile(rows)||!options?.ignoreActiveInFlight&&inFlight(rows,options?.path).length) throw Error("manual_reconcile_required")
+    if (hasManualReconcile(rows) || !options?.ignoreActiveInFlight && inFlight(rows,options?.path).length)
+        throw Error("manual_reconcile_required")
     let dailyPnl = 0, failures = 0;
     for (const r of [...latestStates(rows).values()].sort((a, b) => a.at - b.at)) {
-        if (r.dryRun)
-            continue;
-        if (day(r.at) === day(now))
-            dailyPnl += r.realizedUsd ?? 0;
-        if (r.state === 'settled')
-            failures = 0;
-        if (['failed', 'manual_reconcile_required'].includes(r.state))
-            failures++;
+        if (r.dryRun) continue;
+        if (day(r.at) === day(now)) dailyPnl += r.realizedUsd ?? 0;
+        if (r.state === 'settled') failures = 0;
+        if (['failed', 'manual_reconcile_required'].includes(r.state)) failures++;
     }
     return { dailyPnl, failures };
 }
@@ -152,7 +142,7 @@ const optional: Record<string, (v: unknown) => boolean> = {
     'corridorId', 'walletId', 'assetId', 'reason', 'detail', 'suiDeltaRaw', 'reference', 'sellSize', 'netUsdt', 'remainingSize'
   ].map(k => [k, isStr])),
   recordType: v => v === 'settlement_correction' || v === 'archive_import',
-  previousRealizedUsd: isNum, correctionOrderId: isStr, correctionReason: isStr,
+  corridorRevision: isStr, previousRealizedUsd: isNum, correctionOrderId: isStr, correctionReason: isStr,
   supersedes: v => {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false
     const { at, state, realizedUsd, reference } = v as Record<string, unknown>
