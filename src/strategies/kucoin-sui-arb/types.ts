@@ -1,4 +1,3 @@
-import type * as calc from './calculator.ts'
 export type { NetworkStatus as KucoinChainStatus, MarketRules as KucoinSymbolInfo, Levels } from '../../cex/baseExchange.ts'
 import type { Levels } from '../../cex/baseExchange.ts'
 export interface AftermathQuote { completeRoute?: unknown; poolId?: string; coinOutRaw: bigint; protocols: string[] }
@@ -19,5 +18,3 @@ export interface BuyInput extends TradeInput {
   suiBids?: Levels
   suiTakerFeeBps?: number
 }
-export type Path2Evaluation = ReturnType<typeof calc.evaluatePath2>
-export type Path1Evaluation = ReturnType<typeof calc.evaluatePath1>
