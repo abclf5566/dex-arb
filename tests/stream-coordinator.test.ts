@@ -294,3 +294,14 @@ test('same venue executes Path 1 and Path 2 concurrently on distinct assets whil
     await router.drain('A')
     assert.equal(router.busy('A'), false)
 })
+
+test('a failed execution logs the trade, venue, asset, path and redacted error', async t => {
+    const { item } = fixture(t)
+    const router = streamCoordinator(1), logged: object[] = []
+    const failing = { ...item('A', 'X', 2), log(event: string, data: object) { if (event === 'route_aborted') logged.push(data) },
+        execute: async () => { throw Error('cex_order_rejected') } }
+    await router.submitAsset(failing)
+    await router.drain('A')
+    assert.deepEqual(logged, [{ asset: 'X', path: 2, reason: 'execution_failed',
+        legs: [{ venue: 'A', tradeId: 'AX' }], error: 'cex_order_rejected' }])
+})

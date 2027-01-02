@@ -107,7 +107,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             try { check() } catch { halt('ledger_unavailable') }
             if (!blocked.has(target.coinType) && reason !== 'asset_inflight') halt(reason)
         } else if (!disableCircuitBreaker && /breaker/.test(reason)) halt(reason)
-        log('execution_error',{reason,path,symbol,...parseExecutionDiagnostics(reason)})
+        log('execution_error',{reason,path,symbol,venue:profile.exchange,
+            tradeId:slots[path-1].tradeId,...parseExecutionDiagnostics(reason)})
     }
     const startup = { mode:live?'live':'dry-run', limitCents:limits?.limit, source:limits?.source, rollout:limits?.rollout,
         privateEgress:proxyUrl==='direct'?'direct':'socks5' }
@@ -152,7 +153,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                             log('canary_promoted', { corridor: profile.id, limitCents: fullLimit })
                         }
                     }
-                }).catch(e => log('loop_request_failed', { reason: redactErrorMessage(e) })).finally(() => {
+                }).catch(e => log('loop_request_failed',
+                    { corridor: profile.id, paths: req.legs.map(l => l.path), reason: redactErrorMessage(e) })).finally(() => {
                     for (const l of req.legs) { delete slots[l.path - 1].active; slots[l.path - 1].reservedUsd = 0 }
                     for (const done of finishes) done()
                 })

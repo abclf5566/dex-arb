@@ -1,6 +1,7 @@
 import type { latencyTick } from '../../core/latencyLog.ts'
 import type { PriorityLimiter } from '../../core/priorityLimiter.ts'
 import { rank, splitTrials, summary, type Choice, type Leg } from '../../core/routing.ts'
+import { redactErrorMessage } from '../../cex/errors.ts'
 import type { Route } from './watchScanner.ts'
 const DEFAULT_COORDINATOR_WAIT_MS = 400
 const MIN_COORDINATOR_WAIT_MS = 300
@@ -113,7 +114,9 @@ export function streamCoordinator(count: number, options: Options = {}) {
             const reserved: Reservation[] = []
             const release = () => {
                 for (const r of reserved) {
-                    try { r.release() } catch { log('route_aborted', { reason: 'reservation_release_failed' }) }
+                    try { r.release() } catch (error) {
+                        log('route_aborted', { asset, path, tradeId: r.tradeId, reason: 'reservation_release_failed', error: redactErrorMessage(error) })
+                    }
                 }
             }
             try {
@@ -127,27 +130,21 @@ export function streamCoordinator(count: number, options: Options = {}) {
                     }
                     reserved.push(result)
                 }
-            } catch (error) {
-                release()
-                throw error
-            }
+            } catch (error) { release(); throw error }
             assets.add(choice.asset)
             let releaseLimiter: (() => void) | undefined
             try { releaseLimiter = options.limiter?.beginExecution(choice.asset) }
-            catch (error) {
-                assets.delete(choice.asset)
-                release()
-                throw error
-            }
+            catch (error) { assets.delete(choice.asset); release(); throw error }
             const task = Promise.resolve().then(async () => {
                 for (const [i, leg] of legs.entries()) {
                     const peer = peers.get(leg.venue)!
                     if (peer.signal.aborted || !await peer.execute(choice, leg, reserved[i].tradeId)) {
-                        log('route_aborted', { venue: leg.venue, reason: 'leg_not_settled' })
+                        log('route_aborted', { venue: leg.venue, asset: choice.asset, path, tradeId: reserved[i].tradeId, reason: 'leg_not_settled' })
                         break
                     }
                 }
-            }).catch(() => log('route_aborted', { reason: 'execution_failed' })).finally(() => {
+            }).catch(error => log('route_aborted', { asset: choice.asset, path, reason: 'execution_failed',
+                legs: legs.map((leg, i) => ({ venue: leg.venue, tradeId: reserved[i].tradeId })), error: redactErrorMessage(error) })).finally(() => {
                 try {
                     release()
                     releaseLimiter?.()
@@ -167,7 +164,8 @@ export function streamCoordinator(count: number, options: Options = {}) {
         buckets.delete(asset)
         comparing.add(bucket)
         const entries = [...bucket.items.values()]
-        void compareAsset(asset, entries).catch(() => entries[0].log('route_aborted', { reason: 'comparison_failed' })).finally(() => {
+        void compareAsset(asset, entries).catch(error => entries[0].log('route_aborted',
+            { asset, venues: entries.map(e => e.venue), reason: 'comparison_failed', error: redactErrorMessage(error) })).finally(() => {
             comparing.delete(bucket)
             bucket.resolve()
         })

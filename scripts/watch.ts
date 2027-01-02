@@ -117,6 +117,11 @@ async function main() {
     if (!passed || (args.includes('--preflight') && passed < results.length)) process.exitCode = 2
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+    for (const event of ['unhandledRejection', 'uncaughtException'] as const)
+        process.on(event, (error: unknown) => {
+            console.error(JSON.stringify({ event, reason: redactErrorMessage(error) }))
+            process.exit(1)
+        })
     try { await main() }
     catch (error) {
         console.error(JSON.stringify({ event: 'watch_rejected', reason: redactErrorMessage(error) }))
