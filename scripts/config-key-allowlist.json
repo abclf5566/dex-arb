@@ -1,0 +1,37 @@
+[
+  {
+    "file": "chains.json",
+    "reason": "Chain audit context and staking contract inventory for manual verification.",
+    "keys": ["audit", "auditedAt", "timezone", "nativeAsset", "canonicalIdFormats", "networks", "notes", "stakingObjects",
+      "packageId", "stakingObjectId", "vaultObjectId", "safeObjectId", "stakePoolObjectId", "metadataObjectId"]
+  },
+  {
+    "file": "chains.json",
+    "reason": "Venue classification and point-in-time probe samples retained for audit.",
+    "keys": ["venueType", "interface", "classificationReason", "endpoints", "probedAt", "httpStatus", "latencyMs", "samplePools",
+      "feeBps", "depth1Quote", "usdcPerSui", "cetus", "bluefin", "feeRaw", "liquidityUsd", "weights", "directQuote", "dataEndpoints"]
+  },
+  {
+    "file": "roadmap.json",
+    "reason": "Human handoff instructions, historical decisions and release verification notes.",
+    "keys": ["deadCodeDefenseNote", "updatedAt", "writers", "notifyPmOnlyOn", "handoffGates", "newCorridorGates", "fullSecurityAudit",
+      "kucoinSuiArbTypesNote", "corridorTypesNote", "scanPerformanceNote", "corridorMergeNote", "inProgress", "title",
+      "adapterRevisionExemptions", "postDeployVerification", "onAnomaly", "adapterRevisionNotes", "isExemptionPrecedent", "details", "backlog"]
+  },
+  {
+    "file": "rules.json",
+    "reason": "Policy descriptions for identity, security review and accounting.",
+    "keys": ["tokenIdentity", "canonicalIdByChain", "newStrategyPolicy", "newPoolPolicy", "forbidPrivateKeyStorageInProject",
+      "blockUnverifiedContracts", "accounting", "idempotencyKey", "profitRule"]
+  },
+  {
+    "file": "wallets.example.json",
+    "reason": "Template instructions for operators.",
+    "keys": ["_comment"]
+  },
+  {
+    "file": "wallets.json",
+    "reason": "Operator policy notes and wallet verification metadata.",
+    "keys": ["updatedAt", "_securityNotice", "maxTestTradeUsdt", "lowGasPolicy", "addressVerifiedAt", "gasReserveSegregated"]
+  }
+]

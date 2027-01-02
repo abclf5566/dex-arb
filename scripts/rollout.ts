@@ -1,3 +1,4 @@
+import { cliInvoked } from '../src/cli/cliInvoked.ts'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -82,7 +83,8 @@ async function replay(venue: string, fromRef?: string) {
     }
 }
 
-try {
+if (import.meta.main) try {
+    cliInvoked('rollout')
     const { positionals, values } = parseArgs({ allowPositionals: true, options: {
         venue: { type:'string' }, symbol: { type: 'string' }, 'create-address': { type: 'boolean' }, proof: { type: 'string' },
         from: { type: 'string' }

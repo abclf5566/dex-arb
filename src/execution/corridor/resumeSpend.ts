@@ -21,6 +21,7 @@ export async function resumeChainSpend(
 }
 
 // Legacy atomic Path 2 already sent tokens to the exchange. Never send another transfer.
+// COMPAT(until=b2eb705 not retained)
 export async function legacyPath2Resume(prior: LedgerRecord[], readTx: Parameters<typeof resumeChainSpend>[0], owner: string) {
     const digest = [...prior].reverse().find(row => row.state === 'sui_deposit_submitted')?.reference
         || [...prior].reverse().find(row => row.state === 'sui_swap_confirmed')?.reference

@@ -20,6 +20,8 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "knip": "^6.59.0",
+    "oxc-parser": "^0.162.0",
     "typescript": "^7.1.2"
   },
   "dependencies": {

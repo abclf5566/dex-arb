@@ -1,3 +1,4 @@
+import { cliInvoked } from '../src/cli/cliInvoked.ts'
 import { execQuoteTimeout } from '../src/execution/corridor/execTimeout.ts'
 import { coordinatorWait } from '../src/execution/corridor/streamCoordinator.ts'
 import { aftermathConcurrency } from '../src/core/priorityLimiter.ts'
@@ -122,6 +123,7 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
     }
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href) try {
+    cliInvoked('exec')
     const result=await runCli(process.argv.slice(2))
     console.log(JSON.stringify(result,(_,x)=>typeof x==='bigint'?String(x):x));
     if ('exitCode' in result && typeof result.exitCode === 'number') process.exitCode = result.exitCode

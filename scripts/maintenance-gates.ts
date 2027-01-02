@@ -4,6 +4,7 @@ import { join, posix } from 'node:path'
 import { MEXC_STAGE2_PENDING } from '../src/cex/mexcApi.ts'
 import { isTerminal, type LedgerRecord } from '../src/core/ledger.ts'
 import { revisionGate } from './revision-gate.ts'
+import { compatMarkers, configKeys, scanProduction } from './defense-gates.ts'
 type Sources = Record<string, string>
 function loadSources(root = '.'): Sources {
   const out: Sources = {}
@@ -11,80 +12,19 @@ function loadSources(root = '.'): Sources {
     if (!existsSync(join(root, dir))) continue
     for (const name of readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })) {
       const file = posix.join(dir, name.replaceAll('\\', '/'))
-      if (file.endsWith('.ts')) out[file] = readFileSync(join(root, file), 'utf8')
+      if (/\.(ts|sh)$/.test(file)) out[file] = readFileSync(join(root, file), 'utf8')
     }
   }
   return out
 }
 const strip = (text: string) => text.replace(/^\s*\/\*[\s\S]*?\*\//gm, '').replace(/^\s*\/\/.*$/gm, '')
 const resolve = (from: string, spec: string) => posix.join(posix.dirname(from), spec)
-const names = (list: string) => list.split(',').map(s => s.trim().replace(/^type\s+/, '')).filter(Boolean)
-  .map(s => { const [a, b] = s.split(/\s+as\s+/); return [a, b ?? a] as const })
-type Edge = { to: string; used: string[] | '*'; reexport?: readonly (readonly [string, string])[] | '*' }
-function edges(file: string, source: string): Edge[] {
-  const text = strip(source), out: Edge[] = []
-  const dependency =
-    /\b(import|export)\s*(?:type\s*)?(\*(?:\s*as\s+\w+)?|\{[^}]*\}|\w+(?:\s*,\s*(?:\{[^}]*\}|\*\s*as\s+\w+))?)\s*from\s*['"](\.{1,2}\/[^'"]+)['"]/g
-  for (const m of text.matchAll(dependency)) {
-    const [, kind, clause, spec] = m, to = resolve(file, spec)
-    const list = /\{([^}]*)\}/.exec(clause)
-    const pairs = list ? names(list[1]) : []
-    if (kind === 'export') out.push({ to, used: [], reexport: list ? pairs : '*' })
-    else out.push({ to, used: clause.includes('*') ? '*' : pairs.map(p => p[0]) })
-  }
-  for (const m of text.matchAll(/(?:\bimport\s*\(?\s*|new URL\(\s*)['"](\.{1,2}\/[^'"]+\.ts)['"]/g)) out.push({ to: resolve(file, m[1]), used: '*' })
-  return out
+function edges(file: string, source: string) {
+  const text = strip(source)
+  const dependency = /\b(?:import|export)\s+[^;'"]*?\bfrom\s*['"](\.{1,2}\/[^'"]+)['"]/g
+  const dynamic = /(?:\bimport\s*\(?\s*|new URL\(\s*)['"](\.{1,2}\/[^'"]+\.ts)['"]/g
+  return [...text.matchAll(dependency), ...text.matchAll(dynamic)].map(m => resolve(file, m[1]))
 }
-function declaredExports(source: string) {
-  const text = strip(source), out = new Set<string>()
-  const declaration = /^export\s+(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(?:const|let|var|function\*?|class|interface|type|enum)\s+([\w$]+)/gm
-  for (const m of text.matchAll(declaration)) out.add(m[1])
-  for (const m of text.matchAll(/^export\s+(?:type\s*)?\{([^}]*)\}/gm)) for (const [, alias] of names(m[1])) out.add(alias)
-  return out
-}
-const isEntry = (file: string, entries: string[]) => entries.includes(file) || /^(scripts|src\/cli)\/[^/]+\.ts$|^tests\/.+\.test\.ts$/.test(file)
-// Dead files are unreachable from entry points; unused exports are never imported by another file.
-export function deadCode(sources: Sources, entries: string[] = [], allowed: string[] = []) {
-  const graph = new Map(Object.entries(sources).map(([f, s]) => [f, edges(f, s)]))
-  const live = new Set<string>()
-  const walk = (f: string) => {
-    if (live.has(f) || !graph.has(f)) return
-    live.add(f)
-    for (const e of graph.get(f)!) walk(e.to)
-  }
-  for (const f of graph.keys()) if (isEntry(f, entries)) walk(f)
-  const used = new Set<string>()
-  const exported = (f: string, seen = new Set<string>()): string[] => {
-    if (seen.has(f) || !graph.has(f)) return []
-    seen.add(f)
-    return [...declaredExports(sources[f]), ...graph.get(f)!.flatMap(e => e.reexport === '*' ? exported(e.to, seen) : [])]
-  }
-  const mark = (f: string, name: string, seen = new Set<string>()) => {
-    if (seen.has(f) || !graph.has(f)) return
-    seen.add(f)
-    used.add(f + '#' + name)
-    for (const e of graph.get(f)!) {
-      if (e.reexport === '*') mark(e.to, name, seen)
-      else if (e.reexport) for (const [orig, alias] of e.reexport) if (alias === name) mark(e.to, orig, new Set())
-    }
-  }
-  for (const f of live) for (const e of graph.get(f)!) {
-    for (const name of e.used === '*' ? exported(e.to) : e.used) mark(e.to, name)
-  }
-  const findings: string[] = []
-  for (const f of [...graph.keys()].sort()) {
-    if (!live.has(f)) { findings.push('dead file ' + f); continue }
-    if (f.startsWith('tests/') && isEntry(f, entries)) continue
-    for (const name of declaredExports(sources[f])) {
-      const key = f + '#' + name
-      if (!used.has(key) && !allowed.includes(key) && !allowed.includes(f + '#*')) findings.push('unused export ' + key)
-    }
-  }
-  return findings
-}
-
-// verifyWalletCli is an npm script; strategy plugins are loaded dynamically by the strategy gate.
-const extraEntries = ['src/execution/sui/verifyWalletCli.ts', 'src/strategies/kucoin-sui-arb/index.ts']
 // suiSimulation.ts calls the KuCoin discoverer directly; routing it through the registry is not a pure move.
 const deferredVenueImports = ['src/execution/corridor/discovery.ts -> src/cex/kucoinMarkets.ts']
 const sharedCex = /^src\/cex\/(baseExchange|ccxtFactory|errors|feeManager|orders|precision|rateLimiter|registry|unified)\.ts$/
@@ -93,7 +33,7 @@ export function venueImports(sources: Sources, allowed = deferredVenueImports) {
   const out: string[] = []
   for (const [f, s] of Object.entries(sources)) {
     if (!/^src\/(core|execution\/corridor)\//.test(f)) continue
-    for (const { to } of edges(f, s)) {
+    for (const to of edges(f, s)) {
       const key = f + ' -> ' + to
       if (to.startsWith('src/cex/') && !sharedCex.test(to) && !allowed.includes(key)) out.push('venue import ' + key)
     }
@@ -199,11 +139,8 @@ export function fullLossWrites(sources: Sources) {
 }
 // Credential variable names are derived only in src/cex/registry.ts. Tests keep their own fixtures.
 const credentialLiteral = /[A-Z]+_API_(?:KEY|SECRET|PASSPHRASE)/
-function hardcodedCredentialNames(sources: Sources, root = '.') {
-  const shells: Sources = {}
-  if (existsSync(join(root, 'scripts'))) for (const name of readdirSync(join(root, 'scripts')))
-    if (name.endsWith('.sh')) shells['scripts/' + name] = readFileSync(join(root, 'scripts', name), 'utf8')
-  return Object.entries({ ...sources, ...shells }).flatMap(([f, s]) => {
+function hardcodedCredentialNames(sources: Sources) {
+  return Object.entries(sources).flatMap(([f, s]) => {
     if (f === 'src/cex/registry.ts' || !(f.startsWith('src/') || f.startsWith('scripts/'))) return []
     return s.split('\n').flatMap((line, i) => credentialLiteral.test(line) ? ['hardcoded credential name: ' + f + ':' + (i + 1)] : [])
   })
@@ -222,6 +159,7 @@ function rawEndpointNotes(sources: Sources) {
 
 export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const sources = loadSources(root)
+  const production = scanProduction(sources)
   return [
     ['Adapter revision gate', () => revisionGate(root)],
     ['MEXC Stage 2 confirmation', () => {
@@ -230,13 +168,18 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
       if (existsSync(file) && JSON.parse(readFileSync(file, 'utf8'))?.enabled === false) return []
       return ['mexc-sui must set enabled=false while Stage 2 is pending']
     }],
-    ['No dead code', () => deadCode(sources, extraEntries)],
+    ['Knip dead code', () => {
+      const result = spawnSync(process.execPath, ['node_modules/knip/bin/knip.js'], { cwd: root, encoding: 'utf8' })
+      return result.status === 0 ? [] : [result.error?.message || result.stdout + result.stderr || 'Knip failed']
+    }],
+    ['COMPAT markers', () => compatMarkers(production, JSON.parse(readFileSync(join(root, 'config/retained-releases.json'), 'utf8')))],
+    ['Config keys', () => configKeys(production.names, root)],
     ['Shared engine venue isolation', () => venueImports(sources)],
     ['Single caps module', () => scatteredCaps(sources)],
     ['No stale docs', () => staleDocs(loadDocs(root))],
     ['No full-principal loss writes', () => fullLossWrites(sources)],
     ['Ledger schema', () => lintLedgerDir(join(root, 'ledger'))],
-    ['Credential names from registry', () => hardcodedCredentialNames(sources, root)],
+    ['Credential names from registry', () => hardcodedCredentialNames(sources)],
     ['Raw endpoint reasons', () => rawEndpointNotes(sources)],
   ]
 }

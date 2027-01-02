@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "deadCodeDefenseNote": "K：Knip 檢查死碼，COMPAT 標記綁定保留版本，檢查未讀設定鍵，部署與手動 CLI 以 cli_invoked 記錄啟動。",
   "updatedAt": "2027-01-02",
   "rules": {
     "writers": [

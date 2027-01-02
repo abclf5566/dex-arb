@@ -1,3 +1,4 @@
+import { cliInvoked } from '../src/cli/cliInvoked.ts'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -77,6 +78,7 @@ export async function main(argv: string[]) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+    cliInvoked('reconcile')
     try { await main(process.argv.slice(2)) }
     catch (error) {
         console.error(JSON.stringify({ event: 'reconcile_failed', reason: redactErrorMessage(error) }))

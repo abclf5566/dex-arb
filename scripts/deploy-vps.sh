@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Thin local driver. Decisions live in src/ops/deployPlan.ts, remote steps in src/ops/deployRemote.ts.
 set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    node "$here/src/cli/cliInvoked.ts" "$@"
+fi
 
 host=${VPS_SSH_HOST:-grok-arb-2gb}
 root=${VPS_APP_ROOT:-/opt/dex-arb}
@@ -35,7 +39,6 @@ if [[ $mode == status ]]; then
     exec ssh "$host" "readlink -f '$root/current' || true; ls -1t '$root/releases'; systemctl status --no-pager '$service' || true; journalctl -u '$service' --no-pager -g watch_tick -n 1 || true"
 fi
 
-here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 bundle=$work/bundle

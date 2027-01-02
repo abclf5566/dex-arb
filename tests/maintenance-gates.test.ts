@@ -3,23 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { docSizeLimits, deadCode, fullLossWrites, lintLedger, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
-
-test('dead code gate flags unreachable files and unused exports', () => {
-  const clean = {
-    'scripts/main.ts': "import { a, type B } from '../src/a.ts'\nconst c = await import('../src/barrel.ts')",
-    'src/a.ts': 'export const a = 1\nexport type B = number',
-    'src/barrel.ts': "export * from './c.ts'",
-    'src/c.ts': 'export function c() {}',
-  }
-  assert.deepEqual(deadCode(clean), [])
-  assert.deepEqual(deadCode({ ...clean, 'src/orphan.ts': 'export const x = 1' }), ['dead file src/orphan.ts'])
-  const extra = { ...clean, 'src/a.ts': clean['src/a.ts'] + '\nexport async function spare() {}' }
-  assert.deepEqual(deadCode(extra), ['unused export src/a.ts#spare'])
-  assert.deepEqual(deadCode(extra, [], ['src/a.ts#spare']), [])
-  const partial = { 'scripts/main.ts': "import { a } from '../src/barrel.ts'", 'src/barrel.ts': "export * from './a.ts'", 'src/a.ts': 'export const a = 1, b = 2\nexport const d = 3' }
-  assert.deepEqual(deadCode(partial), ['unused export src/a.ts#d'])
-})
+import { docSizeLimits, fullLossWrites, lintLedger, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
 
 test('venue isolation gate blocks venue-specific imports in the shared engine', () => {
   const file = 'src/execution/corridor/flow.ts'

@@ -1,3 +1,4 @@
+import { cliInvoked } from './cliInvoked.ts'
 import { type Corridor } from '../core/corridors.ts'
 import { latestStates, loadRecords, openTrades, isTerminal } from '../core/ledger.ts'
 import { path2ResumableSwap } from '../execution/corridor/path2Deposit.ts'
@@ -134,6 +135,7 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+    cliInvoked('closed-loop')
     try {
         const result = await runClosedLoopTest(process.argv.slice(2))
         if (!result.dryRun && result.exitCode === 0) {

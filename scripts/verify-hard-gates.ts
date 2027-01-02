@@ -79,6 +79,7 @@ function chains() {
 }
 
 // Protected live wallet files may still list these retired IDs; nothing at runtime reads them.
+// COMPAT(until=b2eb705 not retained)
 const retiredStrategies = new Set(['sui-ptb-sui-base', 'sui-ptb-usdc-base'])
 
 export async function strategies(root = '.') {
