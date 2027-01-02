@@ -1,7 +1,5 @@
 # 事故排查
 
-不明寫入禁重送。
-
 1. 查 `journal` `watch_trade`,`watch_warning`,`execution_error`,`watch_error`,`corridor_paused` 與帳本 `reason`、`detail`。
 2. 查 `tradeId` 全史。
 3. 用 `reconcile` 預覽或核對 `reference`。
@@ -19,7 +17,7 @@ node scripts/reconcile.ts --trade-id <id> --ledger /opt/dex-arb/shared/ledger/cl
 
 末行閉環限定，預覽加 `--confirm` 才寫，禁手改帳（如 `asset_unknown`）。用 `--order <clientOid>=<訂單ID>`,`--order <幣種>:<clientOid>=<訂單ID>`,`--withdrawal <ID>`,`--tx <digest>` 補證據。
 
-SUI 按分鐘收盤價換算，略粉塵，`--max-dust-usd` 預設 0.05，上限 1。Path 1 回充只計淨 USDT。`sell_back_pending` 先查原單，用 `--order SUI:<clientOid>=<orderId>`。
+回充先查原單並用 `--order SUI:<clientOid>=<orderId>` 補證據，粉塵門檻可用 `--max-dust-usd` 調整（`tests/reconcile-path1-sellback.test.ts`）。
 
 Path 2 首筆異常報 PM／老闆，停 `dex-arb-watch.service`，將 `shared/watch.env` 的 `WATCH_ARGS` `--paths 1,2` 改 `--paths 1`，重啟核對。該所禁跑 Path 2 閉環或續跑，核實授權後才恢復。
 
@@ -108,7 +106,7 @@ Path 2 首筆異常報 PM／老闆，停 `dex-arb-watch.service`，將 `shared/w
 
 ## Path 1 更正
 
-正式帳本禁用 `--manual-realized-usd`（`production_ledger_forbidden`）。SUI 賣單終態全成才追加 `settlement_correction`，不重計。
+正式帳本禁填手動損益，SUI 賣單全成後僅更正一次（`tests/reconcile-settlement-correction.test.ts`）。
 
 ```sh
 node scripts/reconcile.ts --correct-settled c3dddabbb68a504161a0b832 --ledger /opt/dex-arb/shared/ledger/kucoin-sui-exec.jsonl --order SUI:c3dddabbb68a504161a0b832-sell=6b35a2a983188b00074966ce --reason "CHIRP SUI sold manually after 400006 stall"
@@ -119,7 +117,8 @@ node scripts/reconcile.ts --correct-settled c3dddabbb68a504161a0b832 --ledger /o
 
 ## Path 1 退出
 
-提幣到帳先停 `watch`。預覽不簽、不記帳、不建址，Gate `depositAddress: null`。確認後鎖 `watch`、Path 1，換回 SUI，gas 留 ≥0.5 SUI，另轉已驗地址，到帳後市價賣出。可續跑。
+提幣到帳先停 `watch`。
+預演不簽名或記帳，確認後換回 SUI 並保留 gas（`tests/production-path1-exit.test.ts`）。
 
 ```sh
 node scripts/exec-kucoin-sui.ts --exit-path1-trade-id 0263919ccb9f4e269b2dea19 --venue gate

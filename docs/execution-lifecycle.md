@@ -17,8 +17,6 @@
 
 ## 派單
 
-25/50/75/100% 取達 `minEdgeBps` 且 `netUsd` 最高者。150 bps 內深度須達 1.5 倍。P2 扣回購和提幣費。走廊限 `--usd` 或按 `allocationBps` 分配 `ARB_TOTAL_USD_CENTS`。單筆限 100 USDT。
-
 帳戶、錢包各限一程序，每所一筆。跨所逐腿結算，未結即停。並行前修 `acquireAssetLock`與 `reserveSuiCapacity`競態。
 
 ## Path 1
@@ -31,8 +29,6 @@ planned→[kucoin_transfer_pending]→kucoin_order_placed→kucoin_order_filled
 →[sell_slice_filled]→settled (return_to_cex)
 ```
 
-- IOC 估扣費後未達提幣下限跳過(`below_withdraw_after_fee`)。實缺先記成交，換號原所賣回並記損益。餘量報 `partial_fill_residual_inventory`。
-- 整筆失敗用 300–500 bps 滑點重試一次，再拆 2/4/8 份，上限 12 次。跌逾 50% 即停。
 - 多所、串流、`returnSuiToCex` 或閉環回充，手動 `--return-sui-to-cex`。不回充或未達 `refillBelowRaw` 按 `retain_native` 估值結算。
 
 ## Path 2
@@ -44,23 +40,15 @@ planned→sui_swap_submitted→sui_swap_confirmed→sui_swap_settled→deposit_t
 →withdrawal_submitted→withdrawal_confirmed_onchain→settled (replenish_native)
 ```
 
-換幣只回 `sui-test-01`，位元組與 `effects` 禁含充值地址。驗結算後另轉 `balanceChanges` 實收量。賣出至提交提幣須鎖帳戶資金。用淨所得買回，漲逾 50% 即停。
+換幣只回該走廊設定的錢包（`config/corridors/*.json` 的 `wallet`），位元組與 `effects` 禁含充值地址。驗結算後另轉 `balanceChanges` 實收量。
 
 ## 核驗
 
-模擬另轉須核唯一收款址、量及 gas。建置失敗不記，簽前記 `digest`(P2 另存未簽交易)，驗證成功才記提交並解預留。不明寫入禁重送。
+委託、充值與提幣須核對各筆紀錄（`tests/path2-txid-receipt.test.ts`）。
 
-|環節|證據|
-|---|---|
-|委託|以 `clientOid` 或訂單 ID 查終態成交|
-|充值|地址、幣種須符，`SUCCESS` 的 `walletTxId`／`recordId` 須匹配轉帳 `digest`|
-|P1 提幣|錢包增量須達預期 99.9%。|
-|P1 換回|按成功收據 `balanceChanges` 認列。缺 `digest` 或收據才用執行結果和餘額差。|
-|P2 提幣|提幣和 `walletTxId` 收據須 `SUCCESS` 且入帳達標。缺 ID 才用餘額差，重疊時最多認預期量。|
+模擬、簽前及執行後用 `verifyEffects` 阻低於 `minOut` 或第三方收款。
 
-模擬、簽前及執行後用 `verifyEffects` 阻低於 `minOut` 或第三方收款。僅換幣可付官方 Aftermath，跨幣共限 100 bps。中轉幣限路由內非輸入輸出幣，按分支 SUI 估值，`sender` 殘塵共限 10 bps。放行記 `sui_intermediate_credits`。
-
-深度不足或均價低於最佳買價逾 2% 時市賣至多三批。換號續賣，限六單，無底價。下限以下為粉塵。
+Path 2 到帳後若深度不足或均價低於計畫限價 `cexLimitPrice`，先以 `cexLimitPrice` 掛一次 IOC 限價單，未成交餘額在同一輪依深度分批市價賣出。其他情況依深度分批市價賣出。最多六單，下限以下為粉塵。
 
 ## 結果
 
@@ -76,9 +64,9 @@ planned→sui_swap_submitted→sui_swap_confirmed→sui_swap_settled→deposit_t
 |同上/`manual`|送後其他失敗記 `knownMovements`、已知 `remainingSize`|
 |`settled` 或 `aborted/reconciled`|依證據結案。|
 
-`settled`、`aborted` 或有 `realizedUsd` 的人工 `failed` 才釋放本金，後者計連敗。否則僅停資產(`asset_paused`)，缺 `assetId` 或 `corridorId` 就停走廊。UTC+8 日虧達 5 USD 或連敗兩次即停走廊，用 `--disable-circuit-breaker` 關閉。
+本金釋放、資產或走廊暫停及日虧與連敗熔斷依帳本判定（`tests/kucoin-sui-exec.test.ts`）。
 
-P1 回充須核對終態 `SUI-USDT` 賣單，量額皆正且只剩粉塵，僅計淨 USDT。否則報 `sell_back_pending`，`estimateUsd` 為 `null`，`--confirm` 無效。核實授權才追加一次終態與損益(出清 `disposition` 填 `manual_reconcile_liquidated`)。
+核實授權才追加一次終態與損益(出清 `disposition` 填 `manual_reconcile_liquidated`)。
 
 ## P2 續跑
 
@@ -89,21 +77,13 @@ npm run test:closed-loop -- --venue bitget --mode path2 --path2-symbol AIA --usd
 npm run exec:kucoin-sui -- --venue <venue> --path 2 --resume-trade-id <id> --live --confirm-live
 ```
 
-核對 `swapDigest`、`receivedRaw`、`depositTransferDigest`。沿用 `tradeId`，舊 `clientOid` 只查。跳過進場門檻，仍防滑點。
-
-首筆只驗成功收據。查次筆各 `digest`，驗證成功查入帳。確未上鏈才重模擬送原交易。未送或鏈上確定失敗才新建。查詢失敗、缺 `digest`、多筆不明或過期模擬失敗停查帳。舊版只查原交易和入帳。
-
 ```sh
 npm run test:closed-loop -- --venue bitget --mode path1 --path1-symbol DEEP --usd <金額> --execute
 ```
 
-`unresolved_loop` 只查所選路徑。分路寫入 `ledger/rollout/<corridor>.paths.json`，兩路通過才寫 `loop`。
-
 ## 簽前重試
 
-執行報價、換幣模擬各限 `--exec-quote-timeout-ms`(5000，3000–10000)，串流含排隊，逾時取消。GraphQL 餘額、收據限 10 秒。初始規劃僅報價逾時重試。兩路進場及 P1 退出簽前遇暫時網路錯誤或逾時，指數退避重報價、模擬，限三次約 60 秒。耗盡待對帳，簽後不重送。
-
-`sui-graphql_timeout`、`sui-graphql_request_failed`、`aggregator(aftermath.finance)_timeout`、`aggregator(aftermath.finance)_request_failed`、`<venue>_timeout`、`<venue>_REQUEST_FAILED`。
+簽前逾時可重試，簽後禁止重送（`tests/pre-sign-retry.test.ts`）。
 
 ## 延遲
 
@@ -117,8 +97,4 @@ node scripts/latency-report.ts --since 2027-01-01T00:00Z --until 2027-01-02T00:0
 
 ## 串流派發
 
-監控一律採用串流派發，並行評估 Path 1 與 Path 2。保留 `--stream-dispatch` 僅供舊版啟動設定使用，傳入與否不影響行為。
-
-- 按資產派發，單所即派。`--coordinator-wait-ms` 400(300–500)。每所每路取 1500 ms 內最新價。P2 至少兩所合格才拆單。同步鎖資產與資金，掃描逾時不停交易。
-- GraphQL 分流。`priorityLimiter` 設 `maxConcurrency=12`、`executionReserve=3`，實盤優先。下單前取消並暫停同資產掃描，其餘併發減半。
-- Aftermath 共用 `--aftermath-concurrency`(10，至少 2)。`429/5xx` 分記 `aftermath429`、`aftermath5xx`，後續掃描指數退避 250–5000 ms，再取 50%–100%。`--scan-quote-timeout-ms` 3500(3000–4000)，取消或逾時即中止。
+串流按資產派發與拆單，限流時優先執行並讓掃描退避（`tests/stream-coordinator.test.ts`）。

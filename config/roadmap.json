@@ -1,9 +1,5 @@
 {
   "schemaVersion": 1,
-  "ledgerReasonNote": "① 帳本直接記錄原始錯誤碼或遮罩後的訊息。舊帳讀取時還原原因，保留對帳明細。reconcile --import-archive 可匯入已核實的封存交易並保留修正證據。新增文件路徑檢查。",
-  "batchZNote": "Z：移除選額比較日誌，保留報價排名。延遲明細每十輪取一輪，慢輪、異常與復原事件保留。",
-  "deadCodeBatch6Note": "已移除非串流協調路徑與 coordinator.ts，監控一律採用串流派發。--stream-dispatch 仍可傳入，但不影響行為。移除走廊 types.ts 與 walletKey 的相容轉匯，MEXC 改用共用 isDecimal，並與 Bitget 共用市場探索、幣種映射與 USDT 交易對篩選。僅 chain 變更時，先在一所啟用走廊實跑雙路徑，其餘通過 contract 後執行 npm run test:closed-loop -- --venue <所名>（不加 --execute），兩路皆 planned 即記模擬收據。含 cex 或歷史不明時各受影響交易所都須加 --execute 實跑。部署只看階段，實盤啟動由 assertStage 複核分級與他所現版實盤收據。 由走廊設定載入交易所、能力、閉環上限與部署門檻。共用離線契約測試及唯讀 probe-venue。正式入口禁用開發依賴，KuCoin 驗收改查充值地址與合約。",
-  "deadCodeDefenseNote": "K：Knip 檢查死碼，COMPAT 標記綁定保留版本，檢查未讀設定鍵，部署與手動 CLI 以 cli_invoked 記錄啟動。",
   "updatedAt": "2027-01-02",
   "rules": {
     "writers": [
@@ -30,11 +26,7 @@
     ],
     "fullSecurityAudit": "deferred_until_requested"
   },
-  "kucoinSuiArbTypesNote": "已移除未使用的 Path1Evaluation 與 Path2Evaluation。僅由測試匯入且在定義模組內也有使用的匯出項目，保留作為單元測試入口。",
-  "deployReplayNote": "部署附走廊版本與差異紀錄，rollout 載入共用環境，重用版本補執行官連結並依 lockfile 雜湊共用依賴。D 批次依清單長度清理舊版、比對東京主機，閉環依下單及提幣最低額調整，超限即停。rollout checks 重設走廊時清除該走廊的分路驗收紀錄。",
-  "corridorTypesNote": "走廊 types.ts 僅保留相容性再匯出，型別分組定義於 watchTypes.ts、discovery.ts、engineSetup.ts 與 suiChecks.ts。",
   "scanPerformanceNote": "進行中：本機每輪 latency_quote 次數幾乎不變（36→36、42→41.8），已恢復原選額上限公式並移除同輪跨所 Aftermath 報價共用。保留幣種與充提狀態 30 秒快取及 CCXT 市場清單共用。掃描依各檔預估數量套用實盤 gas 保留額與兩路提幣下限檢查，watch_tick.preSkipped 分類計數。CCXT 只載入使用中的交易所類別，五所只載入現貨市場。協調器在該資產沒有通過門檻的候選時提前結束等待。watch_tick 記錄 Aftermath HTTP 次數，以及掃描層 Aftermath 限流等待的 p50 與最大值。",
-  "corridorMergeNote": "合併六個走廊模組，僅調整檔案結構，交易行為不變。",
   "inProgress": [
     {
       "id": "RM-046",
@@ -64,105 +56,6 @@
           "isExemptionPrecedent": false
         }
       ]
-    }
-  ],
-  "done": [
-    {
-      "id": "RM-054",
-      "title": "Path 2 到帳後 IOC 未成交餘額立即分批市價賣出與 B4 移除舊版單筆交易續跑（legacyPath2Resume）",
-      "status": "done",
-      "details": [
-        "全量均價低於計畫底價或深度不足時，先按 cexLimitPrice 掛 IOC。未成交的可賣餘額在同一輪依深度分批市價賣出，續跑不沿用底價。",
-        "sell_slice_filled 逐筆記錄成交量與餘額，IOC 零成交或部分成交標記 path2_sell_floor_ioc_partial。達下單上限仍有可賣餘額才記為 sell_incomplete。五所 adapterRevision 各提升一版。"
-      ]
-    },
-    {
-      "id": "RM-052-wallet",
-      "title": "MEXC 專用錢包、帳本 walletId 與看板資金",
-      "status": "done",
-      "details": [
-        "各走廊依 wallet 選用 Sui 錢包及 gas 預留額。每個錢包的啟用走廊 allocationBps 合計上限為 10000。mexc-sui 已啟用，專用錢包為 sui-mexc-01，allocationBps 為 10000",
-        "帳本逐筆記錄 walletId，對帳與 Path 1 退出沿用原錢包。舊紀錄依走廊設定補足，未結交易的錢包不符時停止處理",
-        "看板資金納入所有啟用走廊已註冊的專用錢包，包含尚未列為必查的 mexc-sui，按地址去重並列出各錢包餘額"
-      ],
-      "evidence": "2a220ff、9b8a34b、4a5f182"
-    },
-    {
-      "id": "RM-053",
-      "title": "R2 已完成 Path 1/2 並行評估、Aftermath 四所共用併發上限與 429/5xx 退避、3.5 秒掃描報價逾時，與 R1 合併隨 --stream-dispatch 啟用",
-      "status": "done",
-      "evidence": "cd2f828 自 1/2 02:05 上線，tick p90 從 28.0s 降至 7.6s，超過 30s 占比從 6.6% 降至 0，逾時、429 與重複分配均為 0。"
-    },
-    {
-      "id": "RM-052",
-      "details": [
-        "Path 1 與 Path 2 回補遇提幣取消或失敗時立即停止等待，記錄提幣 ID",
-        "KuCoin LOFI 4z7G99…：串流派單直接保留簽送回傳的 effects。換幣確認 FAILURE 且只有本錢包 SUI 變動時，以 gas_only 結案，按實際 MIST 淨額與 SUI 中價計算損益，包含儲存費退回。Path 1 保留已買入的庫存明細，充值轉帳失敗不適用"
-      ],
-      "title": "R1 --stream-dispatch 串流派發、依 asset 分組的 coordinator、實盤優先限流器與獨立 GraphQL 用戶端，老闆取消 24 小時等待，與 R2 合併部署",
-      "status": "done",
-      "evidence": "cd2f828 自 1/2 02:05 上線，tick p90 從 28.0s 降至 7.6s，超過 30s 占比從 6.6% 降至 0，逾時、429 與重複分配均為 0。"
-    },
-    {
-      "id": "RM-050",
-      "title": "Path 1 退出：缺少 digest 的舊版充值標記由預覽與確認共用判斷，鏈上與交易所查核皆無紀錄才允許重送轉帳並追加 unreferenced_deposit_cleared；引擎改為簽名前寫入帶 digest 的 deposit_transfer_pending",
-      "status": "done",
-      "evidence": "KuCoin US 91f54532 已退出，損益 -2.338。"
-    },
-    {
-      "id": "RM-049",
-      "title": "簽名前逾時指數退避重試（最多 3 次、約 60 秒內，含 ctx.retain() 與 Path 1/2 換幣重報價重模擬）及服務來源錯誤標記（sui-graphql、aggregator、交易所）",
-      "status": "done",
-      "evidence": "自 723d451 起正式環境已啟用簽名前重試。"
-    },
-    {
-      "id": "RM-048",
-      "title": "Path 1 生產環境退出指令（--exit-path1-trade-id，重用 exitPath1Unwind、四階段 journal 冪等續跑、保留 0.5 SUI gas）",
-      "status": "done",
-      "evidence": "Gate ALKIMI 0263919c 已退出，損益 +0.387。"
-    },
-    {
-      "id": "RM-047",
-      "title": "已結算 Path 1 交易追加式更正（reconcile --correct-settled，驗證 SUI 賣單與 path lock、只追加不改原位元組、不重複計入看板與風控）",
-      "status": "done",
-      "evidence": "CHIRP 損益已更正為 +2.8019。"
-    },
-    {
-      "id": "RM-045",
-      "title": "事件驅動看板：696e814 部署已回滾。修正多走廊 tick 逾時預算與錯開啟動、看板發布與回滾追蹤分支同步、KuCoin 直連限 IPv4",
-      "status": "done",
-      "evidence": "已由 908e003 Actions 看板取代，新主機 tick 逾時為 0。"
-    },
-    {
-      "id": "RM-037",
-      "title": "bitget-sui 轉接器與分階段驗收",
-      "details": [
-        "bitget-sui 第 1 關轉接器已接入",
-        "部署驗證、空檔判斷與回滾後驗證已改為依 rollout 階段區分必過與選填，看板顯示走廊 skipped／paused 狀態",
-        "已移除 FEE 唯讀金鑰路徑，dry-run 改用 API 憑證且硬擋寫入，並新增第 15 道憑證名稱防線",
-        "bitget-sui 改接 UTA，預設使用 CCXT 統一方法，並新增第 16 道原始端點註記防線",
-        "閉環上限改為每腿 6／合計 12 USDT",
-        "Bitget 市場改為只載入現貨並快取 10 分鐘，40085 時清除 CCXT 的帳戶模式快取",
-        "第 3 關修正私有下單精度，pending 充值依資金流水與可用餘額認定入帳，已在統一帳戶的資金不再重複劃轉，並可用 --resume-trade-id 從 sui_deposit_submitted 及後續中間狀態續跑 Path 2",
-        "Path 1 部分成交低於最低提幣量時自動賣回",
-        "第 3 關可分路徑補跑",
-        "Bitget 市價買金額改讀 amount",
-        "對帳把 buy-sui 的 kucoin_order_placed 視為 SUI 回補單"
-      ],
-      "status": "done",
-      "evidence": "Bitget 自 12/30 起已有實盤成交。"
-    },
-    {
-      "id": "6ecd810",
-      "title": "簡化換幣驗證",
-      "status": "done",
-      "evidence": "6ecd810 換幣成功以 balanceChanges 核對收款人實收達 minOut、實際投入為正且不超過計畫，按成交量入帳。移除換幣 gas 範圍、手續費與中間幣粉塵限制。轉帳仍核對目的地與精確金額，五條 Sui 走廊已提升 adapterRevision，待重跑三關。"
-    },
-    {
-      "id": "RM-042",
-      "title": "資金流程變更檢查與唯讀收據重綁",
-      "status": "done",
-      "evidence": "依 config/tx-affecting-files.json 的 32 個檔案檢查受影響走廊的 adapterRevision 是否遞增。無資金流程變更時，rollout replay 唯讀核對 7 天內已結算的 Path 1、2 鏈上收據，兩者皆通過才重綁 loop。"
     }
   ],
   "backlog": [

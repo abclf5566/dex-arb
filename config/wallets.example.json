@@ -1,5 +1,5 @@
 {
-  "_comment": "TEMPLATE ONLY. No real keys or secrets. Signing keys (private keys / mnemonics / keypairs) must stay OUT of this repo and OUT of logs; the executor loads them at runtime from a secure location configured by the user, never from project files.",
+  "_comment": "範本勿填機密，簽名金鑰僅從執行期環境讀取（`tests/corridor-wallets.test.ts`）。",
   "wallets": [
     {
       "walletId": "sui-main-01",
