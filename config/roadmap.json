@@ -69,10 +69,11 @@
   "done": [
     {
       "id": "RM-054",
-      "title": "Path 2 賣出底價保護與 B4 移除舊版單筆交易續跑（legacyPath2Resume）",
+      "title": "Path 2 到帳後 IOC 未成交餘額立即分批市價賣出與 B4 移除舊版單筆交易續跑（legacyPath2Resume）",
       "status": "done",
       "details": [
-        "全量均價低於底價或深度不足時改掛 IOC 限價賣單，未售完保留底價與餘額待對帳。續跑只賣剩餘數量，五所 adapterRevision 各提升一版。"
+        "全量均價低於計畫底價或深度不足時，先按 cexLimitPrice 掛 IOC。未成交的可賣餘額在同一輪依深度分批市價賣出，續跑不沿用底價。",
+        "sell_slice_filled 逐筆記錄成交量與餘額，IOC 零成交或部分成交標記 path2_sell_floor_ioc_partial。達下單上限仍有可賣餘額才記為 sell_incomplete。五所 adapterRevision 各提升一版。"
       ]
     },
     {

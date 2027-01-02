@@ -239,9 +239,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 start: depositSince, assertLock, move, poll,
                 record: (state: LedgerRecord['state'], extra?: { reference: string }) => { record(state, extra) }
             }
-            const saved = Number([...prior].reverse().find(row => row.knownMovements?.sellFloorPrice)?.knownMovements?.sellFloorPrice)
-            const sellMarket = Number.isFinite(saved) && saved > tokenMarket.limitPrice ? { ...tokenMarket, limitPrice: saved } : tokenMarket
-            const lookup = (step: string) => k.getOrderByClientOid(clientOid(id, step), sellMarket.symbol)
+            const lookup = (step: string) => k.getOrderByClientOid(clientOid(id, step), tokenMarket.symbol)
             const priorSell = resumeDeposit ? await lookup('sell') : null
             let remaining = floorToLot(deposit.creditedRaw, plan.lot), netUsdtRaw = 0n
             for (let n = 1; priorSell && n <= MAX_SELL_ORDERS; n++) {
@@ -252,8 +250,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 remaining -= dealt
                 if (dealt > 0n) netUsdtRaw += sellProceeds(found)
             }
-            const sell = priorSell && belowSellMinimum(floorToLot(remaining, plan.lot), sellMarket)
-                ? undefined : await prepareSale(deposit.creditedRaw, sellMarket, !!priorSell)
+            const sell = priorSell && belowSellMinimum(floorToLot(remaining, plan.lot), tokenMarket)
+                ? undefined : await prepareSale(deposit.creditedRaw, tokenMarket, !!priorSell)
             const sent = await serializeFunds(async () => {
                 inventoryRaw = undefined
                 if (!sell && netUsdtRaw <= 0n) throw Error('resume_sell_missing')

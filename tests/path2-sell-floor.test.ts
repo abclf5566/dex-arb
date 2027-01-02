@@ -14,7 +14,7 @@ const target = {
 const trade = { tradeId: '3cc47444', symbol: target.symbol, target, usd: 50, dryRun: false }
 const receivedRaw = 280113632498161n
 const credit = decimal(receivedRaw, 9)
-const planned = 0.0001946, depressed = 0.000159, recovered = 0.00022
+const planned = 0.0001946, depressed = 0.000159
 
 async function setup(t: TestContext, partial = 0) {
     const { deps, kucoin, adapter, ledgerPath, events } = fixture(t)
@@ -44,26 +44,28 @@ async function setup(t: TestContext, partial = 0) {
     api.fetchKucoinSymbol = async symbol => symbol === target.kucoinSymbol
         ? { enableTrading: true, feeCategory: 1, baseIncrement: '1', priceIncrement: '0.0000001' } : fetchKucoinSymbol(symbol)
     api.fetchAftermathQuote = async () => ({ coinOutRaw: receivedRaw, protocols: ['Cetus'] })
-    let bid = depressed
+    const sales = new Map<string, Order>()
     api.fetchKucoinOrderbook = async symbol => {
         if (symbol !== target.kucoinSymbol) return fetchKucoinOrderbook(symbol)
-        const price = rows().some(r => r.state === 'kucoin_deposit_credited') ? bid : planned
-        const bids = price === depressed && partial ? [[planned, partial], [price, 1e7]] : [[price, 1e7]]
-        return { bids, asks: [[price + 0.000001, 1e7]] }
+        const history = rows()
+        if (!history.some(r => r.state === 'kucoin_deposit_credited') || history.at(-1)?.state === 'manual_reconcile_required')
+            return { bids: [[planned, 1e7]], asks: [[planned + 0.000001, 1e7]] }
+        const bids = [[depressed, 100000], [0.0001, 1e7]]
+        if (partial && !sales.size) bids.unshift([planned, partial])
+        return { bids, asks: [[planned + 0.000001, 1e7]] }
     }
     const { cexLimitPrice } = await verify(2, trade, DEFAULT_KUCOIN_SUI_EXEC_CONFIG, [], api)
     const placed: OrderRequest[] = []
-    const sales = new Map<string, Order>()
     kucoin.getOrderByClientOid = async oid => sales.get(oid) ?? null
     kucoin.getOrder = async (id, symbol) => sales.get(id) ?? getOrder(id, symbol)
     kucoin.placeOrder = async x => {
         placed.push(x)
         const ack = await placeOrder(x)
         if (x.side === 'sell') {
-            const crosses = x.type === 'market' || Number(x.price) <= bid
+            const crosses = x.type === 'market' || Number(x.price) <= depressed
             const size = crosses ? Number(x.size) : Number(x.price) <= planned ? partial : 0
             sales.set(ack.orderId, { ...x, id: ack.orderId, isActive: false, dealSize: String(size),
-                dealFunds: (size * (crosses ? bid : planned)).toFixed(8), fee: size ? '0.01' : '0', feeCurrency: 'USDT' })
+                dealFunds: (size * (crosses ? depressed : planned)).toFixed(8), fee: size ? '0.01' : '0', feeCurrency: 'USDT' })
         }
         return ack
     }
@@ -71,59 +73,57 @@ async function setup(t: TestContext, partial = 0) {
         ...deps, resumeDeposit, readTx: async digest => chain.get(digest) ?? null,
         balance: async (owner, coin) => await deps.balance(owner, coin) + (coin === sui ? 100_000_000_000n : 0n)
     })
-    return { ledgerPath, rows, events, run, placed, cexLimitPrice, recover() { bid = recovered } }
-}
-
-function checkHold(f: Awaited<ReturnType<typeof setup>>, remaining: string, bestBid: number) {
-    const last = f.rows().at(-1)!
-    assert.equal(last.state, 'manual_reconcile_required', last.detail ?? last.reason)
-    assert.equal(last.reason, 'path2_sell_floor_unfilled', last.detail)
-    assert.equal(last.outcome, 'partial')
-    assert.equal(last.remainingSize, remaining)
-    assert.equal(last.knownMovements?.sellFloorPrice, String(f.cexLimitPrice))
-    assert.equal(last.knownMovements?.bestBid, String(bestBid))
-    assert.ok(last.detail?.includes('remaining=' + remaining + ' floorPrice=' + f.cexLimitPrice + ' bestBid=' + bestBid))
-    const order = f.placed.at(-1)!
-    assert.deepEqual([order.side, order.type, order.timeInForce, order.size, order.price],
-        ['sell', 'limit', 'IOC', '280113', String(f.cexLimitPrice)])
-    assert.ok(f.cexLimitPrice > depressed && f.cexLimitPrice <= planned)
-    assert.ok(!f.events.includes('buy-sui') && !f.events.includes('withdraw-sui'))
+    return { ledgerPath, rows, events, run, placed, cexLimitPrice, kucoin }
 }
 
 for (const partial of [0, 100000]) {
-    test('ALKIMI 3cc47444 protects the planned sell floor and resumes after IOC fill of ' + partial, async t => {
+    test('ALKIMI 3cc47444 clears the remainder in the same run after IOC fill of ' + partial, async t => {
         const f = await setup(t, partial)
-        const left = String(280113 - partial)
         const result = await f.run()
-        assert.equal(result.state, 'manual_reconcile_required', result.detail ?? result.reason)
-        checkHold(f, left, partial ? planned : depressed)
-        assert.equal(f.placed.length, 1)
-        assert.equal(result.netUsdt, partial ? '19.45' : '0')
+        assert.equal(result.state, 'settled', result.detail ?? result.reason)
+        assert.ok(!f.rows().some(r => r.state === 'manual_reconcile_required'))
+        const [ioc, ...rest] = f.placed
+        assert.ok(f.cexLimitPrice > depressed && f.cexLimitPrice <= planned)
+        assert.deepEqual([ioc.side, ioc.type, ioc.timeInForce, ioc.size, ioc.price],
+            ['sell', 'limit', 'IOC', '280113', String(f.cexLimitPrice)])
+        const buy = rest.pop()!
+        const batches = partial ? ['100000', '80113'] : ['100000', '100000', '80113']
+        assert.deepEqual(rest.map(x => [x.clientOid, x.side, x.type, x.size]),
+            batches.map((size, i) => ['3cc47444-sell' + (i + 2), 'sell', 'market', size]))
+        assert.deepEqual([buy.symbol, buy.side, buy.funds], ['SUI-USDT', 'buy', partial ? '48.0679' : '44.5079'])
+
         const slices = f.rows().filter(r => r.state === 'sell_slice_filled')
-        assert.equal(slices.length, partial ? 1 : 0)
-        if (partial) {
-            assert.deepEqual([slices[0].sellSize, slices[0].netUsdt, slices[0].remainingSize], ['100000', '19.45', left])
-        } else {
-            await f.run(true)
-            checkHold(f, left, depressed)
-            assert.equal(f.placed.length, 2)
-            assert.equal(f.placed[1].clientOid, '3cc47444-sell2')
-        }
-        f.recover()
-        const settled = await f.run(true)
-        assert.equal(settled.state, 'settled', settled.detail ?? settled.reason)
-        const sale = f.placed.at(-2)!, buy = f.placed.at(-1)!
-        assert.deepEqual([sale.side, sale.type, sale.size], ['sell', 'market', left])
-        assert.equal(sale.clientOid, partial ? '3cc47444-sell2' : '3cc47444-sell3')
-        // Combined net proceeds are 59.06486 or 61.61486, rounded down to the USDT quote increment.
-        assert.deepEqual([buy.symbol, buy.side, buy.funds], ['SUI-USDT', 'buy', partial ? '59.0648' : '61.6148'])
-        assert.equal(f.placed.length, partial ? 3 : 4)
+        assert.equal(slices.pop()?.remainingSize, '0.632498161')
+        assert.deepEqual(slices.map(r => r.reference), [ioc, ...rest].map(x => x.clientOid))
+        assert.deepEqual(slices.map(r => [r.reason, r.sellSize, r.netUsdt, r.remainingSize]), [
+            ['path2_sell_floor_ioc_partial', String(partial), partial ? '19.45' : '0', String(280113 - partial)],
+            ...(partial ? [] : [[undefined, '100000', '15.89', '180113']]),
+            [undefined, '100000', '15.89', '80113'],
+            [undefined, '80113', '12.727967', '0']
+        ])
         for (const event of ['p2', 'transfer', 'move-ALKIMI', 'buy-sui', 'withdraw-sui'])
             assert.equal(f.events.filter(x => x === event).length, 1, event)
         assert.equal(f.rows().filter(r => r.state === 'kucoin_sell_transfer_pending').length, 1)
-        assert.equal(f.rows().filter(r => r.sellSize === '100000' && r.state === 'sell_slice_filled').length, partial ? 1 : 0)
     })
 }
+
+test('an interrupted order lookup resumes the remaining market batches without repeating the transfer or IOC', async t => {
+    const f = await setup(t, 100000)
+    const lookup = f.kucoin.getOrderByClientOid
+    f.kucoin.getOrderByClientOid = async (oid, symbol) => {
+        if (oid === '3cc47444-sell2') throw Error('lookup_unavailable')
+        return lookup(oid, symbol)
+    }
+    assert.equal((await f.run()).reason, 'lookup_unavailable')
+    assert.equal(f.placed.length, 1)
+    f.kucoin.getOrderByClientOid = lookup
+    const result = await f.run(true)
+    assert.equal(result.state, 'settled', result.detail ?? result.reason)
+    assert.deepEqual(f.placed.filter(x => x.side === 'sell').map(x => [x.type, x.size]),
+        [['limit', '280113'], ['market', '100000'], ['market', '80113']])
+    assert.equal(f.events.filter(x => x === 'move-ALKIMI').length, 1)
+    assert.equal(f.rows().filter(r => r.reason === 'path2_sell_floor_ioc_partial').length, 1)
+})
 
 test('Path 2 rejects legacy deposit history before any sale or transfer', async t => {
     const f = await setup(t)
@@ -152,7 +152,10 @@ test('a thin book above the floor uses a plain decimal IOC and accepts a complet
         const ctx: OrderContext = {
             k: k as ExchangePort, id: trade.tradeId, usd: trade.usd, poll: async read => (await read())!,
             markPending() {}, assertCanCommit: buy => assert.equal(buy, false),
-            record: state => slices.push(state)
+            record: (state, extra) => {
+                assert.equal(extra.reason, undefined)
+                slices.push(state)
+            }
         }
         const result = await sellCreditedDetailed(ctx, { symbol: target.kucoinSymbol, decimals: 9, lot: 1000000000n,
             minSize: 1n, minFunds: 0, floorPrice: 1.23e-8, tick }, 280113000000000n)

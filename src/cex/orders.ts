@@ -14,7 +14,7 @@ export interface OrderContext {
     beforeBuy?: () => Promise<void>
     markPending: () => void
     record: (state: 'kucoin_order_placed' | 'kucoin_sell_submitted' | 'sell_slice_filled',
-        extra: { reference: string; sellSize?: string; netUsdt?: string; remainingSize?: string }) => void
+        extra: { reference: string; sellSize?: string; netUsdt?: string; remainingSize?: string; reason?: string }) => void
 }
 
 type IocOrder = {
@@ -49,7 +49,6 @@ async function executeOrder(context: OrderContext, intent: Intent) {
     const oid = clientOid(id, iocBuy ? 'buy' : intent.step)
     const prior = await k.getOrderByClientOid(oid, symbol)
     const request: OrderRequest = { clientOid: oid, side, symbol, type }
-    let bestBid: number | undefined
     if (side === 'sell') {
         const { market, remaining, slots } = intent
         const { decimals, floorPrice, tick = 1n } = market
@@ -62,7 +61,6 @@ async function executeOrder(context: OrderContext, intent: Intent) {
                 const price = (BigInt(Math.round(floorPrice * 1e10)) + tick - 1n) / tick * tick
                 if (price <= 0n) throw Error('invalid_order_price')
                 Object.assign(request, { type: 'limit', timeInForce: 'IOC', price: decimal(price, 10) })
-                bestBid = bids[0][0]
             } else request.size = decimal(nextSell(bids, remaining, market, slots), decimals)
         }
     } else if (!iocBuy) request.funds = intent.funds
@@ -97,7 +95,7 @@ async function executeOrder(context: OrderContext, intent: Intent) {
     if (fill.id !== orderId || fill.symbol !== symbol || fill.side !== side) throw Error(mismatch)
     const filled = progress?.finish(fill)
     if (!progress && (!isDecimal(fill.dealSize) || !isDecimal(fill.dealFunds) || !isDecimal(fill.fee))) throw Error('invalid_order_amount')
-    return { orderId, fill, size: request.size, filled, reused: prior !== null, floored: bestBid !== undefined, bestBid }
+    return { orderId, fill, size: request.size, filled, reused: prior !== null, limit }
 }
 
 export async function executeIocBuy(context: OrderContext, order: IocOrder) {
@@ -165,17 +163,12 @@ export class SellIncompleteError extends Error {
     remainingRaw: bigint
     proceedsRaw: bigint
     decimals: number
-    reason?: string; floorPrice?: number; bestBid?: number
-    constructor(remainingRaw: bigint, proceedsRaw: bigint, decimals: number,
-        options: Pick<SellIncompleteError, 'reason' | 'floorPrice' | 'bestBid'> = {}) {
-        const { reason, floorPrice, bestBid } = options
-        super((reason ?? 'sell_incomplete') + ' remainingRaw=' + remainingRaw + ' remaining=' + decimal(remainingRaw, decimals) +
-            (reason ? ' floorPrice=' + floorPrice + ' bestBid=' + bestBid : '') +
+    constructor(remainingRaw: bigint, proceedsRaw: bigint, decimals: number) {
+        super('sell_incomplete remainingRaw=' + remainingRaw + ' remaining=' + decimal(remainingRaw, decimals) +
             ' proceedsRaw=' + proceedsRaw + ' netUsdt=' + decimal(proceedsRaw, 18))
         this.remainingRaw = remainingRaw
         this.proceedsRaw = proceedsRaw
         this.decimals = decimals
-        Object.assign(this, options)
     }
 }
 
@@ -207,7 +200,7 @@ export async function sellCreditedDetailed(context: OrderContext, market: SellMa
         if (belowSellMinimum(sellable, market)) break
         const step = n === 1 ? 'sell' : 'sell' + n
         const slots = Math.max(1, maxSells - batches)
-        const { orderId, fill, size, filled: dealt, floored, reused, bestBid } = await executeOrder(context,
+        const { orderId, fill, size, filled: dealt, limit, reused } = await executeOrder(context,
             { type: 'market', side: 'sell', step, market, remaining: sellable, slots })
         if (dealt === undefined || !size || seen.has(orderId)) throw Error('sell_fill_mismatch')
         seen.add(orderId)
@@ -216,14 +209,12 @@ export async function sellCreditedDetailed(context: OrderContext, market: SellMa
         const net = dealt > 0n ? sellProceeds(fill) : 0n
         remaining -= dealt
         total += net
-        if (floored ? dealt > 0n : !reused && (remaining > 0n || n > 1))
+        if (!reused && (limit || remaining > 0n || n > 1))
             context.record('sell_slice_filled', { reference: clientOid(context.id, step), sellSize: decimal(dealt, decimals),
-                netUsdt: decimal(net, 18), remainingSize: decimal(remaining, decimals) })
-        if (floored) {
-            if (!belowSellMinimum(floorToLot(remaining, lot), market))
-                throw new SellIncompleteError(remaining, total, decimals, { reason: 'path2_sell_floor_unfilled', floorPrice: market.floorPrice, bestBid })
-            break
-        }
+                netUsdt: decimal(net, 18), remainingSize: decimal(remaining, decimals),
+                reason: limit && dealt < requested ? 'path2_sell_floor_ioc_partial' : undefined })
+        // A resumed sell may lack order type metadata. All follow-ups after an IOC or prior sale are market orders.
+        if (market.floorPrice !== undefined && (limit || reused)) market = { ...market, floorPrice: undefined }
         if (dealt === requested) batches++
     }
     if (!belowSellMinimum(floorToLot(remaining, lot), market) || total <= 0n)

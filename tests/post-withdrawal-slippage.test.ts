@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
+import { MAX_SELL_ORDERS } from '../src/cex/orders.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify,
     type Dependencies } from '../src/execution/corridor/index.ts'
 import { POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS, unwindFloor, unwindSwap } from '../src/execution/corridor/unwindSlippage.ts'
@@ -130,11 +131,12 @@ for (const mode of ['partial', 'unknown'] as const) {
         const result = await executePath2(request, f.deps)
         assert.equal(result.state, 'manual_reconcile_required')
         if (mode === 'partial') {
-            assert.match(result.detail ?? '', /^path2_sell_floor_unfilled remainingRaw=1950000 remaining=1.95 /)
-            assert.equal(result.remainingSize, '1.95')
-            assert.equal(result.netUsdt, '0.498')
+            assert.equal(result.reason, 'sell_incomplete', result.detail)
+            assert.equal(result.outcome, 'partial')
+            assert.equal(result.remainingSize, '0.7')
+            assert.equal(result.netUsdt, '2.988')
             assert.ok(result.realizedUsd! > -request.usd, String(result.realizedUsd))
-            assert.equal(attempts, 1)
+            assert.equal(attempts, MAX_SELL_ORDERS)
         } else {
             assert.equal(result.reason, 'lost_sell_response')
             assert.equal(attempts, 1)
