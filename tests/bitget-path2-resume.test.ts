@@ -6,6 +6,7 @@ import { runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
 import { loadRecords } from '../src/core/ledger.ts'
 
 const tradeId = 'cl2-5e292f18aefc6773181b'
+const swapDigest = 'DCjsVYSBJin1YRQAz49x5c1e2f26DeF1Wui8VMfB5ukH'
 const digest = 'DCjsVYSBJin1YRQAz49x5c1e2f26DeF1Wui8VMfB5ukG'
 
 const later = ['kucoin_deposit_credited', 'kucoin_sell_transfer_pending', 'kucoin_sell_submitted',
@@ -20,7 +21,10 @@ function resumeFixture(t: TestContext, stop = -1) {
     for (const row of [
         { ...base, state: 'planned' as const },
         { ...base, state: 'sui_swap_submitted' as const },
-        { ...base, state: 'sui_swap_confirmed' as const, reference: digest },
+        { ...base, state: 'sui_swap_confirmed' as const, reference: swapDigest,
+            knownMovements: { path2Flow: 'split', swapDigest, receivedRaw: '171978540', depositAddress: address } },
+        { ...base, state: 'deposit_transfer_pending' as const, reference: digest,
+            knownMovements: { depositTransferDigest: digest } },
         { ...base, state: 'sui_deposit_submitted' as const, reference: digest },
         ...later.slice(0, stop + 1).map(state => ({ ...base, state })),
     ]) appendFileSync(f.ledgerPath, JSON.stringify(row) + '\n')
@@ -45,10 +49,23 @@ function resumeFixture(t: TestContext, stop = -1) {
     }] })
     f.deps.publicClients.fetchKucoinOrderbook = async (symbol?: string) => symbol === 'SUI-USDT'
         ? { asks: [[2.01, 1000]], bids: [[2, 1000]] } : { asks: [[2.1, 1000]], bids: [[2, 1000]] };
-    (f.deps as { readTx?: unknown }).readTx = async () => ({
-        status: 'SUCCESS', gasMist: 3_021_912n,
-        balanceChanges: [{ owner, coinType: sui, amount: -10_895_279_332n }],
-    })
+    (f.deps as { readTx?: unknown }).readTx = async (d: string) => {
+        if (d === swapDigest) return {
+            status: 'SUCCESS', gasMist: 3_021_912n,
+            balanceChanges: [
+                { owner, coinType: sui, amount: -10_895_279_332n },
+                { owner, coinType: deep.coinType, amount: 171_978_540n },
+            ],
+        }
+        assert.equal(d, digest)
+        return {
+            status: 'SUCCESS', gasMist: 0n,
+            balanceChanges: [
+                { owner, coinType: deep.coinType, amount: -171_978_540n },
+                { owner: address, coinType: deep.coinType, amount: 171_978_540n },
+            ],
+        }
+    }
     const resume = () => runClosedLoopTest([
         ...f.args, '--mode', 'path2', '--symbol', 'DEEP', '--usd', '2', '--execute',
         '--resume-trade-id', tradeId,

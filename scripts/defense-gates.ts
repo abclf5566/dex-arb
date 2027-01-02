@@ -4,7 +4,6 @@ import { parseSync, Visitor } from 'oxc-parser'
 import exceptions from './config-key-allowlist.json' with { type: 'json' }
 
 const shims = new Map([
-  ['src/execution/corridor/resumeSpend.ts', 'legacyPath2Resume'],
   ['scripts/verify-hard-gates.ts', 'retiredStrategies'],
 ])
 

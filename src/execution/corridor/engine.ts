@@ -6,24 +6,23 @@ import { serialize as serializeResource } from '../../core/concurrency.ts'
 import { lifecycle } from '../../core/engine.ts'
 import { outcomeRecord } from '../../core/outcome.ts'
 import { failureOutcome } from './failureOutcome.ts'
-import { decimal, raw } from './amounts.ts'
+import { decimal, floorToLot, raw } from './amounts.ts'
 import { PATH2_SUI_BUYBACK_SPIKE_CAP_BPS, unwindSlippageBps } from './unwindSlippage.ts'
 import { exitPath1Unwind } from './unwindExit.ts'
 import { isExecQuoteTimeout, simulateSwap } from './execTimeout.ts'
 import { retryContext, withPreSignRetry } from './preSignRetry.ts'
-import { executeIocBuy } from '../../cex/orders.ts'
+import { belowSellMinimum, executeIocBuy, MAX_SELL_ORDERS, sellProceeds } from '../../cex/orders.ts'
 import { belowWithdrawMinimum, expectedBuyBaseRaw, partialFillPnl, path1Withdrawal, sellBackPartialFill } from './path1PartialFill.ts'
 import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
 import { acquireAssetLock, requiredSuiMist, reserveSuiCapacity } from './concurrencyGuards.ts'
 import { assertClosedLoopPlan } from './closedLoopCapability.ts'
 import { withRedactedErrors } from '../../cex/errors.ts'
 import { fundUsdtTrade, matchesWithdrawal, readWithdrawal, pollUntil, takeSnapshot, settledRecord, settlementPnl,
-    executionFailureInfo, moveFunds, matchesDepositDigest, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
+    executionFailureInfo, moveFunds, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
 import { SUI_TOKEN } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST, swapMinOut, assertGasReserve, guard, verify } from './riskGuard.ts';
 import { loadRecords, clientOid, inFlight } from '../../core/ledger.ts';
 import { executeSui, pollReceipt, readTxReceipt } from './suiSwapAdapter.ts';
-import { legacyPath2Resume } from './resumeSpend.ts'
 import { assertSwapExcludesDeposit, path2Deposit, splitMetadata } from './path2Deposit.ts'
 import type { Effects, Path1Request, Path1Result, Path2Result, LedgerRecord, SuiAdapter } from './types.ts';
 export type { Dependencies }
@@ -224,19 +223,11 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 setInventory: n => { inventoryRaw = n }, markPending,
             }, prior, resumeDeposit)
             const startTransfer = () => { transferredInput = true; submitted = undefined }
-            const { result, transfer, spent } = resumeDeposit && !path2.isSplit
-                ? await legacyPath2Resume(prior, txReader, owner)
-                : resumeDeposit ? await path2.resume(startTransfer)
-                    : await path2.initial(await entrySwap(), startTransfer)
+            if (resumeDeposit && !path2.isSplit) throw Error('resume_state_mismatch')
+            const { result, transfer, spent } = resumeDeposit ? await path2.resume(startTransfer)
+                : await path2.initial(await entrySwap(), startTransfer)
             releaseCapacity?.()
-            let expectedOutput = result.output
-            if (resumeDeposit && !path2.isSplit) {
-                const found = (await k.listDeposits(currency, submittedAt ? submittedAt - 3_600_000 : start)).items
-                    .find(x => x.currency === currency && matchesDepositDigest(x.walletTxId, transfer.digest!))
-                if (!found) throw Error('resume_deposit_missing')
-                expectedOutput = raw(found.amount, d)
-                known.receivedRaw = String(expectedOutput)
-            }
+            const expectedOutput = result.output
             const deposit=await credit(currency,recipient,transfer.digest!,expectedOutput,d)
             record('kucoin_deposit_credited', { reference: transfer.digest });
             if (!plan.replenish) throw Error('sui_replenish_unavailable')
@@ -248,24 +239,25 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 start: depositSince, assertLock, move, poll,
                 record: (state: LedgerRecord['state'], extra?: { reference: string }) => { record(state, extra) }
             }
-            const priorSell = resumeDeposit ? await k.getOrderByClientOid(clientOid(id, 'sell'), tokenMarket.symbol) : null
-            const sell = priorSell && priorSell.isActive === false && raw(priorSell.dealSize, d) > 0n
-                ? undefined : await prepareSale(deposit.creditedRaw, tokenMarket)
+            const saved = Number([...prior].reverse().find(row => row.knownMovements?.sellFloorPrice)?.knownMovements?.sellFloorPrice)
+            const sellMarket = Number.isFinite(saved) && saved > tokenMarket.limitPrice ? { ...tokenMarket, limitPrice: saved } : tokenMarket
+            const lookup = (step: string) => k.getOrderByClientOid(clientOid(id, step), sellMarket.symbol)
+            const priorSell = resumeDeposit ? await lookup('sell') : null
+            let remaining = floorToLot(deposit.creditedRaw, plan.lot), netUsdtRaw = 0n
+            for (let n = 1; priorSell && n <= MAX_SELL_ORDERS; n++) {
+                const found = n === 1 ? priorSell : await lookup('sell' + n)
+                if (!found || found.isActive !== false) break
+                const dealt = raw(found.dealSize, d)
+                if (dealt > remaining) throw Error('sell_fill_mismatch')
+                remaining -= dealt
+                if (dealt > 0n) netUsdtRaw += sellProceeds(found)
+            }
+            const sell = priorSell && belowSellMinimum(floorToLot(remaining, plan.lot), sellMarket)
+                ? undefined : await prepareSale(deposit.creditedRaw, sellMarket, !!priorSell)
             const sent = await serializeFunds(async () => {
-                inventoryRaw=undefined
-                let netUsdtRaw: bigint
-                if (!sell) {
-                    let total = 0n
-                    for (let n = 1; n <= 6; n++) {
-                        const step = n === 1 ? 'sell' : 'sell' + n
-                        const found = n === 1 ? priorSell : await k.getOrderByClientOid(clientOid(id, step), tokenMarket.symbol)
-                        if (!found || found.isActive !== false) break
-                        if (found.feeCurrency !== 'USDT') throw Error('sell_fill_mismatch')
-                        total += raw(found.dealFunds, 18) - raw(found.fee, 18)
-                    }
-                    if (total <= 0n) throw Error('resume_sell_missing')
-                    netUsdtRaw = total
-                } else {
+                inventoryRaw = undefined
+                if (!sell && netUsdtRaw <= 0n) throw Error('resume_sell_missing')
+                if (sell) {
                     const sold = await sell()
                     netUsdtRaw = sold.netUsdtRaw
                     if (sold.dust > 0n) record('sell_slice_filled', {

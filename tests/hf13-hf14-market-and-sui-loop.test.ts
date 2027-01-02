@@ -65,7 +65,7 @@ for (const path of [1, 2] as const) {
         ['high impact', [[path === 1 ? 0.7 : 2, 0.01], [0.1, 10]], true],
         ['only one tiny bid', [[0.001, 0.00001]], true]
     ] as const) {
-        test('post-credit Path ' + path + ' market sell with ' + label, async t => {
+        test('post-credit Path ' + path + ' sell with ' + label, async t => {
             const f = loopFixture(t, path === 1 ? 3_056_950_444n : 1_100_000_000n, path === 1 ? '3.05695044' : '1.1', path === 1 ? 0.7 : 2)
             const api = f.deps.publicClients
             const book = api.fetchKucoinOrderbook
@@ -76,11 +76,18 @@ for (const path of [1, 2] as const) {
             const result = await run({ ...(path === 1 ? first : second), returnSuiToCex: true }, f.deps)
             if (canSell) {
                 assert.equal(result.state, 'settled', result.detail ?? result.reason)
-                const count = label === 'high impact' || label === 'only one tiny bid' && path === 2 ? 3 : 1
                 const placed = sells(f.orders)
+                if (path === 2) {
+                    assert.equal(placed.length, 1)
+                    assert.equal(placed[0].type, 'limit')
+                    assert.equal(placed[0].timeInForce, 'IOC')
+                    assert.ok(Number(placed[0].price) > 0)
+                    return
+                }
+                const count = label === 'high impact' ? 3 : 1
                 assert.equal(f.events.filter(e => e === 'sell').length, count)
                 assert.ok(placed.every(x => x.symbol === symbol && x.type === 'market' && !x.price))
-                assert.equal(placed.reduce((sum, x) => sum + Number(x.size), 0).toFixed(6), path === 1 ? '3.000000' : '2.200000')
+                assert.equal(placed.reduce((sum, x) => sum + Number(x.size), 0).toFixed(6), '3.000000')
                 return
             }
             assert.equal(result.state, 'manual_reconcile_required')

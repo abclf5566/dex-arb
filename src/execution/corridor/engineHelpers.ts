@@ -12,6 +12,7 @@ import type { readBalance } from './suiSwapAdapter.ts'
 
 export function executionFailureInfo(error: unknown) {
     const message = redactErrorMessage(error) || 'unknown_error'
+    if (message.startsWith('path2_sell_floor_unfilled')) return { reason: 'path2_sell_floor_unfilled', detail: message }
     const known = ['token_transfer_disabled','sui_withdraw_disabled','sui_deposit_disabled','withdrawal_terms_changed',
         'manual_reconcile_required', 'invalid_deposit_address', 'deposit_address_missing',
         'insufficient_sui_gas_reserve', 'inner_transfer_not_credited', 'swap_output_below_minimum']

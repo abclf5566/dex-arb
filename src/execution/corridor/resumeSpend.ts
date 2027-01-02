@@ -1,7 +1,6 @@
 import { normalizeSuiId } from './suiPtbBuilder.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type { TxReceipt } from './suiChecks.ts'
-import type { LedgerRecord } from '../../core/ledger.ts'
 
 export async function resumeChainSpend(
     readTx: ((digest: string) => Promise<TxReceipt | null>) | undefined,
@@ -18,14 +17,4 @@ export async function resumeChainSpend(
     const spent = -sui - gas
     if (spent <= 0n) throw Error('resume_spend_missing')
     return { spent, gas }
-}
-
-// Legacy atomic Path 2 already sent tokens to the exchange. Never send another transfer.
-// COMPAT(until=b2eb705 not retained)
-export async function legacyPath2Resume(prior: LedgerRecord[], readTx: Parameters<typeof resumeChainSpend>[0], owner: string) {
-    const digest = [...prior].reverse().find(row => row.state === 'sui_deposit_submitted')?.reference
-        || [...prior].reverse().find(row => row.state === 'sui_swap_confirmed')?.reference
-    if (!digest) throw Error('resume_digest_missing')
-    const { spent, gas } = await resumeChainSpend(readTx, digest, owner)
-    return { result: { digest, output: 0n, gas }, transfer: { digest, gas: 0n }, spent }
 }

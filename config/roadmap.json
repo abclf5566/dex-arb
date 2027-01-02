@@ -67,6 +67,14 @@
   ],
   "done": [
     {
+      "id": "RM-054",
+      "title": "Path 2 賣出底價保護與 B4 移除舊版單筆交易續跑（legacyPath2Resume）",
+      "status": "done",
+      "details": [
+        "全量均價低於底價或深度不足時改掛 IOC 限價賣單，未售完保留底價與餘額待對帳。續跑只賣剩餘數量，五所 adapterRevision 各提升一版。"
+      ]
+    },
+    {
       "id": "RM-052-wallet",
       "title": "MEXC 專用錢包、帳本 walletId 與看板資金",
       "status": "done",

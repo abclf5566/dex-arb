@@ -1,5 +1,5 @@
 {
-  "adapterRevision": 3,
+  "adapterRevision": 4,
   "id": "bitget-sui",
   "exchange": "bitget",
   "chain": "sui",

@@ -32,9 +32,9 @@ for (const mode of ['recovered','thin','partial','empty','lost','zero'] as const
             const rows = loadRecords(f.ledgerPath)
             if (symbol !== market.symbol || !rows.some(r=>r.state==='kucoin_deposit_credited')) return book(symbol)
             assert.equal(rows.filter(r=>r.state==='sell_slice_filled').length, reads++)
-            if (reads === 1) return { bids:[[2,1],[1,100]], asks:[] }
+            if (reads === 1) return { bids:[[4,1],[3,100]], asks:[] }
             if (mode === 'empty') return { bids:[], asks:[] }
-            return { bids:[[1,mode==='recovered' ? 100 : 0.6]], asks:[] }
+            return { bids: mode === 'recovered' ? [[4,100]] : [[4,0.6],[3,100]], asks:[] }
         }
         const get = f.kucoin.getOrder
         f.kucoin.getOrder = async id => {

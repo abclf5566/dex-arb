@@ -22,17 +22,19 @@ export function depositSale({ path, k, id, start, depositSince, orders, plan, po
             normalizeSuiHexAddress(x.address)===recipient&&x.status==='SUCCESS'))
         return validateDepositAmount(deposit.amount, output, decimals, plan.depositPrecision)
     }
-    async function prepareSale(creditedRaw: bigint, market: SaleMarket) {
+    async function prepareSale(creditedRaw: bigint, market: SaleMarket, skipTransfer = false) {
         const { currency, decimals, lot, minSize, minFunds } = market
         const sellableRaw = floorToLot(creditedRaw, lot)
         if (sellableRaw < lot || sellableRaw < minSize) throw Error('sell_size_below_lot')
         checkSellFunds(sellableRaw, decimals, market.limitPrice, minFunds)
         // Path 2 transfers the whole credit. Atomic Path 1 leaves unsellable SUI in main.
-        const tokens = decimal(path === 1 ? sellableRaw : creditedRaw, decimals)
-        record('kucoin_sell_transfer_pending')
-        await move({ clientOid: clientOid(id, path === 1 ? 'p1-in-sui' : 'p2-in-tok'), currency, from: 'main', to: 'trade', amount: tokens })
+        if (!skipTransfer) {
+            const amount = decimal(path === 1 ? sellableRaw : creditedRaw, decimals)
+            record('kucoin_sell_transfer_pending')
+            await move({ clientOid: clientOid(id, path === 1 ? 'p1-in-sui' : 'p2-in-tok'), currency, from: 'main', to: 'trade', amount })
+        }
         return async () => {
-            const netUsdtRaw = await sellCredited(orders, market, sellableRaw)
+            const netUsdtRaw = await sellCredited(orders, path === 2 ? { ...market, floorPrice: market.limitPrice } : market, sellableRaw)
             return { recovered: Number(netUsdtRaw) / 1e18, netUsdtRaw, dust: creditedRaw - sellableRaw }
         }
     }

@@ -36,6 +36,8 @@ export async function failureOutcome(error: unknown, c: FailureContext): Promise
     if (error instanceof SellIncompleteError) {
         const realizedUsd = Number(error.proceedsRaw) / 1e18 - c.usd
         return { kind: 'partial', info: c.info, realizedUsd, proceedsUsdt: decimal(error.proceedsRaw, 18),
+            known: error.floorPrice === undefined ? undefined : { ...c.known, sellFloorPrice: String(error.floorPrice),
+                ...(error.bestBid !== undefined && { bestBid: String(error.bestBid) }) },
             remainingSize: decimal(error.remainingRaw, error.decimals) }
     }
     const digest = c.submitted?.digest

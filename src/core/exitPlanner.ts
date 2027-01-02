@@ -2,7 +2,7 @@ import type { Levels } from './ports.ts'
 import { walkOrderbookSellBase } from './orderbook.ts'
 
 export const maxSells = 3
-export type SellMarket = { symbol: string; decimals: number; lot: bigint; minSize: bigint; minFunds: number }
+export type SellMarket = { symbol: string; decimals: number; lot: bigint; minSize: bigint; minFunds: number; floorPrice?: number; tick?: bigint }
 
 function positive(value: unknown) {
     if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+(\.\d+)?$/.test(value))) return false

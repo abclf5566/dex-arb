@@ -9,7 +9,6 @@ import { withTempDir } from './tempDir.ts'
 const marker = '// COMPAT(until=b2eb705 not retained)'
 const shims = {
   'scripts/verify-hard-gates.ts': 'const retiredStrategies = new Set()',
-  'src/execution/corridor/resumeSpend.ts': 'export async function legacyPath2Resume() {}',
 }
 
 test('only a retained COMPAT marker immediately above each shim passes', () => {

@@ -116,7 +116,7 @@ for (const mode of ['partial', 'unknown'] as const) {
         const book = api.fetchKucoinOrderbook
         api.fetchKucoinOrderbook = async symbol => symbol === 'DEEP-USDT' &&
             loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited')
-            ? { bids: [[0.2, 0.5]], asks: [] } : book(symbol)
+            ? { bids: [[2, 0.25], [0.2, 0.5]], asks: [] } : book(symbol)
         const { placeOrder, getOrder } = f.kucoin
         let attempts = 0
         f.kucoin.placeOrder = async order => {
@@ -125,17 +125,16 @@ for (const mode of ['partial', 'unknown'] as const) {
             if (mode === 'unknown') throw Error('lost_sell_response')
             return ack
         }
-        f.kucoin.getOrder = async id => ({ ...await getOrder(id), dealSize: '0.25', dealFunds: '0.05' })
+        f.kucoin.getOrder = async id => ({ ...await getOrder(id), dealSize: '0.25', dealFunds: '0.5' })
         const request = { ...second, returnSuiToCex: true }
         const result = await executePath2(request, f.deps)
         assert.equal(result.state, 'manual_reconcile_required')
         if (mode === 'partial') {
-            // Partial fills are kept and the remainder is resold with fresh clientOids, bounded; exhaustion records the remainder.
-            assert.match(result.detail ?? '', /^sell_incomplete remainingRaw=700000 remaining=0.7 proceedsRaw=\d+ netUsdt=/)
-            assert.equal(result.remainingSize, '0.7')
-            assert.equal(result.netUsdt, '0.288')
+            assert.match(result.detail ?? '', /^path2_sell_floor_unfilled remainingRaw=1950000 remaining=1.95 /)
+            assert.equal(result.remainingSize, '1.95')
+            assert.equal(result.netUsdt, '0.498')
             assert.ok(result.realizedUsd! > -request.usd, String(result.realizedUsd))
-            assert.ok(attempts > 1 && attempts <= 6, String(attempts))
+            assert.equal(attempts, 1)
         } else {
             assert.equal(result.detail, 'lost_sell_response')
             assert.equal(attempts, 1)
