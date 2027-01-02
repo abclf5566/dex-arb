@@ -1,9 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { exposure, ledgerFor, type Corridor } from './corridors.ts'
+import { exposure, ledgerFor, loopPolicy, MIN_LIVE_LOOP_USD, type Corridor } from './corridors.ts'
 import { credentialEnv, policyFor, verifiedMiss } from '../cex/registry.ts'
-import { loopPolicy, MIN_LIVE_LOOP_USD } from './corridors.ts'
 import { loadRecords, openTrades, type LedgerRecord } from './ledger.ts'
 
 type Stage = 'checks' | 'contract' | 'loop'
@@ -46,6 +45,11 @@ export function rolloutMode(c: Corridor, owner?: string, root = dir): 'loop' | '
 }
 export function assertStage(c: Corridor, stage: Stage, owner?: string) {
     if (readStage(c, stage, owner) !== revision(c)) throw Error('rollout_required_' + stage)
+}
+export function assertLoopReady(c: Corridor, owner?: string) {
+    try { return assertStage(c, 'contract', owner) } catch {
+        try { readStage(c, 'loop', owner) } catch { throw Error('rollout_required_contract') }
+    }
 }
 export function advance(c: Corridor, stage: Stage, evidence: object, owner?: string) {
     if (stage !== 'checks') assertStage(c, stage === 'loop' ? 'contract' : 'checks', owner)

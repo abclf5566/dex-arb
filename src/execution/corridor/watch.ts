@@ -1,4 +1,4 @@
-import { loopPolicy } from '../../core/corridors.ts'
+import { rmSync } from 'node:fs'
 import { claimLoopRequest, runClosedLoopTest } from '../../cli/closedLoopTest.ts'
 import { execQuoteTimeout } from './execTimeout.ts'
 import { aftermathConcurrency, createPriorityLimiter } from '../../core/priorityLimiter.ts'
@@ -11,9 +11,9 @@ import { watchSnapshot } from '../../dashboard/watchSnapshot.ts'
 import {feeTTL,observeFees} from '../../cex/feeManager.ts'
 import { bind } from '../../adapters/index.ts'
 import { cleanCanaryPaths, recordCanarySettlement } from '../../core/rollout.ts'
-import { cents, exposure } from '../../core/corridors.ts'
+import { cents, exposure, loopPolicy } from '../../core/corridors.ts'
 import {parseExecutionDiagnostics} from "../../core/dynamicSlippage.ts"
-import {valid,discoverKucoinSuiTargets} from './discovery.ts'
+import { valid, discoverKucoinSuiTargets, type ResolvedSuiTarget as Target } from './discovery.ts'
 export {discoverKucoinSuiTargets}
 import { acquire, signals } from '../../core/watchLock.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
@@ -22,7 +22,6 @@ import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts'
 import {scan, reportStatus} from './watchScanner.ts'
 import { loadRecords, riskStats } from '../../core/ledger.ts'
 import { redactErrorMessage, withRedactedErrors } from '../../cex/errors.ts'
-import type { ResolvedSuiTarget as Target } from './discovery.ts'
 import type { Slot, WatchDeps, WatchOptions } from './watchTypes.ts'
 import { watchSetup, watchLevels } from './watchSetup.ts'
 import { tickDeadline, watchSleep, tickReport } from './watchReport.ts'
@@ -37,6 +36,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const now=d.now??Date.now, fullLimit=limits?.normalLimit??limit
     let inCanary=limits?.rollout==='canary', activeLimit=limit, activeTradeCap=limits?.perTradeLimit??limit
     const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),corridor:profile.id,event,...data}))
+    const rejected = (requestFile:string, reason:string, paths:number[]=[]) =>
+        log('loop_request_rejected', {requestFile, paths, reason})
     const controller=new AbortController(), {signal}=controller
     const stop=()=>controller.abort(), sleep=watchSleep(d,signal)
     const decimalsCache=new Map<string,number>()
@@ -92,9 +93,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         }
         if (live && funding && inCanary && state === 'settled' && result.tradeId &&
             recordCanarySettlement(profile, path, result.tradeId, funding.owner, undefined, ledgerPath)) {
-            inCanary = false
-            activeLimit = fullLimit
-            activeTradeCap = fullLimit
+            inCanary = false; activeLimit = activeTradeCap = fullLimit
             check()
             log('canary_promoted', { corridor: profile.id, limitCents: fullLimit })
         }
@@ -135,7 +134,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             ticks++
             const latency=latencyTick(profile.id,profile.exchange,ticks,d.latency)
             const req = live && funding ? claimLoopRequest(profile.id, dirname(ledgerPath),
-                ps => ps.every(p => !slots[p - 1].active && !streamRouter.busy(profile.exchange, p))) : undefined
+                ps => ps.every(p => !slots[p - 1].active && !streamRouter.busy(profile.exchange, p)), rejected) : undefined
             if (req && funding) {
                 const finishes: (() => void)[] = []
                 for (const l of req.legs) {
@@ -153,8 +152,14 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                             log('canary_promoted', { corridor: profile.id, limitCents: fullLimit })
                         }
                     }
-                }).catch(e => log('loop_request_failed',
-                    { corridor: profile.id, paths: req.legs.map(l => l.path), reason: redactErrorMessage(e) })).finally(() => {
+                    const failure = out.results.find(r => r.state === 'rejected') ??
+                        (out.exitCode !== 0 ? out.results.find(r => r.state !== 'settled') : undefined)
+                    if (failure || out.exitCode !== 0) throw Error(failure?.reason ?? failure?.state ?? 'loop_failed')
+                    rmSync(req.runningPath)
+                }).catch(e => {
+                    rejected(req.requestFile, redactErrorMessage(e), req.legs.map(l => l.path))
+                    try { req.reject() } catch (error) { halt(redactErrorMessage(error)) }
+                }).finally(() => {
                     for (const l of req.legs) { delete slots[l.path - 1].active; slots[l.path - 1].reservedUsd = 0 }
                     for (const done of finishes) done()
                 })

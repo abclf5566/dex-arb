@@ -8,12 +8,10 @@ import type { SpotExchange } from '../cex/baseExchange.ts'
 import { bindWithMocks, corridorFor, primary, validateAdapters } from '../adapters/index.ts'
 import { corridorOwner } from '../core/walletAddress.ts'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import {
-    assertIsolatedTestLedgerPath, checkClosedLoopLimits, createClosedLoopCapability
-} from '../execution/corridor/closedLoopCapability.ts'
+import { assertIsolatedTestLedgerPath, checkClosedLoopLimits, createClosedLoopCapability } from '../execution/corridor/closedLoopCapability.ts'
 import { discoverKucoinSuiTargets, validate } from '../execution/corridor/discovery.ts'
 import { executePath1, executePath2, type Dependencies } from '../execution/corridor/engine.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
@@ -170,20 +168,36 @@ export function enqueueClosedLoopRequest(argv: string[], ledgerDir?: string) {
     renameSync(tmp, file)
     return { queued: true, requestFile: file, corridorId: parsed.corridor.id, mode: parsed.mode, legs: parsed.legs }
 }
-export function claimLoopRequest(corridorId: string, ledgerDir: string, canRun: (paths: readonly (1 | 2)[]) => boolean) {
+export function claimLoopRequest(corridorId: string, ledgerDir: string, canRun: (paths: readonly (1 | 2)[]) => boolean,
+    onReject?: (requestFile: string, reason: string) => void) {
     const reqDir = loopRequestsDir(ledgerDir)
-    let files: string[] = []
-    try { files = readdirSync(reqDir).filter(f => f.startsWith(corridorId + '-') && f.endsWith('.json')).sort() } catch {}
+    let files: string[]
+    try { files = readdirSync(reqDir).filter(f => f.startsWith(corridorId + '-') && f.endsWith('.json')).sort() } catch { return }
     for (const name of files) {
         const file = join(reqDir, name)
+        const move = (source: string, state: 'running' | 'rejected') => {
+            const dir = join(reqDir, state), target = join(dir, name)
+            mkdirSync(dir, { recursive: true })
+            renameSync(source, target)
+            return target
+        }
+        let argv: string[], legs: ReturnType<typeof parseClosedLoopArgs>['legs']
         try {
-            const req: { corridorId?: string; argv?: string[] } = JSON.parse(readFileSync(file, 'utf8'))
-            if (req.corridorId !== corridorId || !Array.isArray(req.argv)) throw Error()
-            const parsed = parseClosedLoopArgs(req.argv)
-            if (!canRun(parsed.legs.map(l => l.path))) continue
-            try { rmSync(file) } catch { continue }
-            return { argv: req.argv, legs: parsed.legs }
-        } catch { rmSync(file, { force: true }) }
+            const req = JSON.parse(readFileSync(file, 'utf8'))
+            if (req?.corridorId !== corridorId || !Array.isArray(req.argv)) throw Error('invalid_loop_request')
+            argv = req.argv
+            const parsed = parseClosedLoopArgs(argv)
+            if (parsed.corridor.id !== corridorId) throw Error('loop_corridor_mismatch')
+            legs = parsed.legs
+        } catch (e) {
+            if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue
+            move(file, 'rejected')
+            onReject?.(name, redactErrorMessage(e))
+            continue
+        }
+        if (!canRun(legs.map(l => l.path))) continue
+        const runningPath = move(file, 'running')
+        return { argv, legs, requestFile: name, runningPath, reject: () => move(runningPath, 'rejected') }
     }
 }
 if (import.meta.main) {
