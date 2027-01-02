@@ -49,7 +49,7 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
                 'stream-dispatch':flag, 'coordinator-wait-ms':str,
                 'aftermath-concurrency':str, 'scan-quote-timeout-ms':str, 'exec-quote-timeout-ms':str,
                 preflight:flag, proxy:str, concurrency:str,'tick-timeout-sec':str,'depth-safety-multiplier':str,'depth-band-bps':str,
-                'return-sui-to-cex': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str,
+                'return-sui-to-cex': flag, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str,
                 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
                 'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'resume-trade-id': str, venue: str, 'trade-id': str,
                 path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag,
@@ -63,7 +63,7 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
         const simulations = [v['simulate-ptb'], v['simulate-transfer'], v['simulate-roundtrip']].filter(Boolean).length
         const resuming = v['resume-trade-id'] !== undefined
         if (exitId !== undefined && (v.watch || simulations || resuming || v['trade-id'] !== undefined ||
-            v.recipient !== undefined || (v.path !== undefined && v.path !== '1'))) throw Error('invalid_exit_arguments')
+            (v.path !== undefined && v.path !== '1'))) throw Error('invalid_exit_arguments')
         if (v.preflight && !v.watch) throw Error('invalid_watch_option')
         if (exitId === undefined && (v.confirm || (v.venue !== undefined && !resuming))) throw Error('invalid_arguments')
         const corridor = v.venue !== undefined ? corridorFor(v.venue) : deps.corridor
@@ -73,7 +73,7 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
         if(exitId === undefined && v.live && v.ledger!==undefined && v.ledger!==ledger)throw Error('live_ledger_override_forbidden')
         if (simulations > 1 || (simulations && v.live)) throw Error('invalid_arguments')
         if (resuming && (!v.live || !v['resume-trade-id'] || v.watch || simulations || v['trade-id'] !== undefined ||
-            (v.path !== undefined && v.path !== '2') || v.recipient !== undefined)) throw Error('invalid_resume')
+            (v.path !== undefined && v.path !== '2'))) throw Error('invalid_resume')
         if (exitId === undefined && v.live) {
             if (!v['confirm-live'] || v['dry-run']) throw Error('confirmation_required')
             if (!v.watch && (deps.loadPolicy ?? loadPolicy)(undefined, corridor).enabled !== true) throw Error('live_switches_disabled')

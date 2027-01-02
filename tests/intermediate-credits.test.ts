@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { verifyEffects } from '../src/execution/corridor/suiSwapAdapter.ts'
-import { SUI_TOKEN, USDC_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
+import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 import type { Effects, Swap } from '../src/execution/corridor/suiChecks.ts'
 
 // Mainnet read-only simulation of the CETUS exit on 2026-12-30.
@@ -10,7 +10,7 @@ const fixture = JSON.parse(readFileSync(new URL('./fixtures-intermediate-credits
 const feeReceiver = '0x1fb0c0a6790860fc83c8f26f6fa089868ad94de9468348f98dfb4cdf89a53777'
 const third = '0x' + 'c'.repeat(64)
 const ns = '0x5145494a5f5100e645e4b0aa950fa6b68f614e8c59e17bc5ded3495123a79178::ns::NS'
-const usdc = USDC_TOKEN.coinType
+const usdc = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC'
 
 function load(extra: { owner: string; coinType: string; amount: bigint }[] = []): { intent: Swap; effects: Effects } {
     const f = structuredClone(fixture.cetus)

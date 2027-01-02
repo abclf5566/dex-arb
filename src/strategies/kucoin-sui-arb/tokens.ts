@@ -1,4 +1,4 @@
-export { SUI as SUI_TOKEN, USDC as USDC_TOKEN } from '../../execution/sui/tokenRegistry.ts'
+export { SUI as SUI_TOKEN } from '../../execution/sui/tokenRegistry.ts'
 
 export const SUI_GAS_SUI = 0.0035
 export const REBALANCE_AMORTIZATION_BPS = 25

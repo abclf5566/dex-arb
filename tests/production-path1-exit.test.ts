@@ -257,8 +257,9 @@ test('a lost transfer response cannot trigger another signature', async t => {
 
 test('CLI checks conflicts, confirmation, policy, ledger override and the closed-loop cap', async t => {
     const f = fixture(t)
-    for (const conflict of [['--watch'], ['--simulate-ptb'], ['--resume-trade-id', id], ['--trade-id', id], ['--path', '2'], ['--recipient', f.recipient]])
+    for (const conflict of [['--watch'], ['--simulate-ptb'], ['--resume-trade-id', id], ['--trade-id', id], ['--path', '2']])
         await assert.rejects(runCli([...args, ...conflict], f.deps), /invalid_exit_arguments/)
+    await assert.rejects(runCli([...args, '--recipient', f.recipient], f.deps), /Unknown option '--recipient'/)
     await assert.rejects(runCli([...args, '--confirm', '--dry-run'], f.deps), /confirmation_required/)
     await assert.rejects(runCli([...args, '--confirm', '--ledger', 'other'], { ...f.deps, corridor: undefined }), /live_ledger_override_forbidden/)
     f.deps.testPolicy.enabled = false

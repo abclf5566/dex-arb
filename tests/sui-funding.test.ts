@@ -2,18 +2,19 @@ import { SuiGraphQLClient } from "@mysten/sui/graphql"
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { Transaction } from '@mysten/sui/transactions'
-import { SUI_TOKEN, USDC_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
+import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 import { MAX_GAS_MIST, readBalance, readBalanceBreakdown, selectSuiFunding } from '../src/execution/corridor/suiChecks.ts'
 import { buildPrefixCoinInTx, buildPtb } from '../src/execution/corridor/suiPtbBuilder.ts'
 import { createSuiAdapter } from '../src/execution/corridor/suiSwapAdapter.ts'
 import type { Swap } from '../src/execution/corridor/suiChecks.ts'
 
+const usdc = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC'
 const sui = 10n ** BigInt(SUI_TOKEN.decimals)
 const balance = { addressBalance: 4_030_000_000n, coinBalance: 85_900_000_000n, totalBalance: 89_930_000_000n }
 const fields = Object.fromEntries(Object.entries(balance).map(([key, value]) => [key, String(value)]))
 const swap: Swap = {
     owner: '0x1', recipient: '0x3', kind: 'swap', funding: 'addressBalance', protocols: [],
-    coinIn: SUI_TOKEN.coinType, coinOut: USDC_TOKEN.coinType, amountRaw: 87n * sui, minOutRaw: 9n,
+    coinIn: SUI_TOKEN.coinType, coinOut: usdc, amountRaw: 87n * sui, minOutRaw: 9n,
     completeRoute: { coinOut: { amount: '10' } }
 }
 const transfer: Swap = { ...swap, kind: 'transfer', coinOut: SUI_TOKEN.coinType, minOutRaw: swap.amountRaw }
@@ -123,7 +124,7 @@ test('adapter routes canonical SUI through the serialized Aftermath prefix and t
 })
 
 test('P1 selects only enough paginated token coins and splits the exact input', async t => {
-    const intent = { ...swap, coinIn: USDC_TOKEN.coinType, coinOut: SUI_TOKEN.coinType, amountRaw: 10n }
+    const intent = { ...swap, coinIn: usdc, coinOut: SUI_TOKEN.coinType, amountRaw: 10n }
     const client = SuiGraphQLClient.prototype
     const cursors: (string | null)[] = []
     t.mock.method(client, 'getBalance', async () => ({ balance: { addressBalance: '0' } }))
