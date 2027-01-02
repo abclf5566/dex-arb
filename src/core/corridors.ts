@@ -20,7 +20,7 @@ const root = fileURLToPath(new URL('../../config/corridors/', import.meta.url))
 const validId = (id: string) => typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,62}$/.test(id)
 const raw = (v: string) => typeof v === 'string' && /^[1-9][0-9]{0,38}$/.test(v)
 export function catalog(dir = root): readonly Readonly<Corridor>[] {
-    let total = 0
+    const totalsByWallet = new Map<string, number>()
     const routes = new Set<string>()
     const profiles = readdirSync(dir).filter(x => x.endsWith('.json')).sort().map(file => {
         const c: Corridor = JSON.parse(readFileSync(join(dir, file), 'utf8'))
@@ -33,10 +33,14 @@ export function catalog(dir = root): readonly Readonly<Corridor>[] {
         const route = JSON.stringify([c.exchange, c.account, c.chain, c.wallet])
         if (routes.has(route)) throw Error('duplicate_corridor')
         routes.add(route)
-        if (c.enabled !== false) total += c.allocationBps
+        if (c.enabled !== false) {
+            const total = (totalsByWallet.get(c.wallet) ?? 0) + c.allocationBps
+            if (total > 10000) throw Error('invalid_allocation')
+            totalsByWallet.set(c.wallet, total)
+        }
         return Object.freeze(c)
     })
-    if (total > 10000 || !profiles.length) throw Error('invalid_allocation')
+    if (!profiles.length) throw Error('invalid_allocation')
     return Object.freeze(profiles)
 }
 export const corridors = catalog()

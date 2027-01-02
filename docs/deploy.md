@@ -38,7 +38,7 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]
 | `VERIFY_MODE` | `live` |
 | `DEPLOY_ALLOW_PARKED` | 0（1 略過待對帳交易） |
 
-MEXC（`corridor_disabled`）須通過契約並核定額度。
+`mexc-sui` 已啟用，使用專用錢包 `sui-mexc-01`。正式實盤須通過三關。
 
 ## 上線
 

@@ -5,8 +5,8 @@
   "chain": "sui",
   "account": "spot",
   "wallet": "sui-mexc-01",
-  "allocationBps": 2500,
-  "enabled": false,
+  "allocationBps": 10000,
+  "enabled": true,
   "nativeFloorRaw": "1000000000",
   "refillBelowRaw": "2000000000"
 }

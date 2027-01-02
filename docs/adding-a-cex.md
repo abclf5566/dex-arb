@@ -48,12 +48,14 @@ MEXC 用 `useFetchSpotMarkets: true`。KuCoin 的 `ipv4Only: true` 只限直連�
 | --- | --- |
 | `id` | 唯一且同檔名，帳本為 `ledger/<id>-exec.jsonl`。 |
 | `adapterRevision` | 須為正整數。協定或資金語意改變時加 1 並重跑三關。 |
-| `exchange`, `chain`, `wallet` | `exchange` 填註冊鍵，`chain` 填 `sui`。`wallet` 選用已啟用的 Sui 錢包。`mexc-sui` 用 `sui-mexc-01`，未註冊則失敗。 |
+| `exchange`, `chain`, `wallet` | 依序填註冊鍵、`sui`、已註冊且啟用的 Sui 錢包 ID。 |
 | `account` | KuCoin 用 `main`，Bybit 用 `unified`，Gate、Bitget、MEXC 用 `spot`。 |
-| `allocationBps` | 1–10000，預設 2500。啟用合計限 10000，超額先請老闆分配。 |
+| `allocationBps` | 1–10000。共用同一 Sui 錢包的啟用走廊合計不得超過 10000。 |
 | `nativeFloorRaw`, `refillBelowRaw` | MIST 整數字串，後者不得較小 |
 
-`enabled` 預設為 `true`。停用後仍驗證欄位與唯一性，額度不計入總和。`budget()` 和指定該所的實盤會拒絕執行，`--venue=all` 在查憑證前以 `corridor_disabled` 跳過。
+`sui-test-01` 的四條走廊各分配 2500。`mexc-sui` 使用專用錢包 `sui-mexc-01`，可分配 10000。
+
+`enabled` 預設為 `true`。停用仍驗證欄位與唯一性，額度不計入。`budget()` 與單所實盤拒絕執行，`--venue=all` 查憑證前以 `corridor_disabled` 跳過。
 
 ## 4. 契約測試
 
@@ -61,7 +63,7 @@ MEXC 用 `useFetchSpotMarkets: true`。KuCoin 的 `ipv4Only: true` 只限直連�
 
 ### MEXC 唯讀契約確認
 
-`mexc-sui` 維持 `enabled: false`，核定分配後才可啟用並重跑三關。遇 `10212` 先核對提幣白名單。
+遇 `10212` 先核對提幣白名單。
 
 - 單帳戶須設 `singleAccount: true`。`moveFunds()` 和 `fundUsdtTrade()` 先讀 `trade`（Gate），缺列才讀 `main`（MEXC），禁止加總或內轉。
 - `GET /api/v3/capital/deposit/address` 只傳 `coin`。提幣用 `netWork: "SUI"`，充值地址回傳 `network: "Sui"`。本機比對 `network` 或 `netWork`，忽略大小寫。地址轉小寫並左補零至 64 位後，回傳最小者的原字串。無地址報 `deposit_address_missing`，禁止建址。入帳須核對所選地址與 `digest`。
@@ -70,7 +72,7 @@ MEXC 用 `useFetchSpotMarkets: true`。KuCoin 的 `ipv4Only: true` 只限直連�
 
 經授權後在東京 VPS 設 `MEXC_API_KEY` 和 `MEXC_API_SECRET`，執行 `node scripts/mexc-contract-test.ts`。不寫收據。出口 IP、餘額和地址只限受控環境檢視。`apiKeyInfo` 回 HTTP 200、`730002 Parameter error` 只告警。核對權限，歷史不足時登入確認充值進 `SPOT`。逐幣核對身分、精度、充提、費率、最小額及市場，GraphQL 失敗時保留待確認狀態。
 
-授權後依序執行 `npm run rollout -- checks --venue mexc`、`npm run rollout -- contract --venue mexc --symbol <TOKEN> --create-address`。
+授權後依第 6 節驗收，`--venue mexc`。
 
 ## 5. 缺憑證時跳過
 
@@ -89,6 +91,7 @@ MEXC 用 `useFetchSpotMarkets: true`。KuCoin 的 `ipv4Only: true` 只限直連�
 
 - 第 2、3 關須先取得授權。`addressProof: 'created'` 要選尚未建址的代幣。
 - 第 3 關先不加 `--execute` 預演。每腿遵守下限。允許虧損才加 `--allow-loss-test`。
+- 獨立測試目錄的 `src/bots/executor/bot.config.json` 預設為 `dry_run`。執行官未提供實盤設定時，實盤閉環會報 `live_switches_disabled`。
 - 禁止手填、複製驗收紀錄或用 mock 解鎖。`scripts/deploy-vps.sh` 產出 `CHECK_PROOF.json`。VPS 只核對 `RELEASE_SHA`、證明、版本、走廊設定、共用設定與憑證。
 - 閉環用 `ledger/closed-loop/<venue>.jsonl`，可設 `CLOSED_LOOP_LEDGER_DIR`，優先採用 `--ledger <絕對路徑>`。禁用正式帳本，有未決交易先對帳。Path 1 必須 `return_to_cex`，`verifyLoop` 核對兩腿完整序列後才升級。
 - 達 `loop` 後須通過[部署驗證](deploy.md)。

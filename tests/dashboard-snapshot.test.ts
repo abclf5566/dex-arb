@@ -1,7 +1,8 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -113,6 +114,17 @@ test('only recent numeric samples with matching ids are accepted and the shared 
 
 test('snapshot export uses no CCXT, Sui SDK or network and never presents partial capital as a total', async t => {
     const dir = temp(t), out = join(dir, 'status.json')
+    const fixture = join(dir, 'wallets.json')
+    writeFileSync(fixture, JSON.stringify({ wallets: [
+        { walletId: 'sui-test-01', chain: 'sui', enabled: true, publicAddress: '0x' + 'ab'.repeat(32) },
+        { walletId: 'sui-mexc-01', chain: 'sui', enabled: true, publicAddress: '0x' + 'cd'.repeat(32) },
+    ] }))
+    const read = fs.readFileSync
+    const mock = t.mock.method(fs, 'readFileSync', (path: unknown, ...args: unknown[]) =>
+        Reflect.apply(read, fs, [path instanceof URL && path.pathname.split('/').at(-1) === 'wallets.json' ? fixture : path, ...args]))
+    syncBuiltinESMExports()
+    t.after(() => { mock.mock.restore(); syncBuiltinESMExports() })
+
     const args = ['--out', out, '--ledger-dir', dir, '--watch-snapshot']
     mkdirSync(join(dir, 'rollout'))
     for (const c of corridors) {
@@ -120,18 +132,22 @@ test('snapshot export uses no CCXT, Sui SDK or network and never presents partia
         await watchSnapshot(dir, c, { getAccounts: async () => [account] }, () => {})(tick(Date.now()))
     }
     const code = [
-        "import { registerHooks } from 'node:module'",
+        "import fs from 'node:fs'",
+        "import { registerHooks, syncBuiltinESMExports } from 'node:module'",
+        "const read = fs.readFileSync",
+        `fs.readFileSync = (path, ...args) => read(path instanceof URL && path.pathname.split('/').at(-1) === 'wallets.json' ? process.argv[1] : path, ...args)`,
+        "syncBuiltinESMExports()",
         "registerHooks({resolve(s,c,next){if(s==='ccxt'||s.startsWith('@mysten/'))process.exit(21);return next(s,c)}})",
         "globalThis.fetch=()=>process.exit(22)",
         "const { exportDashboard } = await import('./scripts/export-dashboard.ts')",
         "await exportDashboard(process.argv.slice(2))",
     ].join('\n')
     const env = { PATH: process.env.PATH, HOME: dir, ...Object.fromEntries(credentialNames.map(k => [k, 'fixture-only-credential'])) }
-    const run = spawnSync(process.execPath, ['--input-type=module', '--eval', code, 'fixture', ...args], { env, encoding: 'utf8' })
+    const run = spawnSync(process.execPath, ['--input-type=module', '--eval', code, fixture, ...args], { env, encoding: 'utf8' })
     assert.equal(run.status, 0, run.stderr)
     const result = JSON.parse(readFileSync(out, 'utf8'))
     assert.equal(result.watch.complete, true)
-    assert.equal(result.capital.totalUsd, 8 + (90 + 6) * corridors.length)
+    assert.equal(result.capital.totalUsd, 2 * 8 + (90 + 6) * corridors.length)
     const local = await exportDashboard(args)
     assert.equal(local.capital.totalUsd, result.capital.totalUsd)
     assert.ok(local.operations.corridors.every(c => c.state === 'active'))

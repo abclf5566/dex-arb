@@ -48,13 +48,27 @@ test('a paused worker or synchronous error does not interrupt an independent wor
     assert.throws(() => exposure([pending], other.id), /ledger_corridor_mismatch/)
     assert.equal(exposure([{ ...pending, assetId: undefined }], primary.id).paused, true)
 })
-test('allocation rounded down to cents and overcommitted catalogs rejected', t => {
+test('each Sui wallet can allocate its full budget independently', () => {
+    const enabled = catalog().filter(c => c.enabled !== false)
+    const shared = enabled.filter(c => c.wallet === 'sui-test-01')
+    assert.deepEqual(shared.map(c => c.allocationBps), [2500, 2500, 2500, 2500])
+    for (const c of shared) assert.equal(budget(c, '10003'), 2500)
+    const mexc = enabled.find(c => c.id === 'mexc-sui')!
+    assert.equal(mexc.wallet, 'sui-mexc-01')
+    assert.equal(budget(mexc, '10003'), 10003)
+})
+test('only enabled corridors count toward the same wallet’s allocation limit', t => {
     const { dir } = fixture(t)
-    assert.equal(budget(primary, '10003'), 2500)
     assert.throws(() => budget(primary, '0'), /capital_not_configured/)
     writeFileSync(join(dir, primary.id + '.json'), JSON.stringify(primary))
-    writeFileSync(join(dir, 'other.json'), JSON.stringify({ ...primary, id: 'other', exchange: 'other', allocationBps: 7501 }))
+    const other = { ...primary, id: 'other', exchange: 'other', allocationBps: 7501, enabled: false }
+    writeFileSync(join(dir, 'other.json'), JSON.stringify(other))
+    assert.equal(catalog(dir).length, 2)
+    assert.throws(() => budget(other, '10000'), /corridor_disabled/)
+    writeFileSync(join(dir, 'other.json'), JSON.stringify({ ...other, enabled: true }))
     assert.throws(() => catalog(dir), /invalid_allocation/)
+})
+test('inventory retains the refill threshold after commitments', () => {
     assert.equal(inventory(primary, 2_000_000_000n, 1n, 10n).retain, true)
     assert.equal(inventory(primary, 2_000_000_000n, 1n).retain, false)
 })

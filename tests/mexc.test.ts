@@ -10,7 +10,7 @@ import { hasCredentials, proxyFor, type Transport } from '../src/cex/ccxtFactory
 import { ExchangeError, redactCredentials } from '../src/cex/errors.ts'
 import { mexc, discoverMexc } from '../src/cex/mexc.ts'
 import { mexcApi, mexcMarkets, mexcPair, mexcSpotPairs, MEXC_STAGE2_PENDING, type MexcInvoke } from '../src/cex/mexcApi.ts'
-import { budget, catalog, corridors } from '../src/core/corridors.ts'
+import { catalog, corridors } from '../src/core/corridors.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 
 const profile = corridorFor('mexc')
@@ -274,17 +274,21 @@ test('discovery verifies canonical contracts with coinMetadata and cannot infer 
     await assert.rejects(discoverMexc({ symbols: ['SUI'] }, invoke), /invalid_symbols/)
 })
 
-test('disabled corridor reserves no capital and is skipped first, including with credentials', () => {
-    assert.equal(profile.enabled, false)
-    assert.equal(profile.allocationBps, 2500)
-    assert.equal(corridors.filter(c => c.enabled !== false).reduce((sum, c) => sum + c.allocationBps, 0), 10000)
-    assert.throws(() => budget(profile, '10000'), /corridor_disabled/)
+test('MEXC is enabled for watch with its full wallet allocation', () => {
+    assert.equal(profile.enabled, true)
+    assert.equal(profile.allocationBps, 10000)
+    const env = { MEXC_API_KEY: 'k', MEXC_API_SECRET: 's' }
+    assert.deepEqual(selectWatchCorridors('--venue=mexc', env).profiles, [profile])
+    assert.deepEqual(selectWatchCorridors('--venue=mexc', {}, corridors, 'dry-run').profiles, [profile])
+    assert.deepEqual(selectWatchCorridors('--venue=all', env, [profile]), { profiles: [profile], skipped: [] })
+})
+
+test('watch skips disabled corridors before checking credentials', () => {
+    const disabled = { ...profile, enabled: false }
     for (const mode of ['live', 'dry-run', 'implicit'] as const) {
-        const result = selectWatchCorridors('--venue=all', { MEXC_API_KEY: 'k', MEXC_API_SECRET: 's' }, [profile], mode)
+        const result = selectWatchCorridors('--venue=all', { MEXC_API_KEY: 'k', MEXC_API_SECRET: 's' }, [disabled], mode)
         assert.deepEqual(result, { profiles: [], skipped: [{ corridor: profile.id, reason: 'corridor_disabled' }] })
     }
-    assert.throws(() => selectWatchCorridors('--venue=mexc'), /corridor_disabled/)
-    assert.deepEqual(selectWatchCorridors('--venue=mexc', {}, corridors, 'dry-run').profiles, [profile])
 })
 
 test('Stage 2 confirmations clear the gate and the catalog still rejects non-boolean enabled', t => {
