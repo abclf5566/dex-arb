@@ -6,11 +6,9 @@
       "chain": "sui",
       "label": "Sui dedicated arb wallet #1",
       "publicAddress": "PLACEHOLDER_PUBLIC_ADDRESS_SUI",
-      "strategies": [],
       "enabled": false
     }
   ],
-  "strategies": [],
   "approvedExternalAddresses": [],
   "verifiedContracts": []
 }

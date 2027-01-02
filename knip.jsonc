@@ -13,8 +13,6 @@
     "scripts/reconcile.ts",
     "scripts/latency-report.ts",
     "scripts/mexc-contract-test.ts",
-    // Dynamic strategy plugin loaded by scripts/verify-hard-gates.ts via import(pathToFileURL).
-    "src/strategies/kucoin-sui-arb/index.ts",
     // Compatibility barrel: tx-affecting modules still import corridor/types.ts. Unused re-exports are scheduled for the later dead-code batch.
     "src/execution/corridor/types.ts"
   ],
@@ -24,9 +22,5 @@
   "ignoreDependencies": [
     // src/cex/ccxtFactory.ts loads undici dynamically from the ccxt dependency tree.
     "undici"
-  ],
-  "ignoreIssues": {
-    // Strategy contract aliases buildPlan as buildPtbSpec and buildArbitragePtb; the gate loads them by property name.
-    "src/strategies/kucoin-sui-arb/index.ts": ["duplicates"]
-  }
+  ]
 }

@@ -4,7 +4,6 @@ import { pathToFileURL } from 'node:url'
 import { corridors } from '../src/core/corridors.ts'
 import { loopPolicy, MIN_LIVE_LOOP_USD } from '../src/core/closedLoopCaps.ts'
 import { primary, validateAdapters } from '../src/adapters/index.ts'
-import { validateStrategyModule } from '../src/strategies/contract.ts'
 import { docsChangeSync, docSizeLimits, maintenanceGates } from './maintenance-gates.ts'
 
 const rules: [string, RegExp][] = [
@@ -78,11 +77,7 @@ function chains() {
       .every(item => !/PLACEHOLDER|to_verify/.test(JSON.stringify(item))))
 }
 
-// Protected live wallet files may still list these retired IDs; nothing at runtime reads them.
-// COMPAT(until=b2eb705 not retained)
-const retiredStrategies = new Set(['sui-ptb-sui-base', 'sui-ptb-usdc-base'])
-
-export async function strategies(root = '.') {
+export async function typescriptOnly(root = '.') {
   for (const dir of ['src', 'scripts', 'tests']) {
     for (const file of files(join(root, dir))) {
       if (file.endsWith('.mjs')) {
@@ -91,49 +86,7 @@ export async function strategies(root = '.') {
       }
     }
   }
-  const valid = new Set<string>()
-  const directory = join(root, 'src/strategies')
-  const plugins = readdirSync(directory, { withFileTypes: true })
-    .filter(entry => entry.isDirectory())
-
-  let ok = true
-  for (const entry of plugins) {
-    const folder = join(directory, entry.name)
-    const file = join(folder, 'index.ts')
-    if (!existsSync(file)) {
-      console.error(`${folder}: missing index.ts`)
-      ok = false
-      continue
-    }
-    try {
-      const mod = await import(pathToFileURL(file).href)
-      if (validateStrategyModule(mod, entry.name).ok) {
-        valid.add(entry.name)
-        continue
-      }
-    } catch {
-      // Keep import and validation errors private.
-    }
-    console.error(`${folder}: invalid strategy module`)
-    ok = false
-  }
-  if (!valid.size) return false
-  for (const name of ['wallets', 'wallets.example']) {
-    const path = join(root, 'config', name + '.json')
-    if (name === 'wallets' && !existsSync(path)) continue
-    const data = JSON.parse(readFileSync(path, 'utf8'))
-    const references = new Set<string>(name === 'wallets' ? retiredStrategies : [])
-    for (const strategy of data.strategies) {
-      if (name === 'wallets' && retiredStrategies.has(strategy.strategyId)) continue
-      if (name === 'wallets.example' && strategy.status === 'reference_only') {
-        references.add(strategy.strategyId)
-      } else if (!valid.has(strategy.strategyId)) return false
-    }
-    for (const wallet of data.wallets ?? [])
-      for (const id of wallet.strategies ?? [])
-        if (!references.has(id) && !valid.has(id)) return false
-  }
-  return ok
+  return true
 }
 
 export function docsAndRoadmapSync(root = '.') {
@@ -200,7 +153,7 @@ function checkRules() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   for (const [name, check] of [
     ['Secret hygiene', hygiene], ['Chain config integrity', chains],
-    ['Strategy isolation', strategies], ['Rules config', checkRules],
+    ['TypeScript-only modules', typescriptOnly], ['Rules config', checkRules],
     ["Docs & Roadmap sync", docsGate], ["Module size & readability", moduleSizeAndReadability],
     ["Archive boundary", archiveBoundary], ["Live-config-independent tests", liveConfigIndependentTests],
   ] as const) {

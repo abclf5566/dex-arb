@@ -7,22 +7,14 @@ import { runLocal } from './runLocal.ts'
 import { withTempDir } from './tempDir.ts'
 
 const marker = '// COMPAT(until=b2eb705 not retained)'
-const shims = {
-  'scripts/verify-hard-gates.ts': 'const retiredStrategies = new Set()',
-}
 
-test('only a retained COMPAT marker immediately above each shim passes', () => {
-  for (const [file, declaration] of Object.entries(shims)) {
-    const scan = (prefix: string) => scanProduction({ [file]: prefix + '\n' + declaration })
-    assert.deepEqual(compatMarkers(scan(marker), ['b2eb705']), [])
-    assert.match(compatMarkers(scan(marker), ['cd2f828']).join(), /no longer retained/)
-    for (const prefix of ['', marker + '\n', marker + '\n// another comment']) {
-      assert.match(compatMarkers(scan(prefix), ['b2eb705']).join(), /missing COMPAT/)
-    }
-  }
+test('COMPAT markers require a retained release', () => {
+  const scan = scanProduction({ 'scripts/example.ts': marker })
+  assert.deepEqual(compatMarkers(scan, ['b2eb705']), [])
+  assert.match(compatMarkers(scan, ['cd2f828']).join(), /no longer retained/)
 })
 
-test('malformed markers fail outside known shims too', () => {
+test('malformed COMPAT markers fail', () => {
   const scan = scanProduction({ 'scripts/example.ts': marker.replace('until=', 'until: ') })
   assert.match(compatMarkers(scan, ['b2eb705']).join(), /malformed COMPAT/)
 })

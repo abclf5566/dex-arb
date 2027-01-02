@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "ledgerReasonNote": "① 帳本直接記錄原始錯誤碼或遮罩後的訊息。舊帳讀取時還原原因，保留對帳明細。新增文件路徑檢查。",
   "batchZNote": "Z：移除選額比較日誌，保留報價排名。延遲明細每十輪取一輪，慢輪、異常與復原事件保留。",
-  "deadCodeBatch6Note": "第六批：移除未用的型別轉出、USDC 常數與 --recipient 參數，保留 USDC 排除規則。",
+  "deadCodeBatch6Note": "B2 已移除停用策略的相容檢查與未使用的策略外掛介面；走廊共用的淨利計算、代幣正規化與 Aftermath 客戶端保留。",
   "deadCodeDefenseNote": "K：Knip 檢查死碼，COMPAT 標記綁定保留版本，檢查未讀設定鍵，部署與手動 CLI 以 cli_invoked 記錄啟動。",
   "updatedAt": "2027-01-02",
   "rules": {

@@ -1,9 +1,10 @@
 import { walkOrderbookBuyQuote, walkOrderbookSellBase } from '../src/core/orderbook.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import * as arb from '../src/strategies/kucoin-sui-arb/index.ts'
-import { validateStrategyModule } from '../src/strategies/contract.ts'
+import * as tokens from '../src/strategies/kucoin-sui-arb/tokens.ts'
+import * as calculator from '../src/strategies/kucoin-sui-arb/calculator.ts'
 
+const arb = { ...tokens, ...calculator }
 const target = arb.KUCOIN_SUI_TARGETS[0]
 const chain = {
   chainId: 'SUI',
@@ -20,9 +21,7 @@ const input = { token: 'NAVX', gate, tradeSizeUsd: 100, suiPriceUsd: 2, tokenOut
   suiBuybackTakerFeeBps: 0, suiWithdrawalFeeSui: 0 }
 function near(actual: number, expected: number) { assert.ok(Math.abs(actual - expected) < 1e-8, actual + ' vs ' + expected) }
 
-test('alert only and canonical gates', () => {
-  assert.deepEqual(validateStrategyModule(arb, 'kucoin-sui-arb'), { ok: true, errors: [] })
-  assert.equal(arb.liveTradingEnabled, false)
+test('canonical gates', () => {
   assert.ok(arb.canonicalCoinTypeMatches('0x2::sui::SUI', arb.SUI_TOKEN.coinType))
   assert.ok(!arb.canonicalCoinTypeMatches('bad', 'bad'))
   for (const t of arb.KUCOIN_SUI_TARGETS) assert.equal(arb.normalizeSuiCoinType(t.coinType), t.coinType)

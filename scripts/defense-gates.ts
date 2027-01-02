@@ -3,10 +3,6 @@ import { join } from 'node:path'
 import { parseSync, Visitor } from 'oxc-parser'
 import exceptions from './config-key-allowlist.json' with { type: 'json' }
 
-const shims = new Map([
-  ['scripts/verify-hard-gates.ts', 'retiredStrategies'],
-])
-
 export function scanProduction(sources: Record<string, string>) {
   const names = new Set<string>()
   const markers = new Map<string, string>()
@@ -28,21 +24,14 @@ export function scanProduction(sources: Record<string, string>) {
       continue
     }
     const { program, comments } = parseSync(file, source)
-    const lineAt = (offset: number) => source.slice(0, offset).split('\n').length
     for (const comment of comments) {
       if (!/\bCOMPAT\b/.test(comment.value)) continue
-      const line = lineAt(comment.start)
+      const line = source.slice(0, comment.start).split('\n').length
       recordMarker(source.split(/\r?\n/)[line - 1], line)
-    }
-    const shim = shims.get(file)
-    function checkShim(name: string | undefined, start: number) {
-      if (shim && name === shim && !markers.has(file + ':' + (lineAt(start) - 1))) errors.push(file + ' missing COMPAT marker for ' + shim)
     }
     new Visitor({
       Identifier(node) { names.add(node.name) },
       Literal(node) { if (typeof node.value === 'string') names.add(node.value) },
-      FunctionDeclaration(node) { checkShim(node.id?.name, node.start) },
-      VariableDeclarator(node) { if (node.id.type === 'Identifier') checkShim(node.id.name, node.start) },
     }).visit(program)
   }
   return { names, markers, errors }

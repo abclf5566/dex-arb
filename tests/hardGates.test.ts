@@ -1,30 +1,7 @@
 import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { validateStrategyModule } from '../src/strategies/contract.ts'
-import { scanTextForSecrets } from '../scripts/verify-hard-gates.ts'
-
-const valid = { baseAsset: { symbol: 'A', decimals: 0 }, status: 'active', pairs: [{}], tradeSizes: [1], ptbFundingSource: 'coin_object', evaluate() {}, buildArbitragePtb() {}, buildPtbSpec() {}, id: 'test-1', chain: 'sui', dexes: ['dex'], dryRunQuote() {}, buildPlan() {} }
-
-test('valid strategy', () => {
-  assert.deepEqual(validateStrategyModule(valid, valid.id), { ok: true, errors: [] })
-})
-
-for (const [name, mod, folder = valid.id] of [
-  ['folder mismatch', valid, 'other'],
-  ['missing dryRunQuote', { ...valid, dryRunQuote: undefined }],
-  ['missing buildPlan', { ...valid, buildPlan: undefined }],
-  ['invalid chain', { ...valid, chain: 'other' }],
-  ['invalid id', { ...valid, id: 'Test_1' }, 'Test_1'],
-  ['empty dexes', { ...valid, dexes: [] }],
-  ['null module', null],
-] as const) {
-  test(name, () => {
-    const result = validateStrategyModule(mod, folder)
-    assert.equal(result.ok, false)
-    assert.ok(result.errors.length)
-  })
-}
+import { scanTextForSecrets, typescriptOnly } from '../scripts/verify-hard-gates.ts'
 
 const hex = '0x' + 'a'.repeat(64)
 for (const [rule, sample] of [
@@ -50,44 +27,18 @@ test('public addresses and safe logs', () => {
 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { strategies } from '../scripts/verify-hard-gates.ts'
 
-test('strict Sui requirements and numeric bounds', () => {
-  for (const patch of [
-    { baseAsset: { symbol: 'A', decimals: 256 } }, { status: ' ' }, { pairs: [] },
-    { tradeSizes: [Infinity] }, { tradeSizes: [0] }, { ptbFundingSource: 'other' },
-    { evaluate: undefined }, { buildPtbSpec: undefined }, { buildArbitragePtb: undefined }
-  ]) assert.equal(validateStrategyModule({ ...valid, ...patch }, valid.id).ok, false)
-})
-
-test('gate requires plugins, wallet coverage and TypeScript-only trees', async t => {
-  const root = withTempDir('strategy-', t)
-  for (const dir of ['src/strategies', 'tests', 'scripts', 'config'])
-    mkdirSync(join(root, dir), { recursive: true })
-  const wallet = (name: string, status: string) => writeFileSync(join(root, 'config', name + '.json'),
-    JSON.stringify({ strategies: [{ strategyId: 'missing', status }] }))
-  wallet('wallets.example', 'reference_only')
-  assert.equal(await strategies(root), false)
-  const plugin = { id: 'kucoin-sui-arb' }
-  const folder = join(root, 'src/strategies', plugin.id)
-  mkdirSync(folder)
-  const url = new URL('../src/strategies/' + plugin.id + '/index.ts', import.meta.url)
-  writeFileSync(join(folder, 'index.ts'), 'export * from ' + JSON.stringify(url.href))
-  assert.equal(await strategies(root), true)
-  for (const dir of ['src', 'tests', 'scripts']) {
+test('TypeScript-only gate rejects .mjs in src, tests and scripts', async t => {
+  const root = withTempDir('typescript-', t)
+  const dirs = ['src', 'tests', 'scripts']
+  for (const dir of dirs) mkdirSync(join(root, dir))
+  assert.equal(await typescriptOnly(root), true)
+  for (const dir of dirs) {
     const file = join(root, dir, 'legacy.mjs')
     writeFileSync(file, '')
-    assert.equal(await strategies(root), false)
+    assert.equal(await typescriptOnly(root), false)
     rmSync(file)
   }
-  wallet('wallets.example', 'paused')
-  assert.equal(await strategies(root), false)
-  wallet('wallets.example', 'reference_only')
-  wallet('wallets', 'reference_only')
-  assert.equal(await strategies(root), false)
-  writeFileSync(join(root, 'config', 'wallets.json'), JSON.stringify({
-    strategies: [{ strategyId: 'sui-ptb-sui-base', status: 'active_small_test' }], wallets: [{ strategies: ['sui-ptb-usdc-base'] }] }))
-  assert.equal(await strategies(root), true)
 })
 
 import { docsAndRoadmapSync, docsGate, moduleSizeAndReadability, archiveBoundary, liveConfigIndependentTests } from '../scripts/verify-hard-gates.ts'
