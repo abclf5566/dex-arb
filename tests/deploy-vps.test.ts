@@ -205,7 +205,33 @@ function host(t:TestContext){
     return {...f,bundle,state,io,deploy,target:join(root,'releases/ccccccc')}
 }
 
-test('deploy validates shared inputs, links six paths and switches atomically',t=>{
+test('prepare leaves activation to deploy and both reuse the prepared release',t=>{
+    const {root,old,current,target,shared,bundle,state,io,deploy}=host(t)
+    const prepare=()=>remoteDeploy('prepare','ccccccc',bundle,{VPS_APP_ROOT:root},io)
+    writeFileSync(join(bundle,'REPLAY_HISTORY.json'),JSON.stringify({sha}))
+    prepare()
+    for(const file of [wallet,rules,executor,'ledger','.env'])
+        assert.equal(readlinkSync(join(target,file)),join(shared,file===executor?bot:file))
+    assert.equal(readlinkSync(join(target,'node_modules')),sharedModules(shared,'{}'))
+    assert.equal(readFileSync(join(target,'RELEASE_SHA'),'utf8').trim(),sha)
+    for(const file of ['REPLAY_HISTORY.json','CHECK_PROOF.json'])
+        assert.deepEqual(readFileSync(join(target,file)),readFileSync(join(bundle,file)))
+    const marker=join(target,'marker')
+    writeFileSync(marker,'keep')
+    prepare()
+    assert.equal(state.logs.at(-1),'Prepared release '+target)
+    assert.equal(readlinkSync(current),old)
+    assert.ok(!existsSync(join(root,'previous')))
+    assert.ok(!state.calls.some(c=>/systemctl|journalctl|curl/.test(c)))
+    deploy()
+    assert.equal(readlinkSync(current),target)
+    assert.ok(existsSync(marker))
+    assert.equal(state.logs.filter(l=>l==='Reusing existing release '+target).length,2)
+    prepare()
+    assert.deepEqual(state.logs.slice(-2),['Reusing existing release '+target,'Prepared release '+target])
+})
+
+test('deploy validates shared inputs and switches atomically',t=>{
     const {shared,old,current,target,root,state,deploy}=host(t)
     for(const file of ['.env',wallet,rules,bot,'ledger']){
         const path=join(shared,file)
@@ -224,14 +250,9 @@ test('deploy validates shared inputs, links six paths and switches atomically',t
     assert.equal(readlinkSync(current),old)
     deploy()
     assert.equal(readlinkSync(current),target)
-    assert.ok(state.logs.includes('Retained releases match: aaaaaaa,ccccccc'))
+    assert.ok(state.logs.includes('Retained releases: 2'))
     assert.equal(readlinkSync(join(root,'previous')),old)
     assert.ok(lstatSync(join(target,'config/chains.json')).isFile())
-    for(const file of [wallet,rules,executor,'ledger','.env'])
-        assert.equal(readlinkSync(join(target,file)),join(shared,file===executor?bot:file))
-    assert.equal(readlinkSync(join(target,'node_modules')),sharedModules(shared,'{}'))
-    assert.equal(readFileSync(join(target,'RELEASE_SHA'),'utf8').trim(),sha)
-    assert.ok(existsSync(join(target,'CHECK_PROOF.json')))
     assert.ok(state.calls.includes('npm ci --omit=dev --no-audit --no-fund'))
     assert.ok(!state.calls.some(c=>c.includes('enable')))
     assert.ok(state.calls.includes('sudo systemctl start dex-arb-dashboard.service'))
@@ -576,12 +597,17 @@ test('the local deploy bundle includes replay history for the archived SHA',t=>{
     const commit=git('rev-parse','HEAD')
     put('tracked','v2')
     git('commit','-qam','new release')
-    put('ssh','#!/bin/sh\ntar -xOf - ./REPLAY_HISTORY.json > "$HOME/history"')
-    const result=run()
-    assert.equal(result.status,0,result.stderr)
-    const history=JSON.parse(log('history'))
-    assert.equal(history.sha,git('rev-parse','HEAD'))
-    const [entry]=history.corridors['x-sui']
-    assert.equal(entry.commit,commit)
-    assert.deepEqual(entry.changed,['tracked'])
+    for(const flag of ['--dry-run','--dry-run-local','--rollback','--status'])
+        assert.match(run('--prepare-only',flag).stderr,/Invalid arguments/)
+    put('ssh','#!/bin/sh\necho "$2" > "$HOME/command"\ntar -xOf - ./REPLAY_HISTORY.json > "$HOME/history"')
+    for(const mode of ['deploy','prepare']){
+        const result=mode==='deploy'?run():run('--prepare-only',git('rev-parse','HEAD'))
+        assert.equal(result.status,0,result.stderr)
+        assert.ok(log('command').includes('deploy-remote.ts '+mode+' '+git('rev-parse','--short=7','HEAD')))
+        const history=JSON.parse(log('history'))
+        assert.equal(history.sha,git('rev-parse','HEAD'))
+        const [entry]=history.corridors['x-sui']
+        assert.equal(entry.commit,commit)
+        assert.deepEqual(entry.changed,['tracked'])
+    }
 })

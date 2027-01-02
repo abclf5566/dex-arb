@@ -16,6 +16,7 @@ ref=
 die() { echo "$*" >&2; exit 1; }
 [[ $host =~ ^[a-zA-Z0-9._@-]+$ && $host != -* ]] || die "Invalid VPS_SSH_HOST"
 case ${1:-} in
+    --prepare-only) mode=prepare; shift ;;
     --status) mode=status; shift ;;
     --rollback) mode=rollback; shift ;;
 esac
@@ -51,7 +52,7 @@ mkdir -p "$bundle/helper/config/corridors"
 cp "$here"/config/corridors/*.json "$bundle/helper/config/corridors/"
 (cd "$bundle/helper" && node --input-type=module -e 'import { expectedScanned } from "./src/ops/deployStage.ts"; console.log(JSON.stringify(expectedScanned))') >"$bundle/expected-scanned.json"
 
-if [[ $mode == deploy ]]; then
+if [[ $mode != rollback ]]; then
     git diff --quiet && git diff --cached --quiet || die "Dirty tracked tree. Commit or restore changes first."
     FULL_SHA=$(git rev-parse --verify "${ref:-HEAD}^{commit}")
     [[ $FULL_SHA == "$(git rev-parse HEAD)" ]] || die "Check out the target commit first"
@@ -70,7 +71,7 @@ Wait for idle (no open tradeId, no recent scan_deferred_active_trade, a fresh wa
 Point $root/previous at the old release, atomically swap $root/current, restart $service
 Verify PID, ActiveState, NRestarts, cwd, 3+ healthy watch_tick rounds per corridor and the dashboard service
 On failure automatic rollback, leaving $root/previous on the failed release
-Keep newest N (config/retained-releases.json), current, previous and dependencies. Report Tokyo differences.
+Keep newest N (config/retained-releases.json), current, previous and dependencies. Report retained count.
 Then check the public dashboard commit (warning only)
 Default EXPECTED_SCANNED: $(tr -d ' \n' <"$bundle/expected-scanned.json")
 Settings: $settings

@@ -35,7 +35,7 @@
     },
     {
       "id": "RM-039",
-      "title": "部署四所 Path 2 兩段交易，將閉環帳本由 /tmp 複製到 /opt/dex-arb/shared/ledger/closed-loop/；從東京 WATCH_ARGS 移除 --atomic-deposit-ptb，並完成每所第一筆實盤 Path 2 的驗證",
+      "title": "部署四所 Path 2 兩段交易，將閉環帳本由 /tmp 複製到 /opt/dex-arb/shared/ledger/closed-loop/；從東京 WATCH_ARGS 移除 --atomic-deposit-ptb，並完成每所第一筆實盤 Path 2 的驗證；部署工具已支援 --prepare-only，保留版本只比對數量",
       "status": "in_progress",
       "adapterRevisionExemptions": [
         {

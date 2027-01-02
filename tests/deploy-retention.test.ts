@@ -5,10 +5,10 @@ import test from 'node:test'
 import { retentionPlan } from '../src/ops/deployReuse.ts'
 import { withTempDir } from './tempDir.ts'
 
-test('retain newest N plus both pointers, preserve caches and report the actual Tokyo difference', t => {
+test('count newest N while preserving pointers, legacy dependencies and shared caches', t => {
     const root = withTempDir('retention-', t)
     const releases = join(root, 'releases')
-    const ids = ['aaaaaaa', 'bbbbbbb', 'ccccccc', 'ddddddd', 'eeeeeee']
+    const ids = ['aaaaaaa', 'bbbbbbb', 'ccccccc', '1111111', 'ddddddd', 'eeeeeee']
     const [current, previous] = ['current', 'previous'].map(name => join(root, name))
     for (const [i, id] of ids.entries()) {
         const dir = join(releases, id)
@@ -22,7 +22,7 @@ test('retain newest N plus both pointers, preserve caches and report the actual 
     symlinkSync('releases/bbbbbbb', previous)
     const cache = join(root, 'shared/node_modules', '1'.repeat(64))
     mkdirSync(cache, { recursive: true })
-    for (const id of ids) symlinkSync(cache, join(releases, id, 'node_modules'))
+    for (const id of ids) symlinkSync(id === 'eeeeeee' ? '../1111111/node_modules' : cache, join(releases, id, 'node_modules'))
     symlinkSync(cache, join(releases, 'fffffff'))
     mkdirSync(join(releases, 'unmanaged'))
     const policy = join(app, 'config/retained-releases.json')
@@ -34,8 +34,8 @@ test('retain newest N plus both pointers, preserve caches and report the actual 
     const original = '["ddddddd","9999999"]'
     writeFileSync(policy, original)
     plan()()
-    assert.deepEqual(readdirSync(releases).sort(), ['aaaaaaa','bbbbbbb','ddddddd','eeeeeee','fffffff','unmanaged'])
-    assert.equal(realpathSync(join(current, 'node_modules')), realpathSync(cache))
+    assert.deepEqual(readdirSync(releases).sort(), ['1111111','aaaaaaa','bbbbbbb','ddddddd','eeeeeee','fffffff','unmanaged'])
+    assert.equal(realpathSync(join(releases, 'eeeeeee/node_modules')), realpathSync(cache))
     assert.equal(readFileSync(policy, 'utf8'), original)
-    assert.match(logs.at(-1)!, /repo-only=\["9999999"\] Tokyo-only=\["aaaaaaa","bbbbbbb","eeeeeee"\]/)
+    assert.deepEqual(logs, ['Pruned release ccccccc', 'Retained releases: 2'])
 })

@@ -26,7 +26,7 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
         let target = join(releases, ref)
         let reused = false
         let retain: (() => void) | undefined
-        if (mode === 'deploy') {
+        if (mode === 'deploy' || mode === 'prepare') {
             const sha = file('sha').trim(), proof = file('CHECK_PROOF.json')
             checkRelease(sha, proof, ref)
             const history = file('REPLAY_HISTORY.json')
@@ -61,6 +61,7 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
                 writeFileSync(join(app, 'RELEASE_SHA'), sha + '\n')
                 renameSync(app, target)
             }
+            if (mode === 'prepare') return io.log('Prepared release ' + target)
         } else if (!ref) target = real(previous)
         else {
             const hits = readdirSync(releases).filter(d => d.startsWith(ref) || ref.startsWith(d))

@@ -115,7 +115,8 @@ export function retentionPlan(app: string, releases: string, current: string, pr
             const marker = stat(join(dir, 'RELEASE_SHA'))
             return { id, time: marker?.isFile() ? marker.mtimeMs : lstatSync(dir).mtimeMs }
         }).sort((a, b) => b.time - a.time || a.id.localeCompare(b.id))
-        const keep = new Set(ordered.slice(0, repo.length).map(r => r.id))
+        const newest = new Set(ordered.slice(0, repo.length).map(r => r.id))
+        const keep = new Set(newest)
         for (const link of [current, previous]) {
             if (!stat(link)) continue
             const active = realpathSync(link)
@@ -134,10 +135,7 @@ export function retentionPlan(app: string, releases: string, current: string, pr
             rmSync(join(root, id), { recursive: true })
             log('Pruned release ' + id)
         }
-        const host = list().sort()
-        const missing = repo.filter(id => !host.includes(id)), extra = host.filter(id => !repo.includes(id))
-        if (missing.length || extra.length)
-            log('WARNING retained releases mismatch: repo-only=' + JSON.stringify(missing) + ' Tokyo-only=' + JSON.stringify(extra))
-        else log('Retained releases match: ' + host.join(','))
+        const count = list().filter(id => newest.has(id) || !keep.has(id)).length
+        log((count > repo.length ? 'WARNING ' : '') + 'Retained releases: ' + count)
     }
 }

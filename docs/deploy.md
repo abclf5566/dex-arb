@@ -16,7 +16,8 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 多走廊隔 3 秒啟動，逾時 60 秒（單所 30 秒），可設 `--tick-timeout-sec 90`。KuCoin 回充用 `--return-sui-to-cex`。
 
-`scripts/deploy-vps.sh` 支援 `[<sha>]`、`--dry-run`、`--dry-run-local`、`--status`、`--rollback [<sha>] [--force]`。
+`scripts/deploy-vps.sh` 支援 `[<sha>]`、`--prepare-only [<sha>]`、`--dry-run`、`--dry-run-local`、`--status`、`--rollback [<sha>] [--force]`。
+`--prepare-only` 印出預備版本路徑供 replay 使用，再以相同 SHA 執行一般部署即可切換。
 `--dry-run` 回 0 仍須看報告。
 
 | 變數 | 預設 |
@@ -37,7 +38,7 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 部署時驗證封存檔、重用版本、依賴快取與共用設定連結（`tests/deploy-vps.test.ts`）。
 
-根目錄 `/opt/dex-arb/`。清理後列出僅倉庫、僅東京有的版本，不改清單。
+根目錄 `/opt/dex-arb/`。清理後只在保留數量超過清單長度時警告，額外保留的 current、previous 和依賴版本不計入。
 
 | 版本內路徑 | 連結目標 |
 | --- | --- |
