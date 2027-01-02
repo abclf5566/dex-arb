@@ -4,10 +4,9 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { closeSync,openSync,readFileSync,rmSync,writeFileSync } from 'node:fs'
 import { setImmediate as nextBatch } from 'node:timers/promises'
-import { primary,corridorFor } from '../src/adapters/index.ts'
+import { primary } from '../src/adapters/index.ts'
 import { latencyLogger,latencyTick } from '../src/core/latencyLog.ts'
 import { loadRecords } from '../src/core/ledger.ts'
-import { coordinator } from '../src/execution/corridor/coordinator.ts'
 import { executePath1 } from '../src/execution/corridor/engine.ts'
 import { readBalance } from '../src/execution/corridor/suiChecks.ts'
 import { runWatchLoop,type WatchDeps } from '../src/execution/corridor/watch.ts'
@@ -49,54 +48,49 @@ test('concurrent request counters preserve fetch promise and errors',async t=>{
     assert.deepEqual(b.counters,{aftermath429:0,aftermath5xx:0,aftermathTimeout:1,graphql429:0,graphql5xx:1,graphqlTimeout:0})
 })
 
-async function run(routed:boolean,blocked:boolean,enabled:boolean) {
+async function run(blocked:boolean,enabled:boolean) {
     const dir=makeTempDir('r0-')
     const lines:string[]=[], calls:string[]=[]
-    const router=routed?coordinator(2):undefined
-    const profiles=routed?[primary,corridorFor('gate')]:[primary]
     const latency=enabled?latencyLogger(line=>lines.push(line)):false
     try {
-        const records=await Promise.all(profiles.map(async corridor=>{
-            const main=corridor===primary, target=KUCOIN_SUI_TARGETS[main?0:3]
-            const ledgerPath=dir+'/'+corridor.id
-            const deps:WatchDeps={
-                corridor,router,latency,log:()=>{},discoverTargets:async()=>[target],
-                publicClients:{
-                    fetchKucoinCurrencySui:async()=>({chainId:'sui',contractAddress:target.coinType,isDepositEnabled:true,
-                        isWithdrawEnabled:true,withdrawalMinFee:'1',withdrawalMinSize:'2'}),
-                    fetchKucoinSymbol:async()=>({enableTrading:true,feeCategory:1,baseIncrement:'0.000001'}),
-                    fetchKucoinOrderbook:async()=>({asks:[[1,10000]],bids:[[1,10000]]}),
-                    fetchKucoinMidPrice:async()=>1,
-                    fetchAftermathQuote:async(_from,_to,n)=>({coinOutRaw:n*(main?120n:95n)/100n,protocols:['Momentum']})
-                },
-                executePath1:(request,options)=>{
-                    assert.ok(main)
-                    calls.push([corridor.id,request.symbol,request.usd,request.dryRun].join('/'))
-                    if (!blocked) return executePath1(request,options)
-                    return executePath1(request,{...options,publicClients:{...options?.publicClients,
-                        fetchAftermathQuote:async(_from,_to,n)=>({coinOutRaw:n/2n,protocols:['Momentum']})}})
-                }
+        const corridor=primary
+        const target=KUCOIN_SUI_TARGETS[0]
+        const ledgerPath=dir+'/'+corridor.id
+        const deps:WatchDeps={
+            corridor,latency,log:()=>{},discoverTargets:async()=>[target],
+            publicClients:{
+                fetchKucoinCurrencySui:async()=>({chainId:'sui',contractAddress:target.coinType,isDepositEnabled:true,
+                    isWithdrawEnabled:true,withdrawalMinFee:'1',withdrawalMinSize:'2'}),
+                fetchKucoinSymbol:async()=>({enableTrading:true,feeCategory:1,baseIncrement:'0.000001'}),
+                fetchKucoinOrderbook:async()=>({asks:[[1,10000]],bids:[[1,10000]]}),
+                fetchKucoinMidPrice:async()=>1,
+                fetchAftermathQuote:async(_from,_to,n)=>({coinOutRaw:n*120n/100n,protocols:['Momentum']})
+            },
+            executePath1:(request,options)=>{
+                calls.push([corridor.id,request.symbol,request.usd,request.dryRun].join('/'))
+                if (!blocked) return executePath1(request,options)
+                return executePath1(request,{...options,publicClients:{...options?.publicClients,
+                    fetchAftermathQuote:async(_from,_to,n)=>({coinOutRaw:n/2n,protocols:['Momentum']})}})
             }
-            await runWatchLoop({usd:50,paths:[1],minEdgeBps:50,maxSlippageBps:50,live:false,
-                disableCircuitBreaker:false,ledgerPath,maxTicks:1},deps)
-            return loadRecords(ledgerPath).map(({state,reason})=>({state,reason}))
-        }))
+        }
+        await runWatchLoop({usd:50,paths:[1],minEdgeBps:50,maxSlippageBps:50,live:false,
+            disableCircuitBreaker:false,ledgerPath,maxTicks:1},deps)
+        const records=loadRecords(ledgerPath).map(({state,reason})=>({state,reason}))
         await nextBatch()
         return {decisions:{calls,records},events:lines.map(line=>JSON.parse(line))}
     } finally { rmSync(dir,{recursive:true,force:true}) }
 }
 
-for (const routed of [true,false]) for (const blocked of [true,false]) {
-    test(`watch routed=${routed} blocked=${blocked} preserves decisions`,async()=>{
-        const {decisions,events}=await run(routed,blocked,true)
-        assert.deepEqual(decisions,(await run(routed,blocked,false)).decisions)
+for (const blocked of [true,false]) {
+    test(`watch blocked=${blocked} preserves decisions`,async()=>{
+        const {decisions,events}=await run(blocked,true)
+        assert.deepEqual(decisions,(await run(blocked,false)).decisions)
         assert.equal(decisions.calls.length,1)
         const rows=(name:string)=>events.filter(row=>row.event==='latency_'+name)
-        const count=routed?2:1
-        assert.equal(rows('quote').length,count)
-        assert.equal(rows('tick').length,count)
-        assert.equal(rows('dispatch').length,routed?2:0)
-        assert.equal(rows('coordinator').length,routed?2:0)
+        assert.equal(rows('quote').length,1)
+        assert.equal(rows('tick').length,1)
+        assert.equal(rows('dispatch').length,1)
+        assert.equal(rows('coordinator').length,1)
         for (const tick of rows('tick')) {
             assert.equal(tick.tickId,tick.corridor+':1')
             assert.ok(tick.tickStartedAt>0 && tick.durationMs>=0)
@@ -107,14 +101,12 @@ for (const routed of [true,false]) for (const blocked of [true,false]) {
             assert.ok(same.every(row=>row.venue===tick.venue))
             const quote=same.find(row=>row.event==='latency_quote')
             assert.ok(quote.asset && quote.symbol && quote.path===1 && Number.isFinite(quote.edgeBps) && quote.usd>0)
-            if (routed) {
-                const dispatch=same.find(row=>row.event==='latency_dispatch')
-                const comparison=same.find(row=>row.event==='latency_coordinator')
-                assert.equal(dispatch.assets,1)
-                assert.equal(comparison.submittedAt,dispatch.submittedAt)
-                assert.equal(comparison.coordinatorWaitMs,comparison.coordinatorStartedAt-dispatch.submittedAt)
-                assert.equal(comparison.batchVenues.length,2)
-            }
+            const dispatch=same.find(row=>row.event==='latency_dispatch')
+            const comparison=same.find(row=>row.event==='latency_coordinator')
+            assert.equal(dispatch.assets,1)
+            assert.equal(comparison.submittedAt,dispatch.submittedAt)
+            assert.equal(comparison.coordinatorWaitMs,comparison.coordinatorStartedAt-dispatch.submittedAt)
+            assert.equal(comparison.batchVenues.length,1)
         }
         assert.equal(rows('requote').length,1)
         const [leg]=rows('requote'), quote=rows('quote').find(q=>q.venue===primary.exchange)
@@ -125,7 +117,7 @@ for (const routed of [true,false]) for (const blocked of [true,false]) {
         if (blocked) assert.equal(leg.plannedAt,null)
         else {
             assert.ok(leg.plannedAt>=leg.requoteAt)
-            assert.equal(decisions.records[0][0].state,'planned')
+            assert.equal(decisions.records[0].state,'planned')
         }
     })
 }

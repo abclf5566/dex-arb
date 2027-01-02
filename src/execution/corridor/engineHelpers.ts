@@ -1,7 +1,7 @@
 import { outcomeRecord } from '../../core/outcome.ts'
 import { accountTotal } from '../../cex/baseExchange.ts'
 import type { ExchangePort } from '../../core/ports.ts'
-import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
+import { normalizeSuiHexAddress } from '../../core/walletAddress.ts'
 import { decimal, raw } from './amounts.ts'
 import { ExchangeError, redactErrorMessage } from '../../cex/errors.ts'
 import { isRateLimitError, rateLimitBackoffMs, defaultSleep } from '../../cex/rateLimiter.ts';

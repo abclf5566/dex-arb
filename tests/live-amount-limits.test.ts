@@ -1,5 +1,5 @@
 import { withTempDir } from './tempDir.ts'
-import type { LedgerRecord } from '../src/execution/corridor/types.ts'
+import type { LedgerRecord } from '../src/core/ledger.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'

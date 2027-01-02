@@ -2,7 +2,7 @@ import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { unwindSwap } from './unwindSlippage.ts'
 import { isTransientPreSignError, withPreSignRetry } from './preSignRetry.ts'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Swap } from './types.ts'
+import type { Swap } from './suiChecks.ts'
 import { swapFillFromTxReceipt, type TxReceipt } from './suiChecks.ts'
 
 type UnwindPlan = Parameters<typeof unwindSwap>[0] & { quote: { protocols: string[]; poolId?: string } }

@@ -4,7 +4,6 @@ import { setImmediate } from 'node:timers/promises'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
 import { watchArgs } from '../scripts/watch.ts'
 import { createPriorityLimiter } from '../src/core/priorityLimiter.ts'
-import { coordinator } from '../src/execution/corridor/coordinator.ts'
 import { executePath1, executePath2 } from '../src/execution/corridor/engine.ts'
 import { createRoleSuiGraphql } from '../src/execution/corridor/suiClients.ts'
 import { createSuiAdapter, readBalance } from '../src/execution/corridor/suiSwapAdapter.ts'
@@ -15,7 +14,7 @@ import { first, second, fixture, owner, sui } from './closedLoopFixture.ts'
 const flag = '--exec-quote-timeout-ms'
 const invalid = /invalid_exec_quote_timeout/
 
-test('CLI rejects invalid execution deadlines before doing any work in either mode', async () => {
+test('CLI rejects invalid execution deadlines before doing any work with or without the compatibility flag', async () => {
     for (const mode of [[], ['--stream-dispatch']]) {
         for (const value of ['2999', '10001', '0', '-1', '', 'x', 'Infinity']) {
             await assert.rejects(runCli([...mode, flag, value]), invalid)
@@ -51,42 +50,38 @@ test('direct CLI passes the inclusive boundaries to both paths', async () => {
     }
 })
 
-for (const mode of ['legacy', 'routed', 'stream']) {
-    test(mode + ' watch keeps scan deadlines independent of execution', async t => {
-        const timeout = t.mock.method(AbortSignal, 'timeout')
-        t.mock.method(globalThis, 'fetch', async (_: string, init: RequestInit) => {
-            const amount = BigInt(JSON.parse(String(init.body)).coinInAmount.slice(0, -1))
-            return Response.json({ coinOut: { amount: String(amount * 6n / 10n) }, routes: [{ paths: [{ protocolName: 'Momentum' }] }] })
-        })
-        for (const custom of [undefined, 7300]) {
-            const { deps, args } = fixture(t)
-            const flags = custom ? [flag + '=' + custom] : []
-            if (mode === 'stream') flags.push('--stream-dispatch')
-            const calls: Parameters<typeof fetchAftermathQuote>[] = []
-            let scans = 0
-            timeout.mock.resetCalls()
-            const result = await runCli(watchArgs([...flags, '--paths', '1', '--usd', '5', '--max-ticks', '1']).concat(args), {
-                latency: false, log: () => {}, discoverTargets: async () => [first.target],
-                router: mode === 'routed' ? coordinator(1) : undefined,
-                publicClients: { ...deps.publicClients, fetchAftermathQuote: (...params) => {
-                    calls.push(params)
-                    return fetchAftermathQuote(...params)
-                } },
-                executePath1: (request, options) => {
-                    scans = calls.length
-                    return executePath1(request, { ...options, kucoin: deps.kucoin })
-                }
-            })
-            assert.ok('trades' in result && result.trades === 1)
-            assert.ok(scans > 0)
-            const scanMs = mode === 'stream' ? 3500 : 10000
-            assert.ok(calls.slice(0, scans).every(a => mode === 'stream' ? a[3]?.timeoutMs === scanMs : a.length === 3))
-            assert.equal(calls[scans][3]?.timeoutMs, custom ?? 5000)
-            assert.ok(calls[scans][3]?.signal instanceof AbortSignal)
-            assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [...Array(scans).fill(scanMs), custom ?? 5000])
-        }
+test('watch keeps scan deadlines independent of execution', async t => {
+    const timeout = t.mock.method(AbortSignal, 'timeout')
+    t.mock.method(globalThis, 'fetch', async (_: string, init: RequestInit) => {
+        const amount = BigInt(JSON.parse(String(init.body)).coinInAmount.slice(0, -1))
+        return Response.json({ coinOut: { amount: String(amount * 6n / 10n) }, routes: [{ paths: [{ protocolName: 'Momentum' }] }] })
     })
-}
+    for (const custom of [undefined, 7300]) {
+        const { deps, args } = fixture(t)
+        const flags = custom ? [flag + '=' + custom] : []
+        const calls: Parameters<typeof fetchAftermathQuote>[] = []
+        let scans = 0
+        timeout.mock.resetCalls()
+        const result = await runCli(watchArgs([...flags, '--paths', '1', '--usd', '5', '--max-ticks', '1']).concat(args), {
+            latency: false, log: () => {}, discoverTargets: async () => [first.target],
+            publicClients: { ...deps.publicClients, fetchAftermathQuote: (...params) => {
+                calls.push(params)
+                return fetchAftermathQuote(...params)
+            } },
+            executePath1: (request, options) => {
+                scans = calls.length
+                return executePath1(request, { ...options, kucoin: deps.kucoin })
+            }
+        })
+        assert.ok('trades' in result && result.trades === 1)
+        assert.ok(scans > 0)
+        const scanMs = 3500
+        assert.ok(calls.slice(0, scans).every(a => a[3]?.timeoutMs === scanMs))
+        assert.equal(calls[scans][3]?.timeoutMs, custom ?? 5000)
+        assert.ok(calls[scans][3]?.signal instanceof AbortSignal)
+        assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [...Array(scans).fill(scanMs), custom ?? 5000])
+    }
+})
 
 for (const stage of ['planning', 'unwind', 'initial simulation', 'final simulation']) {
     test(stage + ' aborts at the deadline and retries with a fresh route before signing', async t => {

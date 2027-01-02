@@ -40,7 +40,7 @@ test('LOFI 4z7G99 closes gas_only from signed effects with stream balance inject
         return e
     }
     const sign = t.mock.method(f.adapter, 'signAndExecute', async () => failed)
-    const result = await executePath2(request, { ...f.deps, streamDispatch: true, sharedWallet: true })
+    const result = await executePath2(request, { ...f.deps, sharedWallet: true })
     assert.equal(result.outcome, 'gas_only', JSON.stringify(result))
     assert.equal(result.state, 'aborted')
     assert.equal(result.reference, tx.digest)

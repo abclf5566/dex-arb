@@ -7,7 +7,7 @@ import { resumeChainSpend } from './resumeSpend.ts'
 import { normalizeSuiId } from './suiPtbBuilder.ts'
 import { verifyEffects, type TxReceipt } from './suiChecks.ts'
 import { executeSui } from './suiSwapAdapter.ts'
-import type { Effects, SuiAdapter, Swap } from './types.ts'
+import type { Effects, SuiAdapter, Swap } from './suiChecks.ts'
 
 type RecordFn = (state: LedgerRecord['state'], extra?: Partial<LedgerRecord>) => LedgerRecord
 type SwapResult = Awaited<ReturnType<typeof executeSui>>

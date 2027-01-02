@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { safeStringify } from "../../rules/validation.ts";
-import { loadWalletsConfig, verifyWalletAddressMatch } from "./walletKey.ts";
+import { loadWalletsConfig } from "../../core/walletAddress.ts";
+import { verifyWalletAddressMatch } from "./walletKey.ts";
 
 try {
   const { values, positionals } = parseArgs({ options: { wallet: { type: "string" } }, allowPositionals: true });

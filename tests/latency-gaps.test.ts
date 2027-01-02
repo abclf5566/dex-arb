@@ -140,7 +140,7 @@ test('later split trials share one timeout and preserve the original rejection o
 
 function stream(t:TestContext, limiter = createPriorityLimiter()) {
     const {ledgerPath,deps:{sui:backend}} = fixture(t)
-    const options:WatchOptions = {ledgerPath,live:false,disableCircuitBreaker:false,maxTicks:1,streamDispatch:true,
+    const options:WatchOptions = {ledgerPath,live:false,disableCircuitBreaker:false,maxTicks:1,
         paths:[1],usd:50,minEdgeBps:50,maxSlippageBps:50}
     const { sink, events } = capture()
     const slots:number[] = []
@@ -168,21 +168,18 @@ function mockAftermath(t:TestContext) {
         Response.json({coinOut:{amount:'120n'},routes:[{paths:[{protocolName:'Momentum'}]}]}))
 }
 
-for (const venue of venues) test(venue+' stream binds execution clients and legacy leaves the limiter idle', async t => {
-    const {options,deps,events,slots,limiter,backend} = stream(t)
+for (const venue of venues) test(venue+' stream binds execution clients', async t => {
+    const {options,deps,events,slots,backend} = stream(t)
     const fetch = mockAftermath(t)
-    const run = t.mock.method(limiter,'run')
     deps.corridor = corridorFor(venue)
     deps.createSuiAdapter = () => backend
     deps.executePath1 = async (request,ctx) => {
         const bound = session({...defaults,...ctx!.config},ctx!,1,request,true)
-        if (ctx!.streamDispatch) {
-            assert.equal(bound.backend,backend)
-            assert.ok(ctx!.balance)
-            fetch.mock.mockImplementationOnce(async () =>
-                Response.json({data:{address:{balance:{totalBalance:'123'}}}}))
-            assert.equal(await bound.chain.balance(defaults.whitelistedSuiAddress,asset),123n)
-        }
+        assert.equal(bound.backend,backend)
+        assert.ok(ctx!.balance)
+        fetch.mock.mockImplementationOnce(async () =>
+            Response.json({data:{address:{balance:{totalBalance:'123'}}}}))
+        assert.equal(await bound.chain.balance(defaults.whitelistedSuiAddress,asset),123n)
         await bound.marketData.fetchAftermathQuote(asset,sui,100n)
         return {tradeId:request.tradeId!,path:1,symbol:first.symbol,usd:request.usd,at:Date.now(),dryRun:true,state:'planned'}
     }
@@ -194,13 +191,6 @@ for (const venue of venues) test(venue+' stream binds execution clients and lega
         [venue,'exec_graphql',undefined],[venue,'requote_aftermath',undefined]
     ])
     assert.equal(typeof queue[0].waitMs,'number')
-
-    const calls = run.mock.callCount()
-    assert.equal((await runWatchLoop({...options,streamDispatch:false},deps)).trades,1)
-    assert.equal(run.mock.callCount(),calls)
-    assert.deepEqual(events('exec_queue'),queue)
-    assert.deepEqual(slots,venue === primary.exchange ? [1,0] : [1])
-    assert.equal(fetch.mock.callCount(),venue === primary.exchange ? 1 : 2)
 })
 
 async function boundRequotes(limiter:NonNullable<WatchDeps['limiter']>, fetchQuote:typeof clients.fetchAftermathQuote) {
@@ -211,7 +201,7 @@ async function boundRequotes(limiter:NonNullable<WatchDeps['limiter']>, fetchQuo
         const tick = latencyTick(corridor.id,venue,1,sink)
         const publicClients = market((from,to,amount,opts) => wrapAftermathQuote(
             signal => fetchQuote(from,to,amount,{...opts,signal}),limiter,'execution','requote_aftermath',asset,opts?.signal))
-        const bound = session(defaults,{corridor,streamDispatch:true,publicClients},1,first,true)
+        const bound = session(defaults,{corridor,publicClients},1,first,true)
         return () => tick.run(() => bound.marketData.fetchAftermathQuote(asset,sui,100n))
     })
     return {requotes,events}

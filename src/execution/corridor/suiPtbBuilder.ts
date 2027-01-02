@@ -1,5 +1,5 @@
 import { SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
-import type { Swap } from './types.ts';
+import type { Swap } from './suiChecks.ts'
 import {Transaction} from '@mysten/sui/transactions'
 import type { TransactionArgument } from '@mysten/sui/transactions'
 import {toBase64,fromBase64} from '@mysten/sui/utils'

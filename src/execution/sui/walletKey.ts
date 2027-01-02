@@ -4,7 +4,6 @@ import { Secp256k1Keypair } from "@mysten/sui/keypairs/secp256k1";
 import { Secp256r1Keypair } from "@mysten/sui/keypairs/secp256r1";
 
 import { normalizeSuiHexAddress, type SuiWalletConfig } from '../../core/walletAddress.ts'
-export { loadWalletsConfig, normalizeSuiHexAddress, type SuiWalletConfig } from '../../core/walletAddress.ts'
 
 type Env = Record<string, string | undefined>;
 

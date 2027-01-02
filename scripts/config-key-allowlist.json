@@ -31,7 +31,7 @@
   },
   {
     "file": "wallets.json",
-    "reason": "Operator policy notes and wallet verification metadata.",
-    "keys": ["updatedAt", "_securityNotice", "maxTestTradeUsdt", "lowGasPolicy", "addressVerifiedAt", "gasReserveSegregated"]
+    "reason": "Operator policy notes and wallet verification metadata. The retired strategies field may remain in the operator wallet file and is not read.",
+    "keys": ["updatedAt", "_securityNotice", "maxTestTradeUsdt", "lowGasPolicy", "addressVerifiedAt", "gasReserveSegregated", "strategies"]
   }
 ]

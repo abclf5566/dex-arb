@@ -24,7 +24,9 @@ import { SUI_GAS_BUFFER_MIST, swapMinOut, assertGasReserve, guard, verify } from
 import { loadRecords, clientOid, inFlight } from '../../core/ledger.ts';
 import { executeSui, pollReceipt, readTxReceipt } from './suiSwapAdapter.ts';
 import { assertSwapExcludesDeposit, path2Deposit, splitMetadata } from './path2Deposit.ts'
-import type { Effects, Path1Request, Path1Result, Path2Result, LedgerRecord, SuiAdapter } from './types.ts';
+import type { Path1Request, Path1Result, Path2Result } from './engineSetup.ts'
+import type { Effects, SuiAdapter } from './suiChecks.ts'
+import type { LedgerRecord } from '../../core/ledger.ts'
 export type { Dependencies }
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
     const setup = engineSetup(path, r, deps)

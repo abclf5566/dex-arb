@@ -225,7 +225,7 @@ test('watchStream passes a 3500 ms scanStream deadline and a 5000 ms execution r
             return from === sui ? { ...result, coinOutRaw: amount } : result
         } finally { active-- }
     })
-    const result = await runWatchLoop({ ...options(t), streamDispatch: true, scanQuoteTimeoutMs: 3500 }, {
+    const result = await runWatchLoop({ ...options(t), scanQuoteTimeoutMs: 3500 }, {
         publicClients, discoverTargets: async () => [first], latency: false, log: () => {},
         executePath2: async () => { throw Error('unexpected Path 2 execution') },
         executePath1: async ({ symbol, usd, tradeId }, deps) => {
@@ -239,30 +239,6 @@ test('watchStream passes a 3500 ms scanStream deadline and a 5000 ms execution r
     assert.ok(execution?.signal instanceof AbortSignal)
     assert.equal(execution.timeoutMs, 5000)
     assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [5000])
-})
-
-test('omitted and false stream flags preserve legacy sequential scans without quote overrides', async t => {
-    t.mock.timers.enable({ apis: ['Date'], now: 10000 })
-    const base = { ...options(t), minEdgeBps: 10000 }
-    async function run(overrides: Partial<WatchOptions>) {
-        const calls: Parameters<Quote>[] = [], logs: string[] = []
-        let active = 0, peak = 0
-        const publicClients = market(async (...args) => {
-            calls.push(args)
-            peak = Math.max(peak, ++active)
-            try { return await quote(...args) } finally { active-- }
-        })
-        const result = await runWatchLoop({ ...base, ...overrides }, {
-            publicClients, discoverTargets: async () => [first], latency: false, log: line => logs.push(line)
-        })
-        assert.equal(peak, 1)
-        assert.deepEqual(calls.map(([from]) => from), [first.coinType, sui])
-        assert.ok(calls.every(args => args.length === 3))
-        return { calls, result, logs }
-    }
-    const legacy = await run({})
-    assert.deepEqual(await run({ scanQuoteTimeoutMs: 3000 }), legacy)
-    assert.deepEqual(await run({ streamDispatch: false, scanQuoteTimeoutMs: 4000 }), legacy)
 })
 
 test('watch CLI validates Aftermath concurrency and scan timeout boundaries', async t => {

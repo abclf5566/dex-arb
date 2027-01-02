@@ -1,5 +1,5 @@
 {
-  "adapterRevision": 9,
+  "adapterRevision": 10,
   "id": "gate-sui",
   "exchange": "gate",
   "chain": "sui",

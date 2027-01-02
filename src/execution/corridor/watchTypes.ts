@@ -1,7 +1,6 @@
 import type { PriorityLimiter } from '../../core/priorityLimiter.ts'
 import type { streamCoordinator } from './streamCoordinator.ts'
 import type { Corridor } from '../../core/corridors.ts'
-import type { coordinator } from './coordinator.ts'
 import type * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import type { executePath1, executePath2 } from './engine.ts'
 import type { createSuiAdapter } from './suiSwapAdapter.ts'
@@ -33,7 +32,6 @@ export interface WatchOptions {
     proxyUrl?: string
     concurrency?:number
     tickTimeoutMs?:number
-    streamDispatch?: boolean
     aftermathConcurrency?: number
     scanQuoteTimeoutMs?: number
     execQuoteTimeoutMs?: number
@@ -57,7 +55,6 @@ export interface WatchOptions {
 export interface WatchDeps {
     execQuoteTimeoutMs?: number
     latency?: false | ReturnType<typeof import('../../core/latencyLog.ts').latencyLogger>
-    router?: ReturnType<typeof coordinator>
     streamRouter?: ReturnType<typeof streamCoordinator>
     limiter?: PriorityLimiter
     returnSuiToCex?: boolean

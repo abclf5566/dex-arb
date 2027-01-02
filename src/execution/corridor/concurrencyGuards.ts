@@ -1,5 +1,5 @@
 import { normalizeSuiCoinType } from '../../strategies/kucoin-sui-arb/tokens.ts'
-import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
+import { normalizeSuiHexAddress } from '../../core/walletAddress.ts'
 
 import { SUI_GAS_BUFFER_MIST, path2GasBuffer } from './riskGuard.ts'
 import { acquireResource, reserve, reserved } from '../../core/concurrency.ts'

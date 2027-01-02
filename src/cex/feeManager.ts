@@ -30,6 +30,9 @@ export function tradeRate(maker:unknown,taker:unknown) {
 }
 type TradeRate=ReturnType<typeof tradeRate>
 export type CurrencyNetwork = { currency: string; chains?: Pick<NetworkStatus, 'chainId' | 'contractAddress' | 'isDepositEnabled' | 'isWithdrawEnabled'>[] }
+export function currencyNetworks<I, C extends { coin: string }>(coins: (invoke: I) => Promise<C[]>, chains: (coin: C) => CurrencyNetwork['chains']) {
+    return async (invoke: I) => (await coins(invoke)).map(c => ({ currency: c.coin, chains: chains(c) }))
+}
 export interface FeeSource {
     currencies?(): Promise<CurrencyNetwork[]>
     network?(symbol:string): Promise<NetworkStatus | null>

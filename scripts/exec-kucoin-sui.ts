@@ -56,7 +56,6 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
                 live: flag, 'confirm-live': flag, 'exit-path1-trade-id': str, confirm: flag
             }
         });
-        const streamDispatch = v['stream-dispatch'] === true
         const limits = streamLimits(v)
         const coordinatorWaitMs = coordinatorWait(v['coordinator-wait-ms'] === undefined ? undefined : Number(v['coordinator-wait-ms']))
         const exitId = v['exit-path1-trade-id']
@@ -99,10 +98,10 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
             if (simulations) throw Error('invalid_arguments')
             const paths = v.paths ?? '1,2'
             if (!['1','2','1,2'].includes(paths)) throw Error('invalid_paths')
-            return await runWatchLoop({ ...config, ...limits, execQuoteTimeoutMs, preflight:v.preflight, live: !!v.live, streamDispatch, coordinatorWaitMs,
+            return await runWatchLoop({ ...config, ...limits, execQuoteTimeoutMs, preflight:v.preflight, live: !!v.live, coordinatorWaitMs,
                 usd: Number(v.usd), paths: paths.split(',').map(Number) as (1|2)[],
                 symbols: ! (v.symbols === undefined || v.symbols === 'ALL') ? v.symbols.split(',') : 'ALL',
-                concurrency:Number(v.concurrency??6),tickTimeoutMs:tickTimeoutMs(v['tick-timeout-sec'], !!(streamDispatch ? deps.streamRouter : deps.router)),
+                concurrency:Number(v.concurrency??6),tickTimeoutMs:tickTimeoutMs(v['tick-timeout-sec'], !!deps.streamRouter),
                 depthSafetyMultiplier:v['depth-safety-multiplier']===undefined?undefined:Number(v['depth-safety-multiplier']),
                 depthBandBps:v['depth-band-bps']===undefined?undefined:Number(v['depth-band-bps']),
                 refreshTokensMin: Number(v['refresh-tokens-min'] ?? 20), intervalSec: Number(v['interval-sec'] ?? 10),

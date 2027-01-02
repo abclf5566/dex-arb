@@ -3,7 +3,7 @@ export {buildPtb,buildAggregatorSwapPtb}
 export * from './suiSimulation.ts'
 import { withRedactedErrors } from '../../cex/errors.ts';
 import { SUI_TOKEN, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
-import type { Swap, SuiAdapter, Effects } from './types.ts';
+import type { Swap, SuiAdapter, Effects } from './suiChecks.ts'
 
 import {verifyEffects,readBalance,readBalanceBreakdown,selectSuiFunding} from "./suiChecks.ts"
 export * from "./suiChecks.ts"
@@ -34,7 +34,8 @@ export const executeSui = withRedactedErrors(async function executeSui(intent: S
 
 import {Transaction,TransactionDataBuilder} from '@mysten/sui/transactions'
 import {SuiGraphQLClient} from '@mysten/sui/graphql'
-import {loadWalletsConfig,loadSuiKeypairFromEnv} from '../sui/walletKey.ts'
+import { loadWalletsConfig } from '../../core/walletAddress.ts'
+import { loadSuiKeypairFromEnv } from '../sui/walletKey.ts'
 import {liveSwitches} from './riskGuard.ts'
 import {fetchAftermathQuote} from '../../strategies/kucoin-sui-arb/clients.ts'
 import { isTransientPreSignError, tagServiceError } from './preSignRetry.ts'

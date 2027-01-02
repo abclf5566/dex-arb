@@ -129,7 +129,7 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
                         }
                     }
                     const result = await latency.run(() => execute(request, {
-                        config, execQuoteTimeoutMs: ctx.execQuoteTimeoutMs, corridor: profile, sharedWallet: true, streamDispatch: true,
+                        config, execQuoteTimeoutMs: ctx.execQuoteTimeoutMs, corridor: profile, sharedWallet: true,
                         sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live, profile.wallet),
                         balance: execGql.readBalance, publicClients: { ...d.publicClients, fetchAftermathQuote }
                     }))

@@ -5,7 +5,7 @@ import type { Corridor } from '../core/corridors.ts'
 import { contextualOrders, type SpotExchange } from './baseExchange.ts'
 import { hasCredentials } from './ccxtFactory.ts'
 import { decimal, raw } from '../core/amounts.ts'
-import { resolveSuiTargets, validate, type Discovery } from '../execution/corridor/discovery.ts'
+import { spotDiscovery } from '../execution/corridor/discovery.ts'
 import { spotSymbol } from './unified.ts'
 
 type UtaOrder = {
@@ -23,13 +23,8 @@ const OPEN_STATUSES = new Set(['live', 'partially_filled'])
 const CLOSED_STATUSES = new Set(['filled', 'cancelled', 'canceled'])
 
 // Coin info is public on Bitget, so discovery never needs credentials.
-export async function discoverBitget(options: Discovery = {}, injected?: BitgetInvoke) {
-    const { symbols = 'ALL', decimalsCache = new Map(), includeSuspended = true, fetch: request, proxyUrl } = options
-    validate(symbols)
-    const invoke = injected ?? bitgetApi(false, request, { proxyUrl })
-    const [currencies, pairs] = await Promise.all([bitgetCurrencies(invoke), bitgetSpotPairs(invoke)])
-    return resolveSuiTargets(currencies, new Set(pairs), symbols, includeSuspended, decimalsCache, request)
-}
+export const discoverBitget = spotDiscovery((request, proxyUrl) => bitgetApi(false, request, { proxyUrl }),
+    bitgetCurrencies, bitgetSpotPairs)
 
 function parseFee(detail: UtaOrder['feeDetail'], received: string) {
     if (!detail) return { fee: '0', feeCurrency: '' }

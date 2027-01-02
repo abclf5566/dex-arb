@@ -1,5 +1,5 @@
-import { depth, midpoint, pairFor, tradingFee } from './unified.ts'
-import { tradeRate, type CurrencyNetwork } from './feeManager.ts'
+import { depth, midpoint, usdtPair, pairFor, tradingFee } from './unified.ts'
+import { tradeRate, currencyNetworks } from './feeManager.ts'
 import { endpoint, type ClientOptions } from './ccxtFactory.ts'
 import type { NetworkStatus, MarketRules } from './baseExchange.ts'
 import { SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
@@ -62,15 +62,10 @@ async function coins(invoke: BitgetInvoke): Promise<BitgetCoin[]> {
     })
 }
 
-export async function bitgetCurrencies(invoke: BitgetInvoke): Promise<CurrencyNetwork[]> {
-    return (await coins(invoke)).map(c => ({
-        currency: c.coin,
-        chains: c.chains?.filter(x => x.chain === 'SUI').map(x => ({
-            chainId: 'sui', contractAddress: x.contractAddress,
-            isDepositEnabled: x.rechargeable === 'true', isWithdrawEnabled: x.withdrawable === 'true',
-        })),
-    }))
-}
+export const bitgetCurrencies = currencyNetworks(coins, c => c.chains?.filter(x => x.chain === 'SUI').map(x => ({
+    chainId: 'sui', contractAddress: x.contractAddress,
+    isDepositEnabled: x.rechargeable === 'true', isWithdrawEnabled: x.withdrawable === 'true',
+})))
 
 async function bitgetNetwork(invoke: BitgetInvoke, currency: string): Promise<NetworkStatus | null> {
     const chain = (await coins(invoke)).find(x => x.coin === currency)?.chains?.find(x => x.chain === 'SUI')
@@ -107,12 +102,10 @@ async function markets(invoke: BitgetInvoke) {
 
 export async function bitgetSpotPairs(invoke: BitgetInvoke) {
     const api = await markets(invoke)
-    const pairs: string[] = []
-    for (const symbol of api.symbols) {
+    return api.symbols.flatMap(symbol => {
         const m = api.markets![symbol]
-        if (m?.spot && m.info?.quoteCoin === 'USDT' && m.info?.status === 'online') pairs.push(m.info.baseCoin + '-USDT')
-    }
-    return pairs
+        return m?.spot && m.info?.status === 'online' ? usdtPair(m.info.quoteCoin, m.info.baseCoin) : []
+    })
 }
 
 async function symbolInfo(invoke: BitgetInvoke, symbol: string) {

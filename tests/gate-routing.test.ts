@@ -6,7 +6,6 @@ import { gate } from '../src/cex/gate.ts'
 import { gateMarkets, gateApi, type GateCall } from '../src/cex/gateApi.ts'
 import { corridorFor } from '../src/adapters/index.ts'
 import { ladder, single, split, rank, splitTrials, type Curve } from '../src/core/routing.ts'
-import { coordinator, type Round } from '../src/execution/corridor/coordinator.ts'
 import { parseClosedLoopArgs } from '../src/cli/closedLoopTest.ts'
 import { verifyLoop } from '../src/core/rollout.ts'
 import { fundUsdtTrade } from '../src/execution/corridor/engineHelpers.ts'
@@ -57,21 +56,6 @@ test('same contract split ranks on combined profit and charges shared depth to s
     assert.equal(await split(a,{...b,asset:'another'},100,0.5),undefined)
     assert.equal(await split(a,{...b,nativeCapacity:99n},100,0.5),undefined)
     assert.equal((await splitTrials([a,{...b,decimals:8}],100,new AbortController().signal)).length,0)
-})
-test('router dispatches one best plan, in order, and stops after a failed first leg',async()=>{
-    for(const success of [true,false]){
-        const router=coordinator(2),calls:string[]=[]
-        const run=async(venue:string)=>{
-            const route=curve(venue,n=>n===50?1:n===100?1.5:-2)
-            const trial=await single(route,100)
-            const report={trials:[trial!],routes:[route]} as Round['report']
-            await router.submit({venue,report,signal:new AbortController().signal,usd:100,threshold:50,remaining:100,eligible:()=>true,
-                execute:async(_,leg)=>{calls.push(leg.venue);return success},log:()=>{}})
-        }
-        await Promise.all([run('kucoin'),run('gate')])
-        await router.drain()
-        assert.deepEqual(calls,success?['kucoin','gate']:['kucoin'])
-    }
 })
 test('Gate binds SUI network fee, account taker fee, precision and unknown statuses',async()=>{
     let enabled:number|undefined=0

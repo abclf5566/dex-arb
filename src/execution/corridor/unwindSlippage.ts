@@ -1,6 +1,6 @@
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { walkOrderbookBuyQuote } from '../../core/orderbook.ts'
-import type { KucoinSuiExecConfig } from './types.ts'
+import type { KucoinSuiExecConfig } from './watchTypes.ts'
 
 // Path 1 unwind after the withdrawal lands: only an empty pool or a >50% collapse vs the entry quote stops the exit.
 export const POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS = 5000

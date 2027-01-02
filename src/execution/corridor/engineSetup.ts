@@ -38,7 +38,6 @@ export type Path2Result = LedgerRecord & {
 };
 
 export interface Dependencies {
-    streamDispatch?: boolean
     execQuoteTimeoutMs?: number
     preSignRetryDelayMs?: number
     corridor?: Corridor; testCapitalCents?: number; sharedWallet?:boolean;
@@ -87,10 +86,8 @@ export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2,
     const api = { ...clients, ...deps.publicClients }
     const options = { owner, proxyUrl: c.proxyUrl, live }
     let { exchange, chain } = bindWithMocks(profile, options, deps, api)
-    if (deps.streamDispatch === true && profile !== primary) {
-        if (deps.sui || deps.balance || deps.publicClients) {
-            chain = sui(profile, options, deps.sui, deps.balance, api.fetchAftermathQuote)
-        }
+    if (profile !== primary && (deps.sui || deps.balance || deps.publicClients)) {
+        chain = sui(profile, options, deps.sui, deps.balance, api.fetchAftermathQuote)
     }
     const fetchAftermathQuote = deps.resumeDeposit ? chain.quote : executionQuote(chain.quote, deps.execQuoteTimeoutMs)
     const marketData = {

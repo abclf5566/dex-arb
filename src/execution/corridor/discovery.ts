@@ -20,6 +20,17 @@ export interface Discovery {
     fetch?: typeof fetch
     decimalsCache?: Map<string,number>
 }
+
+export function spotDiscovery<I>(connect: (request?: typeof fetch, proxyUrl?: string) => I,
+    currencies: (invoke: I) => Promise<CurrencyNetwork[]>, pairs: (invoke: I) => Promise<string[]>) {
+    return async ({ symbols = 'ALL', decimalsCache = new Map(), includeSuspended = true, fetch: request, proxyUrl }: Discovery = {}, injected?: I) => {
+        validate(symbols)
+        const invoke = injected ?? connect(request, proxyUrl)
+        const [coins, markets] = await Promise.all([currencies(invoke), pairs(invoke)])
+        return resolveSuiTargets(coins, new Set(markets), symbols, includeSuspended, decimalsCache, request)
+    }
+}
+
 export const discoverKucoinSuiTargets = withRedactedErrors(async function discover({
     symbols='ALL', includeSuspended=false, fetch:request, decimalsCache=new Map<string,number>()
 }:Discovery={}) {

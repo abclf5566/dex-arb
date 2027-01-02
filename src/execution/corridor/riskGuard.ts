@@ -11,7 +11,9 @@ import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches, toR
 import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import { defaultLedger, hasManualReconcile,riskStats } from '../../core/ledger.ts';
 import { DEFAULT_SIZING_CONFIG } from '../../core/dynamicSizing.ts';
-import type { KucoinSuiExecConfig, LedgerRecord, Path1Request } from './types.ts';
+import type { KucoinSuiExecConfig } from './watchTypes.ts'
+import type { Path1Request } from './engineSetup.ts'
+import type { LedgerRecord } from '../../core/ledger.ts'
 const defaults = Object.freeze({
     returnSuiToCex:false, disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50,
             maxSlippageBps: 50, maxDailyLossUsd: 5, maxConsecutiveFailures: 2,

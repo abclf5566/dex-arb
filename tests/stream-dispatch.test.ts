@@ -9,7 +9,6 @@ import { watchArgs } from '../scripts/watch.ts'
 import { primary } from '../src/adapters/index.ts'
 import { appendTransition, loadRecords } from '../src/core/ledger.ts'
 import { createPriorityLimiter } from '../src/core/priorityLimiter.ts'
-import { streamCoordinator } from '../src/execution/corridor/streamCoordinator.ts'
 import { runWatchLoop, type WatchDeps, type WatchOptions } from '../src/execution/corridor/watch.ts'
 import { tickReport } from '../src/execution/corridor/watchReport.ts'
 import { reportStatus, scan, scanStream } from '../src/execution/corridor/watchScanner.ts'
@@ -39,7 +38,7 @@ function fixture(t: TestContext) {
     const dir = withTempDir('r1-watch-', t)
     const options: WatchOptions = {
         ledgerPath: dir + '/rows', maxTicks: 1, paths: [1], usd: 50, minEdgeBps: 50, maxSlippageBps: 50,
-        live: false, disableCircuitBreaker: false, streamDispatch: true, tickTimeoutMs: 100
+        live: false, disableCircuitBreaker: false, tickTimeoutMs: 100
     }
     const events: Row[] = [], trades: string[] = []
     const paused = new Set<string>()
@@ -122,9 +121,8 @@ test('a tick deadline interrupts the scan but an active trade can still requote 
     assert.deepEqual(loadRecords(options.ledgerPath).map(r => [r.symbol, r.state]), [[first.symbol, 'planned']])
 })
 
-async function summary(t: TestContext, streamDispatch: boolean) {
+async function summary(t: TestContext) {
     const { options, deps, events, api, paused } = fixture(t)
-    options.streamDispatch = streamDispatch
     options.minEdgeBps = 5000
     paused.add(second.symbol)
     await runWatchLoop(options, deps)
@@ -132,7 +130,6 @@ async function summary(t: TestContext, streamDispatch: boolean) {
     // The dry-run loop logs the tick but does not publish the snapshot's transfer blocks.
     const args = [targets, [1], 50, 5000, { ...clients, ...api }, new AbortController().signal, new Map(), 2] satisfies Parameters<typeof scan>
     async function collect() {
-        if (!streamDispatch) return scan(...args)
         const stream = scanStream(...args, false, { limiter: createPriorityLimiter() })
         for (;;) {
             const next = await stream.next()
@@ -148,15 +145,14 @@ async function summary(t: TestContext, streamDispatch: boolean) {
     return { logged, tick, status, suspended, reopened, transferBlocks }
 }
 
-test('streaming preserves legacy tick summaries, transfer blocks and status transitions', async t => {
-    const legacy = await summary(t, false)
-    assert.deepEqual(await summary(t, true), legacy)
-    assert.equal(legacy.tick.bestSymbol, first.symbol)
-    assert.deepEqual(legacy.logged.map(e => e.event), ['transfer_paused', 'watch_tick'])
-    assert.deepEqual(legacy.suspended, [second.symbol])
-    assert.deepEqual(legacy.reopened, [first.symbol])
-    assert.deepEqual(legacy.transferBlocks, [second.symbol + ':deposit'])
-    assert.deepEqual(legacy.status, [
+test('streaming preserves tick summaries, transfer blocks and status transitions', async t => {
+    const result = await summary(t)
+    assert.equal(result.tick.bestSymbol, first.symbol)
+    assert.deepEqual(result.logged.map(e => e.event), ['transfer_paused', 'watch_tick'])
+    assert.deepEqual(result.suspended, [second.symbol])
+    assert.deepEqual(result.reopened, [first.symbol])
+    assert.deepEqual(result.transferBlocks, [second.symbol + ':deposit'])
+    assert.deepEqual(result.status, [
         { event: 'transfer_paused', symbol: second.symbol }, { event: 'transfer_resumed', symbol: first.symbol }
     ])
 })
@@ -180,28 +176,6 @@ test('a manual ledger entry arriving during scanning blocks the selected asset o
     assert.ok(events.some(e => e.event === 'asset_paused' && e.assetId === first.coinType))
     assert.ok(events.some(e => e.event === 'latency_selected_blocked' && e.reason === 'asset_paused' &&
         e.asset === first.coinType && e.path === 1 && e.venue === primary.exchange && e.tickId === primary.id + ':1'))
-})
-
-test('omitted and false flags retain full-scan decisions and events without using R1 dependencies', async t => {
-    t.mock.timers.enable({ apis: ['Date'], now: 10000 })
-    const limiter = createPriorityLimiter(), streamRouter = streamCoordinator(1)
-    const run = t.mock.method(limiter, 'run'), prepare = t.mock.method(limiter, 'beginExecution')
-    const register = t.mock.method(streamRouter, 'registerTick'), submit = t.mock.method(streamRouter, 'submitAsset')
-    async function legacy(inject: boolean, flag?: boolean) {
-        const { options, deps, trades, events } = fixture(t)
-        delete options.streamDispatch
-        if (flag !== undefined) options.streamDispatch = flag
-        if (inject) Object.assign(deps, { limiter, streamRouter })
-        const result = await runWatchLoop(options, deps)
-        return { trades, result, events }
-    }
-    const baseline = await legacy(false)
-    assert.deepEqual(baseline.trades, [second.symbol])
-    assert.deepEqual(baseline.events.filter(e => e.event.startsWith('latency_')).map(e => e.event),
-        ['latency_quote', 'latency_quote', 'latency_tick'])
-    assert.deepEqual(await legacy(true), baseline)
-    assert.deepEqual(await legacy(true, false), baseline)
-    for (const spy of [run, prepare, register, submit]) assert.equal(spy.mock.callCount(), 0)
 })
 
 test('both CLI parsers accept stream dispatch at 300–500 ms and reject waits outside the range', async t => {
@@ -229,7 +203,7 @@ test('watch keeps every aggregate and samples ordinary quotes once per ten ticks
     t.mock.timers.enable({ apis: ['Date'], now: 10000 })
     const { options, deps, events } = fixture(t)
     deps.sleep = async () => {}
-    await runWatchLoop({ ...options, streamDispatch: false, maxTicks: 20, minEdgeBps: 4000 }, deps)
+    await runWatchLoop({ ...options, maxTicks: 20, minEdgeBps: 4000 }, deps)
     assert.equal(events.filter(e => e.event === 'watch_tick').length, 20)
     for (const event of ['latency_tick', 'latency_quote']) {
         const ids = events.filter(e => e.event === event).map(e => e.tickId)

@@ -9,7 +9,6 @@ import { corridors, ledgerFor, supervise, type Corridor } from '../src/core/corr
 import { primary } from '../src/adapters/index.ts'
 import { policyFor } from '../src/cex/registry.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
-import { coordinator } from '../src/execution/corridor/coordinator.ts'
 import { parseExecQuoteTimeout, runCli, streamLimits } from './exec-kucoin-sui.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 
@@ -88,16 +87,13 @@ async function main() {
     const wait = values['coordinator-wait-ms']
     const coordinatorWaitMs = coordinatorWait(wait === undefined ? undefined : Number(wait))
     const { aftermathConcurrency } = streamLimits(values)
-    const limiter = values['stream-dispatch'] === true ? createPriorityLimiter({ serviceLimits: { aftermath: aftermathConcurrency } }) : undefined
-    const router = !limiter && profiles.length > 1 ? coordinator(profiles.length) : undefined
-    const streamRouter = limiter && streamCoordinator(profiles.length, { waitMs: coordinatorWaitMs, limiter })
-    const returnSuiToCex = !!(router || streamRouter || profiles.some(c=>policyFor(c.exchange).returnSuiToCex))
+    const limiter = createPriorityLimiter({ serviceLimits: { aftermath: aftermathConcurrency } })
+    const streamRouter = streamCoordinator(profiles.length, { waitMs: coordinatorWaitMs, limiter })
     const results = await supervise(profiles, async corridor => {
         try {
             const delay = startupDelayMs(profiles.indexOf(corridor))
             if (delay) await sleep(delay)
-            const result = await runCli(args, streamRouter ? { corridor, streamRouter, limiter, returnSuiToCex }
-                : { corridor, router, returnSuiToCex })
+            const result = await runCli(args, { corridor, streamRouter, limiter, returnSuiToCex: true })
             if (result.state === 'stopped') return true
             if (result.state === 'preflight_ok') {
                 console.log(JSON.stringify({ event: 'watch_preflight', corridor: corridor.id, ...result }))
@@ -112,7 +108,7 @@ async function main() {
         }
         return false
     })
-    streamRouter?.stop()
+    streamRouter.stop()
     const passed = results.filter(result => result.status === 'fulfilled' && result.value).length
     if (!passed || (args.includes('--preflight') && passed < results.length)) process.exitCode = 2
 }

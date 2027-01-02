@@ -2,7 +2,6 @@ import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { runWatchLoop, type WatchDeps, type WatchOptions } from '../src/execution/corridor/index.ts'
-import { coordinator } from '../src/execution/corridor/coordinator.ts'
 import { scan } from '../src/execution/corridor/watchScanner.ts'
 import * as clients from '../src/strategies/kucoin-sui-arb/clients.ts'
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
@@ -54,23 +53,18 @@ test('watch defers KuCoin scans while the only path has an active trade and keep
     assert.ok(deferred.length >= 2, JSON.stringify(events.map(e => e.event)))
     assert.ok(deferred.every(e => e.activeSlots === 1))
     assert.ok(firstId)
-    assert.ok(deferred.every(e => e.busyReason === 'active_slots'))
+    assert.ok(deferred.every(e => e.busyReason === 'coordinator_venue_busy'))
     assert.equal(deferred[0].activeTradeId, firstId)
     // One scan on tick 1 (dispatch), deferred ticks make no KuCoin calls, and scanning resumes after the trade settles.
-    assert.equal(counts.book, targets.length * 2)
+    assert.equal(counts.book, targets.length * 3)
     const beats = events.filter(e => e.event === 'watch_tick')
     assert.equal(beats.length, 5)
-    assert.deepEqual(beats.map(e => e.scanned), [targets.length, 0, 0, targets.length, 0])
+    assert.deepEqual(beats.map(e => e.scanned), [targets.length, 0, 0, targets.length, targets.length])
 })
 
-test('watch keeps scanning a free path while the other path trades, with reduced concurrency', async () => {
+test('idle scans of both paths share one SUI buy-back book per tick', async () => {
     const { o, d, logs, counts } = fixture()
-    let release!: () => void
-    const held = new Promise<void>(resolve => { release = resolve })
-    d.executePath2 = async () => { await held; return { ...record, path: 2 } }
     d.publicClients!.fetchAftermathQuote = async () => ({ protocols: ['Cetus'], coinOutRaw: 90n * 1000000000n })
-    let sleeps = 0
-    d.sleep = async () => { if (++sleeps === 2) release() }
     await runWatchLoop({ ...o, paths: [1, 2], minEdgeBps: 5000, maxTicks: 3 }, d)
     assert.doesNotMatch(logs.join(''), /scan_deferred_active_trade/)
     // Each scan also reads the SUI-USDT ask book once for the Path 2 SUI buy-back leg.
@@ -96,28 +90,4 @@ test('scanner bounds simultaneous KuCoin requests to its concurrency', async () 
     await scan(targets, [1, 2], 100, 50, api as unknown as typeof clients, new AbortController().signal, new Map(), 2)
     assert.ok(peak <= 2, 'peak=' + peak)
     assert.equal(running, 0)
-})
-
-test('legacy coordinator reports the executing trade while watch slots remain empty', async () => {
-    const { o, d, logs, counts } = fixture()
-    const router = d.router = coordinator(1)
-    let release!: () => void
-    const held = new Promise<void>(resolve => { release = resolve })
-    let id: string | undefined
-    d.executePath1 = async request => {
-        id ??= request.tradeId
-        await held
-        return { ...record, path: 1 }
-    }
-    let sleeps = 0
-    d.sleep = async () => { if (++sleeps === 2) { release(); await router.drain() } }
-    await runWatchLoop({ ...o, maxTicks: 3 }, d)
-    const events = logs.map(s => JSON.parse(s))
-    const deferred = events.find(e => e.event === 'scan_deferred_active_trade')
-    assert.ok(id)
-    assert.equal(deferred.tick, 2)
-    assert.equal(deferred.activeSlots, 0)
-    assert.equal(deferred.busyReason, 'coordinator_venue_busy')
-    assert.equal(deferred.activeTradeId, id)
-    assert.equal(counts.book, targets.length * 2)
 })

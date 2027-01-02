@@ -12,9 +12,7 @@
     "scripts/export-dashboard.ts",
     "scripts/reconcile.ts",
     "scripts/latency-report.ts",
-    "scripts/mexc-contract-test.ts",
-    // Compatibility barrel: tx-affecting modules still import corridor/types.ts. Unused re-exports are scheduled for the later dead-code batch.
-    "src/execution/corridor/types.ts"
+    "scripts/mexc-contract-test.ts"
   ],
   "project": ["src/**/*.ts", "scripts/**/*.ts"],
   "ignore": ["tests/**"],

@@ -8,7 +8,6 @@ export interface SuiWalletConfig {
   enabled: boolean
   publicAddress: string
   signingKey: {envVarName: string}
-  strategies: string[]
   gasReserveSui?: number
 }
 
@@ -16,15 +15,6 @@ interface WalletConfigFile {
   mode?: string
   liveTradingEnabled: boolean
   wallets: SuiWalletConfig[]
-  strategies: {
-    chain: string
-    strategyId: string
-    status?: string
-    baseCoinType: string
-    baseAsset: string
-    requiresUsdtPerBase?: boolean
-    maxTradeUsdt: number
-  }[]
   verifiedContracts: {chain:string; address:string}[]
   approvedExternalAddresses: {chain:string; address:string}[]
 }

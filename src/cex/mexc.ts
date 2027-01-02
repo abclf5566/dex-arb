@@ -4,23 +4,19 @@ import { hasCredentials } from './ccxtFactory.ts'
 import { ExchangeError } from './errors.ts'
 import { spotSymbol } from './unified.ts'
 import { suiTransfers, type AddressOptions } from '../adapters/sui.ts'
-import { decimal, raw } from '../core/amounts.ts'
+import { decimal, isDecimal, raw } from '../core/amounts.ts'
 import type { Corridor } from '../core/corridors.ts'
 import type { Order } from '../core/ports.ts'
-import { resolveSuiTargets, validate, type Discovery } from '../execution/corridor/discovery.ts'
+import { spotDiscovery } from '../execution/corridor/discovery.ts'
 
 type Asset = { asset: string; free: string; locked: string }
 type Address = { coin?: string; network?: string; netWork?: string; address?: string; memo?: string }
 type History = Address & { status: string | number; amount?: string; transHash?: string; txId?: string; id?: string }
 
-export async function discoverMexc(options: Discovery = {}, injected?: MexcInvoke) {
-    const { symbols = 'ALL', decimalsCache = new Map(), includeSuspended = true, fetch: request, proxyUrl } = options
-    validate(symbols)
-    if (!injected && !hasCredentials('mexc')) throw Error('mexc_credentials_missing')
-    const invoke = injected ?? mexcApi(false, request, { proxyUrl })
-    const [currencies, pairs] = await Promise.all([mexcCurrencies(invoke), mexcSpotPairs(invoke)])
-    return resolveSuiTargets(currencies, new Set(pairs), symbols, includeSuspended, decimalsCache, request)
-}
+export const discoverMexc = spotDiscovery((request, proxyUrl) => {
+    if (!hasCredentials('mexc')) throw Error('mexc_credentials_missing')
+    return mexcApi(false, request, { proxyUrl })
+}, mexcCurrencies, mexcSpotPairs)
 
 function historyStatus(deposit: boolean, status: string) {
     if (deposit) return status === '5' ? 'SUCCESS' : 'PENDING'
@@ -50,8 +46,6 @@ export function mexc(profile: Corridor, options: AddressOptions, injected?: Mexc
             }]
         })
     }
-
-    const isDecimal = (value: unknown): value is string => typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)
 
     async function tradeFee(orderId: string, pair: string) {
         for (let attempt = 0; attempt < 3; attempt++) {

@@ -2,7 +2,7 @@
 
 ## 帳本
 
-`ledger/<id>-exec.jsonl` 只追加， `tradeId` 取末筆。`dryRun: true` 不影響實盤。看板不供風控或對帳。
+`ledger/<id>-exec.jsonl` 只追加，`tradeId` 取末筆。`dryRun: true` 不影響實盤。看板不供風控或對帳。
 
 ## 看板步驟
 
@@ -19,29 +19,29 @@
 
 25/50/75/100% 取達 `minEdgeBps` 且 `netUsd` 最高者。150 bps 內深度須達 1.5 倍。P2 扣回購和提幣費。走廊限 `--usd` 或按 `allocationBps` 分配 `ARB_TOTAL_USD_CENTS`。單筆限 100 USDT。
 
-帳戶、錢包各限一程序，每所限一筆。跨所逐腿結算，未結即停。並行前先修 `acquireAssetLock`與 `reserveSuiCapacity`競態。
+帳戶、錢包各限一程序，每所一筆。跨所逐腿結算，未結即停。並行前修 `acquireAssetLock`與 `reserveSuiCapacity`競態。
 
 ## Path 1
 
 ```text
-planned → [kucoin_transfer_pending] → kucoin_order_placed → kucoin_order_filled
-→ kucoin_withdraw_transfer_pending → withdrawal_submitted → withdrawal_confirmed_onchain
-→ sui_swap_submitted → sui_swap_confirmed → deposit_transfer_pending → sui_deposit_submitted
-→ kucoin_deposit_credited → kucoin_sell_transfer_pending → kucoin_sell_submitted
-→ [sell_slice_filled] → settled (return_to_cex)
+planned→[kucoin_transfer_pending]→kucoin_order_placed→kucoin_order_filled
+→kucoin_withdraw_transfer_pending→withdrawal_submitted→withdrawal_confirmed_onchain
+→sui_swap_submitted→sui_swap_confirmed→deposit_transfer_pending→sui_deposit_submitted
+→kucoin_deposit_credited→kucoin_sell_transfer_pending→kucoin_sell_submitted
+→[sell_slice_filled]→settled (return_to_cex)
 ```
 
 - IOC 估扣費後未達提幣下限跳過(`below_withdraw_after_fee`)。實缺先記成交，換號原所賣回並記損益。餘量報 `partial_fill_residual_inventory`。
-- 整筆失敗用 300–500 bps 滑點重試一次，再拆 2/4/8 份，共限 12 次。跌逾 50% 即停。
-- 多所、串流、`returnSuiToCex` 或閉環回充，手動 `--return-sui-to-cex`。不回充或低於 `refillBelowRaw` 按 `retain_native` 估值結算。
+- 整筆失敗用 300–500 bps 滑點重試一次，再拆 2/4/8 份，上限 12 次。跌逾 50% 即停。
+- 多所、串流、`returnSuiToCex` 或閉環回充，手動 `--return-sui-to-cex`。不回充或未達 `refillBelowRaw` 按 `retain_native` 估值結算。
 
 ## Path 2
 
 ```text
-planned → sui_swap_submitted → sui_swap_confirmed → sui_swap_settled → deposit_transfer_pending → sui_deposit_submitted
-→ kucoin_deposit_credited → kucoin_sell_transfer_pending → kucoin_sell_submitted → [sell_slice_filled]
-→ kucoin_sui_buy_submitted → kucoin_sui_bought → kucoin_sui_transfer_pending
-→ withdrawal_submitted → withdrawal_confirmed_onchain → settled (replenish_native)
+planned→sui_swap_submitted→sui_swap_confirmed→sui_swap_settled→deposit_transfer_pending→sui_deposit_submitted
+→kucoin_deposit_credited→kucoin_sell_transfer_pending→kucoin_sell_submitted→[sell_slice_filled]
+→kucoin_sui_buy_submitted→kucoin_sui_bought→kucoin_sui_transfer_pending
+→withdrawal_submitted→withdrawal_confirmed_onchain→settled (replenish_native)
 ```
 
 換幣只回 `sui-test-01`，位元組與 `effects` 禁含充值地址。驗結算後另轉 `balanceChanges` 實收量。賣出至提交提幣須鎖帳戶資金。用淨所得買回，漲逾 50% 即停。
@@ -115,9 +115,9 @@ npm run test:closed-loop -- --venue bitget --mode path1 --path1-symbol DEEP --us
 node scripts/latency-report.ts --since 2027-01-01T00:00Z --until 2027-01-02T00:00Z --input watch.log --json
 ```
 
-## 串流派發(`--stream-dispatch`)
+## 串流派發
 
-預設逐路掃描(10 秒)，整輪派發。R2 並行評估兩路。
+監控一律採用串流派發，並行評估 Path 1 與 Path 2。保留 `--stream-dispatch` 僅供舊版啟動設定使用，傳入與否不影響行為。
 
 - 按資產派發，單所即派。`--coordinator-wait-ms` 400(300–500)。每所每路取 1500 ms 內最新價。P2 至少兩所合格才拆單。同步鎖資產與資金，掃描逾時不停交易。
 - GraphQL 分流。`priorityLimiter` 設 `maxConcurrency=12`、`executionReserve=3`，實盤優先。下單前取消並暫停同資產掃描，其餘併發減半。

@@ -3,7 +3,7 @@ import type { SpotExchange } from '../cex/baseExchange.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
 import type { LedgerRecord } from '../core/ledger.ts'
 import { withPreSignRetry } from '../execution/corridor/preSignRetry.ts'
-import { normalizeSuiHexAddress } from '../execution/sui/walletKey.ts'
+import { normalizeSuiHexAddress } from '../core/walletAddress.ts'
 import { canonicalCoinTypeMatches, SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
 
 type Transaction = {

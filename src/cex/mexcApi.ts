@@ -1,6 +1,6 @@
 import { endpoint, type ClientOptions } from './ccxtFactory.ts'
-import { cachedRead, type CurrencyNetwork } from './feeManager.ts'
-import { depth, midpoint } from './unified.ts'
+import { cachedRead, currencyNetworks } from './feeManager.ts'
+import { depth, midpoint, usdtPair } from './unified.ts'
 import { decimal, isDecimal, raw } from '../core/amounts.ts'
 import type { MarketRules, NetworkStatus } from './baseExchange.ts'
 import type { OrderRequest } from '../core/ports.ts'
@@ -64,14 +64,12 @@ function chain(currency: string, n: Network) {
     }
 }
 
-export async function mexcCurrencies(invoke: MexcInvoke): Promise<CurrencyNetwork[]> {
-    return (await coins(invoke)).map(c => ({ currency: c.coin, chains: suiRows(c).map(n => chain(c.coin, n)) }))
-}
+export const mexcCurrencies = currencyNetworks(coins, c => suiRows(c).map(n => chain(c.coin, n)))
 
 export async function mexcSpotPairs(invoke: MexcInvoke) {
     return (await pairs(invoke)).flatMap(m => {
         const p = m?.info as Pair
-        return m && m.spot !== false && active(p) && p.quoteAsset === 'USDT' ? [p.baseAsset + '-USDT'] : []
+        return m && m.spot !== false && active(p) ? usdtPair(p.quoteAsset, p.baseAsset) : []
     })
 }
 

@@ -57,15 +57,20 @@ test('idle scan stays public',async()=>{
     assert.equal(logs.map(s=>JSON.parse(s)).find(e=>e.event==='watch_tick').bestSymbol,'LOFI')
 })
 test('only best trade then cooldown',async()=>{
-    const {o,d,calls,sleeps}=fixture()
-    await runWatchLoop(o,d)
+    const {o,d,calls,sleeps,logs}=fixture()
+    d.discoverTargets=async()=>[targets[1],targets[0]]
+    d.now=()=>sleeps.length*10000
+    await runWatchLoop({...o,maxTicks:2,concurrency:1},d)
+    const ticks=logs.map(s=>JSON.parse(s)).filter(e=>e.event==='watch_tick')
+    assert.deepEqual(ticks.map(t=>t.bestSymbol),['LOFI','LOFI'])
     assert.deepEqual(calls,['1LOFI'])
-    assert.deepEqual(sleeps,[])
+    assert.deepEqual(sleeps,[10000])
 })
 test('both paths compete without static approvals',async()=>{
     const {o,d,calls}=fixture()
-    await runWatchLoop({...o,paths:[1,2]},d)
-    assert.deepEqual(calls,['2NAVX','1LOFI'])
+    d.now=()=>1000
+    await runWatchLoop({...o,paths:[1,2],symbols:['NAVX'],maxTicks:2},d)
+    assert.deepEqual(calls,['2NAVX','1NAVX'])
 })
 test('production launch forwards live options with an isolated ledger', async t => {
     const {o,d}=fixture()
@@ -103,7 +108,7 @@ test('historical and current breakers and explicit bypass',async()=>{
         d.executePath1=async()=>({...record,path:1,state:'failed'})
         if(states[0]!=='settled'&&states[0]!=='failed'){assert.equal((await runWatchLoop({...o,disableCircuitBreaker:true},d)).exitCode,2);continue}
         assert.equal((await runWatchLoop({...o,disableCircuitBreaker:true},d)).exitCode,0)
-        assert.match(logs.at(-1)!,/watch_warning/)
+        assert.ok(logs.map(s=>JSON.parse(s)).some(e=>e.event==='watch_warning'&&e.state==='failed'))
         writeFileSync(o.ledgerPath,'')
         assert.equal((await runWatchLoop(o,d)).exitCode,2)
     }
@@ -230,17 +235,13 @@ test('tick deadline bounds a hung price request',async()=>{
     assert.match(logs.join(''),/tick_timeout/)
     assert.equal(JSON.parse(logs.at(-1)!).ready,false)
 })
-test('busy second path leaves first free to dispatch a resized trade next tick',async()=>{
-    const {o,d,logs}=fixture()
-    let release!:()=>void
-    const waiting=new Promise<void>(resolve=>{release=resolve})
-    const sizes:number[]=[]
+test('insufficient balance releases the venue for the next tick',async()=>{
+    const {o,d,logs,calls}=fixture()
     let checks=0
-    d.getPoolAvailableUsd=async path=>path===2?120:++checks===1?4:17.259
-    d.executePath2=async r=>{sizes.push(r.usd);await waiting;return {...record,path:2}}
-    d.executePath1=async r=>{sizes.push(r.usd);release();return {...record,path:1}}
-    await runWatchLoop({...o,paths:[1,2],maxTicks:2},d)
-    assert.deepEqual(sizes,[100,17.25])
+    d.getPoolAvailableUsd=async()=>++checks===1?4:100
+    await runWatchLoop({...o,paths:[1,2],symbols:['NAVX'],maxTicks:2},d)
+    assert.deepEqual(calls,['2NAVX'])
+    assert.equal(checks,2)
     assert.match(logs.join(''),/watch_skip_balance/)
 })
 
@@ -282,7 +283,7 @@ test('one failed token book leaves healthy assets eligible',async()=>{
     assert.deepEqual(calls,['1NAVX'])
 })
 
-test('live upgrade shares --usd across slots before the first planned event and after restart',async t=>{
+test('live watch reserves --usd during execution and deducts blocked exposure after restart',async t=>{
     const {o,d,logs}=fixture()
     const dir=dirname(o.ledgerPath), cwd=process.cwd(), total=process.env.ARB_TOTAL_USD_CENTS
     process.chdir(dir)
@@ -295,7 +296,7 @@ test('live upgrade shares --usd across slots before the first planned event and 
     isolatedRollout(t)
     const args='--watch --live --confirm-live --paths 1,2 --usd 100 --max-ticks 1'.split(' ')
     d.loadPolicy=()=>({...loadPolicy(dryPaths()),enabled:true})
-    d.getPoolAvailableUsd=async path=>path===2?60:100
+    d.getPoolAvailableUsd=async()=>100
     const dispatched:number[]=[]
     let finish!:()=>void
     const wait=new Promise<void>(resolve=>{finish=resolve})
@@ -314,13 +315,14 @@ test('live upgrade shares --usd across slots before the first planned event and 
         return {...record,path:1}
     }
     await runCli(args,d)
-    assert.deepEqual(dispatched,[60,40])
+    assert.deepEqual(dispatched,[100])
+    assert.equal(logs.map(s=>JSON.parse(s)).find(e=>e.event==='watch_tick').reservedUsd,100)
     const start=JSON.parse(logs[0])
     assert.deepEqual([start.event,start.mode,start.limitCents,start.source],['watch_start','live',10000,'watch_usd'])
     const blocked={...record,path:2,usd:60,state:'manual_reconcile_required',corridorId:'kucoin-sui',assetId:targets[0].coinType}
     writeFileSync('ledger/kucoin-sui-exec.jsonl',JSON.stringify(blocked)+'\n')
     await runCli(args,d)
-    assert.deepEqual(dispatched,[60,40,40])
+    assert.deepEqual(dispatched,[100,40])
     assert.ok(!logs.some(s=>JSON.parse(s).event==='execution_error'))
 })
 

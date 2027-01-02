@@ -64,6 +64,8 @@ export async function depth(api: Spot, id: string, limit: number): Promise<L2Ord
     return { bids: rows(bids), asks: rows(asks) }
 }
 
+export const usdtPair = (quote: string, base: string) => quote === 'USDT' ? [base + '-USDT'] : []
+
 export function midpoint({ bids, asks }: L2Orderbook) {
     const bid = Number(bids?.[0]?.[0]), ask = Number(asks?.[0]?.[0])
     if (!(bid > 0 && ask >= bid && Number.isFinite(ask))) throw Error('invalid_midpoint')
