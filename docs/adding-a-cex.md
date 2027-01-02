@@ -36,7 +36,7 @@ MEXC 用 `useFetchSpotMarkets: true`。KuCoin 的 `ipv4Only: true` 只限直連�
 
 ## 3. 接線
 
-1. 在 `adapters/index.ts` 註冊 `create` 和 `discover`。以 `resolveSuiTargets` 篩選 `CurrencyNetwork`，限有 Sui 合約且 USDT 現貨交易中的幣。用 `https://graphql.mainnet.sui.io/graphql` 的 `coinMetadata` 核對 `decimals`，跨走廊比對 `canonical coin type`，不憑代號辨識。
+1. 在 `src/adapters/index.ts` 註冊 `create` 和 `discover`。以 `resolveSuiTargets` 篩選 `CurrencyNetwork`，限有 Sui 合約且 USDT 現貨交易中的幣。用 `https://graphql.mainnet.sui.io/graphql` 的 `coinMetadata` 核對 `decimals`，跨走廊比對 `canonical coin type`，不憑代號辨識。
 2. 新增 `config/corridors/<id>.json`，依最低下單額設定 `src/core/closedLoopCaps.ts`。共用模組登記於 `scripts/maintenance-gates.ts` 的 `sharedCex`。
 3. 將 `scanned` 下限同步到 `deploy/expected-scanned.json`、`tests/deploy-plan.test.ts` 和 [部署文件](deploy.md)。看板共用取樣，缺憑證仍須可匯出，匯出禁連交易所。
 

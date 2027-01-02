@@ -39,7 +39,7 @@ test('pollReceipt without an explicit timeout waits the 20-minute default', asyn
 })
 
 for (const path of [1, 2] as const) {
-    test('Path ' + path + ' default wait survives a 651 s withdrawal and records a non-empty timeout detail', async t => {
+    test('Path ' + path + ' default wait survives a 651 s withdrawal and records a non-empty timeout reason', async t => {
         for (const arriveAtMs of [651_000, Infinity]) {
             const advance = virtualClock(t)
             const { deps, kucoin, events } = fixture(t, path)
@@ -74,7 +74,7 @@ for (const path of [1, 2] as const) {
             const waited = Date.now() - submittedAt!
             if (arriveAtMs === Infinity) {
                 assert.equal(result.state, 'manual_reconcile_required', JSON.stringify(result))
-                assert.equal(result.detail, path === 1 ? 'receipt timeout' : 'poll_timeout')
+                assert.equal(result.reason, path === 1 ? 'receipt timeout' : 'poll_timeout')
                 assert.ok(waited >= 1_200_000, 'waited the full 20 minutes, got ' + waited)
             } else {
                 assert.equal(result.state, 'settled', JSON.stringify(result))

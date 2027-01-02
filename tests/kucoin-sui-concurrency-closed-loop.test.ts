@@ -334,7 +334,7 @@ test('visibility timeout after signing stops the transfer and requires reconcili
     f.adapter.waitForTransaction = async () => { throw Error('visibility_timeout') }
     const result = await executePath2(second, f.deps)
     assert.equal(result.state, 'manual_reconcile_required')
-    assert.equal(result.detail, 'visibility_timeout')
+    assert.equal(result.reason, 'visibility_timeout')
     assert.equal(result.reference, 'p2')
     assert.equal(loadRecords(f.ledgerPath).at(-1)?.reference, 'p2')
     assert.deepEqual(f.events, ['build-p2', 'p2'])

@@ -65,10 +65,22 @@ export function appendTransition(record: LedgerRecord, path = defaultLedger) {
     return record;
 }
 
+// Use the same token boundary for newly redacted messages and legacy ledger details.
+export function ledgerFailureInfo(message: string) {
+    const code = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?=\s|$)/.exec(message)?.[0]
+    if (!code) return { reason: message.slice(0, 480) }
+    return message.slice(code.length).trim() ? { reason: code, detail: message.slice(0, 480) } : { reason: code }
+}
+
 export function parseRecords(data: string): LedgerRecord[] {
     if (data && !data.endsWith('\n'))
         throw Error('incomplete ledger');
-    return data.trimEnd().split('\n').filter(Boolean).map(x => JSON.parse(x));
+    return data.trimEnd().split('\n').filter(Boolean).map(line => {
+        const row: LedgerRecord = JSON.parse(line)
+        if (row.reason === 'execution_failed' && typeof row.detail === 'string' && row.detail.trim())
+            row.reason = ledgerFailureInfo(row.detail).reason
+        return row
+    });
 }
 
 export function loadRecords(path = defaultLedger): LedgerRecord[] {

@@ -37,7 +37,7 @@ test('Path 2 SUI buy-back tolerates normal ask spikes and blocks only empty book
         const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
         assert.ok(spiked)
         if (settles) assert.equal(result.state, 'settled', result.detail ?? result.reason)
-        else assert.deepEqual([result.state, result.detail], ['manual_reconcile_required', 'unwind_price_crash'])
+        else assert.deepEqual([result.state, result.reason], ['manual_reconcile_required', 'unwind_price_crash'])
         assert.equal(f.events.includes('buy-sui'), settles)
     }
 })
@@ -91,7 +91,7 @@ for (const path of [1, 2] as const) {
                 return
             }
             assert.equal(result.state, 'manual_reconcile_required')
-            assert.equal(result.detail, 'unwind_book_empty')
+            assert.equal(result.reason, 'unwind_book_empty')
             assert.equal(sells(f.orders).length, 0)
             assert.equal(loadRecords(f.ledgerPath).at(-2)?.state, 'kucoin_sell_transfer_pending')
         })
@@ -174,7 +174,7 @@ test('HF14 withdrawal failure after the SUI buy-back fails closed to manual reco
     f.kucoin.submitWithdrawal = async x => { if (x.currency === 'SUI') throw Error('withdrawal_failed'); return submit(x) }
     const result = await executePath2(request, f.deps)
     assert.equal(result.state, 'manual_reconcile_required')
-    assert.equal(result.detail, 'withdrawal_failed')
+    assert.equal(result.reason, 'withdrawal_failed')
     assert.ok(!loadRecords(f.ledgerPath).some(r => r.state === 'settled'))
 })
 

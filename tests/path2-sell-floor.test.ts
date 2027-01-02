@@ -130,7 +130,7 @@ test('Path 2 rejects legacy deposit history before any sale or transfer', async 
     appendTransition({ tradeId: trade.tradeId, symbol: trade.symbol, path: 2, usd: trade.usd, dryRun: false,
         at: Date.now(), state: 'sui_deposit_submitted', reference: 'atomic' }, f.ledgerPath)
     const result = await f.run(true)
-    assert.equal(result.detail, 'resume_state_mismatch')
+    assert.equal(result.reason, 'resume_state_mismatch')
     assert.deepEqual(f.placed, [])
     assert.deepEqual(f.events, [])
 })

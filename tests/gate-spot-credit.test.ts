@@ -111,7 +111,7 @@ for (const path of [1, 2] as const) {
         const g = gateSpot(t, path, '0', Infinity)
         const result = await run(g.deps)
         assert.equal(result.state, 'manual_reconcile_required')
-        assert.equal(result.detail, 'spot_credit_missing')
+        assert.equal(result.reason, 'spot_credit_missing')
         assert.ok(g.creditReads() > 1, 'polled more than once before failing')
         assert.ok(![...g.orders.values()].some(x => x.side === 'sell'), 'never sold without the credit')
         assert.ok(loadRecords(g.ledgerPath).some(r => r.state === 'kucoin_deposit_credited'))

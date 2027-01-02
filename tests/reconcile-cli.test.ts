@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
 import { acquirePathLock } from '../src/core/concurrency.ts'
-import { loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
+import { loadRecords, parseRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import type { Order } from '../src/core/ports.ts'
 import type { TxReceipt } from '../src/execution/corridor/suiChecks.ts'
 import { lintLedger } from '../scripts/maintenance-gates.ts'
@@ -76,6 +76,28 @@ function setup(t: TestContext, id: string) {
     return { file, w, run, last: events.at(-1) as { at: number } }
 }
 
+test('legacy execution failures expose their original reasons without changing detail or disk', async t => {
+    const { file, run } = setup(t, UNWIND)
+    const data = readFileSync(file, 'utf8').replace('soldRaw=0', 'soldRaw=42')
+    writeFileSync(file, data)
+    const last = loadRecords(file).at(-1)!
+    assert.equal(last.reason, 'unwind_balance_mismatch')
+    assert.equal(last.detail, 'unwind_balance_mismatch soldRaw=42 remainingRaw=922493818000000 suiReceivedRaw=0')
+    assert.ok((await run()).blockers.includes('unwind_slices_missing'))
+    assert.equal(readFileSync(file, 'utf8'), data)
+})
+
+test('parseRecords unwraps legacy failures only when detail is available', () => {
+    const rows = ['sell_fill_mismatch', 'invalid effects: tx_failed_or_gas', '', undefined]
+        .map(detail => JSON.stringify({ reason: 'execution_failed', detail }) + '\n').join('')
+    assert.deepEqual(parseRecords(rows), [
+        { reason: 'sell_fill_mismatch', detail: 'sell_fill_mismatch' },
+        { reason: 'invalid effects: tx_failed_or_gas', detail: 'invalid effects: tx_failed_or_gas' },
+        { reason: 'execution_failed', detail: '' },
+        { reason: 'execution_failed' },
+    ])
+})
+
 test('TURBOS gas-only failure previews as aborted, writes once on confirm and is idempotent', async t => {
     const { file, w, run, last } = setup(t, GAS)
     w.txs[FAILED_TX] = tx('FAILURE', [owner, SUI, 1_872_851n])
@@ -86,6 +108,7 @@ test('TURBOS gas-only failure previews as aborted, writes once on confirm and is
     assert.equal(readFileSync(file, 'utf8'), before)
     assert.deepEqual(w.priced, [last.at])
     assert.equal(preview.proposal?.state, 'aborted')
+    assert.equal(preview.proposal?.reason, 'onchain_tx_failed_gas_only')
     assert.equal(preview.proposal?.suiDeltaRaw, '1872851')
     assert.ok(Math.abs(preview.proposal!.realizedUsd! - 0.0010310044755) < 1e-12)
     const done = await run({}, true)
@@ -95,6 +118,15 @@ test('TURBOS gas-only failure previews as aborted, writes once on confirm and is
     const after = readFileSync(file, 'utf8')
     assert.equal((await run({}, true)).status, 'already_closed')
     assert.equal(readFileSync(file, 'utf8'), after)
+})
+
+test('reconcile retains the failure message when a new row has only a reason', async t => {
+    const { file, w, run } = setup(t, GAS)
+    const rows = loadRecords(file)
+    delete rows.at(-1)!.detail
+    writeFileSync(file, rows.map(r => JSON.stringify(r) + '\n').join(''))
+    w.txs[FAILED_TX] = tx('FAILURE', [owner, SUI, 1_872_851n])
+    assert.equal((await run()).proposal?.detail, 'reconciled from manual_reconcile_required: invalid effects: tx_failed_or_gas')
 })
 
 test('TURBOS Gate unwind settles as retain_native using the recorded order ID', async t => {

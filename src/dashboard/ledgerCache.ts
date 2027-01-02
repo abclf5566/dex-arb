@@ -62,7 +62,7 @@ export function readDashboardLedger(root: string, path: string) {
         const stat = fstatSync(fd, { bigint: true })
         const size = Number(stat.size)
         if (!size) return []
-        const source = ['v1', stat.dev, stat.ino, stat.birthtimeNs].join('/')
+        const source = ['v2', stat.dev, stat.ino, stat.birthtimeNs].join('/')
         const modified = stat.mtimeNs + '/' + stat.ctimeNs
         const cache = restore(file, fd, source, size, modified)
         if (cache?.size === size) return cache.rows

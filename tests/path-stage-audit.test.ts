@@ -60,7 +60,7 @@ test('P1 reuses the original size when the new quote allows fewer tokens', async
         const result = await exec.executePath1(request, deps);
         if (size === undefined) {
             assertManual(result);
-            assert.equal(result.detail, 'order_size_missing');
+            assert.equal(result.reason, 'order_size_missing');
         } else assert.equal(result.state, 'settled');
         assert.ok(!events.includes('buy'));
     }
@@ -91,7 +91,7 @@ test('P1 accepts exact spend and rejects even a fractional USDT overrun', async 
         if (fee === '0.02') assert.equal(result.state, 'settled');
         else {
             assertManual(result);
-            assert.equal(result.detail, 'buy_budget_exceeded');
+            assert.equal(result.reason, 'buy_budget_exceeded');
             assert.deepEqual(events, ['buy']);
         }
     }
@@ -138,7 +138,7 @@ test('P1 receipt at the threshold succeeds and one unit short times out', async 
         if (delta === threshold) assert.equal(result.state, 'settled');
         else {
             assertManual(result);
-            assert.equal(result.detail, 'receipt timeout');
+            assert.equal(result.reason, 'receipt timeout');
             assert.deepEqual(events, ['buy', 'transferFunds', 'withdraw']);
         }
     }
@@ -159,8 +159,10 @@ test('P1 conflicting prior withdrawal cannot authorize a swap or resubmission', 
         const result = await exec.executePath1(request, deps);
         assertManual(result);
         const status = 'status' in mismatch ? mismatch.status : undefined;
-        assert.equal(result.detail, status === 'CANCELLED' ? 'withdrawal_cancelled id=prior'
-            : status === 'FAILURE' || status === 'FAILED' ? 'withdrawal_failed id=prior' : 'withdrawal_mismatch');
+        const reason = status === 'CANCELLED' ? 'withdrawal_cancelled'
+            : status === 'FAILURE' || status === 'FAILED' ? 'withdrawal_failed' : 'withdrawal_mismatch';
+        assert.equal(result.reason, reason);
+        assert.equal(result.detail, reason === 'withdrawal_mismatch' ? undefined : reason + ' id=prior');
         assert.deepEqual(events, ['buy', 'transferFunds']);
     }
 });
@@ -306,7 +308,7 @@ for (const path of [1, 2] as const) {
         kucoin.listDeposits = async () => ({ items: [{ currency: asset, address, amount: '0', status: 'SUCCESS', walletTxId: 'digest' }] });
         const result = await run(atomic, deps);
         assertManual(result);
-        assert.equal(result.detail, 'deposit_amount_mismatch');
+        assert.equal(result.reason, 'deposit_amount_mismatch');
     });
 }
 
@@ -327,7 +329,7 @@ test('P1 atomic SUI credit accepts full or floored credit and uses it for overla
             assert.equal(result.realizedUsd, (22.2 - 0.022) - (19.9 + 0.02) + (Number(raw(amount, 9)) - 11_100_000_000 - 2) * 2 / 1e9);
         } else {
             assertManual(result);
-            assert.equal(result.detail, 'deposit_amount_mismatch');
+            assert.equal(result.reason, 'deposit_amount_mismatch');
         }
     }
 });
@@ -351,7 +353,7 @@ test('P2 moves and sells full or 8-place credit and rejects under- and over-cred
             assert.equal(place.mock.calls[0].arguments[0].size, amount);
         } else {
             assertManual(result);
-            assert.equal(result.detail, 'deposit_amount_mismatch');
+            assert.equal(result.reason, 'deposit_amount_mismatch');
             assert.deepEqual(events, ['simulate', 'simulate', 'swap', 'simulate', 'simulate', 'transfer']);
         }
     }
@@ -477,7 +479,7 @@ test('P2 rejects a reused partial sell even when its execution matches the expec
         kucoin.getOrder = async () => ({ ...order, size: finalSize });
         const result = await exec.executePath2(request, deps);
         assertManual(result);
-        assert.equal(result.detail, 'sell_fill_mismatch');
+        assert.equal(result.reason, 'sell_fill_mismatch');
         assert.ok(!events.includes('sell'));
     }
 });
@@ -487,7 +489,7 @@ test('P1 rejects a decreasing positive fill even within the original order size'
     kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : ({ ...order, isActive: true, size: '2000', dealSize: '1968.000000001' });
     const result = await exec.executePath1(request, deps);
     assertManual(result);
-    assert.equal(result.detail, 'ioc_fill_mismatch');
+    assert.equal(result.reason, 'ioc_fill_mismatch');
 });
 
 for (const source of ['prior', 'active poll']) {
@@ -503,7 +505,7 @@ for (const source of ['prior', 'active poll']) {
             kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder1(id) : polls.shift()!;
             const result = await exec.executePath1(request, deps);
             assertManual(result);
-            assert.equal(result.detail, 'ioc_metadata_mismatch');
+            assert.equal(result.reason, 'ioc_metadata_mismatch');
         }
     });
 }
@@ -529,7 +531,7 @@ test('P1 checks active poll sizes against a new submission or a reused order wit
         const result = await exec.executePath1(request, deps);
         if (mismatch) {
             assertManual(result);
-            assert.equal(result.detail, 'order_size_mismatch');
+            assert.equal(result.reason, 'order_size_mismatch');
         } else {
             assert.equal(result.state, 'aborted');
             assert.equal(result.reason, 'ioc_unfilled');
@@ -555,7 +557,7 @@ for (const path of [1, 2] as const) {
             if (scenario === 'valid') assert.equal(result.state, 'settled');
             else {
                 assertManual(result);
-                if (scenario === 'overfill') assert.equal(result.detail, 'order_size_exceeded');
+                if (scenario === 'overfill') assert.equal(result.reason, 'order_size_exceeded');
             }
         }
     });
@@ -572,7 +574,7 @@ for (const path of [1, 2] as const) {
         kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder3(id) : polls.shift()!;
         const result = await run(request, deps);
         assertManual(result);
-        assert.equal(result.detail, 'order_size_exceeded');
+        assert.equal(result.reason, 'order_size_exceeded');
     });
 
     test('P' + path + ' never substitutes an active poll size for the missing original or ignores a conflicting poll', async t => {
@@ -589,7 +591,7 @@ for (const path of [1, 2] as const) {
             kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder4(id) : polls.shift()!;
             const result = await run(request, deps);
             assertManual(result);
-            assert.equal(result.detail, conflict ? 'order_size_mismatch' : 'order_size_missing');
+            assert.equal(result.reason, conflict ? 'order_size_mismatch' : 'order_size_missing');
         }
     });
 
@@ -601,7 +603,7 @@ for (const path of [1, 2] as const) {
             (() => { const loopOrder5 = kucoin.getOrder; kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder5(id) : ({ ...terminal, size: fillSize }); })()
             const result = await run(request, deps);
             assertManual(result);
-            assert.equal(result.detail, 'order_size_invalid');
+            assert.equal(result.reason, 'order_size_invalid');
         }
     });
 
@@ -621,7 +623,7 @@ for (const path of [1, 2] as const) {
             const result = await run(request, deps);
             if (error) {
                 assertManual(result);
-                assert.equal(result.detail, error);
+                assert.equal(result.reason, error);
             } else assert.equal(result.state, 'settled');
             assert.ok(!events.includes(order.side));
         }
@@ -640,7 +642,7 @@ for (const path of [1, 2] as const) {
             kucoin.getOrder = async () => ({ ...order, dealSize: decimal(raw(size, d) + 1n, d) });
             const result = await run(request, deps);
             assertManual(result);
-            assert.equal(result.detail, 'order_size_exceeded');
+            assert.equal(result.reason, 'order_size_exceeded');
             if (path === 1) assert.deepEqual(events, []);
         }
     });
@@ -651,7 +653,7 @@ for (const path of [1, 2] as const) {
             kucoin.getOrder = async () => ({ ...order, fee: fee as string });
             const result = await run(request, deps);
             assertManual(result);
-            assert.equal(result.detail, 'invalid_order_fee');
+            assert.equal(result.reason, 'invalid_order_fee');
             if (path === 1) assert.deepEqual(events, ['buy']);
         }
     });

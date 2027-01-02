@@ -117,7 +117,7 @@ test('atomic P1 scales the SUI minimum to a full IOC fill sized at the limit pri
         } else {
             // The swap now executes; the fixed fixture credit no longer matches the short output and still needs reconciliation.
             assertManual(result)
-            assert.equal(result.detail, 'deposit_amount_mismatch')
+            assert.equal(result.reason, 'deposit_amount_mismatch')
             assert.ok(events.includes('simulate'))
         }
     }

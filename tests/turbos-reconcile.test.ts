@@ -37,6 +37,7 @@ test('Path 2 looks up the failed digest when signed effects lack balance changes
     const result = await executePath2({ ...second, returnSuiToCex: true }, { ...f.deps, readTx })
     assert.equal(result.state, 'aborted', JSON.stringify(result))
     assert.equal(result.reason, 'onchain_tx_failed_gas_only')
+    assert.equal(result.detail, 'invalid effects: tx_failed')
     assert.equal(result.reference, FAILED)
     // Fixture SUI mid is 2 USDT: +0.001872851 SUI rebate = +0.003745702 USDT.
     assert.ok(Math.abs(result.realizedUsd! - 1_872_851 * 2 / 1e9) < 1e-12, String(result.realizedUsd))

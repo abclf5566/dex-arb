@@ -5,7 +5,7 @@ import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
 import { decimal, raw } from './amounts.ts'
 import { ExchangeError, redactErrorMessage } from '../../cex/errors.ts'
 import { isRateLimitError, rateLimitBackoffMs, defaultSleep } from '../../cex/rateLimiter.ts';
-import { clientOid } from '../../core/ledger.ts'
+import { clientOid, ledgerFailureInfo } from '../../core/ledger.ts'
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import type { readBalance } from './suiSwapAdapter.ts'
@@ -16,9 +16,9 @@ export function executionFailureInfo(error: unknown) {
     const known = ['token_transfer_disabled','sui_withdraw_disabled','sui_deposit_disabled','withdrawal_terms_changed',
         'manual_reconcile_required', 'invalid_deposit_address', 'deposit_address_missing',
         'insufficient_sui_gas_reserve', 'inner_transfer_not_credited', 'swap_output_below_minimum']
-    const reason = message.startsWith('deposit_address_missing code=') ? 'deposit_address_missing'
-        : known.includes(message) ? message : 'execution_failed'
-    return message === reason ? { reason } : { reason, detail: message.slice(0, 480) }
+    if (message.startsWith('deposit_address_missing code='))
+        return { reason: 'deposit_address_missing', detail: message.slice(0, 480) }
+    return known.includes(message) ? { reason: message } : ledgerFailureInfo(message)
 }
 
 // A CCXT read already consumed its retry budget. Only back off here for an unhandled limiter response.

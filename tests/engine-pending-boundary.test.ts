@@ -44,7 +44,7 @@ for (const [code, expectedCalls] of [['400100', 6], ['400006', 1]] as const) {
         kucoin.getOrder = async () => { calls++; return missingOrder(code); };
         const result = await exec.executePath1(request, deps);
         assertManual(result);
-        assert.equal(result.detail, `KuCoin request failed (status=200, code=${code}, msg=The order does not exist.)`);
+        assert.equal(result.reason, `KuCoin request failed (status=200, code=${code}, msg=The order does not exist.)`);
         assert.equal(calls, expectedCalls);
     });
 }
@@ -135,7 +135,7 @@ test('Both paths reject contradictory order metadata even on filled orders', asy
         assertManual(result);
         // Post-deposit sells are market orders (HF13); GTC metadata on the fill is still rejected.
         // Path 1 buys with a limit IOC order; the Path 2 post-deposit sell is a market order (HF13).
-        assert.equal(result.detail, path === 1 ? 'ioc_metadata_mismatch' : 'market_metadata_mismatch');
+        assert.equal(result.reason, path === 1 ? 'ioc_metadata_mismatch' : 'market_metadata_mismatch');
     }
 });
 
@@ -153,8 +153,8 @@ test('Path 2 build MoveAbort preserves the slippage detail and permits a new tra
     const result = await exec.executePath2(request, deps);
     assertAborted(result);
     assert.deepEqual(events, []);
-    assert.ok(result.detail && result.detail.length > 160);
-    assert.match(result.detail, /assert_acceptable_slippage_on_amount_out/);
+    assert.ok(result.reason && result.reason.length > 160);
+    assert.match(result.reason, /assert_acceptable_slippage_on_amount_out/);
     sui.build = build;
     assert.equal((await exec.executePath2({ ...request, tradeId: 'next' }, deps)).state, 'settled');
 });
@@ -164,18 +164,18 @@ test('Path 2 simulation MoveAbort code 5 aborts before submission', async t => {
     sui.simulateTransaction = async () => { events.push('simulate'); throw Error(moveAbort); };
     const result = await exec.executePath2(request, deps);
     assertAborted(result);
-    assert.equal(result.detail, moveAbort);
+    assert.equal(result.reason, moveAbort);
     assert.deepEqual(events, ['simulate']);
 });
 
-test('Path 2 simulation failure aborts before signing and caps redacted detail at 480 characters', async t => {
+test('Path 2 simulation failure aborts before signing and caps the redacted reason at 480 characters', async t => {
     const { deps, sui, events, assertAborted } = fixture(t, 2);
     sui.simulateTransaction = async () => { throw Error('simulation failed signature=fixture ' + 'x'.repeat(500)); };
     const result = await exec.executePath2(request, deps);
     assertAborted(result);
     assert.deepEqual(events, []);
-    assert.equal(result.detail?.length, 480);
-    assert.match(result.detail!, /^simulation failed \[redacted\] /);
+    assert.equal(result.reason?.length, 480);
+    assert.match(result.reason!, /^simulation failed \[redacted\] /);
 });
 
 for (const failure of ['lock', 'gas']) {
@@ -202,7 +202,7 @@ test('Path 2 aborts without signing if the lock is lost during the final gas rea
     };
     const result = await exec.executePath2(request, deps);
     assertAborted(result);
-    assert.equal(result.detail, 'lock_lost');
+    assert.equal(result.reason, 'lock_lost');
     assert.deepEqual(events, ['simulate']);
 });
 
@@ -249,7 +249,7 @@ for (const prior of [false, true]) {
         const { deps, kucoin, order, events, states, loseLock, assertAborted, assertManual } = fixture(t, 1);
         kucoin.getOrderByClientOid = async () => { loseLock(); return prior ? order : null; };
         const result = await exec.executePath1(request, deps);
-        assert.equal(result.detail, 'lock_lost');
+        assert.equal(result.reason, 'lock_lost');
         assert.deepEqual(events, []);
         if (prior) {
             assertManual(result);
@@ -268,7 +268,7 @@ test('Path 1 lock loss during the deficit transfer balance read aborts before in
         return [{ currency, type: 'main', available: '25' }];
     };
     const result = await exec.executePath1(request, deps);
-    assert.equal(result.detail, 'lock_lost');
+    assert.equal(result.reason, 'lock_lost');
     assertAborted(result);
     assert.deepEqual(events, []);
 });

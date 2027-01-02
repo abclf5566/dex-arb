@@ -2,7 +2,7 @@
 
 ## 每次交付
 
-- [ ] 本機與乾淨 worktree 的 `npm run check` 全過（18 道硬防線）。
+- [ ] 本機與乾淨 worktree 的 `npm run check` 全過，含文件路徑檢查。
 - [ ] 沒有金鑰、`.env`、`config/wallets.json`、`ledger/`，也沒改受保護設定。
 - [ ] 改 `src/` 須在同一 commit 更新 `config/roadmap.json`（改文件不能取代）；改 `scripts/deploy*` 須同步 `docs/deploy.md` 或路線圖；同一事實只有一份，沒有修訂歷史。
 - [ ] 停用的程式、測試與 npm script 已刪除。

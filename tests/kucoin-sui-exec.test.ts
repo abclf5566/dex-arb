@@ -10,6 +10,7 @@ import { createServer, Socket } from 'node:net';
 import { duplexPair } from 'node:stream'
 import { once } from 'node:events';
 import { createHmac } from 'node:crypto';
+import { executionFailureInfo } from '../src/execution/corridor/engineHelpers.ts'
 import * as exec from '../src/execution/corridor/index.ts';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts';
 const defaults = exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG;
@@ -572,7 +573,8 @@ for (const [path, run] of [[1, exec.executePath1], [2, exec.executePath2]] as co
         deps.balance = async () => { throw Error('balance unavailable (status=200, code=GRAPHQL_VALIDATION_FAILED)') }
         const result = await run({ ...request, tradeId: 'preflight' + path }, deps)
         assert.equal(result.state, 'aborted')
-        assert.equal(result.reason, 'execution_failed')
+        assert.equal(result.reason, 'balance unavailable (status=200, code=GRAPHQL_VALIDATION_FAILED)')
+        assert.equal(result.detail, undefined)
         assert.equal(result.realizedUsd, undefined)
         const rows = exec.loadRecords(ledgerPath)
         assert.deepEqual(rows.map(row => row.state), ['planned', 'aborted'])
@@ -610,8 +612,18 @@ for (const dealSize of ['11433.8171','11433.8170']) test('sell lot '+dealSize, a
     assert.equal(size,'11433.8171',JSON.stringify(result))
     assert.equal(result.state,dealSize===size?'settled':'manual_reconcile_required')
     // The mock repeats the oversized dealSize on the fresh-clientOid resell of the 0.0001 remainder: inconsistent, fail closed.
-    if(dealSize!==size)assert.equal(result.detail,'order_size_exceeded')
+    if(dealSize!==size)assert.equal(result.reason,'order_size_exceeded')
 })
+test('only a leading snake_case token separated by whitespace carries extra failure detail', () => {
+    const message = 'unwind_balance_mismatch soldRaw=42 signature=fixture ' + 'x'.repeat(500)
+    assert.deepEqual(executionFailureInfo(Error(message)), {
+        reason: 'unwind_balance_mismatch', detail: message.replace('signature=fixture', '[redacted]').slice(0, 480)
+    })
+    for (const reason of ['sell_fill_mismatch', 'step2_error: invalid', 'bad_code-ext', 'HTTP_ERROR status=400'])
+        assert.deepEqual(executionFailureInfo(Error(reason)), { reason })
+    assert.deepEqual(executionFailureInfo('step2_error\tcode=2'), { reason: 'step2_error', detail: 'step2_error\tcode=2' })
+})
+
 test('missing address and KuCoin details',async()=>{
     const summary='KuCoin request failed (status=200, code=400006, msg=Invalid request)'
     for(const mode of ['absent','empty','throws','lookup','sell']){
@@ -625,8 +637,8 @@ test('missing address and KuCoin details',async()=>{
         assert.equal(r.state,mode==='sell'?'manual_reconcile_required':'aborted')
         if(mode!=='sell')assert.deepEqual(events.filter(e=>e!=='balance'),[])
         if(mode==='lookup'||mode==='sell'){
-            assert.equal(r.reason,'execution_failed')
-            assert.equal(r.detail,summary)
+            assert.equal(r.reason,summary)
+            assert.equal(r.detail,undefined)
         }else assert.equal(r.reason,'deposit_address_missing')
     }
 })

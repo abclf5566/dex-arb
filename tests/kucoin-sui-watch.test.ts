@@ -164,16 +164,17 @@ test('shutdown drains execution before unlocking',async()=>{
 
 test('atomic watch forwards CLI options and always stops on execution conflicts',async()=>{
     for(const throws of [true,false]){
-        const {o,d}=fixture()
+        const {o,d,logs}=fixture()
         let forwarded=false
         d.executePath1=async(r,deps)=>{
             forwarded=r.returnSuiToCex===true&&deps?.config?.returnSuiToCex===true&&deps.config.proxyUrl==='direct'
             if(throws)throw Error('duplicate_or_inflight')
-            return {...record,path:1,state:'manual_reconcile_required',reason:'execution_failed'}
+            return {...record,path:1,state:'manual_reconcile_required',reason:'sell_fill_mismatch'}
         }
         const result=await runCli(['--watch','--paths','1','--usd','100','--max-ticks','1','--ledger',o.ledgerPath,
             '--proxy','direct','--return-sui-to-cex','--disable-circuit-breaker'],d)
         assert.ok(forwarded)
+        if(!throws)assert.equal(logs.map(s=>JSON.parse(s)).find(e=>e.event==='watch_warning')?.reason,'sell_fill_mismatch')
         assert.ok('exitCode' in result&&result.exitCode===2)
     }
 })

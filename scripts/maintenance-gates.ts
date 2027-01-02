@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, globSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { MEXC_STAGE2_PENDING } from '../src/cex/mexcApi.ts'
 import { isTerminal, type LedgerRecord } from '../src/core/ledger.ts'
@@ -72,6 +72,43 @@ function loadDocs(root: string): Sources {
   const files = ['README.md', 'AGENTS.md', 'config/roadmap.json',
     ...readdirSync(join(root, 'docs')).filter(n => n.endsWith('.md')).map(n => 'docs/' + n)]
   return Object.fromEntries(files.map(f => [f, readFileSync(join(root, f), 'utf8')]))
+}
+
+// Only repository files, excluding host paths, generated artifacts and the dashboard's separate repo.
+const runtimeFiles = new Set(['config/wallets.json', 'CHECK_PROOF.json', 'REPLAY_HISTORY.json', 'status.json'])
+const repoDirs = ['src', 'scripts', 'tests', 'config', 'deploy', 'dashboard', 'docs', '.githooks']
+const fileName = /[\w-]\.(?:[cm]?[jt]sx?|sh|md|jsonc?|ya?ml|html|css|service|timer|path|txt)$/
+
+export function docPaths(root = '.') {
+  const findings: string[] = []
+  const paths = globSync(['*', ...repoDirs.map(dir => dir + '/**')], { cwd: root })
+    .map(path => path.replaceAll('\\', '/'))
+  const docs = ['AGENTS.md', ...paths.filter(path => /^docs\/[^/]+\.md$/.test(path))]
+  for (const doc of docs) {
+    const lines = readFileSync(join(root, doc), 'utf8').split('\n')
+    lines.forEach((line, i) => {
+      const report = (path: string, problem = 'missing') => findings.push(doc + ':' + (i + 1) + ' ' + problem + ' path ' + path)
+      // Local Markdown links are relative to their document, even when the basename exists elsewhere.
+      const text = line.replace(/\[[^\]]*\]\(([^)\s]+)\)/g, (_, target: string) => {
+        const [path] = target.split(/[?#]/)
+        if (path && !/^(?:[\w+.-]+:|\/)/.test(path) && !paths.includes(resolve(doc, path))) report(path)
+        return ''
+      })
+      for (const [token] of text.matchAll(/[\w.$*/<>-]+/g)) {
+        const path = token.replace(/\.$/, '').replace(/^\*\*(.+)\*\*$/, '$1')
+        if (/[<>*$]/.test(path) || runtimeFiles.has(path) || /^(?:\/|ledger\/|shared\/|\.github\/)/.test(path)) continue
+        const relative = path.startsWith('./') || path.startsWith('../')
+        if (relative || (path.includes('/') && repoDirs.includes(path.split('/')[0]))) {
+          const local = relative ? resolve(doc, path) : posix.normalize(path)
+          if (!paths.includes(local.replace(/\/$/, ''))) report(path)
+        } else if (fileName.test(path)) {
+          const matches = paths.filter(file => file === path || file.endsWith('/' + path))
+          if (matches.length !== 1) report(path, matches.length ? 'ambiguous' : 'missing')
+        }
+      }
+    })
+  }
+  return findings
 }
 
 const states: Record<LedgerRecord['state'], true> = {
@@ -177,6 +214,7 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
     ['Shared engine venue isolation', () => venueImports(sources)],
     ['Single caps module', () => scatteredCaps(sources)],
     ['No stale docs', () => staleDocs(loadDocs(root))],
+    ['Documentation paths', () => docPaths(root)],
     ['No full-principal loss writes', () => fullLossWrites(sources)],
     ['Ledger schema', () => lintLedgerDir(join(root, 'ledger'))],
     ['Credential names from registry', () => hardcodedCredentialNames(sources)],

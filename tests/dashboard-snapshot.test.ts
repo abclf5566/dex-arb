@@ -158,6 +158,14 @@ test('snapshot export uses no CCXT, Sui SDK or network and never presents partia
     assert.equal(partial.capital.balanceSource, 'unavailable')
 })
 
+test('dashboard cache projects the original reason from a wrapped ledger row', t => {
+    const dir = withTempDir('dashboard-snap-', t), file = join(dir, one.id + '-exec.jsonl')
+    writeFileSync(file, JSON.stringify({ tradeId: 'old', state: 'manual_reconcile_required', dryRun: false,
+        reason: 'execution_failed', detail: 'unwind_balance_mismatch soldRaw=42' }) + '\n')
+    for (let i = 0; i < 2; i++)
+        assert.equal(readDashboardLedger(dir, file)[0].reason, 'unwind_balance_mismatch')
+})
+
 test('ledger projection resumes appends, rejects partial lines and rebuilds after corruption, rotation and truncation', async t => {
     const dir = withTempDir('dashboard-snap-', t), file = join(dir, one.id + '-exec.jsonl'), out = join(dir, 'status.json')
     const read = () => readDashboardLedger(dir, file)

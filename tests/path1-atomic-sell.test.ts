@@ -127,8 +127,8 @@ for (const failure of ['zero', 'partial', 'fee', 'transfer', 'place', 'poll', '4
         assert.equal(result.state, 'manual_reconcile_required')
         assert.equal(polls, failure === '400100' ? 6 : ['transfer', 'place'].includes(failure) ? 0 : 1)
         assert.equal(loadRecords(ledgerPath).at(-2)?.state, failure === 'transfer' ? 'kucoin_sell_transfer_pending' : 'kucoin_sell_submitted')
-        if (failure === 'fee') assert.equal(result.detail, 'sell_fill_mismatch')
-        else if (failure !== '400100') assert.equal(result.detail, failure + '_failed')
+        if (failure === 'fee') assert.equal(result.reason, 'sell_fill_mismatch')
+        else if (failure !== '400100') assert.equal(result.reason, failure + '_failed')
     })
 }
 
@@ -146,7 +146,7 @@ for (const [credit, size] of [['0.09', '0.1'], ['0.15', '0.2']]) {
         deps.balance = async (_, coin) => coin === sui ? 10_000_000_000n : events.includes('withdraw') ? 50_000_000n : 0n
         const result = await executePath1(atomic, deps)
         assert.equal(result.state, 'manual_reconcile_required')
-        assert.equal(result.detail, 'sell_size_below_lot')
+        assert.equal(result.reason, 'sell_size_below_lot')
         assert.equal(loadRecords(ledgerPath).at(-2)?.state, 'kucoin_deposit_credited')
         assert.ok(!events.includes('move-SUI'))
     })

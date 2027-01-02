@@ -1,5 +1,7 @@
 import type { LedgerRecord } from './ledger.ts'
 
+export const ONCHAIN_TX_FAILED_GAS_ONLY = 'onchain_tx_failed_gas_only'
+
 type Movements = Record<string, string>
 type Info = { reason?: string; detail?: string; reference?: string }
 export type Outcome =
@@ -16,7 +18,8 @@ export function outcomeRecord(o: Outcome, usd: number): [LedgerRecord['state'], 
     switch (o.kind) {
         case 'settled': return ['settled', { ...o.fields, outcome: 'settled', ...pnl(o.realizedUsd, usd) }]
         case 'aborted': return ['aborted', { ...o.info, outcome: 'aborted' }]
-        case 'gasOnly': return ['aborted', { ...o.info, outcome: 'gas_only', reason: 'onchain_tx_failed_gas_only',
+        case 'gasOnly': return ['aborted', { ...o.info, outcome: 'gas_only', reason: ONCHAIN_TX_FAILED_GAS_ONLY,
+            detail: o.info.detail ?? o.info.reason,
             ...(o.known ? { knownMovements: o.known, remainingSize: o.remainingSize } : {}),
             reference: o.digest, suiDeltaRaw: String(o.gasDeltaMist), ...pnl(o.realizedUsd, usd) }]
         case 'partial': return ['manual_reconcile_required', { ...o.info, outcome: 'partial', ...pnl(o.realizedUsd, usd),

@@ -136,7 +136,7 @@ for (const mode of ['partial', 'unknown'] as const) {
             assert.ok(result.realizedUsd! > -request.usd, String(result.realizedUsd))
             assert.equal(attempts, 1)
         } else {
-            assert.equal(result.detail, 'lost_sell_response')
+            assert.equal(result.reason, 'lost_sell_response')
             assert.equal(attempts, 1)
         }
         assert.ok(!f.events.includes('buy-sui') && !f.events.includes('withdraw-sui'))

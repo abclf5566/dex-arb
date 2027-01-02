@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { docSizeLimits, fullLossWrites, lintLedger, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
+import { docPaths, docSizeLimits, fullLossWrites, lintLedger, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
 
 test('venue isolation gate blocks venue-specific imports in the shared engine', () => {
   const file = 'src/execution/corridor/flow.ts'
@@ -29,6 +29,24 @@ test('stale docs gate flags revision history and outdated status', () => {
   assert.deepEqual(staleDocs({ 'README.md': '三所實盤，提升 adapterRevision' }), [])
   for (const text of ['KuCoin revision 5', 'Bybit（第 1 關就緒）', '雙所實盤', '公開倉庫尚未建立'])
     assert.equal(staleDocs({ 'docs/x.md': text }).length, 1, text)
+})
+
+test('doc paths check module names, explicit paths and local links in AGENTS and docs', t => {
+  const root = withTempDir('doc-paths-', t)
+  for (const dir of ['docs', 'src/core', 'src/execution/corridor']) mkdirSync(join(root, dir), { recursive: true })
+  for (const name of ['src/core/engine.ts', 'src/execution/corridor/engine.ts', 'src/execution/corridor/coordinator.ts'])
+    writeFileSync(join(root, name), '')
+  writeFileSync(join(root, 'AGENTS.md'), 'coordinator.ts → src/execution/corridor/engine.ts')
+  writeFileSync(join(root, 'docs/map.md'), '[engine](../src/core/engine.ts#start) `src/core/` /tmp/output.json')
+  assert.deepEqual(docPaths(root), [])
+  writeFileSync(join(root, 'AGENTS.md'), 'coordinator.ts → **removed.ts**.')
+  writeFileSync(join(root, 'docs/map.md'), '`src/core/coordinator.ts`\n[missing](gone.md)\nengine.ts')
+  assert.deepEqual(docPaths(root), [
+    'AGENTS.md:1 missing path removed.ts',
+    'docs/map.md:1 missing path src/core/coordinator.ts',
+    'docs/map.md:2 missing path gone.md',
+    'docs/map.md:3 ambiguous path engine.ts',
+  ])
 })
 
 const row = { corridorId: 'x-sui', tradeId: 't1', path: 1, symbol: 'AAA', usd: 10, dryRun: false, at: 1, state: 'planned' }

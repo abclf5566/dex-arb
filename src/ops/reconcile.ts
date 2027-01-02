@@ -2,6 +2,7 @@ import { decimal, scaledUnits } from '../core/amounts.ts'
 import { acquirePathLock } from '../core/concurrency.ts'
 import { tradeWallet } from '../core/walletAddress.ts'
 import { appendTransition, isTerminal, loadRecords, type LedgerRecord } from '../core/ledger.ts'
+import { ONCHAIN_TX_FAILED_GAS_ONLY } from '../core/outcome.ts'
 import type { ExchangePort, Order } from '../core/ports.ts'
 import { matchesDepositDigest } from '../execution/corridor/engineHelpers.ts'
 import { failedTxGasOnlyDelta, normalizeSuiTxDigest, receivedFromTxReceipt, type TxReceipt } from '../execution/corridor/suiChecks.ts'
@@ -225,9 +226,10 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
     const aborted = !moved
     const disposition = returned ? 'return_to_cex' : manual ? 'manual_reconcile_liquidated'
         : path === 2 ? (withdrawalDigests.size ? 'replenish_native' : 'manual_reconcile_liquidated') : 'retain_native'
+    const originalFailure = last.detail ?? last.reason
     const proposal: Proposal = {
-        state: aborted ? 'aborted' : 'settled', outcome: 'reconciled', reason: aborted && gasOnly ? 'onchain_tx_failed_gas_only' : 'reconciled',
-        detail: 'reconciled from ' + last.state + (last.detail ? ': ' + last.detail : ''),
+        state: aborted ? 'aborted' : 'settled', outcome: 'reconciled', reason: aborted && gasOnly ? ONCHAIN_TX_FAILED_GAS_ONLY : 'reconciled',
+        detail: 'reconciled from ' + last.state + (originalFailure ? ': ' + originalFailure : ''),
         ...(reference ? { reference } : {}), ...(aborted ? {} : { disposition }),
         realizedUsd, realizedBps: realizedUsd / usd * 10000, suiDeltaRaw: String(sui), remainingSize: remaining.total, knownMovements,
     }
