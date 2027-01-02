@@ -3,6 +3,7 @@ import { cents } from '../../core/corridors.ts'
 import type { latencyTick } from '../../core/latencyLog.ts'
 import { tradeId } from '../../core/ledger.ts'
 import type { PriorityLimiter } from '../../core/priorityLimiter.ts'
+import { readTxReceipt } from './suiSwapAdapter.ts'
 import { executePath1, executePath2 } from './engine.ts'
 import type { StreamAssetSubmission } from './streamCoordinator.ts'
 import { wrapAftermathQuote, type createRoleSuiGraphql } from './suiClients.ts'
@@ -12,7 +13,7 @@ import type { watchSetup } from './watchSetup.ts'
 import type { tickDeadline } from './watchReport.ts'
 import type { Slot, WatchDeps } from './watchTypes.ts'
 
-type Result = Awaited<ReturnType<typeof executePath1 | typeof executePath2>>
+export type StreamResult = Awaited<ReturnType<typeof executePath1 | typeof executePath2>>
 type StreamTick = {
     args: Parameters<typeof scanStream>
     d: WatchDeps
@@ -34,7 +35,7 @@ type StreamTick = {
     remaining: number
     getRemaining: () => number
     pulse: () => void
-    onResult: (result: Result, path: 1 | 2, target: Target) => void
+    onResult: (result: StreamResult, path: 1 | 2, target: Target) => void
     onError: (error: unknown, path: 1 | 2, target: Target) => void
 }
 
@@ -131,7 +132,7 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
                     const result = await latency.run(() => execute(request, {
                         config, execQuoteTimeoutMs: ctx.execQuoteTimeoutMs, corridor: profile, sharedWallet: true,
                         sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live, profile.wallet),
-                        balance: execGql.readBalance, publicClients: { ...d.publicClients, fetchAftermathQuote }
+                        balance: execGql.readBalance, readTx: readTxReceipt, publicClients: { ...d.publicClients, fetchAftermathQuote }
                     }))
                     ctx.onResult(result, path, target)
                     return live ? result.state === 'settled' : result.state === 'planned'
@@ -148,21 +149,14 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
     const stream = scanStream(targets, paths, size, threshold, api, abort, cache, workers, returnSuiToCex, {
         ...options, limiter, now, parallelPaths: true, scanQuoteTimeoutMs: ctx.scanQuoteTimeoutMs
     })
-    let report: ScanReport
+    let next: IteratorResult<ScanAssetEvent, ScanReport>
     try {
-        while (true) {
-            const next = await stream.next()
-            if (next.done) {
-                report = next.value
-                break
-            }
+        while (!(next = await stream.next()).done) {
             if (!abort.aborted) submit(next.value)
         }
-    } finally {
-        streamRouter.finishTick(venue, tickId)
-    }
+    } finally { streamRouter.finishTick(venue, tickId) }
     // Finish advertising the tick before waiting for peers, so mutually missing assets never impose a timer wait.
     try { await ctx.bounded(Promise.all(selections)) }
     catch (error) { if (!abort.aborted) throw error }
-    return report
+    return next.value
 }

@@ -1,5 +1,9 @@
 import { withTempDir } from './tempDir.ts'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
+import { mockWallets } from './walletFixture.ts'
+import { primary } from '../src/core/corridors.ts'
+import { readFileSync } from 'node:fs'
+import { readTxReceipt } from '../src/execution/corridor/suiSwapAdapter.ts'
 import assert from 'node:assert/strict'
 import { runWatchLoop, type WatchDeps, type WatchOptions } from '../src/execution/corridor/index.ts'
 import { scan } from '../src/execution/corridor/watchScanner.ts'
@@ -10,14 +14,19 @@ const targets = KUCOIN_SUI_TARGETS.filter(t => !['SUI', 'USDC'].includes(t.symbo
 const chain = { chainId: 'sui', isDepositEnabled: true, isWithdrawEnabled: true, withdrawalMinFee: '1', withdrawalMinSize: '2' }
 const record = { tradeId: 'test', symbol: 'X', usd: 10, dryRun: true, at: Date.now(), state: 'planned' as const }
 
-function fixture() {
+function fixture(t: TestContext) {
+    mockWallets(t, [{ walletId: primary.wallet, enabled: true, chain: 'sui', publicAddress: '0x1' }])
     const logs: string[] = [], counts = { book: 0, meta: 0, mid: 0 }
     const o: WatchOptions = { ledgerPath: withTempDir('watch-rl-') + '/ledger', maxTicks: 4, paths: [1], usd: 100,
         minEdgeBps: 50, maxSlippageBps: 50, live: false, disableCircuitBreaker: true, cooldownSec: 0 }
     const d: WatchDeps = {
+        latency: false,
         discoverTargets: async () => targets,
         publicClients: {
-            fetchKucoinCurrencySui: async s => { counts.meta++; return { ...chain, contractAddress: targets.find(t => t.symbol === s)!.coinType } },
+            fetchKucoinCurrencySui: async s => {
+                counts.meta++
+                return { ...chain, contractAddress: s === 'SUI' ? SUI_TOKEN.coinType : targets.find(t => t.symbol === s)!.coinType }
+            },
             fetchKucoinSymbol: async () => { counts.meta++; return { enableTrading: true, feeCategory: 1, baseIncrement: '0.000001' } },
             fetchKucoinOrderbook: async () => { counts.book++; return { asks: [[1, 10000]], bids: [[1, 10000]] } },
             fetchKucoinMidPrice: async () => { counts.mid++; return 1 },
@@ -30,8 +39,32 @@ function fixture() {
     return { o, d, logs, counts }
 }
 
-test('watch defers KuCoin scans while the only path has an active trade and keeps heartbeats', async () => {
-    const { o, d, logs, counts } = fixture()
+test('watch stream dispatch passes the receipt reader alongside the execution balance reader', async t => {
+    const { o, d } = fixture(t)
+    const calls: Parameters<NonNullable<WatchDeps['executePath2']>>[1][] = []
+    d.executePath2 = async (_, deps) => {
+        calls.push(deps)
+        return { ...record, path: 2 }
+    }
+    await runWatchLoop({ ...o, paths: [2], maxTicks: 1 }, d)
+    assert.ok(calls.length > 0)
+    for (const deps of calls) {
+        assert.equal(typeof deps?.balance, 'function')
+        assert.equal(deps?.readTx, readTxReceipt)
+    }
+})
+
+test('in-watch closed loops pass the receipt reader alongside the execution balance reader', () => {
+    // WatchDeps has no injection point for runClosedLoopTest.
+    const source = readFileSync(new URL('../src/execution/corridor/watch.ts', import.meta.url), 'utf8')
+    const deps = source.match(/runClosedLoopTest\(req\.argv,\s*\{([^}]+)\}/)?.[1]
+    assert.ok(deps)
+    assert.match(deps, /balance:\s*execGql\.readBalance\b/)
+    assert.match(deps, /readTx:\s*readTxReceipt\b/)
+})
+
+test('watch defers KuCoin scans while the only path has an active trade and keeps heartbeats', async t => {
+    const { o, d, logs, counts } = fixture(t)
     let release!: () => void
     const held = new Promise<void>(resolve => { release = resolve })
     let started = 0
@@ -62,8 +95,8 @@ test('watch defers KuCoin scans while the only path has an active trade and keep
     assert.deepEqual(beats.map(e => e.scanned), [targets.length, 0, 0, targets.length, targets.length])
 })
 
-test('idle scans of both paths share one SUI buy-back book per tick', async () => {
-    const { o, d, logs, counts } = fixture()
+test('idle scans of both paths share one SUI buy-back book per tick', async t => {
+    const { o, d, logs, counts } = fixture(t)
     d.publicClients!.fetchAftermathQuote = async () => ({ protocols: ['Cetus'], coinOutRaw: 90n * 1000000000n })
     await runWatchLoop({ ...o, paths: [1, 2], minEdgeBps: 5000, maxTicks: 3 }, d)
     assert.doesNotMatch(logs.join(''), /scan_deferred_active_trade/)

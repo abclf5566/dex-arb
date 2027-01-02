@@ -7,6 +7,7 @@ import { closedLoopDir, loadRecords, openTrades } from '../core/ledger.ts'
 import { finite, OFFSET, round, unifiedPnl } from '../dashboard/unifiedPnl.ts'
 import { readSnapshots } from '../dashboard/watchSnapshot.ts'
 export type AssetSnapshot = {
+    estimated?: true; estimatedCorridors?: string[]
     at: number; suiPriceUsd: number; venues: Record<string, { usdt: number; sui: number }>
     wallets: { address: string; sui: number }[]; inTransitUsd: number; totalUsd: number
 }
@@ -60,35 +61,42 @@ function publish(dir: string, alert: WatchdogAlert, { dryRun, notify = notifyDis
     void signalDashboard(dir).catch(() => {})
     notify(alert)
 }
+function skipped(reason: string, corridor = 'all', ageMs: number | null = null) {
+    process.stdout.write(JSON.stringify({ event: 'asset_snapshot_skipped', reason, corridor, ageMs }) + '\n')
+    return null
+}
 export function recordAssetSnapshot(dir: string, now = Date.now(), profiles: readonly Corridor[] = enabled): AssetSnapshot | null {
-    // readSnapshots only exposes individual wallet balances when given the owner for each corridor.
-    const owners: Record<string, string> = {}
-    for (const c of profiles) {
-        try { owners[c.id] = JSON.parse(readFileSync(join(dir, '.dashboard', c.id + '.json'), 'utf8')).funds.owner ?? c.wallet }
-        catch { return null }
-    }
-    const { live, watch } = readSnapshots(dir, profiles, now, owners)
-    const { suiPriceUsd, wallets } = live
-    if (watch.complete !== true || !finite(suiPriceUsd) || suiPriceUsd <= 0 || !wallets?.length ||
-        wallets.some(w => !finite(w.sui) || w.sui < 0)) return null
-    const venues: AssetSnapshot['venues'] = {}
-    let usdtSum = 0, suiSum = wallets.reduce((sum, w) => sum + w.sui, 0), inTransitUsd = 0
-    for (const { id, exchange } of profiles) {
-        const { usdt, sui } = live.venues?.[exchange as Venue] ?? {}
-        if (!watch.scans[id]?.ready || !finite(usdt) || usdt < 0 || !finite(sui) || sui < 0) return null
-        venues[exchange] = { usdt, sui }
-        usdtSum += usdt
-        suiSum += sui
-        for (const r of openTrades(records(dir, id))) if (transit.includes(r.state) && finite(r.usd)) inTransitUsd += r.usd
-    }
-    const totalUsd = round(usdtSum + suiSum * suiPriceUsd + inTransitUsd, 4)
-    if (!finite(totalUsd)) return null
-    const snapshot = { at: now, suiPriceUsd, venues, wallets, inTransitUsd, totalUsd }
-    append(join(dir, snapshots), snapshot)
-    return snapshot
+    let corridor = 'all'
+    try {
+        const { live, watch, issue, priceAgeMs } = readSnapshots(dir, profiles, now, 'snapshot')
+        if (issue) return skipped(issue.reason, issue.corridor, issue.ageMs)
+        const { suiPriceUsd, wallets } = live
+        if (!finite(suiPriceUsd) || suiPriceUsd <= 0) return skipped('price_missing', profiles.length === 1 ? profiles[0].id : 'all', priceAgeMs)
+        if (!watch.complete || !wallets?.length || wallets.some(w => !finite(w.sui) || w.sui < 0)) return skipped('funds_missing')
+        const venues: AssetSnapshot['venues'] = {}
+        let usdtSum = 0, suiSum = wallets.reduce((sum, w) => sum + w.sui, 0), inTransitUsd = 0
+        for (const { id, exchange } of profiles) {
+            corridor = id
+            const { usdt, sui } = live.venues?.[exchange as Venue] ?? {}
+            if (!watch.scans[id]?.ready || !finite(usdt) || usdt < 0 || !finite(sui) || sui < 0) return skipped('not_ready', id)
+            venues[exchange] = { usdt, sui }
+            usdtSum += usdt
+            suiSum += sui
+            for (const r of openTrades(records(dir, id))) if (transit.includes(r.state) && finite(r.usd)) inTransitUsd += r.usd
+        }
+        corridor = 'all'
+        const totalUsd = round(usdtSum + suiSum * suiPriceUsd + inTransitUsd, 4)
+        if (!finite(totalUsd)) return skipped('not_ready')
+        const { estimatedCorridors } = watch
+        const snapshot: AssetSnapshot = { at: now, suiPriceUsd, venues, wallets, inTransitUsd, totalUsd,
+            ...(estimatedCorridors.length && { estimated: true, estimatedCorridors }) }
+        append(join(dir, snapshots), snapshot)
+        return snapshot
+    } catch (error) { skipped('exception', corridor); throw error }
 }
 export function checkReconcileDrift(dir: string, now = Date.now(), opts: Options = {}) {
-    const rows = read<AssetSnapshot>(dir, snapshots).filter(r => finite(r.totalUsd))
+    // Exclude estimated endpoints instead of widening the drift tolerance.
+    const rows = read<AssetSnapshot>(dir, snapshots).filter(r => !r.estimated && finite(r.totalUsd))
     if (rows.length < 2) return { status: 'insufficient_snapshots' as const }
     const latest = rows.pop()!, base = rows.find(r => r.at >= latest.at - day) ?? rows.at(-1)!
     const loops = closedLoopDir(dir)
@@ -135,11 +143,13 @@ export function startAssetWatchdog(dir: string, now = Date.now) {
         try {
             const at = now()
             try { checkUncreditedDeposits(dir, at) } catch { /* keep sampling */ }
-            if (recordAssetSnapshot(dir, at) && (taipeiDay(at) !== taipeiDay(last) || at - last >= day)) {
+            let row
+            try { row = recordAssetSnapshot(dir, at) } catch { return } // Already journaled by recordAssetSnapshot.
+            if (row && !row.estimated && (taipeiDay(at) !== taipeiDay(last) || at - last >= day)) {
                 checkReconcileDrift(dir, at)
                 last = at
             }
-        } catch { /* retry on the next tick without interrupting watch */ }
+        } catch { skipped('exception') }
     }, 300_000).unref()
     return () => clearInterval(timer)
 }

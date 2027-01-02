@@ -15,10 +15,18 @@ const owner = '0x' + 'a'.repeat(64), venue = '0x' + 'b'.repeat(64)
 const GAS = '5b529949cf5f9685d8d95a37', UNWIND = 'e0c8eebfa45ab3cda3720345', PARTIAL = '41157866dc833dbccd422988'
 const FAILED_TX = 'BMhLNGCRD5DLwS5R4P6f3RdjLheBQq29zyzeEDGLUfdM', UNWIND_TX = 'CRynWvQD2LiG7GEqr8ynWMn8kWrURXQqUD35FGBH8s1x'
 const DEPOSIT_TX = 'FHq1d25ugw9oXv4iJgVXP95LUsb3n6avi92SFscRYCGQ', RETURN_TX = 'G2LcpUrNzQgRYGqasFJmX5XNsS1tcoQu27cySE74rQ5p'
+const BYBIT = 'cl2-9adde3b8835ee51e986f'
 const ARRIVAL_TX = '2'.repeat(44)
 
 // Real TURBOS incidents up to the point they needed reconciliation.
 const incidents: Record<string, { path: 1 | 2; usd: number; corridorId: string; events: object[] }> = {
+    [BYBIT]: { path: 2, usd: 10, corridorId: 'bybit-sui', events: [
+        { state: 'planned', at: 1798899110000 },
+        { state: 'sui_swap_confirmed', reference: DEPOSIT_TX, at: 1798899111000 },
+        { state: 'kucoin_sui_buy_submitted', reference: BYBIT + '-buy-sui', at: 1798899113000 },
+        { state: 'withdrawal_submitted', reference: '271956524', at: 1798899114000 },
+        { state: 'manual_reconcile_required', reason: 'poll_timeout', at: 1798899214000 },
+    ] },
     'e0c8eebfa45ab3cda3720345': { path: 1, usd: 14.51, corridorId: 'gate-sui', events: [
         {"edgeBps":118.2279393521712,"state":"planned","at":1798492732573},
         {"reference":"e0c8eebfa45ab3cda3720345-buy","state":"kucoin_order_placed","at":1798492735094},
@@ -46,7 +54,7 @@ const incidents: Record<string, { path: 1 | 2; usd: number; corridorId: string; 
     ] },
 }
 
-type Withdrawal = Awaited<ReturnType<ReconcilePorts['withdrawals']>>['items'][number] & { fee?: string }
+type Withdrawal = Awaited<ReturnType<ReconcilePorts['withdrawals']>>['items'][number] & { fee?: string; withdrawFee?: string }
 type Deposit = Awaited<ReturnType<ReconcilePorts['deposits']>>['items'][number]
 const tx = (status: string, ...changes: [string, string, bigint][]): TxReceipt =>
     ({ status, balanceChanges: changes.map(([owner, coinType, amount]) => ({ owner, coinType, amount })) })
@@ -139,6 +147,18 @@ test('TURBOS Gate unwind settles as retain_native using the recorded order ID', 
     assert.equal(r.status, 'written', JSON.stringify(r))
     assert.deepEqual({ state: r.record.state, disposition: r.record.disposition, suiDeltaRaw: r.record.suiDeltaRaw }, { state: 'settled', disposition: 'retain_native', suiDeltaRaw: '26462254817' })
     assert.ok(Math.abs(r.record.realizedUsd! - (26.462254817 * 0.55 - 14.45)) < 1e-9)
+})
+
+test('Bybit Path 2 preview deducts a separate withdrawal fee once and preserves the fee-absent result', async t => {
+    const { w, run } = setup(t, BYBIT)
+    const walletTxId = '7t4qUgwvPvd5ooXT3iHdJK9nJbJrkm8CooivQtTu8BRY'
+    w.txs[DEPOSIT_TX] = tx('SUCCESS', [owner, SUI, -10_054_069_594n])
+    w.orders.push(order('b1', BYBIT + '-buy-sui', 'buy', '9.99', '5.5', '0', 'USDT', 'SUI-USDT'))
+    w.txs[walletTxId] = tx('SUCCESS', [owner, SUI, 9_970_000_000n])
+    w.withdrawals.push({ id: '271956524', status: 'SUCCESS', currency: 'SUI', address: owner, amount: '9.97', walletTxId })
+    assert.equal((await run()).proposal?.suiDeltaRaw, '-64069594')
+    w.withdrawals[0].withdrawFee = '0.02'
+    assert.equal((await run()).proposal?.suiDeltaRaw, '-84069594')
 })
 
 test('TURBOS partial sell reports remaining inventory and closes only after it is liquidated', async t => {

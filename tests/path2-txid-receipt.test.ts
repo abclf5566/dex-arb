@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { mockWallets } from './walletFixture.ts'
+import { primary } from '../src/core/corridors.ts'
 import { confirmSuiReturn, type ReplenishContext } from '../src/execution/corridor/path2Replenish.ts'
 import { normalizeSuiTxDigest, receivedFromTxReceipt, type TxReceipt } from '../src/execution/corridor/suiChecks.ts'
 import { executePath2 } from '../src/execution/corridor/index.ts'
@@ -51,6 +53,22 @@ test('normalizeSuiTxDigest trims whitespace, strips KuCoin :index suffix, and re
     assert.equal(normalizeSuiTxDigest(`  ${DIGEST}:0  `), DIGEST)
     assert.equal(normalizeSuiTxDigest(DIGEST), DIGEST)
     for (const invalid of ['', '0x1234', undefined] as const) assert.equal(normalizeSuiTxDigest(invalid), undefined, 'case: ' + String(invalid))
+})
+
+test('Bybit withdrawal 271956524 confirms 9.97 SUI even though concurrent Gate outflow leaves only 3.985 SUI net', async () => {
+    const walletTxId = '7t4qUgwvPvd5ooXT3iHdJK9nJbJrkm8CooivQtTu8BRY'
+    const sent = { withdrawalId: '271956524', baseline: 15_000_000_000n, expected: 9_970_000_000n }
+    const { ctx, recorded } = makeContext({
+        withdrawals: [{ id: sent.withdrawalId, status: 'SUCCESS', amount: '9.97', walletTxId }],
+        balance: async () => sent.baseline + 3_985_000_000n,
+    })
+    await assert.rejects(confirmSuiReturn(ctx, sent), /poll_timeout/)
+    ctx.readTx = async digest => {
+        assert.equal(digest, walletTxId)
+        return { status: 'SUCCESS', balanceChanges: [{ owner: OWNER, coinType: FULL_SUI, amount: 9_970_000_000n }] }
+    }
+    assert.equal(await confirmSuiReturn(ctx, sent), 9_970_000_000n)
+    assert.deepEqual(recorded, [{ state: 'withdrawal_confirmed_onchain', reference: sent.withdrawalId }])
 })
 
 test('confirmSuiReturn verifies by walletTxId despite concurrent Path 1 SUI outflow dropping balance below baseline', async () => {
@@ -149,6 +167,7 @@ test('gate listWithdrawals maps txid to walletTxId', async () => {
 })
 
 test('executePath2 settles via readTx when concurrent Path 1 outflow makes SUI balance delta negative', async t => {
+    mockWallets(t, [{ walletId: primary.wallet, enabled: true, chain: 'sui', publicAddress: OWNER }])
     const { deps, events } = fixture(t, 2)
     const k = deps.kucoin!
     const origListWithdrawals = k.listWithdrawals

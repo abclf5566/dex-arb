@@ -42,6 +42,25 @@ test('Bybit v5 CCXT transport signs HMAC headers', async () => {
     assert.ok(seenHeaders[0]['X-BAPI-API-KEY'] === fake.apiKey && seenHeaders[0]['X-BAPI-SIGN'] && seenHeaders[0]['X-BAPI-TIMESTAMP'])
 })
 
+test('Bybit maps the SUI withdrawal receipt and exposes only decimal string fees', async () => {
+    const row = {
+        coin: 'SUI', chain: 'SUI', amount: '9.97', txID: '7t4qUgwvPvd5ooXT3iHdJK9nJbJrkm8CooivQtTu8BRY',
+        status: 'success', toAddress: '0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07',
+        tag: '', withdrawFee: '0.02', createTime: '1798899114000', updateTime: '1798899182000',
+        withdrawId: '271956524', withdrawType: 0, tax: '0', taxRate: '0', taxType: '', expectedBroadcastAt: '0',
+    }
+    const ex = bybit(profile, direct, async <T>(path: string) => {
+        assert.equal(path, '/v5/asset/withdraw/query-record')
+        return { rows: [row, ...[undefined, 0.02, '-1', '2e-2', ''].map(withdrawFee => ({ ...row, withdrawFee }))] } as T
+    })
+    const { items } = await ex.listWithdrawals('SUI')
+    assert.deepEqual(items[0], {
+        id: '271956524', status: 'SUCCESS', walletTxId: row.txID, withdrawFee: '0.02',
+        amount: '9.97', currency: 'SUI', chain: 'sui', address: row.toAddress,
+    })
+    for (const item of items.slice(1)) assert.ok(!Object.hasOwn(item, 'withdrawFee'))
+})
+
 test('Bybit adapter handles markets, lot/minOrderAmt, marketUnit orders, cumFeeDetail, FUND<->UNIFIED, and deposits/withdrawals', async () => {
     const calls: { path: string; params?: Record<string, string>; body?: Record<string, unknown> }[] = []
     let depositReads = 0, orderReads = 0

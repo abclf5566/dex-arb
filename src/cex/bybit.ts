@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { bybitApi, bybitMarkets, bybitPair, bybitCurrencies, type BybitCall, type BybitInstrument } from './bybitApi.ts'
 import { hasCredentials } from './ccxtFactory.ts'
+import { isDecimal } from '../core/amounts.ts'
 import type { Order } from '../core/ports.ts'
 import { suiTransfers, type AddressOptions } from '../adapters/sui.ts'
 import type { Corridor } from '../core/corridors.ts'
@@ -16,7 +17,7 @@ type BybitBalance = { coin: string; walletBalance: string; transferBalance: stri
 type BybitDepositAddr = { coin: string; chains?: { chain: string; addressDeposit: string; tagDeposit?: string }[] }
 type History = { coin: string; chain: string; amount: string; txID: string; toAddress: string }
 type BybitDepositRow = History & { status: number }
-type BybitWithdrawRow = History & { withdrawId: string; status: string }
+type BybitWithdrawRow = History & { withdrawId: string; status: string; withdrawFee?: string }
 
 const OPEN_STATUSES = new Set(['New', 'PartiallyFilled', 'Created', 'Untriggered', 'PendingCancel'])
 const CLOSED_STATUSES = new Set(['Filled', 'Cancelled', 'PartiallyFilledCanceled', 'Rejected', 'Deactivated'])
@@ -140,6 +141,7 @@ export function bybit(profile: Corridor, options: AddressOptions,
         async listWithdrawals(currency, start) {
             const rows = await history<BybitWithdrawRow>('withdraw', currency, start)
             return { items: rows.map(x => ({ ...transfer(x), id: x.withdrawId, chain: 'sui',
+                ...(isDecimal(x.withdrawFee) && { withdrawFee: x.withdrawFee }),
                 status: ['success', 'BlockchainConfirmed'].includes(x.status) ? 'SUCCESS'
                     : ['Fail', 'CancelByUser', 'Reject'].includes(x.status) ? 'FAILED' : 'PENDING'
             })) }

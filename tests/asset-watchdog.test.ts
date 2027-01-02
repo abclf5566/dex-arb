@@ -63,6 +63,117 @@ test('five minute ticks count each owner and open transfer once and use the newe
     t.mock.timers.tick(300_000)
     assert.equal(readFileSync(file, 'utf8').trim().split('\n').length, 2)
 })
+test('a 25-minute trade uses the last balances, newest shared wallet and fresh price plus in-flight assets', t => {
+    const dir = withTempDir('busy-', t), at = now - 1_500_000
+    balances(dir, now, {
+        deferredByTrade: true, fundsEstimated: true, price: undefined,
+        funds: { at, owner: 'owner-' + primary.wallet, walletSui: 100, usdt: 11 }, sui: { at, value: 2 },
+    })
+    writeFileSync(join(dir, primary.id + '-exec.jsonl'), jsonl({
+        at, tradeId: 'busy', state: 'withdrawal_submitted', usd: 7, dryRun: false,
+    }))
+    const row = recordAssetSnapshot(dir, now)
+    assert.ok(row)
+    assert.equal(row.estimated, true)
+    assert.deepEqual(row.estimatedCorridors, [primary.id])
+    assert.deepEqual(row.venues[primary.exchange], { usdt: 11, sui: 2 })
+    assert.equal(row.inTransitUsd, 7)
+    assert.equal(row.totalUsd, 81.358)
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, snapshotFile), 'utf8')), row)
+})
+
+test('a busy corridor uses its 25-minute-old price and balances plus the in-flight transfer', t => {
+    const dir = withTempDir('busy-price-', t), at = now - 1_500_000
+    balances(dir, now, {
+        deferredByTrade: true, fundsEstimated: true, price: { at, value: 2 },
+        funds: { at, owner: 'owner-' + primary.wallet, walletSui: 3, usdt: 11 }, sui: { at, value: 2 },
+    })
+    writeFileSync(join(dir, primary.id + '-exec.jsonl'), jsonl({
+        at, tradeId: 'busy', state: 'withdrawal_submitted', usd: 7, dryRun: false,
+    }))
+    const row = recordAssetSnapshot(dir, now, [primary])
+    assert.ok(row)
+    assert.equal(row.estimated, true)
+    assert.deepEqual(row.estimatedCorridors, [primary.id])
+    assert.equal(row.suiPriceUsd, 2)
+    assert.equal(row.inTransitUsd, 7)
+    assert.equal(row.totalUsd, 28)
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, snapshotFile), 'utf8')), row)
+})
+
+test('a busy corridor without any price skips the snapshot and journals price_missing once', t => {
+    const dir = withTempDir('busy-missing-', t), lines: string[] = []
+    balances(dir, now, { deferredByTrade: true, price: undefined })
+    const log = t.mock.method(process.stdout, 'write', (line: string) => { lines.push(line); return true })
+    try {
+        assert.equal(recordAssetSnapshot(dir, now, [primary]), null)
+    } finally { log.mock.restore() }
+    assert.deepEqual(lines, [jsonl({ event: 'asset_snapshot_skipped', reason: 'price_missing', corridor: primary.id, ageMs: null })])
+    assert.equal(existsSync(join(dir, snapshotFile)), false)
+})
+
+test('each skipped tick journals a single reason, including repeated failures and append exceptions', t => {
+    const dir = withTempDir('journal-', t), lines: string[] = []
+    t.mock.timers.enable({ apis: ['setInterval'] })
+    const log = t.mock.method(process.stdout, 'write', (line: string) => { lines.push(line); return true })
+    const stop = startAssetWatchdog(dir, () => now)
+    function tick(reason: string, ageMs: number | null = null, corridor = primary.id) {
+        t.mock.timers.tick(300_000)
+        assert.equal(lines.length, 1)
+        const line = lines.pop()!
+        assert.match(line, /^[^\n]+\n$/)
+        assert.deepEqual(JSON.parse(line), { event: 'asset_snapshot_skipped', reason, corridor, ageMs })
+    }
+    try {
+        tick('dashboard_missing', null, corridors[0].id)
+        tick('dashboard_missing', null, corridors[0].id)
+        balances(dir, now, { at: now - 120_001, deferredByTrade: true })
+        tick('snapshot_stale', 120_001)
+        balances(dir, now, { funds: { at: now - 130_000, usdt: 1, walletSui: 1 }, fundsEstimated: true })
+        tick('funds_stale', 130_000)
+        balances(dir, now, { ready: false })
+        tick('not_ready')
+        balances(dir, now, { funds: undefined, deferredByTrade: true })
+        tick('funds_missing')
+        balances(dir, now, { sui: undefined })
+        tick('sui_missing')
+        writeFileSync(join(dir, '.dashboard', primary.id + '.json'), '{')
+        tick('dashboard_unreadable')
+        balances(dir, now)
+        for (const { id } of corridors) {
+            const file = join(dir, '.dashboard', id + '.json')
+            const row = JSON.parse(readFileSync(file, 'utf8'))
+            row.price.at = now - 123_000
+            writeFileSync(file, JSON.stringify(row))
+        }
+        tick('price_missing', 123_000, 'all')
+        balances(dir, now)
+        const trades = join(dir, primary.id + '-exec.jsonl')
+        writeFileSync(trades, '{')
+        tick('exception')
+        writeFileSync(trades, '')
+        symlinkSync(join(dir, 'target'), join(dir, snapshotFile))
+        tick('exception', null, 'all')
+    } finally {
+        stop()
+        log.mock.restore()
+    }
+})
+
+test('estimated snapshots cannot be either endpoint of a drift check', t => {
+    const dir = withTempDir('estimated-', t), file = join(dir, snapshotFile)
+    const base = { at: now - 1000, totalUsd: 100 }
+    const estimate = { at: now - 2000, totalUsd: 50, estimated: true }
+    writeFileSync(file, jsonl(estimate, base, { ...estimate, at: now }))
+    assert.equal(checkReconcileDrift(dir, now).status, 'insufficient_snapshots')
+    writeFileSync(file, jsonl(estimate, base, { ...base, at: now - 1 }, { ...estimate, at: now }))
+    const result = checkReconcileDrift(dir, now)
+    assert.equal(result.status, 'ok')
+    assert.equal(result.fromAt, base.at)
+    assert.equal(result.toAt, now - 1)
+    assert.equal(existsSync(join(dir, alertFile)), false)
+})
+
 test('Taipei midnight defers drift until a complete sample, then checks once that day', t => {
     const dir = withTempDir('midnight-', t)
     t.mock.timers.enable({ apis: ['setInterval'] })

@@ -1,5 +1,5 @@
 {
-  "adapterRevision": 9,
+  "adapterRevision": 10,
   "depositCreditTimeoutMin": 10,
   "id": "bybit-sui",
   "exchange": "bybit",

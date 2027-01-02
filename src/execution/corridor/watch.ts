@@ -4,7 +4,7 @@ import { execQuoteTimeout } from './execTimeout.ts'
 import { aftermathConcurrency, createPriorityLimiter } from '../../core/priorityLimiter.ts'
 import { coordinatorWait, streamCoordinator } from './streamCoordinator.ts'
 import { createRoleSuiGraphql } from './suiClients.ts'
-import { runStreamTick } from './watchStream.ts'
+import { runStreamTick, type StreamResult } from './watchStream.ts'
 import { latencyTick } from '../../core/latencyLog.ts'
 import { dirname } from 'node:path'
 import { watchSnapshot } from '../../dashboard/watchSnapshot.ts'
@@ -17,7 +17,7 @@ import { valid, discoverKucoinSuiTargets, type ResolvedSuiTarget as Target } fro
 export {discoverKucoinSuiTargets}
 import { acquire, signals } from '../../core/watchLock.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { executePath1, executePath2 } from './engine.ts'
+import { readTxReceipt } from './suiSwapAdapter.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts'
 import {scan, reportStatus} from './watchScanner.ts'
 import { loadRecords, riskStats } from '../../core/ledger.ts'
@@ -58,7 +58,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const levels=watchLevels(d,profile,funding,!d.getPoolAvailableUsd && !d.publicClients ?
         {exchange,chain:{...chain,balance:scanGql.readBalance}} : bound,log)
     const slots:Slot[]=[1,2].map(()=>({reservedUsd:0,cooldownUntil:0}))
-    let haltReason:string|undefined,lastResult:Awaited<ReturnType<typeof executePath1>>|Awaited<ReturnType<typeof executePath2>>|undefined
+    let haltReason:string|undefined,lastResult:StreamResult|undefined
     function halt(reason:string){haltReason??=reason;stop()}
     const recentDurations:number[]=[]
     const suspended = new Set<string>(), transferBlocks = new Set<string>()
@@ -77,7 +77,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             if(stats.dailyPnl<=-defaults.maxDailyLossUsd||stats.failures>=defaults.maxConsecutiveFailures)halt('breaker')
         }
     }
-    function onResult(result:NonNullable<typeof lastResult>,path:1|2,target:Target){
+    function onResult(result:StreamResult,path:1|2,target:Target){
         const slot=slots[path-1],symbol=target.symbol
         trades++
         const {state}=result
@@ -142,7 +142,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     slots[l.path - 1].active = new Promise<void>(r => { finishes.push(r) })
                 }
                 void runClosedLoopTest(req.argv, {
-                    execQuoteTimeoutMs, publicClients: d.publicClients, balance: execGql.readBalance,
+                    execQuoteTimeoutMs, publicClients: d.publicClients, balance: execGql.readBalance, readTx: readTxReceipt,
                     sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live, profile.wallet),
                 }).then(out => {
                     for (const r of out.results) {
