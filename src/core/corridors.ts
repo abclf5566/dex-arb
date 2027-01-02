@@ -50,7 +50,6 @@ export function ledgerCorridor(id = primary.id) {
     if (!corridor) throw Error('unknown_corridor')
     return corridor
 }
-export const corridorIds = Object.freeze(corridors.map(c => c.id))
 export const ledgerFor = (c: Corridor) => 'ledger/' + c.id + '-exec.jsonl'
 export function budget(c: Corridor, total = process.env.ARB_TOTAL_USD_CENTS) {
     if (c.enabled === false) throw Error('corridor_disabled')

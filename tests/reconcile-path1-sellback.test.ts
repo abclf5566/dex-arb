@@ -13,7 +13,7 @@ const arrival = '2'.repeat(44), swap = '3'.repeat(44), deposit = '4'.repeat(44)
 const sell = { id: 's1', clientOid: 'sell', symbol: 'SUI-USDT', side: 'sell', isActive: false,
     dealSize: '115.937', dealFunds: '65', fee: '0.065', feeCurrency: 'USDT' }
 
-function setup(t: TestContext, recorded = false) {
+function setup(t: TestContext, recorded = false, suiPrice = 0.5598) {
     const dir = mkdtempSync(join(tmpdir(), 'chirp-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const file = join(dir, 'kucoin-sui-exec.jsonl')
@@ -46,7 +46,7 @@ function setup(t: TestContext, recorded = false) {
         withdrawals: async () => ({ items: [{ id: 'w1', status: 'SUCCESS', currency: 'CHIRP', address: owner, walletTxId: arrival, amount: '100' }] }),
         receipt: async d => ({ status: 'SUCCESS', balanceChanges: changes.get(d) ?? [] }),
         deposits: async () => ({ items: [{ currency: 'SUI', walletTxId: deposit, status: 'SUCCESS', amount: '115.937', address: '0x' + 'b'.repeat(64) }] }),
-        price: async () => 0.5598,
+        price: async () => suiPrice,
     }
     const run = (confirm = false, evidence = {}) => reconcile(file, tradeId, () => ports, evidence, confirm)
     return { file, orders, run }
@@ -99,4 +99,22 @@ test('recorded sells require closed fills with positive size and proceeds and at
     assert.ok('record' in done)
     assert.equal(done.record.disposition, 'return_to_cex')
     assert.equal(done.record.realizedUsd, 2.725)
+})
+
+test('Path 1 blocks settlement above the default exchange SUI dust limit and settles at the limit', async t => {
+    const { file, orders, run } = setup(t, true, 0.5)
+    const before = readFileSync(file, 'utf8')
+    // Of 115.937 SUI credited, 0.101 SUI remains ($0.0505).
+    orders.push({ ...sell, dealSize: '115.836' })
+    const blocked = await run(true)
+    assert.equal(blocked.status, 'blocked')
+    assert.ok('blockers' in blocked && blocked.blockers.includes('sell_back_pending'))
+    assert.equal(blocked.proposal, null)
+    assert.equal(readFileSync(file, 'utf8'), before)
+
+    orders.pop()
+    orders.push({ ...sell, dealSize: '115.837' }) // 0.100 SUI remains ($0.05).
+    const done = await run(true)
+    assert.equal(done.status, 'written')
+    assert.equal(JSON.parse(readFileSync(file, 'utf8').trim().split('\n').at(-1)!).state, 'settled')
 })

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { checkRelease, dashboardProblem, evaluateService, evaluateTicks, idleBlockers, parseEvents,
+import { checkRelease, dashboardProblem, evaluateService, idleBlockers, parseEvents,
     parseScanned, reuseNodeModules, rollbackGate } from '../src/ops/deployPlan.ts'
 import type { LedgerRecord } from '../src/core/ledger.ts'
 
@@ -39,18 +39,7 @@ test('idle needs closed trades, no recent deferral and a fresh zero-slot tick pe
     assert.deepEqual(idleBlockers([], [{ ...tick, activeSlots: undefined }], rule), ['no_active_slots:x'])
 })
 
-test('verification needs three consecutive healthy ticks per corridor', () => {
-    const tick = (corridor: string, extra: object = {}) => ({ event: 'watch_tick', corridor, mode: 'live', ready: true, scanned: 18, ...extra })
-    const three = (c: string, extra?: object) => [tick(c, extra), tick(c, extra), tick(c, extra)]
-    const want = { corridors: ['x', 'y'], rounds: 3, mode: 'live', scanned: parseScanned('x=10', {}) }
-    assert.equal(evaluateTicks([...three('x'), ...three('y')], want).ok, true)
-    assert.deepEqual(evaluateTicks([...three('x'), tick('y')], want).pending, ['ticks:y:1'])
-    assert.equal(evaluateTicks([...three('x'), ...three('y'), tick('y', { ready: false })], want).ok, false)
-    assert.equal(evaluateTicks([...three('x'), ...three('y', { scanned: 0 })], want).ok, false)
-    assert.equal(evaluateTicks([...three('x', { scanned: 9 }), ...three('y')], want).ok, false)
-    assert.equal(evaluateTicks(three('x', { mode: 'dry-run' }), want).fatal.length, 3)
-    assert.deepEqual(evaluateTicks([{ event: 'corridor_skipped', corridor: 'y', reason: 'r' }, ...three('x')], want).fatal, ['corridor_skipped:y:r'])
-    assert.equal(evaluateTicks([...three('x'), ...three('y'), { event: 'corridor_paused', corridor: 'y', reason: 'r' }], want).ok, false)
+test('parse scanned minimums and filter non-event log lines', () => {
     assert.throws(() => parseScanned('x=0', {}))
     assert.deepEqual(parseEvents('Started\n{"a":1}\n{"event":"e"}'), [{ event: 'e' }])
 })
@@ -65,7 +54,6 @@ test('shipped scanned minimums apply unless overridden', () => {
     const defaults = JSON.parse(readFileSync('deploy/expected-scanned.json', 'utf8'))
     assert.deepEqual(parseScanned(undefined, defaults), { 'kucoin-sui': 14, 'gate-sui': 16, 'bybit-sui': 3, 'bitget-sui': 6, 'mexc-sui': 8 })
     assert.deepEqual(parseScanned('kucoin-sui=10,gate-sui:12', defaults), { 'kucoin-sui': 10, 'gate-sui': 12 })
-    assert.ok(evaluateTicks([], { corridors: [], rounds: 3, mode: 'live', scanned: defaults }).pending.includes('ticks:bybit-sui:0'))
 })
 
 test('dashboard commit and check proof must match the release', () => {

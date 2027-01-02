@@ -19,7 +19,7 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
   簽名前的 Aftermath 執行報價與換幣模擬預設 5 秒逾時（`--exec-quote-timeout-ms`，3000–10000 ms），不受 `--stream-dispatch` 影響。
 - `src/execution/sui/`：Sui 交易建置、送出與錢包金鑰載入。
 - `src/strategies/`：策略外掛介面，以及共用的淨利計算、代幣正規化與 Aftermath 客戶端。
-- `src/rules/`：代幣身分、轉帳目的地驗證與機密遮罩。
+- `src/rules/`：代幣身分驗證與機密遮罩。
 - `src/cli/`：閉環驗收、正式帳本 Path 2 續跑與 Path 1 退出（`exitPath1Production.ts`）。
 - `src/ops/`：部署、回滾、對帳與追加式結算更正（`reconcileCorrection.ts`）；事故見 [incident-playbook.md](docs/incident-playbook.md)，部署見 [deploy.md](docs/deploy.md)。
 - `src/bots/`：執行官的實盤開關設定。

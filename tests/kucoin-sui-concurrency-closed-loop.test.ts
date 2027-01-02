@@ -5,7 +5,8 @@ import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { parseClosedLoopArgs, runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
 import { acquireAssetLock, reserveSuiCapacity } from '../src/execution/corridor/concurrencyGuards.ts'
-import { assertClosedLoopPlan, createClosedLoopCapability, DEFAULT_CLOSED_LOOP_LEDGER } from '../src/execution/corridor/closedLoopCapability.ts'
+import { loopPolicy } from '../src/core/closedLoopCaps.ts'
+import { assertClosedLoopPlan, createClosedLoopCapability } from '../src/execution/corridor/closedLoopCapability.ts'
 import {
     appendTransition, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, executeSui,
     guard, hasManualReconcile, loadRecords, type Swap
@@ -168,7 +169,7 @@ test('closed-loop parsing and hard caps reject before discovery', async t => {
     }
     assert.equal(calls, 0)
     const options = parseClosedLoopArgs(['--proxy', 'direct'])
-    assert.equal(options.ledgerPath, DEFAULT_CLOSED_LOOP_LEDGER)
+    assert.equal(options.ledgerPath, loopPolicy('kucoin-sui').ledger)
     assert.equal(options.totalUsd, 4)
     assert.ok(!options.execute && !options.allowLossTest)
     assert.deepEqual(options.legs.map(x => x.symbol), ['CETUS', 'DEEP'])

@@ -54,8 +54,6 @@ export function rollbackGate(active: string, corridors: string[], blockers: stri
     return { wait: busy, skipped: '' }
 }
 
-type Expectation = { corridors: string[]; rounds: number; mode: string; scanned: Record<string, number> }
-
 export function parseScanned(spec: string | undefined, defaults: Record<string, number>): Record<string, number> {
     if (!spec) return defaults
     const out: Record<string, number> = {}
@@ -65,25 +63,6 @@ export function parseScanned(spec: string | undefined, defaults: Record<string, 
         out[m[1]] = Number(m[2])
     }
     return out
-}
-
-// Every expected corridor needs a trailing streak of healthy ticks.
-export function evaluateTicks(events: WatchEvent[], want: Expectation) {
-    const fatal: string[] = [], pending: string[] = []
-    const required = [...new Set([...want.corridors, ...Object.keys(want.scanned)])]
-    const streak = new Map<string, number>()
-    for (const e of events) {
-        const id = e.corridor ?? ''
-        if (e.event === 'corridor_skipped' && required.includes(id)) fatal.push('corridor_skipped:' + id + ':' + e.reason)
-        if (e.event === 'corridor_paused' || e.event === 'watch_rejected') fatal.push(e.event + ':' + id + ':' + e.reason)
-        if (e.event !== 'watch_tick') continue
-        if (e.mode !== want.mode) fatal.push('mode:' + id + ':' + e.mode)
-        const ok = e.ready === true && (e.scanned ?? 0) >= Math.max(1, want.scanned[id] ?? 1)
-        streak.set(id, ok ? (streak.get(id) ?? 0) + 1 : 0)
-    }
-    if (!required.length) fatal.push('no_corridors')
-    for (const id of required) if ((streak.get(id) ?? 0) < want.rounds) pending.push('ticks:' + id + ':' + (streak.get(id) ?? 0))
-    return { ok: !fatal.length && !pending.length, fatal, pending }
 }
 
 type ServiceState = { current: string; pid: number; active: string; restarts: number; cwd: string }

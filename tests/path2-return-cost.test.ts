@@ -65,18 +65,6 @@ test('Path 2 without live return-leg fees fails closed and Path 1 math is unchan
   near(p1.roundTripUsdtValueUsd, (30 - 0.0035) * 2 * 0.999)
 })
 
-test('Path 2 settlement applies the same return-leg costs as the signal', () => {
-  const t = spread(100, 72, { buy: 10, withdrawSui: 0.5 })
-  assert.ok(t.status === 'ok')
-  if (t.status !== 'ok') return
-  const proceeds = 100 * 1.0072 + 0.0035 * suiPriceUsd
-  const settled = arb.evaluatePath2Settlement(t, [[proceeds / 0.999 / 100, 1000]], 30, 'time')
-  assert.ok(settled.status === 'ok')
-  if (settled.status !== 'ok') return
-  near(settled.realizedNetProfitBpsRaw, t.netProfitBpsRaw, 1e-6)
-  near(settled.slippageDriftBps, 0, 1e-6)
-})
-
 test('live Path 2 plan feeds venue replenishment fees into evaluatePath2 without changing the replenish edge', async () => {
   const api = {
     fetchKucoinCurrencySui: async () => ({ chainId: 'sui', contractAddress: arb.SUI_TOKEN.coinType, precision: 8, withdrawPrecision: 8,

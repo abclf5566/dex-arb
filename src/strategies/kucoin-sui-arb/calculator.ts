@@ -1,7 +1,7 @@
 import { walkOrderbookBuyQuote, walkOrderbookSellBase } from '../../core/orderbook.ts'
 import { canonicalCoinTypeMatches, SUI_GAS_SUI, REBALANCE_AMORTIZATION_BPS, SUI_USDT_TAKER_FEE_BPS, SUI_TOKEN, toRawUnits } from './tokens.ts'
-import type { KucoinChainStatus, KucoinSymbolInfo, Levels,
-     GateResult, BuyInput, Path2Input, Path2Evaluation, PaperLatencyCheck, Path1Evaluation } from './types.ts'
+import type { KucoinChainStatus, KucoinSymbolInfo,
+     GateResult, BuyInput, Path2Input } from './types.ts'
 
 export function kucoinTakerFeeBpsFromCategory(category: number) {
   return [1, 2, 3].includes(category) ? category * 10 : null
@@ -78,29 +78,6 @@ export function evaluatePath2({ token, gate, bids, tradeSizeUsd, suiPriceUsd, to
     triggered: result.netProfitBpsRaw >= minEdgeBps
   }
 }
-export function evaluatePath2Settlement(t: Path2Evaluation, bids: Levels, delaySec: number, checkedAt: string) {
-  const common = { token: t.token, tradeSizeUsd: t.tradeSizeUsd, delaySec, checkedAt }
-  const blocked = (blockReason: string) => ({ ...common, status: 'blocked', blockReason, wonRaw: false, wonWithRebalance: false } as const)
-  if (t.status === 'blocked') return blocked(t.blockReason)
-  const sale = walkOrderbookSellBase(bids, t.tokenOutDex)
-  if (!sale.ok) return blocked(sale.blockReason)
-  const gross = profit(sale.quoteGross, t.takerFeeBps, t.tradeSizeUsd, t.suiGasUsd)
-  const leg = returnLeg(gross.netProceedsUsd, t.tradeSizeUsd, t.suiBuybackTakerFeeBps, t.suiWithdrawalFeeUsd)
-  const p = deductReturn(gross, leg.returnLegCostUsd, t.tradeSizeUsd)
-  return {
-    ...common,
-    status: 'ok' as const,
-    realizedNetProfitUsdRaw: p.netProfitUsdRaw,
-    realizedNetProfitUsdWithRebalance: p.netProfitUsdWithRebalance,
-
-    realizedNetProfitBpsRaw: p.netProfitBpsRaw,
-    realizedNetProfitBpsWithRebalance: p.netProfitBpsWithRebalance,
-
-    slippageDriftBps: p.netProfitBpsRaw - t.netProfitBpsRaw,
-    wonRaw: p.netProfitUsdRaw > 0,
-    wonWithRebalance: p.netProfitUsdWithRebalance > 0
-  }
-}
 
 export function prepareBuy({ token, gate, tradeSizeUsd, suiPriceUsd, asks, withdrawalMinFeeTokens, withdrawalMinSize }: BuyInput) {
   const common = { token, tradeSizeUsd }
@@ -158,48 +135,6 @@ export function evaluatePath1(input: BuyInput & { dexSuiOut: number }) {
     netProfitBpsKeepSui: netProfitUsdKeepSui / tradeSizeUsd * 10000,
     netProfitBpsRoundTripUsdt: netProfitUsdRoundTripUsdt / tradeSizeUsd * 10000,
     executable: (sell ? netProfitUsdRoundTripUsdt : netProfitUsdKeepSui) > 0
-  }
-}
-
-function stats(rows: PaperLatencyCheck[]) {
-  const valid = rows.filter(r => r.status === 'ok')
-  const raw = valid.map(r => r.realizedNetProfitBpsRaw).sort((a, b) => a - b)
-  const n = valid.length
-  const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
-  const avg = (values: number[]) => n ? sum(values) / n : null
-  return {
-    count: rows.length,
-    blocked: rows.length - n,
-
-    winRateRaw: rows.length ? rows.filter(r => r.wonRaw).length / rows.length : null,
-
-    winRateWithRebalance: rows.length ? rows.filter(r => r.wonWithRebalance).length / rows.length : null,
-
-    avgNetBpsRaw: avg(raw),
-    medianNetBpsRaw: n ? (raw[Math.floor((n - 1) / 2)] + raw[Math.floor(n / 2)]) / 2 : null,
-
-    avgNetBpsWithRebalance: avg(valid.map(r => r.realizedNetProfitBpsWithRebalance)),
-
-    avgSlippageDriftBps: avg(valid.map(r => r.slippageDriftBps)),
-
-    totalPaperUsdRaw: sum(valid.map(r => r.realizedNetProfitUsdRaw)),
-
-    totalPaperUsdWithRebalance: sum(valid.map(r => r.realizedNetProfitUsdWithRebalance))
-  }
-}
-function byDelay(rows: PaperLatencyCheck[]) {
-  return Object.fromEntries([...new Set(rows.map(r => r.delaySec))].map(d => [d, stats(rows.filter(r => r.delaySec === d))]))
-}
-export function aggregatePaperLatencySummary(signals: Path2Evaluation[], settlements: PaperLatencyCheck[], path1Signals: Path1Evaluation[]) {
-  const tokens = new Set([...signals, ...settlements, ...path1Signals].map(r => r.token))
-  return {
-    signalCount: signals.filter(s => s.triggered).length,
-    settlementCount: settlements.length,
-    path1Count: path1Signals.length,
-    path1Executable: path1Signals.filter(s => s.executable).length,
-
-    byDelay: byDelay(settlements),
-    byToken: Object.fromEntries([...tokens].map(token => [token, byDelay(settlements.filter(r => r.token === token))]))
   }
 }
 

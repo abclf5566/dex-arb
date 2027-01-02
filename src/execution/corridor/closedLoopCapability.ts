@@ -6,8 +6,6 @@ import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts'
 import type { Path1Request } from './types.ts'
 import { loopPolicy, LEGACY_LOOP_CORRIDOR } from '../../core/closedLoopCaps.ts'
 
-export { DEFAULT_CLOSED_LOOP_LEDGER } from '../../core/closedLoopCaps.ts'
-
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const brand = Symbol('closedLoop')
 const issued = new WeakSet<ClosedLoopCapability>()

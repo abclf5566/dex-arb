@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { verifyTokenIdentity, isValidCanonicalId, validateTransferDestination, redactSensitiveData, safeStringify } from "../src/rules/validation.ts";
+import { verifyTokenIdentity, isValidCanonicalId, redactSensitiveData, safeStringify } from "../src/rules/validation.ts";
 
 const SUI_SUI = "0x2::sui::SUI";
 
@@ -50,34 +50,6 @@ test("unsupported chain rejected; one side missing ID rejected", () => {
   const r = verifyTokenIdentity("sui", { coinType: SUI_SUI }, { symbol: "SUI" });
   assert.equal(r.ok, false);
   assert.ok(r.reasons.includes("missing_canonical_id_dex_b"));
-});
-
-// ---- transfers ----
-test("transfers to unapproved external addresses or unverified contracts are blocked", () => {
-  assert.equal(validateTransferDestination({ toAddress: "ExternalAddr111" }).allowed, false);
-  assert.equal(validateTransferDestination({ toAddress: "" }).allowed, false);
-  assert.equal(validateTransferDestination({}).allowed, false);
-  assert.equal(
-    validateTransferDestination({ toAddress: "ApprovedAddr", approvedExternalAddresses: ["ApprovedAddr"] }).allowed,
-    true,
-  );
-  assert.equal(
-    validateTransferDestination({ toAddress: "ContractX", verifiedContracts: ["ContractX"] }).destinationType,
-    "verified_contract",
-  );
-  assert.equal(
-    validateTransferDestination({ toAddress: "OwnAddr", ownWalletAddresses: ["OwnAddr"] }).destinationType,
-    "own_wallet",
-  );
-});
-
-test("transfer allowlist entries are chain-scoped", () => {
-  const r = validateTransferDestination({
-    chain: "sui",
-    toAddress: "AddrA",
-    approvedExternalAddresses: [{ chain: "other", address: "AddrA" }],
-  });
-  assert.equal(r.allowed, false);
 });
 
 // ---- redaction ----

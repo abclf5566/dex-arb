@@ -1,6 +1,6 @@
 import { depth, midpoint, pairFor, spotSymbol, submitSpot, tradingFee, type Steps } from './unified.ts'
 import type { OrderRequest } from '../core/ports.ts'
-import {cachedRead,feeTTL,tradeRate,fixedFee,type FeeSource} from './feeManager.ts'
+import {tradeRate,fixedFee,type FeeSource} from './feeManager.ts'
 import { endpoint, type ClientOptions } from './ccxtFactory.ts'
 import type { NetworkStatus, MarketRules, L2Orderbook } from './baseExchange.ts'
 import { SUI_TOKEN } from '../strategies/kucoin-sui-arb/tokens.ts'
@@ -63,21 +63,6 @@ function gateTerms(row:GateTerms,single:boolean) {
     const fixed=row.withdraw_fix_on_chains?.SUI ?? (single ? row.withdraw_fix : undefined)
     const rate=row.withdraw_percent_on_chains?.SUI ?? (single ? row.withdraw_percent : undefined)
     return {fee:fixedFee(fixed,rate),min:row.withdraw_amount_mini}
-}
-
-export function gateFeeSource(options: ClientOptions, call = gateApi(true, undefined, options)) {
-    const all = cachedRead(feeTTL.withdraw, async () => {
-        const rows = await call<GateTerms[]>('/wallet/withdraw_status', {}, true)
-        if (!Array.isArray(rows) || !rows.length) throw Error('gate_fee_missing')
-        return rows
-    })
-    return {
-        trade: symbol => gateFees(call, symbol),
-        async withdraw(symbol, single) {
-            const rows = (await all('SUI')).filter(r => r.currency === symbol)
-            return rows.length === 1 ? gateTerms(rows[0], single) : { fee: '', min: undefined }
-        }
-    } satisfies FeeSource
 }
 
 export const pair = pairFor('gate')

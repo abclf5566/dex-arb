@@ -10,7 +10,6 @@ export interface SuiWalletConfig {
   signingKey: {envVarName: string}
   strategies: string[]
   gasReserveSui?: number
-  maxTestTradeUsdt: number
 }
 
 interface WalletConfigFile {

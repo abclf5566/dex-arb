@@ -33,5 +33,3 @@ export function legacyLoopLedger(id: string) {
     if (!Object.hasOwn(policies, id)) throw Error('missing_loop_policy')
     return policies[id].legacyLedger
 }
-
-export const DEFAULT_CLOSED_LOOP_LEDGER = resolve(root, 'ledger', 'closed-loop', LEGACY_LOOP_CORRIDOR.replace(/-sui$/, '') + '.jsonl')

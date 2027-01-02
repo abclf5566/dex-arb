@@ -45,23 +45,25 @@ test('Gate fee reader signs wallet endpoints and isolates SUI terms',async()=>{
 })
 
 import type {GateCall} from '../src/cex/gateApi.ts'
-import {gateMarkets,gateFeeSource} from '../src/cex/gateApi.ts'
-test('one Gate bulk read, no cross-chain fallback, per-symbol isolation and venue separation',async()=>{
-    let reads=0
-    const gate:GateCall=async<T>(path:string,_query?:Record<string,string>,auth?:boolean,body?:object)=>{
-        assert.ok(auth && !body)
-        if(path==='/wallet/fee')return {maker_fee:'0',taker_fee:'0.0015'} as T
+import {gateMarkets} from '../src/cex/gateApi.ts'
+test('Gate isolates withdrawal fees by currency and rejects cross-chain fallback',async()=>{
+    const sui={chain:'SUI',decimal:'9',is_tag:0,is_disabled:0,is_deposit_disabled:0,is_withdraw_disabled:0}
+    const gate:GateCall=async<T>(path:string,query?:Record<string,string>,auth?:boolean)=>{
+        const currency=query?.currency
+        assert.ok(currency && ['SUI','ABC','DEEP'].includes(currency))
+        if(path==='/wallet/currency_chains')return (currency==='SUI'?[sui]:[sui,{...sui,chain:'ETH'}]) as T
         assert.equal(path,'/wallet/withdraw_status')
-        reads++
+        assert.ok(auth)
         return [{currency:'SUI',withdraw_fix:'0.01',withdraw_percent:'0%'},
             {currency:'ABC',withdraw_fix:'42',withdraw_percent:'0%',withdraw_fix_on_chains:{ETH:'42'}},
-            {currency:'DEEP',withdraw_fix_on_chains:{SUI:'0.2'},withdraw_percent_on_chains:{SUI:'0%'}}] as T
+            {currency:'DEEP',withdraw_fix_on_chains:{ETH:'42',SUI:'0.2'},withdraw_percent_on_chains:{SUI:'0%'}}] as T
     }
-    const source=gateFeeSource({},gate)
-    const results=await Promise.all([source.withdraw!('SUI',true),source.withdraw!('ABC',false),source.withdraw!('DEEP',false)])
-    assert.deepEqual(results.map(x=>x.fee),['0.01','','0.2'])
-    assert.equal(reads,1)
-    assert.equal((await source.trade('SUI-USDT')).takerFeeBps,15)
+    const api=gateMarkets(gate,true)
+    await Promise.all([
+        assert.rejects(api.network('ABC'),/gate_fee_unverified/),
+        api.network('SUI').then(row=>assert.equal(row?.withdrawalMinFee,'0.01')),
+        api.network('DEEP').then(row=>assert.equal(row?.withdrawalMinFee,'0.2')),
+    ])
 })
 
 test('Gate execution reads fresh account terms every time',async()=>{

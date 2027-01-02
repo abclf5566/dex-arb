@@ -39,21 +39,11 @@ test('depth and VWAP', () => {
   assert.equal(walkOrderbookBuyQuote([[0, 1]], 1).ok, false)
   assert.equal(arb.evaluatePath2({ ...input, bids: [[2, 1]] }).triggered, false)
 })
-test('locked settlement and latency statistics', () => {
+test('Path 2 signal profit before and after rebalancing', () => {
   const t = arb.evaluatePath2(input)
   assert.ok(t.triggered)
   near(t.netProfitUsdRaw, .892)
   near(t.netProfitBpsWithRebalance, 64.2)
-  const check = (price: number, d = 30) => arb.evaluatePath2Settlement(t, [[price, 100]], d, 'time')
-  const a = check(1.002), b = check(.998), c = check(1.01, 60)
-  assert.ok(a.wonRaw && !a.wonWithRebalance)
-  near(a.slippageDriftBps, -79.92)
-  assert.equal(arb.evaluatePath2Settlement(t, [], 30, 'time').status, 'blocked')
-  const summary = arb.aggregatePaperLatencySummary([t], [a, b, c], [])
-  assert.equal(summary.byDelay[30].winRateRaw, .5)
-  assert.equal(summary.byDelay[30].winRateWithRebalance, 0)
-  near(summary.byDelay[30].medianNetBpsRaw!, -10.7)
-  near(summary.byToken.NAVX[60].totalPaperUsdWithRebalance, .642)
 })
 test('withdrawal limits, breakeven and losses', () => {
   for (const tradeSizeUsd of [20, 50, 100]) {

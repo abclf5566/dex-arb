@@ -69,39 +69,6 @@ export function verifyTokenIdentity(chain: string, tokenA: Token, tokenB: Token)
   };
 }
 
-// ---------- Transfers ----------
-
-function normAddr(a: unknown) {
-  if (typeof a !== "string") return null;
-  const t = a.trim();
-  if (!t) return null;
-  // Sui hex addresses are case-insensitive.
-  return t.toLowerCase();
-}
-
-function listHas(chain: string | undefined, list: Address[], addr: string) {
-  if (!Array.isArray(list)) return false;
-  return list.some((x) => {
-    if (typeof x === "string") return normAddr(x) === addr;
-    if (x && typeof x === "object") {
-      if (x.chain && chain && String(x.chain).toLowerCase() !== chain) return false;
-      return normAddr(x.address) === addr;
-    }
-    return false;
-  });
-}
-
-export function validateTransferDestination({ toAddress,
-     chain, approvedExternalAddresses = [], verifiedContracts = [], ownWalletAddresses = [] }: TransferInput = {}) {
-  const c = typeof chain === "string" ? chain.toLowerCase() : undefined;
-  const addr = normAddr(toAddress);
-  if (!addr) return { allowed: false, reasons: ["missing_destination"] };
-  if (listHas(c, ownWalletAddresses, addr)) return { allowed: true, destinationType: "own_wallet", reasons: [] };
-  if (listHas(c, verifiedContracts, addr)) return { allowed: true, destinationType: "verified_contract", reasons: [] };
-  if (listHas(c, approvedExternalAddresses, addr)) return { allowed: true, destinationType: "approved_external", reasons: [] };
-  return { allowed: false, reasons: ["destination_not_approved_or_verified"] };
-}
-
 // ---------- Secret redaction ----------
 
 const SENSITIVE_KEY_RE = new RegExp(
@@ -150,13 +117,3 @@ interface TokenInfo {
   decimals?: unknown;
 }
 type Token = TokenInfo | string | null | undefined;
-type Address = string | { chain?: string; address: string };
-interface AddressLists {
-  approvedExternalAddresses?: Address[];
-  verifiedContracts?: Address[];
-  ownWalletAddresses?: Address[];
-}
-interface TransferInput extends AddressLists {
-  chain?: string;
-  toAddress?: string;
-}
