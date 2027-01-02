@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { Corridor } from './corridors.ts'
 import { exposure } from './corridors.ts'
@@ -42,14 +42,15 @@ export function advance(c: Corridor, stage: Stage, evidence: object, owner?: str
     if (stage !== 'checks') assertStage(c, stage === 'loop' ? 'contract' : 'checks', owner)
     validateEvidence(stage, evidence,c)
     const receipt: Receipt = { stage, revision: revision(c), at: Date.now(), evidence }
-    if (stage !== 'checks') receipt.binding = binding(c.exchange, owner ?? '')
+    if (stage === 'checks') rmSync(join(dir, c.id + '.paths.json'), { force: true })
+    else receipt.binding = binding(c.exchange, owner ?? '')
     writeReceipt(c, receipt, dir)
 }
-function writeReceipt(c: Corridor, receipt: Receipt, root: string) {
+function writeReceipt(c: Corridor, data: object, root: string, file = receiptPath(c, root)) {
     mkdirSync(root, { recursive: true, mode: 0o700 })
     const tmp = join(root, randomUUID())
-    writeFileSync(tmp, JSON.stringify(receipt), { flag: 'wx', mode: 0o600, flush: true })
-    renameSync(tmp, receiptPath(c, root))
+    writeFileSync(tmp, JSON.stringify(data), { flag: 'wx', mode: 0o600, flush: true })
+    renameSync(tmp, file)
 }
 export function rebindLoop(c: Corridor, evidence: {
     ids: [string, string]; rebound_by_replay: true; sourceTradeIds: [string, string]
@@ -137,10 +138,7 @@ export function mergeLoopPaths(c: Corridor, path: 1 | 2, id: string, root = dir)
     try { saved = JSON.parse(readFileSync(file, 'utf8')) } catch { saved = {} }
     if (path === 1) saved.path1 = id
     else saved.path2 = id
-    mkdirSync(root, { recursive: true, mode: 0o700 })
-    const tmp = join(root, randomUUID())
-    writeFileSync(tmp, JSON.stringify(saved), { flag: 'wx', mode: 0o600, flush: true })
-    renameSync(tmp, file)
+    writeReceipt(c, saved, root, file)
     if (saved.path1 && saved.path2 && saved.path1 !== saved.path2) return { ids: [saved.path1, saved.path2] }
     return undefined
 }

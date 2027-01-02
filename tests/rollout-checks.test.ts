@@ -5,7 +5,7 @@ import { runLocal } from './runLocal.ts'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { primary } from '../src/adapters/index.ts'
-import { acceptChecks, assertStage, checkProof, releaseSha } from '../src/core/rollout.ts'
+import { acceptChecks, assertStage, checkProof, mergeLoopPaths, releaseSha } from '../src/core/rollout.ts'
 
 const sha = 'abcdef1' + '0'.repeat(33)
 const ok = { config: () => true, credentials: () => true }
@@ -23,6 +23,31 @@ test('remote Stage 1 accepts only a matching proof with valid config and credent
     acceptChecks(primary, proof, sha, ok)
     assertStage(primary, 'checks')
     assert.equal(JSON.parse(readFileSync('ledger/rollout/' + primary.id + '.json', 'utf8')).evidence.sha, sha)
+})
+
+test('successful checks reset only the current corridor’s split paths across revisions and releases', t => {
+    inTempDir(t, 'upgrade-')
+    acceptChecks(primary, checkProof(sha, [primary]), sha, ok)
+    const file = join('ledger/rollout', primary.id + '.paths.json')
+    const other = join('ledger/rollout', 'other.paths.json')
+    const stale = '{"path2":"cl2-291f9d5191819a078618"}'
+    const untouched = '{"path1":"other-id"}'
+    writeFileSync(file, stale)
+    writeFileSync(other, untouched)
+
+    const newer = { ...primary, adapterRevision: primary.adapterRevision + 1 }
+    const proof = checkProof(sha, [newer])
+    assert.throws(() => acceptChecks(newer, { ...proof, passed: false }, sha, ok), /invalid_check_proof/)
+    assert.equal(readFileSync(file, 'utf8'), stale)
+    acceptChecks(newer, proof, sha, ok)
+    assert.equal(existsSync(file), false)
+    assert.equal(readFileSync(other, 'utf8'), untouched)
+    assert.equal(mergeLoopPaths(newer, 1, 'fresh-1'), undefined)
+    assert.deepEqual(mergeLoopPaths(newer, 2, 'fresh-2'), { ids: ['fresh-1', 'fresh-2'] })
+
+    const nextSha = 'f'.repeat(40)
+    acceptChecks(newer, checkProof(nextSha, [newer]), nextSha, ok)
+    assert.equal(mergeLoopPaths(newer, 2, 'next-2'), undefined)
 })
 
 test('release SHA must agree with the release directory', t => {
