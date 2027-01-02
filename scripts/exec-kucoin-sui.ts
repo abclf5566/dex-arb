@@ -12,7 +12,6 @@ import {pathToFileURL} from 'node:url'
 import { resumeProduction } from '../src/cli/resumeProduction.ts'
 import { exitPath1Production } from '../src/cli/exitPath1Production.ts'
 import { corridorFor } from '../src/adapters/index.ts'
-import { warnDeprecatedDepositFlag, warnDeprecatedConfirmOverLimitFlag } from '../src/cli/deprecatedDepositFlag.ts'
 type ExitResult = Awaited<ReturnType<typeof exitPath1Production>> & { state?: never }
 export function tickTimeoutMs(seconds: string | undefined, routed: boolean) {
     return Number(seconds ?? (routed ? 60 : 30)) * 1000
@@ -49,18 +48,16 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
                 'stream-dispatch':flag, 'coordinator-wait-ms':str,
                 'aftermath-concurrency':str, 'scan-quote-timeout-ms':str, 'exec-quote-timeout-ms':str,
                 preflight:flag, proxy:str, concurrency:str,'tick-timeout-sec':str,'depth-safety-multiplier':str,'depth-band-bps':str,
-                'return-sui-to-cex': flag, 'atomic-deposit-ptb': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str,
+                'return-sui-to-cex': flag, recipient:str, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str,
                 'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
                 'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'resume-trade-id': str, venue: str, 'trade-id': str,
-                'confirm-over-limit': flag, path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag,
+                path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag,
                 live: flag, 'confirm-live': flag, 'exit-path1-trade-id': str, confirm: flag
             }
         });
         const streamDispatch = v['stream-dispatch'] === true
         const limits = streamLimits(v)
         const coordinatorWaitMs = coordinatorWait(v['coordinator-wait-ms'] === undefined ? undefined : Number(v['coordinator-wait-ms']))
-        if (v['atomic-deposit-ptb']) warnDeprecatedDepositFlag()
-        if (v['confirm-over-limit']) warnDeprecatedConfirmOverLimitFlag()
         const exitId = v['exit-path1-trade-id']
         const simulations = [v['simulate-ptb'], v['simulate-transfer'], v['simulate-roundtrip']].filter(Boolean).length
         const resuming = v['resume-trade-id'] !== undefined

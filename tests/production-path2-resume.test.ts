@@ -24,8 +24,6 @@ test('production CLI resumes a split Path 2 only with live confirmation and stop
             ? JSON.stringify({ wallets }) : Reflect.apply(read, fs, [path, ...args]))
     syncBuiltinESMExports()
     t.after(() => { mock.mock.restore(); syncBuiltinESMExports() })
-    const warnings: string[] = []
-    t.mock.method(console, 'error', (line: unknown) => { warnings.push(String(line)) })
     const calls: string[] = []
     for (const c of corridors) {
         const row: LedgerRecord = { tradeId: 'trade-2', path: 2, symbol: 'DEEP', usd: 2, dryRun: false, at: Date.now(),
@@ -47,12 +45,12 @@ test('production CLI resumes a split Path 2 only with live confirmation and stop
     const args = ['--resume-trade-id', 'trade-2', '--proxy', 'direct']
     await assert.rejects(runCli(args, deps), /invalid_resume/)
     await assert.rejects(runCli([...args, '--live'], deps), /confirmation_required/)
+    await assert.rejects(runCli([...args, '--atomic-deposit-ptb'], deps), /Unknown option.*atomic-deposit-ptb/)
     for (const c of corridors) {
-        await runCli([...args, '--venue', c.exchange, '--live', '--confirm-live', '--atomic-deposit-ptb'], deps)
+        await runCli([...args, '--venue', c.exchange, '--live', '--confirm-live'], deps)
         assert.equal(existsSync(ledgerFor(c) + '.watch.lock'), false)
     }
     assert.deepEqual(calls, corridors.map(c => c.id + ':trade-2'))
-    assert.equal(warnings.filter(w => w.includes('deprecated_option_ignored')).length, 1)
 
     const held = acquire(ledgerFor(corridors.at(-1)!) + '.watch.lock')
     try {

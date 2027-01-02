@@ -83,9 +83,7 @@ test('live trades above the 100 USDT hard cap remain blocked before any funds mo
     }
 })
 
-test('legacy over-limit flag is accepted, ignored and warns once without bypassing live confirmation', async t => {
-    const warnings: string[] = []
-    t.mock.method(console, 'error', (line: string) => { warnings.push(String(line)) })
+test('CLI rejects the removed over-limit flag and still requires live confirmation', async t => {
     const { f } = setup(t, 1)
     let calls = 0
     const deps = {
@@ -96,13 +94,9 @@ test('legacy over-limit flag is accepted, ignored and warns once without bypassi
             return { ...request, path: 1, state: 'planned', at: Date.now() } as Awaited<ReturnType<typeof executePath1>>
         },
     }
-    const args = ['--path', '1', '--symbol', request.symbol, '--usd', '50', '--live', '--confirm-live', '--proxy', 'direct',
-        '--confirm-over-limit']
+    const args = ['--path', '1', '--symbol', request.symbol, '--usd', '50', '--live', '--confirm-live', '--proxy', 'direct']
+    await assert.rejects(runCli([...args, '--confirm-over-limit'], deps), /Unknown option.*confirm-over-limit/)
     await assert.rejects(runCli(args.filter(a => a !== '--confirm-live'), deps), /confirmation_required/)
     await runCli(args, deps)
-    await runCli(args, deps)
-    assert.equal(calls, 2)
-    const relevant = warnings.filter(w => w.includes('--confirm-over-limit'))
-    assert.equal(relevant.length, 1)
-    assert.equal(JSON.parse(relevant[0]).event, 'deprecated_option_ignored')
+    assert.equal(calls, 1)
 })

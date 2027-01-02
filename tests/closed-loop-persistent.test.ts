@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loopPolicy, legacyLoopLedger } from '../src/core/closedLoopCaps.ts'
+import { loopPolicy } from '../src/core/closedLoopCaps.ts'
 import { assertIsolatedTestLedgerPath } from '../src/execution/corridor/closedLoopCapability.ts'
 import { assertLoopClear, parseClosedLoopArgs } from '../src/cli/closedLoopTest.ts'
 import { corridorFor } from '../src/adapters/index.ts'
@@ -51,16 +51,14 @@ test('closed-loop defaults persist under the shared ledger and support environme
     execFileSync('git', ['check-ignore', '-q', 'ledger/closed-loop/kucoin.jsonl'], { cwd: root, stdio: 'ignore' })
 })
 
-test('unmigrated legacy closed-loop trades still block new tests until reconciled', t => {
+test('current closed-loop trades still block new tests until reconciled', t => {
     const dir = withTempDir('legacy-loop-', t)
     const c = corridorFor('kucoin')
     const current = join(dir, 'current.jsonl')
     const pending: LedgerRecord = { tradeId: 'cl1-ecd6553804ccc5a31e07', path: 1, symbol: 'CETUS', usd: 2,
         dryRun: false, at: 1, state: 'manual_reconcile_required' }
-    const legacy = legacyLoopLedger(c.id)
-    assert.throws(() => assertLoopClear(c, current, undefined, f => f === legacy ? [pending] : []),
-        /closed_loop_legacy_ledger_migration_required/)
     writeFileSync(current, JSON.stringify(pending) + '\n')
+    assert.throws(() => assertLoopClear(c, current), /unresolved_loop/)
 
     const cli = fileURLToPath(new URL('../scripts/reconcile.ts', import.meta.url))
     const args = [cli, '--trade-id', pending.tradeId, '--ledger', current, '--manual-realized-usd=-0.25', '--note', 'verified deposits']
@@ -77,7 +75,7 @@ test('unmigrated legacy closed-loop trades still block new tests until reconcile
     assert.equal(loadRecords(current)[1].realizedUsd, -0.25)
     reconcile([...args, '--confirm'])
     assert.equal(loadRecords(current).length, 2)
-    assert.doesNotThrow(() => assertLoopClear(c, current, undefined, f => f === legacy ? [pending] : loadRecords(f)))
+    assert.doesNotThrow(() => assertLoopClear(c, current, undefined, f => { assert.equal(f, current); return loadRecords(f) }))
 
     const repo = join(dir, 'repo'), production = join(repo, 'ledger', 'kucoin-sui-exec.jsonl')
     mkdirSync(join(repo, 'ledger'), { recursive: true })

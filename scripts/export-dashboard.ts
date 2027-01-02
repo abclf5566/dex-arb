@@ -8,7 +8,7 @@ import { readDashboardLedger } from '../src/dashboard/ledgerCache.ts'
 import { policyFor, supportedVenue } from '../src/cex/registry.ts'
 import { corridors } from '../src/core/corridors.ts'
 import { latestStates, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
-import { loopPolicy, legacyLoopLedger } from '../src/core/closedLoopCaps.ts'
+import { loopPolicy } from '../src/core/closedLoopCaps.ts'
 import { assertNoSecrets, buildDashboardStatus, dashboardWalletAddresses, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
 import { corridorRunState, corridorStages } from '../src/ops/deployStage.ts'
@@ -80,10 +80,9 @@ function prefers(candidate: LedgerRecord, current: LedgerRecord) {
 
 function sourcesFor(args: Args) {
     return [
-        ...(args.includeClosedLoops ? [
-            ...corridors.map(c => ({ corridorId: c.id, file: legacyLoopLedger(c.id) })),
-            ...corridors.map(c => ({ corridorId: c.id, file: loopPolicy(c.id, args.ledgerDir).ledger })),
-        ] : []),
+        ...(args.includeClosedLoops ? corridors.map(c => ({
+            corridorId: c.id, file: loopPolicy(c.id, args.ledgerDir).ledger,
+        })) : []),
         ...args.closedLoopLedgers.map(file => ({ corridorId: '', file })),
     ]
 }

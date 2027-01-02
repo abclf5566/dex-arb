@@ -212,15 +212,11 @@ for (const returnSuiToCex of [false, true]) {
     })
 }
 
-test('legacy atomic deposit flag is accepted with one warning and performs the split Path 2', async t => {
+test('closed-loop CLI rejects removed flags before execution', async t => {
     const x = setup(t)
-    const warnings: string[] = []
-    t.mock.method(console, 'error', (line: unknown) => { warnings.push(String(line)) })
-    const args = [...x.f.args, '--mode', 'path2', '--symbol', 'DEEP', '--usd', '2', '--atomic-deposit-ptb', '--execute']
-    const result = await runClosedLoopTest(args, x.deps)
-    assert.equal(result.results[0]?.state, 'settled', JSON.stringify(result.results))
-    assert.equal(x.sent[0]?.recipient, owner)
-    assert.equal(x.sent[1]?.kind, 'transfer')
-    assert.equal(warnings.filter(w => w.includes('deprecated_option_ignored')).length, 1)
-    await assert.rejects(runClosedLoopTest([...args, '--unknown-option'], x.deps))
+    for (const flag of ['--atomic-deposit-ptb', '--confirm-over-limit']) {
+        await assert.rejects(runClosedLoopTest([...x.f.args, flag, '--execute'], x.deps),
+            { code: 'ERR_PARSE_ARGS_UNKNOWN_OPTION' })
+    }
+    assert.equal(x.sent.length, 0)
 })

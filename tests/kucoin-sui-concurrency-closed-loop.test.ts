@@ -296,9 +296,9 @@ test('loss opt-in permits negative edge with independent results per leg', async
     assert.equal(f.events.length, 0)
 })
 
-for (const atomic of [false, true]) test('CLI defaults to planning and executes both real paths with mocks, atomic=' + atomic, async t => {
+test('CLI defaults to planning and executes both real paths with mocks', async t => {
     const f = fixture(t)
-    const args = atomic ? [...f.args, '--atomic-deposit-ptb'] : f.args
+    const args = f.args
     const { discoverTargets, publicClients } = f.deps
     const dry = await runClosedLoopTest(args, { discoverTargets, publicClients })
     assert.deepEqual(dry.results.map(r => r.state), ['planned', 'planned'])
@@ -315,7 +315,7 @@ for (const atomic of [false, true]) test('CLI defaults to planning and executes 
     assert.ok(ids.every(id => /^cl[12]-[a-f0-9]+$/.test(id) && id.length <= 30))
     // Path 1 returning to the CEX and non-atomic Path 2 each send one clean transfer.
     assert.ok(f.events.includes('transfer'))
-    if (atomic) assert.ok([...f.orders.values()].some(x => x.symbol === 'SUI-USDT' && x.side === 'sell' && x.size === '1.1'))
+    assert.ok([...f.orders.values()].some(x => x.symbol === 'SUI-USDT' && x.side === 'sell' && x.size === '1.1'))
 })
 
 test('non-atomic Path 2 rechecks both gas buffers before signing the swap', async t => {

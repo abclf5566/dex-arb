@@ -7,13 +7,13 @@ export const DEFAULT_LOOP_USD = 2
 export const LEGACY_LOOP_CORRIDOR = 'kucoin-sui'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 
-type Loop = { legUsd: number; totalUsd: number; sequential: boolean; legacyLedger: string; checkLegacy?: boolean }
+type Loop = { legUsd: number; totalUsd: number; sequential: boolean; checkKucoinLedger?: boolean }
 const policies: Record<string, Loop> = {
-    'kucoin-sui': { legUsd: 2.5, totalUsd: 5, sequential: false, legacyLedger: '/tmp/dex-arb-closed-loop-test.jsonl' },
-    'gate-sui': { legUsd: 5, totalUsd: 5, sequential: true, legacyLedger: '/tmp/dex-arb-gate-loop.jsonl' },
-    'bybit-sui': { legUsd: 6, totalUsd: 12, sequential: false, legacyLedger: '/tmp/dex-arb-bybit-sui-loop.jsonl', checkLegacy: true },
-    'mexc-sui': { legUsd: 5, totalUsd: 10, sequential: false, legacyLedger: '/tmp/dex-arb-mexc-sui-loop.jsonl' },
-    'bitget-sui': { legUsd: 6, totalUsd: 12, sequential: false, legacyLedger: '/tmp/dex-arb-bitget-sui-loop.jsonl' }
+    'kucoin-sui': { legUsd: 2.5, totalUsd: 5, sequential: false },
+    'gate-sui': { legUsd: 5, totalUsd: 5, sequential: true },
+    'bybit-sui': { legUsd: 6, totalUsd: 12, sequential: false, checkKucoinLedger: true },
+    'mexc-sui': { legUsd: 5, totalUsd: 10, sequential: false },
+    'bitget-sui': { legUsd: 6, totalUsd: 12, sequential: false }
 }
 
 function closedLoopDir(ledgerDir = resolve(root, 'ledger')) {
@@ -25,11 +25,5 @@ function closedLoopDir(ledgerDir = resolve(root, 'ledger')) {
 
 export function loopPolicy(id: string, ledgerDir?: string) {
     if (!Object.hasOwn(policies, id)) throw Error('missing_loop_policy')
-    const { legacyLedger: _legacy, ...policy } = policies[id]
-    return { ...policy, ledger: join(closedLoopDir(ledgerDir), id.replace(/-sui$/, '') + '.jsonl') }
-}
-
-export function legacyLoopLedger(id: string) {
-    if (!Object.hasOwn(policies, id)) throw Error('missing_loop_policy')
-    return policies[id].legacyLedger
+    return { ...policies[id], ledger: join(closedLoopDir(ledgerDir), id.replace(/-sui$/, '') + '.jsonl') }
 }

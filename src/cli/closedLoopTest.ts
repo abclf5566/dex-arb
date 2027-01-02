@@ -2,7 +2,7 @@ import { type Corridor } from '../core/corridors.ts'
 import { latestStates, loadRecords, openTrades, isTerminal } from '../core/ledger.ts'
 import { path2ResumableSwap } from '../execution/corridor/path2Deposit.ts'
 import { advance, mergeLoopPaths, verifyLoop, verifyLoopPath } from '../core/rollout.ts'
-import { loopPolicy, legacyLoopLedger, LEGACY_LOOP_CORRIDOR, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD } from '../core/closedLoopCaps.ts'
+import { loopPolicy, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD } from '../core/closedLoopCaps.ts'
 import { corridorFor, primary, validateAdapters } from '../adapters/index.ts'
 import { corridorOwner } from '../core/walletAddress.ts'
 import { randomBytes } from 'node:crypto'
@@ -16,7 +16,6 @@ import { discoverKucoinSuiTargets, validate } from '../execution/corridor/discov
 import { executePath1, executePath2, type Dependencies } from '../execution/corridor/engine.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
 import { proxyFor } from '../cex/ccxtFactory.ts'
-import { warnDeprecatedDepositFlag } from './deprecatedDepositFlag.ts'
 
 const str = { type: 'string' } as const
 const flag = { type: 'boolean' } as const
@@ -26,10 +25,9 @@ export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
         args: argv, options: {
             venue: str, mode: str, symbol: str, 'path1-symbol': str, 'path2-symbol': str,
             usd: str, 'path1-usd': str, 'path2-usd': str, ledger: str, proxy: str,
-            'atomic-deposit-ptb': flag, 'allow-loss-test': flag, execute: flag, 'resume-trade-id': str
+            'allow-loss-test': flag, execute: flag, 'resume-trade-id': str
         }
     })
-    if (v['atomic-deposit-ptb']) warnDeprecatedDepositFlag()
     const corridor = corridorFor(v.venue ?? primary.exchange)
     const { sequential, ledger } = loopPolicy(corridor.id)
     const mode = v.mode ?? 'both'
@@ -63,24 +61,16 @@ export function assertLoopClear(c: Corridor, path: string, root?: string, read =
     const open = (rows: ReturnType<typeof loadRecords>) => openTrades(rows.filter(r => (r.corridorId ?? c.id) === c.id))
     const current = read(path)
     if (open(current).some(matches)) throw Error('unresolved_loop')
-    const policy = loopPolicy(c.id)
-    const sources = new Map<string, boolean>([[legacyLoopLedger(c.id), false]])
-    if (policy.checkLegacy) {
-        const shared = loopPolicy(LEGACY_LOOP_CORRIDOR).ledger
-        assertIsolatedTestLedgerPath(shared, root)
-        sources.set(shared, true)
-        sources.set(legacyLoopLedger(LEGACY_LOOP_CORRIDOR), true)
-    }
+    if (!loopPolicy(c.id).checkKucoinLedger) return
+    const shared = loopPolicy('kucoin-sui').ledger
+    assertIsolatedTestLedgerPath(shared, root)
+    if (shared === path) return
     const latest = latestStates(current.filter(r => (r.corridorId ?? c.id) === c.id))
-    for (const [source, explicitOnly] of sources) {
-        if (source === path) continue
-        const rows = read(source).filter(r => !explicitOnly || r.corridorId === c.id)
-        for (const row of open(rows).filter(matches)) {
-            const migrated = latest.get(row.tradeId)
-            if (migrated && isTerminal(migrated) && migrated.at >= row.at) continue
-            throw Error(!migrated && source !== loopPolicy(LEGACY_LOOP_CORRIDOR).ledger
-                ? 'closed_loop_legacy_ledger_migration_required' : 'unresolved_loop')
-        }
+    const sharedRows = read(shared).filter(r => r.corridorId === c.id)
+    for (const row of openTrades(sharedRows).filter(matches)) {
+        const resolved = latest.get(row.tradeId)
+        if (resolved && isTerminal(resolved) && resolved.at >= row.at) continue
+        throw Error('unresolved_loop')
     }
 }
 

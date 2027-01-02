@@ -73,42 +73,13 @@ if [[ -n "$remote" ]] && [[ "$(git cat-file -t "$remote:.github" 2>/dev/null || 
   git read-tree --prefix=.github/ "$remote:.github"
 fi
 tree=$(git write-tree)
-legacy="$DASHBOARD_DIR/.git"
 record="$DASHBOARD_DIR/.published-commits"
-legacy_git() { git --git-dir="$legacy" "$@"; }
-known_commit() {
-  grep -Fxq -- "$remote" "$record" 2>/dev/null && return 0
-  [[ -d "$legacy" ]] || return 1
-  local ref
-  for ref in "$tracking" refs/heads/main HEAD; do
-    legacy_git reflog show --format=%H "$ref" 2>/dev/null | grep -Fx "$remote" >/dev/null && return 0
-  done
-  return 1
-}
-sync_legacy() {
-  [[ -d "$legacy" ]] || return 0
-  # Fetch objects first so a concurrent, unconfirmed push cannot become trusted tracking.
-  if timeout -k 3 20 git --git-dir="$legacy" fetch -q --no-tags --refmap= origin main &&
-     [[ "$(legacy_git rev-parse FETCH_HEAD)" == "$1" ]] &&
-     legacy_git update-ref "$tracking" "$1"; then
-    return 0
-  fi
-  echo "WARNING dashboard_legacy_tracking_sync_failed" >&2
-}
 if [[ -n "$remote" ]]; then
-  tracked=''
-  if [[ -d "$legacy" ]]; then tracked=$(legacy_git rev-parse --verify -q "$tracking" || true); fi
-  if [[ "$remote" != "$tracked" ]]; then
-    if [[ ! -d "$legacy" && ! -e "$record" ]] || known_commit; then
-      echo "dashboard_tracking_adopted $remote"
-    else
-      echo "dashboard_remote_unknown $remote" >&2
-      exit 1
-    fi
+  if ! grep -Fxq -- "$remote" "$record" 2>/dev/null; then
+    echo "dashboard_remote_unknown $remote" >&2
+    exit 1
   fi
-  grep -Fxq -- "$remote" "$record" 2>/dev/null || echo "$remote" >> "$record"
   if [[ "$(git rev-parse "$remote^{tree}")" == "$tree" ]]; then
-    sync_legacy "$remote"
     acknowledge
     echo "dashboard_unchanged"
     exit 0
@@ -118,6 +89,5 @@ rm -f -- "$receipt"
 commit=$(git commit-tree "$tree" -m dashboard)
 echo "$commit" >> "$record"
 timeout -k 3 25 git push -q --force-with-lease="refs/heads/main:$remote" origin "$commit:refs/heads/main"
-sync_legacy "$commit"
 acknowledge
 echo "dashboard_published $(git rev-parse --short "$commit") total_seconds=$((SECONDS-started))"

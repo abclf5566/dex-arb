@@ -14,7 +14,6 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 多走廊隔 3 秒啟動，逾時 60 秒（單所 30 秒），可設 `--tick-timeout-sec 90`。KuCoin 回充用 `--return-sui-to-cex`。
 
-忽略 `--atomic-deposit-ptb`、`--confirm-over-limit`，每程序報一次 `deprecated_option_ignored`。
 
 ```sh
 scripts/deploy-vps.sh --dry-run
@@ -66,7 +65,7 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]
 
 各所首筆 Path 2 記兩筆 `digest`、gas、入帳時間（UTC+8）。第二筆須符 `walletTxId`／`recordId`，異常停該所 Path 2 並回報。
 
-閉環預設 `ledger/closed-loop/<venue>.jsonl`，禁進 git。`--ledger` 優先於 `CLOSED_LOOP_LEDGER_DIR`（限絕對路徑）。`--include-closed-loops` 合併 `/tmp` 去重。自訂用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>`。舊帳未決報 `closed_loop_legacy_ledger_migration_required`。
+閉環預設 `ledger/closed-loop/<venue>.jsonl`，禁進 git。`--ledger` 優先於 `CLOSED_LOOP_LEDGER_DIR`（限絕對路徑）。`--include-closed-loops` 合併各所共用閉環帳本並去重。自訂用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>`。
 
 ## 回滾
 
@@ -102,7 +101,7 @@ systemctl status --no-pager dex-arb-dashboard.path dex-arb-dashboard.timer
 - `--watch-snapshot` 和 `--live-balances` 只讀本機。所內 SUI 有效 600 秒，其餘 120 秒。必過走廊缺值、過期或交易中則 `capital.totalUsd` 為 `null`。
 - 正式及預設閉環實盤 `fsync` 關檔後，僅 `settled`、`aborted`、`manual_reconcile_required`、`outcome=gas_only` 或 `realizedUsd` 有限的 `failed` 建立 `ledger/dashboard.pending`。首份快照、充提或 `ready` 改變也通知。通知失敗不重試交易。
 - `shared/dashboard.env` 的 `DASHBOARD_COALESCE_SEC` 預設 30。`scripts/publish-dashboard.sh` 持鎖先清標記再讀，新事件留至下輪。`timer` 每 5 分鐘補查。時間、心跳、記憶體、耗時不觸發發布。末行不全保留舊版，下輪重試。
-- 匯出、抓取、推送限 40、20、25 秒，含等待限 180 秒。只推三個公開檔與遠端原有 `.github/`，禁止洩密。`main` 未變才推單一提交，失敗下輪重抓，禁止強推。相同略過，遠端確認才記 `DASHBOARD_DIR/.published`，重同步先移走再啟動。遇 `dashboard_remote_unknown` 須核對來源與內容，確認可覆蓋才將完整 SHA 獨行追加至 `DASHBOARD_DIR/.published-commits`。
+- 匯出、抓取、推送限 40、20、25 秒，含等待限 180 秒。只推三個公開檔與遠端原有 `.github/`，禁止洩密。`main` 未變才推單一提交，失敗下輪重抓，禁止強推。相同略過，遠端確認才記 `DASHBOARD_DIR/.published`，重同步先移走再啟動。遠端已有提交但缺少紀錄時也會拒絕發布。遇 `dashboard_remote_unknown` 須核對來源與內容，確認可覆蓋才將完整 SHA 獨行追加至 `DASHBOARD_DIR/.published-commits`。
 - `journalctl -u dex-arb-dashboard.service` 查 `dashboard_export_seconds`、`total_seconds`。核對 `status.json` 版本、`watch.complete`、`oldest`、`missing` 與 `watch.scans`。`operations.corridors[]` 的 `state`／`reason` 為 `skipped`／`bitget_credentials_missing`、`paused`／`rollout_required_loop` 或 `active`。異常只停看板 `path`、`timer`。
 
 金鑰為 `/opt/dex-arb/shared/dashboard_deploy_key`。複製 `deploy/dashboard-pages.yml` 至看板庫 `.github/workflows/pages.yml`，在 `main` 觸發 Pages 的 `workflow_dispatch`。

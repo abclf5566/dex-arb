@@ -152,16 +152,6 @@
   ],
   "backlog": [
     {
-      "id": "RM-043",
-      "title": "下一輪：東京 WATCH_ARGS 清乾淨之後，整個刪除 --atomic-deposit-ptb 及其相容處理",
-      "status": "planned"
-    },
-    {
-      "id": "RM-044",
-      "title": "下一輪：東京 WATCH_ARGS 清乾淨之後，整個刪除 --confirm-over-limit 及其相容處理",
-      "status": "planned"
-    },
-    {
       "id": "RM-016",
       "title": "擴充下一條鏈的資產探索、費率、原子建構和最終確認",
       "status": "planned"
