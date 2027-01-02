@@ -20,7 +20,7 @@ import { availableUsdtRaw, fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnap
     executionFailureInfo, moveFunds, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST, swapMinOut, assertGasReserve, guard, verify } from './riskGuard.ts';
-import { loadRecords, clientOid, inFlight } from '../../core/ledger.ts';
+import { clientOid } from '../../core/ledger.ts';
 import { executeSui, pollReceipt, readTxReceipt } from './suiSwapAdapter.ts';
 import { assertSwapExcludesDeposit, path2Deposit, splitMetadata } from './path2Deposit.ts'
 import type { Path1Request, Path1Result, Path2Result } from './engineSetup.ts'
@@ -33,7 +33,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     let { returnSuiToCex } = setup
     const ctx = session(c, deps, path, r, dryRun, policy)
     const { profile, exchange: k, backend, chain, floor } = ctx, { balance } = chain
-    const txReader = deps.readTx ?? (deps.balance ? undefined : readTxReceipt)
+    const txReader = deps.readTx ?? readTxReceipt
     const serializeFunds = <T>(fn:()=>Promise<T>) => serializeResource('funds:' + profile.exchange + ':' + profile.account, fn)
     const action = lifecycle<Awaited<ReturnType<typeof verify>>>({
         corridor: profile, file, limit: ctx.limit, retry: !!r.tradeId, resumeDeposit: deps.resumeDeposit === true,
@@ -122,8 +122,6 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         const trackCexSui = path === 1 && !!returnSuiToCex
         const snapshot = () => takeSnapshot(k, balance, owner, currency, t.coinType, trackCexSui)
         let before:Awaited<ReturnType<typeof snapshot>>
-        const overlapping = () => deps.sharedWallet || inFlight(history).length > 0 ||
-            loadRecords(file).slice(history.length).some(r => !r.dryRun && r.path !== path)
         const known: Record<string, string> = {}; let inventoryRaw: bigint | undefined
         async function settle(reference:string,gasPaid:bigint,usdtDelta:number,suiDelta:bigint,loopSuiDelta?:bigint){
             // Path 1 now reads the remaining wallet balance only at settlement. Retry reads without replaying the swap.
@@ -184,10 +182,10 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 if (typeof withdrawal.withdrawalId !== 'string' || !withdrawal.withdrawalId.trim()) throw Error('withdrawal_mismatch')
                 record('withdrawal_submitted', { reference: withdrawal.withdrawalId });
                 const minRecv = net * 999n / 1000n || 1n
-                const delta = await pollReceipt(read, baseline, minRecv, timeout, interval,
-                    () => withdrawalReceipt(k, currency, start, withdrawal.withdrawalId, owner, t.coinType, minRecv, txReader))
+                const received = await pollReceipt(() => withdrawalReceipt(k, currency, start, withdrawal.withdrawalId,
+                    owner, t.coinType, txReader), minRecv, timeout, interval)
                 record('withdrawal_confirmed_onchain');
-                known.receivedRaw=String(inventoryRaw=delta>bought?bought:delta)
+                known.receivedRaw=String(inventoryRaw=received>bought?bought:received)
                 if (returnSuiToCex && await retain()) returnSuiToCex = false
                 const result=await exitPath1Unwind({ plan, input: inventoryRaw, unwindBps, owner, marketData: ctx.marketData,
                     execute: intent => executeSui(intent, adapter, true), assertLock, readToken: read, baseline,
@@ -222,7 +220,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const prior = history.filter(row => row.tradeId === id)
             path2 = path2Deposit({
                 owner, coin: coinOut, recipient, decimals: d,
-                adapter, build: chain.buildAtomic, record, readTx: deps.readTx ?? (txReader && ((d: string) => readTxReceipt(d, true))), known,
+                adapter, build: chain.buildAtomic, record, readTx: deps.readTx ?? ((d: string) => readTxReceipt(d, true)), known,
                 setInventory: n => { inventoryRaw = n }, markPending,
             }, prior, resumeDeposit)
             const startTransfer = () => { transferredInput = true; submitted = undefined }
@@ -237,8 +235,8 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const gasPaid = result.gas + transfer.gas
             // Hold the funds mutex from the token sale through the SUI withdrawal so Path 1 cannot spend the intermediate USDT.
             const replenish = {
-                orders, k, market: plan.replenish, owner, overlap: overlapping, unwindBps: PATH2_SUI_BUYBACK_SPIKE_CAP_BPS,
-                publicClients: ctx.marketData, balance, readTx: txReader,
+                orders, k, market: plan.replenish, owner, unwindBps: PATH2_SUI_BUYBACK_SPIKE_CAP_BPS,
+                publicClients: ctx.marketData, readTx: txReader,
                 start: depositSince, assertLock, move, poll,
                 record: (state: LedgerRecord['state'], extra?: { reference: string }) => { record(state, extra) }
             }

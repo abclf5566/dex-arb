@@ -72,7 +72,7 @@ function setup(t: TestContext, mode: { swapFail?: boolean; transferBeforeSend?: 
         }
     }
     f.adapter.waitForTransaction = async () => {}
-    const deps = { ...f.deps, readTx: async (digest: string) => chain.get(digest) ?? null, config: { ...f.deps.config, returnSuiToCex: false } }
+    const deps = { ...f.deps, readTx: async (digest: string) => chain.get(digest) ?? f.deps.readTx(digest), config: { ...f.deps.config, returnSuiToCex: false } }
     const depositsSeen: string[] = []
     f.kucoin.listDeposits = async currency => ({ items: [...chain.entries()]
         .filter(([digest]) => built.get(digest)?.intent.kind === 'transfer')

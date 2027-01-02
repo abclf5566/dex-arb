@@ -24,7 +24,7 @@ const instrument = (over: Record<string, string> = {}) => ({
 
 test('Bitget spot account, revision and loop caps', () => {
     assert.equal(profile.account, 'spot')
-    assert.equal(profile.adapterRevision, 10)
+    assert.equal(profile.adapterRevision, 11)
     assert.deepEqual(loopPolicy('bitget-sui'), { legUsd: 6, totalUsd: 12, sequential: false, ledger: new URL('../ledger/closed-loop/bitget.jsonl', import.meta.url).pathname })
 })
 

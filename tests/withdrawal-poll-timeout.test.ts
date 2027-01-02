@@ -29,7 +29,7 @@ test('default execution poll timeout is 20 minutes', () => {
 test('pollReceipt without an explicit timeout waits the 20-minute default', async t => {
     const advance = virtualClock(t)
     const start = Date.now()
-    await assert.rejects(pollReceipt(async () => { advance(3000); return 0n }, 0n, 1n, undefined, 0), /receipt timeout/)
+    await assert.rejects(pollReceipt(async () => { advance(3000); return 0n }, 1n, undefined, 0), /receipt timeout/)
     const waited = Date.now() - start
     assert.ok(waited >= 1_200_000 && waited < 1_206_000, 'default receipt wait is 20 minutes, got ' + waited)
 })
@@ -59,7 +59,7 @@ for (const path of [1, 2] as const) {
             const list = kucoin.listWithdrawals!
             kucoin.listWithdrawals = async (currency, since) => {
                 const result = await list(currency, since)
-                if (currency !== 'SUI' || submittedAt === undefined) return result
+                if (submittedAt === undefined) return result
                 advance(2000)
                 // Keep the fixture's withdrawal ids; only hold the status back until the simulated arrival.
                 const items = result.items.map(x => arrived() ? x : { ...x, status: 'PROCESSING' })

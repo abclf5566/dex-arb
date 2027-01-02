@@ -73,7 +73,7 @@ export function fixture(t: TestContext, path: 1 | 2, swapOutput = path === 1 ? 1
             fetchAftermathQuote: async () => ({ coinOutRaw: path === 1 ? 11000000000n : output, protocols: ['Cetus'] })
         }
     };
-    withSuiLoop(deps, events)
+    withSuiLoop(deps, events, { coinType: target.coinType, received: 1_908_541_000_000n })
     function assertAborted(result: exec.LedgerRecord) {
         assert.equal(result.state, 'aborted');
         assert.equal(result.realizedUsd, undefined);

@@ -1,5 +1,5 @@
 {
-  "adapterRevision": 13,
+  "adapterRevision": 14,
   "depositCreditTimeoutMin": 15,
   "id": "gate-sui",
   "exchange": "gate",

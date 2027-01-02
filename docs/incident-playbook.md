@@ -7,15 +7,15 @@
 
 ## 對帳工具
 
-服務環境預覽，授權才加 `--confirm`。持鎖追加，遇 `blockers` 不寫（碼 2），結案回 `already_closed`。
+先預覽，授權才加 `--confirm` 持鎖追加，遇 `blockers` 不寫。已結算 Path 2 依提幣 ID 與 `walletTxId` 收據重算，差異回 `correction_preview`，確認後僅追加一次帳本更正。
 
 ```sh
-node scripts/reconcile.ts --trade-id <id>
-node scripts/reconcile.ts --trade-id <id> --confirm
-node scripts/reconcile.ts --trade-id <id> --ledger /opt/dex-arb/shared/ledger/closed-loop/<venue>.jsonl --manual-realized-usd=<實際損益> --note "<核對依據>"
+node --env-file=/opt/dex-arb/shared/.env scripts/reconcile.ts --trade-id <id>
+node --env-file=/opt/dex-arb/shared/.env scripts/reconcile.ts --trade-id <id> --confirm
+node --env-file=/opt/dex-arb/shared/.env scripts/reconcile.ts --trade-id <id> --ledger /opt/dex-arb/shared/ledger/closed-loop/<venue>.jsonl
 ```
 
-末行閉環限定，預覽加 `--confirm` 才寫，禁手改帳（如 `asset_unknown`）。用 `--order <clientOid>=<訂單ID>`,`--order <幣種>:<clientOid>=<訂單ID>`,`--withdrawal <ID>`,`--tx <digest>` 補證據。
+末行指定閉環帳本，禁手改帳（如 `asset_unknown`）。用 `--order <clientOid>=<訂單ID>`,`--order <幣種>:<clientOid>=<訂單ID>`,`--withdrawal <ID>`,`--tx <digest>` 補證據。
 
 回充先查原單並用 `--order SUI:<clientOid>=<orderId>` 補證據，粉塵門檻可用 `--max-dust-usd` 調整（`tests/reconcile-path1-sellback.test.ts`）。
 
@@ -104,8 +104,8 @@ unexpected_credit 只用 `createSuiAdapter(false)` 和公開地址模擬，以�
 正式帳本禁填手動損益，SUI 賣單全成後僅更正一次（`tests/reconcile-settlement-correction.test.ts`）。
 
 ```sh
-node scripts/reconcile.ts --correct-settled c3dddabbb68a504161a0b832 --ledger /opt/dex-arb/shared/ledger/kucoin-sui-exec.jsonl --order SUI:c3dddabbb68a504161a0b832-sell=6b35a2a983188b00074966ce --reason "CHIRP SUI sold manually after 400006 stall"
-node scripts/reconcile.ts --correct-settled c3dddabbb68a504161a0b832 --ledger /opt/dex-arb/shared/ledger/kucoin-sui-exec.jsonl --order SUI:c3dddabbb68a504161a0b832-sell=6b35a2a983188b00074966ce --reason "CHIRP SUI sold manually after 400006 stall" --confirm
+node --env-file=/opt/dex-arb/shared/.env scripts/reconcile.ts --correct-settled c3dddabbb68a504161a0b832 --ledger /opt/dex-arb/shared/ledger/kucoin-sui-exec.jsonl --order SUI:c3dddabbb68a504161a0b832-sell=6b35a2a983188b00074966ce --reason "CHIRP SUI sold manually after 400006 stall"
+node --env-file=/opt/dex-arb/shared/.env scripts/reconcile.ts --correct-settled c3dddabbb68a504161a0b832 --ledger /opt/dex-arb/shared/ledger/kucoin-sui-exec.jsonl --order SUI:c3dddabbb68a504161a0b832-sell=6b35a2a983188b00074966ce --reason "CHIRP SUI sold manually after 400006 stall" --confirm
 ```
 
 `correction_requires_path1`, `correction_requires_settled`, `order_client_oid_mismatch`, `order_unfilled`, `order_partially_filled`, `duplicate_settlement_correction`。

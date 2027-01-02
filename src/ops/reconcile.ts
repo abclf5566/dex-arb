@@ -108,6 +108,7 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
     const ownId = ref('withdrawal_submitted')
     const extra = new Set(ev.withdrawals ?? [])
     const withdrawalDigests = new Set<string>()
+    let returnDigest: string | undefined
     if (attempted || ownId || extra.size) {
         let found = false
         for (const a of extra.size ? [token, NATIVE] : [out]) {
@@ -133,6 +134,7 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
                 if (!r) continue
                 const got = receivedFromTxReceipt(r, owner, a.coinType), amount = units(w.amount, a.decimals)
                 if (got <= 0n || got > amount) { blockers.push('withdrawal_mismatch:' + w.id); continue }
+                if (own && ownId) returnDigest = digest
                 withdrawalDigests.add(digest)
                 // Some venues report the net amount with the fee beside it.
                 const fee = w.fee ?? w.withdrawFee
@@ -145,6 +147,8 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
         if ((attempted || ownId) && !found) blockers.push('withdrawal_not_found:' + (ownId ?? tradeId))
         for (const id of extra) blockers.push('withdrawal_not_found:' + id)
     }
+
+    if (last.state === 'settled' && !returnDigest && !blockers.length) blockers.push('withdrawal_receipt_missing')
 
     // The wallet's own transactions.
     const digests = new Set<string>()
@@ -232,27 +236,39 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
         ...(reference ? { reference } : {}), ...(aborted ? {} : { disposition }),
         realizedUsd, realizedBps: realizedUsd / usd * 10000, suiDeltaRaw: String(sui), remainingSize: remaining.total, knownMovements,
     }
-    return { ...report, proposal: blockers.length ? null : proposal, estimateUsd: realizedUsd }
+    return { ...report, proposal: blockers.length ? null : proposal, estimateUsd: realizedUsd, returnDigest }
 }
 
 export async function reconcile(file: string, tradeId: string, connect: (row: LedgerRecord) => ReconcilePorts | Promise<ReconcilePorts>,
     ev: Evidence = {}, confirm = false) {
-    const closed = (rows: LedgerRecord[]) => ({ tradeId, status: 'already_closed', record: rows.at(-1)! })
-    let rows = tradeRows(file, tradeId)
-    if (isTerminal(rows.at(-1)!)) return closed(rows)
-    const lock = confirm ? acquirePathLock(file + '.path' + rows[0].path + '.lock') : undefined
+    const rows = tradeRows(file, tradeId), last = rows.at(-1)!
+    const correction = last.state === 'settled' && last.path === 2
+    if ((isTerminal(last) && !correction) || rows.some(r => r.recordType === 'settlement_correction'))
+        return { tradeId, status: 'already_closed', record: last }
+    const lock = confirm ? acquirePathLock(file + '.path' + last.path + '.lock') : undefined
     try {
-        rows = tradeRows(file, tradeId)
-        const last = rows.at(-1)!
-        if (isTerminal(last)) return closed(rows)
+        if (lock && tradeRows(file, tradeId).length !== rows.length) throw Error('ledger_changed')
         const identity = tradeWallet(rows)
         const report = await propose(rows, await connect({ ...rows[0], ...identity }), ev)
-        if (!lock) return { ...report, status: 'preview' }
+        if (!correction && !lock) return { ...report, status: 'preview' }
         if (!report.proposal) return { ...report, status: 'blocked' }
-        lock.assertLock()
-        if (tradeRows(file, tradeId).length !== rows.length) throw Error('ledger_changed')
         const { path, symbol, usd, assetId } = last
-        const record = appendTransition({ ...report.proposal, path, tradeId, symbol, usd, dryRun: false, ...identity, assetId, at: Date.now() }, file)
+        const record: LedgerRecord = { ...report.proposal, path, tradeId, symbol, usd, dryRun: false, ...identity, assetId, at: Date.now() }
+        if (correction) {
+            const { at, state, realizedUsd, reference } = last
+            if (!Number.isFinite(realizedUsd)) throw Error('invalid_settlement')
+            if (record.suiDeltaRaw === last.suiDeltaRaw) return { ...report, status: 'unchanged', proposal: null }
+            record.recordType = record.reason = 'settlement_correction'
+            record.correctionOrderId = report.returnDigest
+            record.correctionReason = 'path2_return_receipt_correction'
+            record.supersedes = { at, state, realizedUsd: realizedUsd!, reference }
+            record.previousRealizedUsd = realizedUsd
+            record.disposition = last.disposition
+            if (!lock) return { ...report, status: 'correction_preview', proposal: record }
+        }
+        lock!.assertLock()
+        if (tradeRows(file, tradeId).length !== rows.length) throw Error('ledger_changed')
+        appendTransition(record, file)
         return { ...report, status: 'written', record }
     } finally { lock?.release() }
 }

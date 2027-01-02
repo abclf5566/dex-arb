@@ -2,7 +2,7 @@ import { wrapMock } from './mockFixture.ts'
 import { makeNavxMarket } from './navxFixture.ts'
 import { withTempDir } from './tempDir.ts'
 import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
-import { withSuiLoop } from './suiLoopFixture.ts'
+import { tokenDigest, withSuiLoop } from './suiLoopFixture.ts'
 import { withSuiSell } from './suiSellFixture.ts'
 import {dryPaths} from './dryPaths.ts'
 import test from 'node:test';
@@ -69,7 +69,11 @@ function fixture(first = true, prior = false, output = 2200000000000n) {
             listDeposits: async () => { events.push('credit'); return { items: [{ walletTxId: 'digest:0', currency: 'NAVX', status: 'SUCCESS', address, amount: '2200' }] }; }
         }
     };
-    withSuiLoop(deps, events)
+    withSuiLoop(deps, events, { coinType: target.coinType, received: 1_908_540_999_999n })
+    const readTx = deps.readTx!
+    deps.readTx = async d => d === tokenDigest ? { status: 'SUCCESS', balanceChanges: [
+        { owner: defaults.whitelistedSuiAddress, coinType: target.coinType, amount: 1_908_540_999_999n }
+    ] } : readTx(d)
     return { deps, events, ledgerPath };
 }
 test('CCXT SOCKS proxy requests remote DNS for the KuCoin host', async t => {
@@ -244,7 +248,7 @@ test('bucket IDs, lifecycle lock, withdrawal reuse and actual accounting',async(
     deps.kucoin!.listWithdrawals=async()=>{
         assert.ok(existsSync(ledgerPath+'.path1.lock'))
         await assert.rejects(exec.executePath1(request,deps),/concurrent_lock/)
-        return {items:[{currency:'NAVX',address:defaults.whitelistedSuiAddress,remark:'test',id:'previous',amount:'1968',status:'PROCESSING'}]}
+        return {items:[{currency:'NAVX',address:defaults.whitelistedSuiAddress,remark:'test',id:'previous',amount:'1968',status:'SUCCESS',walletTxId:tokenDigest}]}
     }
     const result=await exec.executePath1(request,deps)
     assert.ok(Math.abs((result.realizedUsd ?? 0) - (11 * 2 - 19.92)) < 1e-6)
@@ -308,7 +312,7 @@ test('withdrawal reuse requires exact identifier',async()=>{
     for(const clientOid of ['test','other']){
         const {deps,events}=fixture()
         deps.kucoin!.listWithdrawals=async(currency,start)=>({items:[{currency,createdAt:start,
-            address:defaults.whitelistedSuiAddress.toUpperCase(),chain:'sui',amount:'1968',id:'old',status:'SUCCESS',remark:'other',clientOid}]})
+            address:defaults.whitelistedSuiAddress.toUpperCase(),chain:'sui',amount:'1968',id:events.includes('withdraw')?'withdraw':'old',status:'SUCCESS',walletTxId:tokenDigest,remark:'other',clientOid}]})
         assert.equal((await exec.executePath1(request,deps)).state,'settled')
         assert.equal(events.includes('withdraw'),clientOid!=='test')
     }

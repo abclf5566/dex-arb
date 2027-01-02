@@ -48,7 +48,9 @@ function resumeFixture(t: TestContext, stop = -1) {
     }] })
     f.deps.publicClients.fetchKucoinOrderbook = async (symbol?: string) => symbol === 'SUI-USDT'
         ? { asks: [[2.01, 1000]], bids: [[2, 1000]] } : { asks: [[2.1, 1000]], bids: [[2, 1000]] };
-    (f.deps as { readTx?: unknown }).readTx = async (d: string) => {
+    const readTx = f.deps.readTx
+    f.deps.readTx = async d => {
+        if (d !== swapDigest && d !== digest) return readTx(d)
         if (d === swapDigest) return {
             status: 'SUCCESS', gasMist: 3_021_912n,
             balanceChanges: [

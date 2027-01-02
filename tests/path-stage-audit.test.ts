@@ -113,12 +113,9 @@ test('P1 partial fill transfers net tokens and swaps the INTERNAL withdrawal rec
         return withdraw(x);
     };
     let polls = 0;
-    deps.balance = async (_, type) => {
-        if (type === SUI_TOKEN.coinType) return 100_000_000_000n;
-        assert.equal(type, target.coinType);
-        if (!events.includes('withdraw') || events.includes('swap')) return 42n;
-        return 42n + (++polls === 1 ? 938_000_000_000n : 939_664_456_788n);
-    };
+    deps.readTx = async () => ({ status: 'SUCCESS', balanceChanges: [
+        { owner, coinType: target.coinType, amount: ++polls === 1 ? 938_000_000_000n : 939_664_456_788n }
+    ] });
     sui.build = async i => {
         assert.equal(i.amountRaw, 939_664_456_788n);
         assert.equal(i.coinIn, target.coinType);
@@ -134,7 +131,7 @@ test('P1 receipt at the threshold succeeds and one unit short times out', async 
     for (const delta of [threshold, threshold - 1n]) {
         const { deps, events, assertManual } = fixture(t, 1);
         deps.timeoutMs = 0;
-        deps.balance = async (_, type) => type === SUI_TOKEN.coinType ? 100_000_000_000n : 8n + (events.includes('withdraw') ? delta : 0n);
+        deps.readTx = async () => ({ status: 'SUCCESS', balanceChanges: [{ owner, coinType: target.coinType, amount: delta }] });
         const result = await exec.executePath1(request, deps);
         if (delta === threshold) assert.equal(result.state, 'settled');
         else {

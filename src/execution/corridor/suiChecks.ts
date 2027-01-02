@@ -79,16 +79,12 @@ export const readBalanceBreakdown = withRedactedErrors(async function readBalanc
     return fetchBalance(address, type, ['totalBalance', 'coinBalance', 'addressBalance']);
 });
 
-export const pollReceipt = withRedactedErrors(async function pollReceipt(read: () => Promise<bigint>, baseline: bigint,
-            minExpectedRaw: bigint, timeout: number = DEFAULT_POLL_TIMEOUT_MS, interval: number = 3000,
-            checkWithdrawal?: () => Promise<unknown>) {
+export const pollReceipt = withRedactedErrors(async function pollReceipt(checkWithdrawal: () => Promise<bigint | undefined>,
+    minExpectedRaw: bigint, timeout: number = DEFAULT_POLL_TIMEOUT_MS, interval: number = 3000) {
     const end = Date.now() + timeout;
     do {
-        const [balance, receipt] = await Promise.all([read(), checkWithdrawal?.()])
+        const receipt = await checkWithdrawal();
         if (typeof receipt === 'bigint' && receipt >= minExpectedRaw) return receipt;
-        const delta = balance - baseline;
-        if (delta >= minExpectedRaw)
-            return delta;
         await delay(interval);
     } while (Date.now() < end);
     throw Error('receipt timeout');

@@ -1,8 +1,10 @@
 import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import type { Dependencies, Order } from '../src/execution/corridor/index.ts'
+import { raw } from '../src/execution/corridor/amounts.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 import { suiMarket } from './suiSellFixture.ts'
 
+export const tokenDigest = '3'.repeat(44)
 type Placed = Parameters<KucoinPrivateClient['placeOrder']>[0]
 interface LoopOptions {
     suiAsk?: number
@@ -15,7 +17,7 @@ interface LoopOptions {
 
 // Adds the Path 2 SUI replenishment leg (SUI-USDT market buy, trade -> main transfer, SUI withdrawal, on-chain receipt)
 // and answers post-deposit market sells with a full fill at the fixture's quoted price.
-export function withSuiLoop(deps: Dependencies, events: string[], o: LoopOptions = {}) {
+export function withSuiLoop(deps: Dependencies, events: string[], token: { coinType: string; received?: bigint }, o: LoopOptions = {}) {
     const ask = o.suiAsk ?? 2
     const api = deps.publicClients!
     const { fetchKucoinCurrencySui, fetchKucoinSymbol, fetchKucoinOrderbook } = api
@@ -31,7 +33,13 @@ export function withSuiLoop(deps: Dependencies, events: string[], o: LoopOptions
     const k = deps.kucoin!
     const { placeOrder, getOrder, innerTransfer, submitWithdrawal, listWithdrawals, getAccounts } = k
     const placed = new Map<string, Placed>()
-    const returned = new Map<string, { amount: string; remark?: string }>()
+    const returned = new Map<string, { currency: string; amount: string; remark?: string; walletTxId: string }>()
+    const credits = new Map<string, { owner: string; coinType: string; amount: bigint }>()
+    const readTx = async (digest: string) => {
+        const credit = credits.get(digest)
+        return credit ? { status: 'SUCCESS', balanceChanges: [credit] } : null
+    }
+    deps.readTx = readTx
     let boughtSui = 0, receivedMist = 0n
     k.placeOrder = async x => {
         const placedResponse = await placeOrder(x)
@@ -61,22 +69,25 @@ export function withSuiLoop(deps: Dependencies, events: string[], o: LoopOptions
         : getAccounts(c, type)
     k.submitWithdrawal = async x => {
         const response = await submitWithdrawal(x)
-        if (x.currency === 'SUI') {
-            const id = 'sui-' + returned.size + '-' + response.withdrawalId
-            returned.set(id, { amount: x.amount, remark: x.remark })
-            receivedMist += BigInt(Math.round((Number(x.amount) - Number(o.withdrawFee ?? '0')) * 1e9))
+        const native = x.currency === 'SUI'
+        const id = native ? 'sui-' + returned.size + '-' + response.withdrawalId : response.withdrawalId
+        const walletTxId = native ? '4'.repeat(43) + (returned.size + 1) : tokenDigest
+        const amount = native ? raw(x.amount, 9) - raw(o.withdrawFee ?? '0', 9) : token.received ?? raw(x.amount, 9)
+        returned.set(id, { currency: x.currency, amount: x.amount, remark: x.remark, walletTxId })
+        credits.set(walletTxId, { owner: x.address, coinType: native ? SUI_TOKEN.coinType : token.coinType, amount })
+        if (native) {
+            receivedMist += amount
             events.push('withdraw-sui')
-            return { withdrawalId: id }
         }
-        return response
+        return { withdrawalId: id }
     }
-    k.listWithdrawals = async (c, start) => c === 'SUI' && returned.size
-        ? { items: [...returned].map(([id, w]) => ({ id, currency: 'SUI', chain: 'sui', status: 'SUCCESS', amount: w.amount,
-            remark: w.remark, address: deps.testPolicy?.owner })) }
+    k.listWithdrawals = async (c, start) => returned.size
+        ? { items: [...returned].filter(([, w]) => w.currency === c).map(([id, w]) => ({
+            ...w, id, chain: 'sui', status: 'SUCCESS', address: deps.testPolicy?.owner })) }
         : listWithdrawals(c, start)
     const balance = deps.balance!
     deps.balance = async (owner, coin) => coin === SUI_TOKEN.coinType ? await balance(owner, coin) + receivedMist : balance(owner, coin)
-    return { placed, received: () => receivedMist, bought: () => boughtSui }
+    return { readTx, placed, received: () => receivedMist, bought: () => boughtSui }
 }
 
 type PublicClients = NonNullable<Dependencies['publicClients']>

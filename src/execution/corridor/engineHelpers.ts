@@ -100,10 +100,6 @@ function checkWithdrawal(item: Withdrawal | undefined) {
     if (item?.status === 'FAILURE' || item?.status === 'FAILED') throw Error('withdrawal_failed id=' + item.id)
     return item
 }
-export async function readWithdrawal(k: ExchangePort, currency: string, start: number, id: string) {
-    const { items } = await k.listWithdrawals(currency, start)
-    return checkWithdrawal(items.find(x => x.id === id))
-}
 export function matchesWithdrawal(prior: Withdrawal, currency: string, owner: string, bought: bigint, decimals: number) {
     checkWithdrawal(prior)
     try {
@@ -120,12 +116,12 @@ export function matchesDepositDigest(walletTxId: string, digest: string) {
     return walletTxId === digest || (walletTxId?.startsWith(digest + ':') && /^\d+$/.test(walletTxId.slice(digest.length + 1)))
 }
 export async function withdrawalReceipt(k: ExchangePort, currency: string, since: number, id: string, owner: string,
-    coinType: string, minRecv: bigint, readTx?: (digest: string) => Promise<TxReceipt | null>) {
-    const item = await readWithdrawal(k, currency, since, id)
+    coinType: string, readTx: (digest: string) => Promise<TxReceipt | null>) {
+    const { items } = await k.listWithdrawals(currency, since)
+    const item = checkWithdrawal(items.find(x => x.id === id))
     const digest = item?.status === 'SUCCESS' ? normalizeSuiTxDigest(item.walletTxId) : undefined
-    const tx = digest && readTx ? await readTx(digest) : null
-    const credited = tx ? receivedFromTxReceipt(tx, owner, coinType) : 0n
-    return credited >= minRecv ? credited : item
+    const tx = digest && await readTx(digest)
+    return tx ? receivedFromTxReceipt(tx, owner, coinType) : undefined
 }
 export async function availableUsdtRaw(k: ExchangePort) {
     return (await k.getAccounts('USDT')).filter(x => x.currency === 'USDT' && ['main', 'trade'].includes(x.type))

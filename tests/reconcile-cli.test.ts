@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
+import { unifiedPnl } from '../src/dashboard/unifiedPnl.ts'
 import { acquirePathLock } from '../src/core/concurrency.ts'
 import { lintLedger, loadRecords, parseRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import type { Order } from '../src/core/ports.ts'
@@ -159,6 +160,62 @@ test('Bybit Path 2 preview deducts a separate withdrawal fee once and preserves 
     assert.equal((await run()).proposal?.suiDeltaRaw, '-64069594')
     w.withdrawals[0].withdrawFee = '0.02'
     assert.equal((await run()).proposal?.suiDeltaRaw, '-84069594')
+})
+
+test('settled Path 2 corrects a shared wallet inflow once using the recorded withdrawal receipt', async t => {
+    const { file, w, run, last } = setup(t, BYBIT)
+    const rows = loadRecords(file)
+    const settled = { ...rows.pop()!, state: 'settled' as const, disposition: 'replenish_native' as const,
+        reference: DEPOSIT_TX, suiDeltaRaw: '10639024080', realizedUsd: 5.85 }
+    delete settled.reason
+    rows.push(settled)
+    const save = () => writeFileSync(file, rows.map(r => JSON.stringify(r) + '\n').join(''))
+    save()
+    const before = readFileSync(file, 'utf8')
+    w.txs[DEPOSIT_TX] = tx('SUCCESS', [owner, SUI, -6_000_000_000n])
+    w.orders.push(order('buy', BYBIT + '-buy-sui', 'buy', '6.01', '3.3', '0', 'USDT', 'SUI-USDT'))
+    w.withdrawals.push(
+        { id: 'other', status: 'SUCCESS', currency: 'SUI', address: owner, amount: '10.63472408', walletTxId: ARRIVAL_TX },
+        { id: '271956524', status: 'SUCCESS', currency: 'SUI', address: owner, amount: '6.01', walletTxId: RETURN_TX + ':0' })
+    w.txs[ARRIVAL_TX] = tx('SUCCESS', [owner, SUI, 10_634_724_080n])
+    assert.equal((await run()).status, 'blocked')
+    assert.deepEqual((await run({}, true)).blockers, ['receipt_unavailable:' + RETURN_TX])
+    w.txs[RETURN_TX] = tx('SUCCESS', [owner, SUI, 6_004_300_000n], [venue, SUI, -6_004_300_000n])
+    const { status, proposal } = await run()
+    assert.equal(status, 'correction_preview')
+    assert.ok(proposal)
+    assert.equal(proposal.recordType, 'settlement_correction')
+    assert.equal(proposal.reason, 'settlement_correction')
+    assert.equal(proposal.outcome, 'reconciled')
+    assert.equal(proposal.state, 'settled')
+    assert.equal(proposal.correctionOrderId, RETURN_TX)
+    assert.equal(proposal.correctionReason, 'path2_return_receipt_correction')
+    assert.equal(proposal.disposition, settled.disposition)
+    assert.equal(proposal.previousRealizedUsd, settled.realizedUsd)
+    assert.deepEqual(proposal.supersedes, { at: last.at, state: 'settled', realizedUsd: settled.realizedUsd, reference: DEPOSIT_TX })
+    assert.equal(proposal.suiDeltaRaw, '4300000')
+    assert.equal(proposal.knownMovements?.cexSui, '0')
+    const expected = 0.0043 * w.price - 3.3
+    assert.equal(proposal.realizedUsd, expected)
+    assert.equal(proposal.realizedBps, expected / settled.usd * 10000)
+    assert.equal(readFileSync(file, 'utf8'), before)
+
+    settled.suiDeltaRaw = '4300000'
+    save()
+    assert.equal((await run({}, true)).status, 'unchanged')
+    assert.deepEqual(loadRecords(file), rows)
+    writeFileSync(file, before)
+    const done = await run({}, true)
+    assert.equal(done.status, 'written')
+    assert.equal(done.record.realizedUsd, expected)
+    const after = readFileSync(file, 'utf8')
+    assert.ok(after.startsWith(before))
+    assert.deepEqual(lintLedger(after, 'bybit-sui'), [])
+    assert.equal(loadRecords(file).length, rows.length + 1)
+    const { operations } = unifiedPnl({ ledgers: [{ corridorId: 'bybit-sui', rows: loadRecords(file) }] }, done.record.at)
+    assert.equal(operations.closedLoopRealizedUsd, Number(expected.toFixed(6)))
+    assert.equal((await run({}, true)).status, 'already_closed')
+    assert.equal(readFileSync(file, 'utf8'), after)
 })
 
 test('TURBOS partial sell reports remaining inventory and closes only after it is liquidated', async t => {

@@ -77,6 +77,7 @@ test('Gate Path 1 unwind measures the swap from its own receipt after a wait tim
     f.adapter.waitForTransaction = async d => { if (d === GATE_UNWIND) throw Error('wait_timeout') }
     const reads: string[] = []
     const deps = { ...f.deps, readTx: async (d: string) => {
+        if (d !== GATE_UNWIND) return f.deps.readTx(d)
         reads.push(d)
         return { status: 'SUCCESS', gasMist: 1n, balanceChanges: [
             { owner, coinType: first.target.coinType, amount: -1_900_000_000n },
@@ -150,7 +151,7 @@ test('Path 1 confirmed gas-only swap failure records the cost and preserves the 
         return { ...e, success: false, digest: FAILED, gasEffects: { netRaw: 1_000n },
             balanceChanges: [{ owner, coinType: sui, amount: -1_000n }] }
     })
-    const readTx = async () => ({ status: 'FAILURE', balanceChanges: [{ owner, coinType: sui, amount: -1_000n }] })
+    const readTx = async (d: string) => d !== FAILED ? f.deps.readTx(d) : ({ status: 'FAILURE', balanceChanges: [{ owner, coinType: sui, amount: -1_000n }] })
     const result = await executePath1(first, { ...f.deps, readTx })
     assert.equal(result.state, 'aborted', JSON.stringify(result))
     assert.equal(result.outcome, 'gas_only')

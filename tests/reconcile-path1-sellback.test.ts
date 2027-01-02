@@ -95,7 +95,7 @@ test('recorded sells require closed fills with positive size and proceeds and at
     assert.equal((await run(true, { maxDustUsd: 0.01 })).status, 'blocked')
     const done = await run(true)
     assert.equal(done.status, 'written')
-    assert.ok('record' in done)
+    assert.ok('record' in done && done.record)
     assert.equal(done.record.disposition, 'return_to_cex')
     assert.equal(done.record.realizedUsd, 2.725)
 })

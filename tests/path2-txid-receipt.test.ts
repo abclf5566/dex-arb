@@ -4,7 +4,7 @@ import { mockWallets } from './walletFixture.ts'
 import { primary } from '../src/core/corridors.ts'
 import { confirmSuiReturn, type ReplenishContext } from '../src/execution/corridor/path2Replenish.ts'
 import { normalizeSuiTxDigest, receivedFromTxReceipt, type TxReceipt } from '../src/execution/corridor/suiChecks.ts'
-import { executePath2 } from '../src/execution/corridor/index.ts'
+import { executePath1, executePath2 } from '../src/execution/corridor/index.ts'
 import { gate } from '../src/cex/gate.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 import { fixture, request } from './engineFixture.ts'
@@ -29,10 +29,8 @@ function makeContext(overrides: Partial<ReplenishContext> & {
             quoteIncrement: 1_000_000_000_000n, withdrawUnit: 1000n, withdrawFeeMist: 1_000_000n, withdrawMinMist: 10_000_000n,
         },
         owner: OWNER,
-        overlap: () => true,
         unwindBps: 5000,
         move: async () => {},
-        balance: async () => 5_000_000_000n,
         start: Date.now() - 1000,
         assertLock: () => {},
         poll: async read => {
@@ -55,14 +53,14 @@ test('normalizeSuiTxDigest trims whitespace, strips KuCoin :index suffix, and re
     for (const invalid of ['', '0x1234', undefined] as const) assert.equal(normalizeSuiTxDigest(invalid), undefined, 'case: ' + String(invalid))
 })
 
-test('Bybit withdrawal 271956524 confirms 9.97 SUI even though concurrent Gate outflow leaves only 3.985 SUI net', async () => {
+test('confirmSuiReturn requires a receipt reader before polling Bybit withdrawal 271956524', async () => {
     const walletTxId = '7t4qUgwvPvd5ooXT3iHdJK9nJbJrkm8CooivQtTu8BRY'
-    const sent = { withdrawalId: '271956524', baseline: 15_000_000_000n, expected: 9_970_000_000n }
-    const { ctx, recorded } = makeContext({
+    const sent = { withdrawalId: '271956524', expected: 9_970_000_000n }
+    const { ctx, recorded, polls } = makeContext({
         withdrawals: [{ id: sent.withdrawalId, status: 'SUCCESS', amount: '9.97', walletTxId }],
-        balance: async () => sent.baseline + 3_985_000_000n,
     })
-    await assert.rejects(confirmSuiReturn(ctx, sent), /poll_timeout/)
+    await assert.rejects(confirmSuiReturn(ctx, sent), /receipt_reader_missing/)
+    assert.equal(polls(), 0)
     ctx.readTx = async digest => {
         assert.equal(digest, walletTxId)
         return { status: 'SUCCESS', balanceChanges: [{ owner: OWNER, coinType: FULL_SUI, amount: 9_970_000_000n }] }
@@ -71,11 +69,10 @@ test('Bybit withdrawal 271956524 confirms 9.97 SUI even though concurrent Gate o
     assert.deepEqual(recorded, [{ state: 'withdrawal_confirmed_onchain', reference: sent.withdrawalId }])
 })
 
-test('confirmSuiReturn verifies by walletTxId despite concurrent Path 1 SUI outflow dropping balance below baseline', async () => {
+test('confirmSuiReturn counts only our address in the withdrawal receipt', async () => {
     // Baseline was 17.163 SUI; concurrent Path 1 deposited 10.7707 SUI out to CEX while +10.67929 SUI landed -> net delta negative.
     const { ctx, recorded } = makeContext({
         withdrawals: [{ id: '270994052', status: 'SUCCESS', amount: '10.68', walletTxId: DIGEST }],
-        balance: async () => 17_071_590_000n,
         readTx: async d => {
             assert.equal(d, DIGEST)
             return {
@@ -88,7 +85,7 @@ test('confirmSuiReturn verifies by walletTxId despite concurrent Path 1 SUI outf
         },
     })
     const received = await confirmSuiReturn(ctx, {
-        baseline: 17_163_000_000n, expected: 10_679_290_000n, withdrawalId: '270994052',
+        expected: 10_679_290_000n, withdrawalId: '270994052',
     })
     assert.equal(received, 10_679_290_000n)
     assert.deepEqual(recorded, [{ state: 'withdrawal_confirmed_onchain', reference: '270994052' }])
@@ -98,7 +95,6 @@ test('confirmSuiReturn retries when tx is not yet indexed on Sui GraphQL and acc
     let calls = 0
     const { ctx, polls } = makeContext({
         withdrawals: [{ id: 'kc-w1', status: 'SUCCESS', amount: '10.68', walletTxId: `${DIGEST}:0` }],
-        balance: async () => 0n,
         readTx: async d => {
             assert.equal(d, DIGEST)
             calls++
@@ -107,7 +103,7 @@ test('confirmSuiReturn retries when tx is not yet indexed on Sui GraphQL and acc
         },
     })
     const received = await confirmSuiReturn(ctx, {
-        baseline: 17_163_000_000n, expected: 10_679_290_000n, withdrawalId: 'kc-w1',
+        expected: 10_679_290_000n, withdrawalId: 'kc-w1',
     })
     assert.equal(received, 10_679_290_000n)
     assert.equal(calls, 2)
@@ -127,22 +123,84 @@ test('confirmSuiReturn fails fast on reverted tx or shortfall / wrong owner', as
                 status, balanceChanges: status === 'FAILURE' ? [] : [{ owner, coinType: FULL_SUI, amount }],
             }),
         })
-        await assert.rejects(() => confirmSuiReturn(ctx, { baseline: 0n, expected: 10_000_000_000n, withdrawalId: id }), error, 'case: ' + String(id))
+        await assert.rejects(() => confirmSuiReturn(ctx, { expected: 10_000_000_000n, withdrawalId: id }), error, 'case: ' + String(id))
         if (checkPolls) assert.equal(polls(), 1, 'case: ' + String(id))
     }
     assert.equal(receivedFromTxReceipt({ status: 'SUCCESS', balanceChanges: [] }, OWNER, SUI_TOKEN.coinType), 0n)
 })
 
-test('confirmSuiReturn falls back to wallet balance delta when walletTxId is missing', async () => {
-    const { ctx } = makeContext({
-        withdrawals: [{ id: 'w-legacy', status: 'SUCCESS', amount: '10' }],
-        balance: async () => 27_163_000_000n,
-        readTx: async () => { throw Error('should_not_call_readTx_without_digest') },
+test('missing or malformed walletTxId times out despite another trade inflating the wallet', async () => {
+    for (const walletTxId of [undefined, 'invalid']) {
+        const { ctx, recorded, polls } = makeContext({
+            withdrawals: [{ id: 'w-legacy', status: 'SUCCESS', amount: '6.0043', walletTxId }],
+            readTx: async () => assert.fail('no valid digest'),
+        })
+        const sent = { withdrawalId: 'w-legacy', expected: 6_004_300_000n, baseline: 0n }
+        const balance = async () => 16_639_024_080n
+        await assert.rejects(confirmSuiReturn({ ...ctx, ...{ balance } }, sent), /poll_timeout/)
+        assert.equal(polls(), 10)
+        assert.deepEqual(recorded, [])
+    }
+})
+
+test('concurrent Path 2 returns to one wallet credit only the receipt for each withdrawal ID', async () => {
+    const a = 10_634_724_080n, b = 6_004_300_000n
+    const otherDigest = '3'.repeat(44)
+    const withdrawals = [
+        { id: 'A', status: 'SUCCESS', amount: '10.634724080', walletTxId: otherDigest },
+        { id: 'B', status: 'SUCCESS', amount: '6.0043', walletTxId: '' },
+    ]
+    let wallet = 0n
+    const readTx = async (digest: string) => {
+        const amount = digest === otherDigest ? a : digest === DIGEST ? b : assert.fail('unknown digest')
+        wallet += amount
+        return { status: 'SUCCESS', balanceChanges: [{ owner: OWNER, coinType: FULL_SUI, amount }] }
+    }
+    const first = makeContext({ withdrawals, readTx })
+    const second = makeContext({ withdrawals, readTx })
+    const shared = { balance: async () => wallet }
+    const pending = confirmSuiReturn({ ...second.ctx, ...shared }, { withdrawalId: 'B', expected: b })
+    const other = confirmSuiReturn({ ...first.ctx, ...shared }, { withdrawalId: 'A', expected: a })
+    assert.equal(await other, a)
+    withdrawals[1].walletTxId = DIGEST + ':0'
+    assert.equal(await pending, b)
+    assert.ok(second.polls() > 1)
+    assert.equal(wallet, 16_639_024_080n)
+})
+
+test('Path 1 times out when only another trade raises the wallet token balance', async t => {
+    mockWallets(t, [{ walletId: primary.wallet, enabled: true, chain: 'sui', publicAddress: OWNER }])
+    const { deps, events, assertManual } = fixture(t, 1)
+    deps.timeoutMs = 0
+    deps.balance = async (_, coin) => coin === SUI_TOKEN.coinType ? 100_000_000_000n :
+        events.includes('withdraw') ? 3_000_000_000_000n : 0n
+    let reads = 0
+    deps.readTx = async () => { reads++; return null }
+    const result = await executePath1(request, deps)
+    assertManual(result)
+    assert.equal(result.reason, 'receipt timeout')
+    assert.equal(reads, 1)
+    assert.ok(!events.includes('swap'))
+})
+
+test('executePath2 uses the default receipt reader with an injected balance reader', async t => {
+    mockWallets(t, [{ walletId: primary.wallet, enabled: true, chain: 'sui', publicAddress: OWNER }])
+    const { deps, events } = fixture(t, 2)
+    delete deps.readTx
+    const balance = deps.balance!
+    deps.balance = async (owner, coin) => await balance(owner, coin) +
+        (coin === SUI_TOKEN.coinType && events.includes('withdraw-sui') ? 10_634_724_080n : 0n)
+    const reads: string[] = []
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+        const { digest } = JSON.parse(String(init.body)).variables
+        reads.push(digest)
+        const nodes = [{ owner: { address: deps.testPolicy!.owner }, coinType: { repr: FULL_SUI }, amount: '10880000000' }]
+        return Response.json({ data: { transaction: { digest, effects: { status: 'SUCCESS', balanceChanges: { nodes } } } } })
     })
-    const received = await confirmSuiReturn(ctx, {
-        baseline: 17_163_000_000n, expected: 10_000_000_000n, withdrawalId: 'w-legacy',
-    })
-    assert.equal(received, 10_000_000_000n)
+    const result = await executePath2(request, deps)
+    assert.equal(result.state, 'settled', result.reason)
+    assert.deepEqual(reads, ['4'.repeat(43) + '1'])
+    assert.equal(result.suiDeltaRaw, '879999998')
 })
 
 test('gate listWithdrawals maps txid to walletTxId', async () => {
@@ -175,7 +233,7 @@ test('executePath2 settles via readTx when concurrent Path 1 outflow makes SUI b
         const res = await origListWithdrawals(c, start)
         return { items: res.items.map(x => c === 'SUI' ? { ...x, walletTxId: DIGEST } : x) }
     }
-    // Simulate concurrent Path 1 transferring 20 SUI out right after Path 2 captures baseline
+    // Simulate concurrent Path 1 transferring 20 SUI out during the Path 2 withdrawal
     const origBalance = deps.balance!
     deps.balance = async (owner, coin) => {
         const bal = await origBalance(owner, coin)

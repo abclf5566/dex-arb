@@ -306,7 +306,7 @@ test('Path 2 resume leaves the planning read and both saved transfer simulations
     const quotes = t.mock.method(deps.publicClients, 'fetchAftermathQuote')
     const result = await executePath2(second, {
         ...deps, resumeDeposit: true, execQuoteTimeoutMs: 3100,
-        readTx: async digest => digest !== 'p2' ? null : {
+        readTx: async digest => digest !== 'p2' ? deps.readTx(digest) : {
             status: 'SUCCESS', gasMist: 1n, balanceChanges: [
                 { owner, coinType: sui, amount: -1_000_000_001n },
                 { owner, coinType: second.target.coinType, amount: 2_200_000n }

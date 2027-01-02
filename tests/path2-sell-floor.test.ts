@@ -70,7 +70,7 @@ async function setup(t: TestContext, partial = 0) {
         return ack
     }
     const run = (resumeDeposit = false) => executePath2(trade, {
-        ...deps, resumeDeposit, readTx: async digest => chain.get(digest) ?? null,
+        ...deps, resumeDeposit, readTx: async digest => chain.get(digest) ?? deps.readTx(digest),
         balance: async (owner, coin) => await deps.balance(owner, coin) + (coin === sui ? 100_000_000_000n : 0n)
     })
     return { ledgerPath, rows, events, run, placed, cexLimitPrice, kucoin }

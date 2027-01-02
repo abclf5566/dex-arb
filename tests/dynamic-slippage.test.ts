@@ -63,13 +63,16 @@ test('verify uses net edge and retains diagnostics through redaction',async()=>{
 })
 test('live mocks observe IOC and DEX bounds',async()=>{
     const p=await verify()
-    let price=0, reads=0, moved=false
+    let price=0, moved=false
     const swaps:exec.Swap[]=[]
     const ledgerPath=withTempDir('dynamic-')+'/test.jsonl'
     await exec.executePath1(request,{
         testPolicy:{...exec.loadPolicy(dryPaths()),enabled:true},
         config:{ledgerPath,liveTradingEnabled:true}, intervalMs:0, timeoutMs:500, publicClients,
-        balance:async (_,type)=>type===SUI_TOKEN.coinType?100000000000n:10n**22n+(++reads>2?1890540999999n:0n),
+        balance:async (_,type)=>type===SUI_TOKEN.coinType?100000000000n:10n**22n,
+        readTx: async () => ({ status: 'SUCCESS', balanceChanges: [
+            { owner: defaults.whitelistedSuiAddress, coinType: target.coinType, amount: 1_890_540_999_999n }
+        ] }),
         sui:{
             build:async x=>{swaps.push(x);throw Error('stop after capture')},
             simulateTransaction:async()=>{throw Error()},signAndExecute:async()=>{throw Error()}
@@ -82,7 +85,8 @@ test('live mocks observe IOC and DEX bounds',async()=>{
             getOrder:async()=>({id:'order',isActive:false,symbol:target.kucoinSymbol,side:'buy',
                 dealSize:'1950',dealFunds:'19.9',fee:'0.02',feeCurrency:'USDT'}),
             submitWithdrawal:async()=>({withdrawalId:'withdraw'}),
-            listWithdrawals:async()=>({items:[]}),getDepositAddress:async()=>[],listDeposits:async()=>({items:[]})
+            listWithdrawals:async()=>({items:[{id:'withdraw',status:'SUCCESS',amount:'1950',walletTxId:'3'.repeat(44)}]}),
+            getDepositAddress:async()=>[],listDeposits:async()=>({items:[]})
         }
     })
     assert.equal(price,p.cexLimitPrice)
