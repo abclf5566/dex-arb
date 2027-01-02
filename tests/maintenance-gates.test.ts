@@ -3,7 +3,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { docPaths, docSizeLimits, fullLossWrites, lintLedger, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
+import { docPaths, docSizeLimits, fullLossWrites, productionDependencies, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
+import { lintLedger } from '../src/core/ledger.ts'
+
+test('production scripts cannot reach devDependencies through runtime imports', () => {
+  assert.deepEqual(productionDependencies(), [])
+  assert.deepEqual(productionDependencies({
+    'scripts/reconcile.ts': "import './env.ts'",
+    'scripts/env.ts': "export * from '../src/adapters/index.ts'",
+    'src/adapters/index.ts': 'import(`../cex/${exchange}.ts`)',
+    'src/cex/nested.ts': "import type { Node } from 'typescript'; export type { X } from 'knip'; import('oxc-parser')",
+  }), ['src/cex/nested.ts imports devDependency oxc-parser'])
+})
 
 test('venue isolation gate blocks venue-specific imports in the shared engine', () => {
   const file = 'src/execution/corridor/flow.ts'

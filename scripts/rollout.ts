@@ -14,19 +14,31 @@ import { validate } from '../src/execution/corridor/discovery.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 import { policyFor } from '../src/cex/registry.ts'
 import { hasCredentials, proxyFor } from '../src/cex/ccxtFactory.ts'
-import { loadPolicy } from '../src/execution/corridor/riskGuard.ts'
+import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
+import { assertValidLiveDepositAddress, loadPolicy } from '../src/execution/corridor/riskGuard.ts'
 import { baseLot, raw } from '../src/core/amounts.ts'
-import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
+import { canonicalCoinTypeMatches, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
+
+export async function verifyDeposit(chain:string,symbol:string,coinType:string,owner:string,address:string,
+    read=createKucoinPrivateClient({live:false}).getDepositAddress) {
+    const entries=await read(symbol,chain)
+    for(const e of entries) {
+        if((e.chainId ?? e.chain)?.toLowerCase()!==chain.toLowerCase() || e.currency!==symbol ||
+            (e.to ?? 'main').toLowerCase()!=='main' || (e.memo!=null && e.memo!=='') ||
+            !('contractAddress' in e) || typeof e.contractAddress!=='string' || !canonicalCoinTypeMatches(e.contractAddress,coinType))continue
+        try { if(assertValidLiveDepositAddress(e.address,owner)===address)return } catch { continue }
+    }
+    throw Error('deposit_readback_mismatch')
+}
 
 async function probe(c:Corridor,symbol:string) {
     assertStage(c,'checks')
     validate([symbol])
     const {owner}=loadPolicy(undefined, c)
-    let created=false,miss:{status:number;code:string}|undefined
+    let miss:{status:number;code:string}|undefined
     const {exchange,chain}=bind(c,{
         owner,live:true,proxyUrl:proxyFor(c.exchange),
-        onLookupMiss(status,code){miss={status,code}},
-        onAddressCreated(){created=true}
+        onLookupMiss(status,code){miss={status,code}}
     })
     const targets=await validateAdapters(c).discover({symbols:[symbol],includeSuspended:false,live:true})
     if(targets.length!==1)throw Error('target_unavailable')
@@ -43,9 +55,10 @@ async function probe(c:Corridor,symbol:string) {
     baseLot(info.priceIncrement,10)
     baseLot(info.quoteIncrement,18)
     const address=await exchange.depositAddress(symbol,owner)
-    if(policyFor(c.exchange).addressProof==='created' && !created)throw Error('need_unprovisioned_asset')
-    if(await exchange.depositAddress(symbol,owner)!==address)throw Error('deposit_readback_mismatch')
-    const evidence={symbol,miss,lot:info.baseIncrement,tick:info.priceIncrement,balances:true,created,addressVerified:true}
+    const {addressProof}=policyFor(c.exchange)
+    if(addressProof==='depositVerified')await verifyDeposit(c.chain,symbol,token.coinType,owner,address)
+    else if(await exchange.depositAddress(symbol,owner)!==address)throw Error('deposit_readback_mismatch')
+    const evidence={symbol,miss,lot:info.baseIncrement,tick:info.priceIncrement,balances:true,[addressProof]:true}
     advance(c,'contract',evidence,owner)
     console.log(JSON.stringify(evidence))
 }

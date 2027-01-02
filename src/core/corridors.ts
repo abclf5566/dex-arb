@@ -9,7 +9,7 @@ export interface Corridor {
     baseline: boolean
     loop: { legUsd: number; totalUsd: number; sequential: boolean; checkKucoinLedger?: boolean }
     capabilities: {
-        addressProof: 'created' | 'addressVerified'
+        addressProof: 'depositVerified' | 'addressVerified'
         requiresCredentials: boolean
         returnSuiToCex: boolean
         preview: { trade: 'public' | 'category'; withdrawal: 'public' | 'missing_or_estimated' }
@@ -45,7 +45,7 @@ export function catalog(dir = root): readonly Readonly<Corridor>[] {
             !a || Object.keys(a).some(k => !['addressProof','requiresCredentials','returnSuiToCex','preview',
                 'marketSharing','useFetchSpotMarkets','spotMarketsOnly'].includes(k)) ||
             typeof a.requiresCredentials !== 'boolean' || typeof a.returnSuiToCex !== 'boolean' ||
-            !['created','addressVerified'].includes(a.addressProof) || !['public','category'].includes(a.preview?.trade) ||
+            !['depositVerified','addressVerified'].includes(a.addressProof) || !['public','category'].includes(a.preview?.trade) ||
             !['public','missing_or_estimated'].includes(a.preview?.withdrawal) ||
             a.marketSharing !== undefined && !['loadMarkets','fetchSpotMarkets'].includes(a.marketSharing) ||
             [a.useFetchSpotMarkets, a.spotMarketsOnly].some(x => x !== undefined && typeof x !== 'boolean') ||

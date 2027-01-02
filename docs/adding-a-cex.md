@@ -12,7 +12,7 @@
 | `separator`, `orderParams` | 交易對分隔符、`unified.ts` 參數（自訂下單填 `null`） |
 | `success`, `code`, `msg`, `failure` | 判定成敗、取業務碼與訊息 |
 | `missCodes`, `emptyLookup` | 查無單須有明確證據 |
-| `addressProof` | 建址用 `created`，讀回用 `addressVerified` |
+| `addressProof` | `depositVerified` 核對充值合約，`addressVerified` 讀回地址 |
 | `requiresCredentials` | 缺憑證時是否跳過該所 |
 | `returnSuiToCex` | 單所 `watch` 的 Path 1 是否預設回充 SUI |
 | `preview` | 無憑證時的公開費率來源 |
@@ -32,7 +32,7 @@
 
 - 用 `ccxtFactory.ts` 連線，優先用 `unified.ts`。只有缺實盤必要欄位才用原始端點，在 `*Api.ts` 呼叫處或上一行註明 `// raw-endpoint: <reason>`。
 - 小數位須轉步進值。精度與查單用 `precision.ts` 和 `orderRules` 或 `contextualOrders`。查無單時呼叫 `onLookupMiss`，一般 404 或缺欄位不足為證。
-- 用 `suiTransfers` 核對充提目的地，建址時呼叫 `onAddressCreated`。填入 `walletTxId`，統一狀態為 `SUCCESS` 等。
+- 用 `suiTransfers` 核對充提目的地。填入 `walletTxId`，統一狀態為 `SUCCESS` 等。
 - 只重試冪等讀取，結果不明的寫入禁止重送。預演（`live: false`）可用原憑證讀私有資料，下單、撤單、提幣、劃轉及建址須回 `private_disabled`。
 - 雙帳戶充值進 `main`，交易用 `trade`。Bitget UTA 亦同，v3 劃轉用 `spot`／`uta`，提幣前轉回 `main` 並指定 `accountType: funding`。`markets` 僅快取現貨，效期 10 分鐘。CCXT 用 `/api/v3/account/settings` 偵測帳戶，遇 `40085` 就結束本輪並清除 `options.uta`，下輪重查。市價買單看 `amount`（`qty` 可能為 0），其餘看 `qty`。
 
@@ -84,10 +84,10 @@
 | --- | --- | --- |
 | 1a 本機 | `npm run rollout -- local-checks --proof /tmp/proof.json` | SHA 證明（無收據） |
 | 1b `checks`（VPS） | `npm run rollout -- checks --venue <venue> [--proof <file>]` | `passed`、`sha`、`adapterRevision`。重設走廊進度，例行發版勿跑 |
-| 2 `contract` | `npm run rollout -- contract --venue <venue> --symbol TOKEN --create-address` | `miss`、`lot`、`tick`、`balances`、`created`／`addressVerified` |
+| 2 `contract` | `npm run rollout -- contract --venue <venue> --symbol TOKEN --create-address` | `miss`、`lot`、`tick`、`balances`、`depositVerified`／`addressVerified` |
 | 3 `loop` | `npm run test:closed-loop -- --venue <venue> --mode both --path1-symbol A --path2-symbol B --usd N --execute` | 兩筆已結算的 `tradeId` |
 
-- 第 2、3 關須先取得授權。`addressProof: 'created'` 要選尚未建址的代幣。
+- 第 2、3 關須先取得授權。KuCoin 可重用地址，無址才建。V3 須讀回同鏈、同幣、主帳戶、空 memo、同址及相符合約。
 - 第 3 關先不加 `--execute` 預演。每腿遵守下限。允許虧損才加 `--allow-loss-test`。
 - 獨立測試目錄的 `src/bots/executor/bot.config.json` 預設為 `dry_run`。執行官未提供實盤設定時，實盤閉環會報 `live_switches_disabled`。
 - 禁止手填、複製驗收紀錄或用 mock 解鎖。`scripts/deploy-vps.sh` 產出 `CHECK_PROOF.json`。VPS 只核對 `RELEASE_SHA`、證明、版本、走廊設定、共用設定與憑證。

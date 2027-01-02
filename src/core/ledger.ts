@@ -140,3 +140,61 @@ export function riskStats(rows:LedgerRecord[],now=Date.now(),options?:{path?:1|2
     }
     return { dailyPnl, failures };
 }
+
+const states: Record<LedgerRecord['state'], true> = {
+  planned: true, sui_swap_submitted: true, settled: true, aborted: true, failed: true, manual_reconcile_required: true,
+  sell_slice_filled: true, sui_swap_confirmed: true, sui_swap_settled: true, deposit_transfer_pending: true,
+  deposit_transfer_failed: true, sui_deposit_submitted: true, unreferenced_deposit_cleared: true, kucoin_deposit_credited: true,
+  kucoin_sell_transfer_pending: true, kucoin_sell_submitted: true, kucoin_transfer_pending: true, kucoin_order_placed: true,
+  kucoin_order_filled: true, kucoin_withdraw_transfer_pending: true, withdrawal_submitted: true, withdrawal_confirmed_onchain: true,
+  kucoin_sui_buy_submitted: true, kucoin_sui_bought: true, kucoin_sui_transfer_pending: true,
+}
+// manual_reconcile_liquidated closes a reconciled trade whose funds were recovered outside the engine.
+const dispositions = ['retain_native', 'return_to_cex', 'replenish_native', 'manual_reconcile_liquidated']
+const isStr = (v: unknown) => typeof v === 'string'
+const isNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+const isMap = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isStr)
+const required: Record<string, (v: unknown) => boolean> = {
+  tradeId: v => isStr(v) && v !== '', path: v => v === 1 || v === 2, symbol: isStr, usd: v => isNum(v) && (v as number) > 0,
+  dryRun: v => typeof v === 'boolean', at: isNum, state: v => isStr(v) && Object.hasOwn(states, v as string),
+}
+const optional: Record<string, (v: unknown) => boolean> = {
+  ...Object.fromEntries([
+    'corridorId', 'walletId', 'assetId', 'reason', 'detail', 'suiDeltaRaw', 'reference', 'sellSize', 'netUsdt', 'remainingSize'
+  ].map(k => [k, isStr])),
+  recordType: v => v === 'settlement_correction' || v === 'archive_import',
+  previousRealizedUsd: isNum, correctionOrderId: isStr, correctionReason: isStr,
+  supersedes: v => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+    const { at, state, realizedUsd, reference } = v as Record<string, unknown>
+    return isNum(at) && required.state(state) && isNum(realizedUsd) && (reference === undefined || isStr(reference))
+  },
+  realizedUsd: isNum, realizedBps: isNum, edgeBps: isNum, before: isMap, after: isMap, knownMovements: isMap,
+  outcome: v => ['settled', 'aborted', 'gas_only', 'partial', 'manual', 'reconciled'].includes(v as string),
+  disposition: v => dispositions.includes(v as string),
+}
+export function lintLedger(text: string, corridorId?: string) {
+  const out: string[] = [], closed = new Map<string, string>()
+  if (text && !text.endsWith('\n')) out.push('missing trailing newline')
+  text.split('\n').forEach((line, i) => {
+    if (!line) return
+    const bad = (msg: string) => out.push('line ' + (i + 1) + ': ' + msg)
+    let r: Record<string, unknown>
+    try { r = JSON.parse(line) } catch { return void bad('invalid JSON') }
+    if (!r || typeof r !== 'object' || Array.isArray(r)) return void bad('not an object')
+    for (const [k, ok] of Object.entries(required)) if (!ok(r[k])) bad('invalid ' + k)
+    for (const [k, ok] of Object.entries(optional)) {
+      if (k === 'assetId' && r[k] === null && r.recordType === 'archive_import' && r.assetIdMissing === true) continue
+      if (r[k] !== undefined && !ok(r[k])) bad('invalid ' + k)
+    }
+    if (corridorId && (r.corridorId ?? 'kucoin-sui') !== corridorId) bad('corridor mismatch')
+    if (r.dryRun !== false) return
+    const id = String(r.tradeId)
+    const correction = closed.get(id) === 'settled' && r.recordType === 'settlement_correction' && r.state === 'settled' &&
+      isNum(r.realizedUsd) && r.supersedes !== undefined && isStr(r.correctionOrderId) && isStr(r.correctionReason)
+    if (closed.has(id) && !correction) bad('record after terminal state for ' + id)
+    if (r.state === 'settled' && !isNum(r.realizedUsd)) bad('settled without realizedUsd')
+    if (isTerminal(r as unknown as LedgerRecord)) closed.set(id, String(r.state))
+  })
+  return out
+}

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { runLocal } from './runLocal.ts'
 import { unlinkSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { verifyDeposit } from '../scripts/rollout.ts'
 import { isolatedRollout } from './rolloutFixture.ts'
 import { owner } from './closedLoopFixture.ts'
 import { corridorFor, primary } from '../src/adapters/index.ts'
@@ -11,6 +12,23 @@ import { advance, corridorRevision, acceptChecks, assertStage, checkProof, merge
 
 const sha = 'abcdef1' + '0'.repeat(33)
 const ok = { config: () => true, credentials: () => true }
+
+test('deposit proof accepts an existing address only with matching V3 readback', async () => {
+    const address = '0x' + '1'.padStart(64, '0')
+    const entry = { chainId: 'SUI', currency: 'ABC', address: '0x1', contractAddress: '0x0a::coin::ABC' }
+    const verify = (...rows: (Partial<typeof entry> & { chain?: string; to?: string; memo?: string | null })[]) =>
+        verifyDeposit('sui', 'ABC', '0xa::coin::ABC', owner, address, async (currency, chain) => {
+            assert.deepEqual([currency, chain], ['ABC', 'sui'])
+            return rows.map(row => ({ ...entry, ...row }))
+        })
+    await verify({})
+    await assert.rejects(verifyDeposit('sui', 'ABC', entry.contractAddress, address, address, async () => [entry]),
+        /deposit_readback_mismatch/)
+    await verify({ address: 'bad' }, { chainId: undefined, chain: 'sui', memo: null, to: 'main' })
+    for (const invalid of [{ chainId: 'eth' }, { currency: 'XYZ' }, { currency: undefined }, { to: 'trade' }, { memo: '1' },
+        { contractAddress: '0xb::coin::ABC' }, { contractAddress: undefined }, { address: owner }, { address: '0x0' },
+        { address: 'bad' }, { address: '0x2' }]) await assert.rejects(verify(invalid), /deposit_readback_mismatch/)
+})
 
 test('remote Stage 1 accepts only a matching proof with valid config and credentials', t => {
     inTempDir(t, 'upgrade-')
@@ -105,7 +123,7 @@ test('simulated loops require chain-only history and a current live peer at writ
     const simulate = () => advance(primary, 'loop', { ids: ['a','b'], simulated: true }, owner)
     const check = () => assertStage(primary, 'loop', owner)
     advance(primary, 'checks', { passed: true })
-    advance(primary, 'contract', { created: true, balances: true, lot: '1', tick: '1', miss: { status: 400, code: '400100' } }, owner)
+    advance(primary, 'contract', { depositVerified: true, balances: true, lot: '1', tick: '1', miss: { status: 400, code: '400100' } }, owner)
     writeFileSync('RELEASE_SHA', sha)
     stamp([chain])
     assert.equal(simulate(), false)

@@ -19,7 +19,7 @@ export function isolatedRollout(t:TestContext, profile=primary) {
     const owner=defaults.whitelistedSuiAddress
     advance(profile,'checks',{passed:true})
     const gate=profile.exchange==='gate'
-    advance(profile,'contract',{created:!gate,addressVerified:true,balances:true,lot:'0.01',tick:'0.01',
+    advance(profile,'contract',{[profile.capabilities.addressProof]:true,balances:true,lot:'0.01',tick:'0.01',
         miss:{status:400,code:gate?'ORDER_NOT_FOUND':'400100'}},owner)
     advance(profile,'loop',{ids:['test-a','test-b']},owner)
 }

@@ -16,7 +16,7 @@
     "sequential": false
   },
   "capabilities": {
-    "addressProof": "created",
+    "addressProof": "depositVerified",
     "requiresCredentials": false,
     "returnSuiToCex": false,
     "preview": {

@@ -2,7 +2,8 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, globSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { MEXC_STAGE2_PENDING } from '../src/cex/mexcApi.ts'
-import { isTerminal, type LedgerRecord } from '../src/core/ledger.ts'
+import { lintLedger } from '../src/core/ledger.ts'
+import { parseSync } from 'oxc-parser'
 import { revisionGate } from './revision-gate.ts'
 import { compatMarkers, configKeys, scanProduction } from './defense-gates.ts'
 type Sources = Record<string, string>
@@ -24,6 +25,31 @@ function edges(file: string, source: string) {
   const dependency = /\b(?:import|export)\s+[^;'"]*?\bfrom\s*['"](\.{1,2}\/[^'"]+)['"]/g
   const dynamic = /(?:\bimport\s*\(?\s*|new URL\(\s*)['"](\.{1,2}\/[^'"]+\.ts)['"]/g
   return [...text.matchAll(dependency), ...text.matchAll(dynamic)].map(m => resolve(file, m[1]))
+}
+export function productionDependencies(sources = loadSources(), root = '.') {
+  const { scripts, devDependencies } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  const pending = new Set(['scripts/export-dashboard.ts']), errors: string[] = []
+  for (const [name, command] of Object.entries<string>(scripts))
+    if (!['typecheck', 'test', 'verify:gates', 'check'].includes(name)) pending.add(command.split(' ')[1])
+  for (const file of pending) {
+    const source = sources[file]
+    if (source === undefined) continue
+    const { staticImports, staticExports, dynamicImports } = parseSync(file, source).module
+    const specs = [
+      ...staticImports.filter(i => !i.entries.length || i.entries.some(e => !e.isType)).map(i => i.moduleRequest.value),
+      ...staticExports.flatMap(e => e.entries.map(x => !x.isType && x.moduleRequest?.value)),
+      ...dynamicImports.map(({ moduleRequest: r }) => source.slice(r.start + 1, r.end - 1)),
+    ]
+    for (const spec of specs) {
+      if (!spec) continue
+      if (spec === '../cex/${exchange}.ts') {
+        for (const path of Object.keys(sources)) if (/^src\/cex\/[^/]+\.ts$/.test(path)) pending.add(path)
+      } else if (spec.startsWith('.')) pending.add(resolve(file, spec))
+      else for (const pkg of Object.keys(devDependencies))
+        if (spec === pkg || spec.startsWith(pkg + '/')) errors.push(file + ' imports devDependency ' + pkg)
+    }
+  }
+  return errors
 }
 // suiSimulation.ts calls the KuCoin discoverer directly; routing it through the registry is not a pure move.
 const deferredVenueImports = ['src/execution/corridor/discovery.ts -> src/cex/kucoinMarkets.ts']
@@ -111,61 +137,6 @@ export function docPaths(root = '.') {
   return findings
 }
 
-const states: Record<LedgerRecord['state'], true> = {
-  planned: true, sui_swap_submitted: true, settled: true, aborted: true, failed: true, manual_reconcile_required: true,
-  sell_slice_filled: true, sui_swap_confirmed: true, sui_swap_settled: true, deposit_transfer_pending: true,
-  deposit_transfer_failed: true, sui_deposit_submitted: true, unreferenced_deposit_cleared: true, kucoin_deposit_credited: true,
-  kucoin_sell_transfer_pending: true, kucoin_sell_submitted: true, kucoin_transfer_pending: true, kucoin_order_placed: true,
-  kucoin_order_filled: true, kucoin_withdraw_transfer_pending: true, withdrawal_submitted: true, withdrawal_confirmed_onchain: true,
-  kucoin_sui_buy_submitted: true, kucoin_sui_bought: true, kucoin_sui_transfer_pending: true,
-}
-// manual_reconcile_liquidated closes a reconciled trade whose funds were recovered outside the engine.
-const dispositions = ['retain_native', 'return_to_cex', 'replenish_native', 'manual_reconcile_liquidated']
-const isStr = (v: unknown) => typeof v === 'string'
-const isNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
-const isMap = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isStr)
-const required: Record<string, (v: unknown) => boolean> = {
-  tradeId: v => isStr(v) && v !== '', path: v => v === 1 || v === 2, symbol: isStr, usd: v => isNum(v) && (v as number) > 0,
-  dryRun: v => typeof v === 'boolean', at: isNum, state: v => isStr(v) && Object.hasOwn(states, v as string),
-}
-const optional: Record<string, (v: unknown) => boolean> = {
-  ...Object.fromEntries(['corridorId', 'walletId', 'assetId', 'reason', 'detail', 'suiDeltaRaw', 'reference', 'sellSize', 'netUsdt', 'remainingSize'].map(k => [k, isStr])),
-  recordType: v => v === 'settlement_correction' || v === 'archive_import',
-  previousRealizedUsd: isNum, correctionOrderId: isStr, correctionReason: isStr,
-  supersedes: v => {
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return false
-    const { at, state, realizedUsd, reference } = v as Record<string, unknown>
-    return isNum(at) && required.state(state) && isNum(realizedUsd) && (reference === undefined || isStr(reference))
-  },
-  realizedUsd: isNum, realizedBps: isNum, edgeBps: isNum, before: isMap, after: isMap, knownMovements: isMap,
-  outcome: v => ['settled', 'aborted', 'gas_only', 'partial', 'manual', 'reconciled'].includes(v as string),
-  disposition: v => dispositions.includes(v as string),
-}
-export function lintLedger(text: string, corridorId?: string) {
-  const out: string[] = [], closed = new Map<string, string>()
-  if (text && !text.endsWith('\n')) out.push('missing trailing newline')
-  text.split('\n').forEach((line, i) => {
-    if (!line) return
-    const bad = (msg: string) => out.push('line ' + (i + 1) + ': ' + msg)
-    let r: Record<string, unknown>
-    try { r = JSON.parse(line) } catch { return void bad('invalid JSON') }
-    if (!r || typeof r !== 'object' || Array.isArray(r)) return void bad('not an object')
-    for (const [k, ok] of Object.entries(required)) if (!ok(r[k])) bad('invalid ' + k)
-    for (const [k, ok] of Object.entries(optional)) {
-      if (k === 'assetId' && r[k] === null && r.recordType === 'archive_import' && r.assetIdMissing === true) continue
-      if (r[k] !== undefined && !ok(r[k])) bad('invalid ' + k)
-    }
-    if (corridorId && (r.corridorId ?? 'kucoin-sui') !== corridorId) bad('corridor mismatch')
-    if (r.dryRun !== false) return
-    const id = String(r.tradeId)
-    const correction = closed.get(id) === 'settled' && r.recordType === 'settlement_correction' && r.state === 'settled' &&
-      isNum(r.realizedUsd) && r.supersedes !== undefined && isStr(r.correctionOrderId) && isStr(r.correctionReason)
-    if (closed.has(id) && !correction) bad('record after terminal state for ' + id)
-    if (r.state === 'settled' && !isNum(r.realizedUsd)) bad('settled without realizedUsd')
-    if (isTerminal(r as unknown as LedgerRecord)) closed.set(id, String(r.state))
-  })
-  return out
-}
 export function lintLedgerDir(dir: string) {
   if (!existsSync(dir)) return []
   return readdirSync(dir).filter(n => n.endsWith('-sui-exec.jsonl'))
@@ -215,6 +186,7 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
     }],
     ['COMPAT markers', () => compatMarkers(production, JSON.parse(readFileSync(join(root, 'config/retained-releases.json'), 'utf8')))],
     ['Config keys', () => configKeys(production.names, root)],
+    ['Production dependencies', () => productionDependencies(sources, root)],
     ['Shared engine venue isolation', () => venueImports(sources)],
     ['Single caps module', () => scatteredCaps(sources)],
     ['No stale docs', () => staleDocs(loadDocs(root))],

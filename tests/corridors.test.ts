@@ -132,7 +132,7 @@ test('rollout receipts bind to the corridor, revision and account, in order', t 
     assert.throws(() => advance(primary, 'loop', {}, owner), /rollout_required_contract/)
     advance(primary, 'checks', { passed: true })
     assert.throws(() => advance(primary, 'contract', {}, owner), /invalid_rollout_evidence/)
-    advance(primary, 'contract', { created: true, balances: true, lot: '0.01', tick: '0.01', miss: { status: 400, code: '400100' } }, owner)
+    advance(primary, 'contract', { depositVerified: true, balances: true, lot: '0.01', tick: '0.01', miss: { status: 400, code: '400100' } }, owner)
     assert.throws(() => assertStage(primary, 'loop', owner), /rollout_required_loop/)
     advance(primary, 'loop', { ids: ['a','b'] }, owner)
     assertStage(primary, 'loop', owner)
@@ -169,7 +169,7 @@ test('KuCoin contract accepts the HF data:null miss only with HTTP 200 and keeps
         else process.env.KUCOIN_API_KEY = previous
     })
     process.env.KUCOIN_API_KEY = 'fixture'
-    const base = { created: true, balances: true, lot: '0.01', tick: '0.01' }
+    const base = { depositVerified: true, balances: true, lot: '0.01', tick: '0.01' }
     const contract = (miss: { status: number; code: string }) => {
         process.chdir(fixture(t).dir)
         advance(primary, 'checks', { passed: true })
@@ -185,7 +185,7 @@ test('KuCoin contract accepts the HF data:null miss only with HTTP 200 and keeps
     }
     process.chdir(fixture(t).dir)
     advance(primary, 'checks', { passed: true })
-    assert.throws(() => advance(primary, 'contract', { ...base, created: false, miss: { status: 200, code: '200000' } }, owner),
+    assert.throws(() => advance(primary, 'contract', { ...base, depositVerified: false, miss: { status: 200, code: '200000' } }, owner),
         /invalid_rollout_evidence/)
 })
 

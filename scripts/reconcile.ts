@@ -6,7 +6,7 @@ import { validateAdapters } from '../src/adapters/index.ts'
 import { historicalPrice, proxyFor } from '../src/cex/ccxtFactory.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 import { corridors, ledgerCorridor, ledgerFor } from '../src/core/corridors.ts'
-import { loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
+import { lintLedger, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import { loadPolicy } from '../src/execution/corridor/riskGuard.ts'
 import { readTxReceipt } from '../src/execution/corridor/suiChecks.ts'
 import { manualClosedLoopReconcile } from '../src/ops/manualClosedLoopReconcile.ts'
@@ -50,7 +50,6 @@ export async function main(argv: string[]) {
         const allowed = ['import-archive', 'corridor', 'ledger', 'archive-dir', 'reason', 'dry-run']
         if (Object.keys(v).some(k => !allowed.includes(k))) throw Error('invalid_archive_import_arguments')
         if (!v.corridor) throw Error('--corridor required for --import-archive')
-        const { lintLedger } = await import('./maintenance-gates.ts')
         console.log(JSON.stringify(await importArchive(v['import-archive'], ledgerCorridor(v.corridor), v, lintLedger), null, 2))
         return
     }

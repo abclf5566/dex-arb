@@ -101,7 +101,7 @@ Path 2 首筆異常報 PM／老闆，停 `dex-arb-watch.service`，將 `shared/w
 
 |代碼|位置|
 |---|---|
-|`unverified_order_miss`,`transfer_contract_unverified`,`need_unprovisioned_asset`,`deposit_readback_mismatch`,`dirty_checkout`,`local_checkout_required`,`run_from_release_root`|`scripts/rollout.ts`|
+|`unverified_order_miss`,`transfer_contract_unverified`,`deposit_readback_mismatch`,`dirty_checkout`,`local_checkout_required`,`run_from_release_root`|`scripts/rollout.ts`|
 |`invalid_total_usd`,`invalid_leg_usd`,`production_ledger_forbidden`|`closedLoopCapability.ts`|
 |`release_sha_unknown`,`invalid_check_proof`,`check_*_mismatch`,`check_config_invalid`,`incomplete_loop`,`unresolved_loop`,`invalid_rollout_evidence`|`src/core/rollout.ts`|
 |`unresolved_production_trade`,`invalid_live_loop`|`src/cli/closedLoopTest.ts`|

@@ -18,7 +18,7 @@ const binding = (exchange: string, owner: string) => {
     return createHash('sha256').update(JSON.stringify([owner, key])).digest('hex')
 }
 function validateEvidence(stage: Stage, evidence: object, c: Corridor) {
-    const data = evidence as { passed?: boolean; created?: boolean; addressVerified?: boolean; balances?: boolean; lot?: string; tick?: string
+    const data = evidence as { passed?: boolean; depositVerified?: boolean; addressVerified?: boolean; balances?: boolean; lot?: string; tick?: string
         miss?: { status: number; code: string }; ids?: string[] }
     const policy = policyFor(c.exchange)
     const valid = stage === 'checks' ? data.passed === true : stage === 'contract'
