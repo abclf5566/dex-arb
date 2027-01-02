@@ -13,17 +13,6 @@ export type Path2State = Common | DepositSale | 'sui_swap_settled' | 'deposit_tr
 
 export interface LedgerRecord {
     recordType?: 'settlement_correction' | 'archive_import';
-    archiveImport?: {
-        kind: 'manual' | 'settled'
-        sourceFile: string
-        originalUsd: number
-        realizedUsd: number
-        evidence: { txDigests: string[]; orderIds: string[]; details?: unknown }
-        reason: string
-        originalReason?: string
-        conclusion?: string
-        treatment?: string
-    };
     supersedes?: { at: number; state: Path1State | Path2State; realizedUsd: number; reference?: string };
     previousRealizedUsd?: number;
     correctionOrderId?: string;
