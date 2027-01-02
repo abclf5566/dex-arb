@@ -1,8 +1,8 @@
+import { withTempDir } from './tempDir.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { main } from '../scripts/reconcile.ts'
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { lintLedger } from '../scripts/maintenance-gates.ts'
 import { loadRecords, riskStats, type LedgerRecord } from '../src/core/ledger.ts'
@@ -23,8 +23,7 @@ const input = { orders: { ['SUI:' + oid]: sell.id }, reason: '  verified sale  '
 const checkPnl = (n: number | null | undefined) => assert.ok(typeof n === 'number' && Math.abs(n - 2.8018542198) < 1e-10)
 
 function setup(t: TestContext, overrides: Partial<LedgerRecord> = {}) {
-    const dir = mkdtempSync(join(tmpdir(), 'settlement-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = withTempDir('settlement-', t)
     const file = join(dir, 'kucoin-sui-exec.jsonl')
     const base = { tradeId, path: overrides.path ?? 1, symbol: 'CHIRP', assetId, corridorId, dryRun: false, usd: 62.15 }
     const events = [

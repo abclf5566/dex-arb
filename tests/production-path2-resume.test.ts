@@ -1,9 +1,8 @@
+import { inTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import fs, { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import fs, { existsSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
 import { appendTransition, type LedgerRecord } from '../src/core/ledger.ts'
 import { corridors, ledgerFor } from '../src/core/corridors.ts'
@@ -14,10 +13,7 @@ import type { Dependencies } from '../src/execution/corridor/engine.ts'
 import type { Path1Request, Path2Result } from '../src/execution/corridor/types.ts'
 
 test('production CLI resumes a split Path 2 only with live confirmation and stopped watchers', async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'production-resume-'))
-    const cwd = process.cwd()
-    process.chdir(dir)
-    t.after(() => { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }) })
+    inTempDir(t, 'production-resume-')
     const wallets = [
         { walletId: 'sui-test-01', chain: 'sui', enabled: true, publicAddress: '0x' + 'ab'.repeat(32) },
         { walletId: 'sui-mexc-01', chain: 'sui', enabled: true, publicAddress: '0x' + 'cd'.repeat(32) }

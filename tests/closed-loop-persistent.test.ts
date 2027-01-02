@@ -1,8 +1,9 @@
+import { runLocal } from './runLocal.ts'
+import { makeTempDir, withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loopPolicy, legacyLoopLedger } from '../src/core/closedLoopCaps.ts'
@@ -14,7 +15,7 @@ import { loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 test('closed-loop defaults persist under the shared ledger and support environment and CLI overrides', t => {
-    const dir = mkdtempSync(join(tmpdir(), 'persistent-loop-'))
+    const dir = makeTempDir('persistent-loop-')
     const previous = process.env.CLOSED_LOOP_LEDGER_DIR
     delete process.env.CLOSED_LOOP_LEDGER_DIR
     t.after(() => {
@@ -47,12 +48,11 @@ test('closed-loop defaults persist under the shared ledger and support environme
     assert.throws(() => loopPolicy('gate-sui'), /invalid_closed_loop_ledger_dir/)
     delete process.env.CLOSED_LOOP_LEDGER_DIR
 
-    execFileSync('git', ['check-ignore', '-q', 'ledger/closed-loop/kucoin.jsonl'], { cwd: root })
+    execFileSync('git', ['check-ignore', '-q', 'ledger/closed-loop/kucoin.jsonl'], { cwd: root, stdio: 'ignore' })
 })
 
 test('unmigrated legacy closed-loop trades still block new tests until reconciled', t => {
-    const dir = mkdtempSync(join(tmpdir(), 'legacy-loop-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = withTempDir('legacy-loop-', t)
     const c = corridorFor('kucoin')
     const current = join(dir, 'current.jsonl')
     const pending: LedgerRecord = { tradeId: 'cl1-ecd6553804ccc5a31e07', path: 1, symbol: 'CETUS', usd: 2,
@@ -64,21 +64,26 @@ test('unmigrated legacy closed-loop trades still block new tests until reconcile
 
     const cli = fileURLToPath(new URL('../scripts/reconcile.ts', import.meta.url))
     const args = [cli, '--trade-id', pending.tradeId, '--ledger', current, '--manual-realized-usd=-0.25', '--note', 'verified deposits']
-    const preview = JSON.parse(execFileSync(process.execPath, args, { encoding: 'utf8' }))
+    const reconcile = (argv: string[], cwd?: string) => {
+        const result = runLocal(process.execPath, argv, { cwd })
+        if (result.status !== 0) throw Error(result.stderr)
+        return result.stdout
+    }
+    const preview = JSON.parse(reconcile(args))
     assert.equal(preview.status, 'preview')
     assert.equal(loadRecords(current).length, 1)
-    const written = JSON.parse(execFileSync(process.execPath, [...args, '--confirm'], { encoding: 'utf8' }))
+    const written = JSON.parse(reconcile([...args, '--confirm']))
     assert.equal(written.status, 'written')
     assert.equal(loadRecords(current)[1].realizedUsd, -0.25)
-    execFileSync(process.execPath, [...args, '--confirm'], { encoding: 'utf8' })
+    reconcile([...args, '--confirm'])
     assert.equal(loadRecords(current).length, 2)
     assert.doesNotThrow(() => assertLoopClear(c, current, undefined, f => f === legacy ? [pending] : loadRecords(f)))
 
     const repo = join(dir, 'repo'), production = join(repo, 'ledger', 'kucoin-sui-exec.jsonl')
     mkdirSync(join(repo, 'ledger'), { recursive: true })
     writeFileSync(production, JSON.stringify(pending) + '\n')
-    assert.throws(() => execFileSync(process.execPath,
+    assert.throws(() => reconcile(
         [cli, '--trade-id', pending.tradeId, '--ledger', production, '--manual-realized-usd=0', '--note', 'x', '--confirm'],
-        { cwd: repo, encoding: 'utf8', stdio: 'pipe' }), /production_ledger_forbidden/)
+        repo), /production_ledger_forbidden/)
     assert.equal(readFileSync(production, 'utf8'), JSON.stringify(pending) + '\n')
 })

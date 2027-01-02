@@ -1,32 +1,22 @@
+import { makeNavxMarket } from './navxFixture.ts'
+import { withTempDir } from './tempDir.ts'
 import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { withSuiLoop } from './suiLoopFixture.ts'
 import { withSuiSell } from './suiSellFixture.ts'
 import {dryPaths} from './dryPaths.ts'
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:net';
+import { createServer, Socket } from 'node:net';
+import { duplexPair } from 'node:stream'
 import { once } from 'node:events';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { createHmac } from 'node:crypto';
 import * as exec from '../src/execution/corridor/index.ts';
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts';
 const defaults = exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG;
-const request = { symbol: 'NAVX', usd: 20, dryRun: false, tradeId: 'test' };
-const target = KUCOIN_SUI_TARGETS[0];
-const chain = {
-    chainId: 'sui', contractAddress: target.coinType, isDepositEnabled: true, isWithdrawEnabled: true, withdrawalMinFee: '59.459', withdrawalMinSize: '118.918'
-};
-const publicClients = {
-    fetchKucoinCurrencySui: async () => chain,
-    fetchKucoinSymbol: async () => ({ enableTrading: true, feeCategory: 1, baseIncrement: '0.000001' }),
-    fetchKucoinMidPrice: async () => 2,
-    fetchKucoinOrderbook: async () => ({ asks: [[.01, 100000]], bids: [[.0099, 100000]] }),
-    fetchAftermathQuote: async (input: string) => ({ coinOutRaw: input === SUI_TOKEN.coinType ? 2200000000000n : 11000000000n, protocols: ['Cetus'] })
-};
+const { request, target, chain, publicClients } = makeNavxMarket()
 function fixture(first = true, prior = false, output = 2200000000000n) {
     const events: string[] = [];
-    const ledgerPath = mkdtempSync(tmpdir() + '/exec-') + '/test.jsonl';
+    const ledgerPath = withTempDir('exec-') + '/test.jsonl';
     const address = '0x' + '1'.repeat(64);
     let intent: exec.Swap;
     const effects = async () => ({
@@ -92,10 +82,29 @@ test('CCXT SOCKS proxy requests remote DNS for the KuCoin host', async t => {
             })
         })
     })
-    server.listen(0,'127.0.0.1')
-    await once(server,'listening')
-    t.after(()=>server.close())
-    const addr=server.address()
+    let addr
+    try {
+        server.listen(0, '127.0.0.1')
+        await once(server, 'listening')
+        t.after(() => server.close())
+        addr = server.address()
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+        // Loopback is disabled. Pass the real SOCKS handshake through an in-memory socket pair.
+        addr = { port: 10808 }
+        t.mock.method(Socket.prototype, 'connect', function (this: Socket, [options, callback]: [{ host: string, port: number }, (() => void)?]) {
+            if (callback) this.once('connect', callback)
+            assert.equal(options.host, '127.0.0.1')
+            assert.equal(Number(options.port), 10808)
+            const [client, proxy] = duplexPair()
+            server.emit('connection', proxy)
+            client.on('data', chunk => this.push(chunk))
+            client.on('end', () => this.push(null))
+            this.write = client.write.bind(client)
+            queueMicrotask(() => this.emit('connect'))
+            return this
+        })
+    }
     assert.ok(addr && typeof addr==='object')
     const client=createKucoinPrivateClient({
         credentials:{apiKey:'mock-key',apiSecret:'mock-secret',passphrase:'mock-phrase'},

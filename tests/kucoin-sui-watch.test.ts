@@ -1,10 +1,10 @@
+import { withTempDir } from './tempDir.ts'
 import {isolatedRollout} from './rolloutFixture.ts'
 import {dryPaths} from './dryPaths.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { tmpdir } from 'node:os'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
 import { discoverKucoinSuiTargets, runWatchLoop, loadPolicy, type WatchDeps, type WatchOptions } from '../src/execution/corridor/index.ts'
 import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
@@ -14,7 +14,7 @@ const chain={chainId:'sui',isDepositEnabled:true,isWithdrawEnabled:true,withdraw
 const record={tradeId:'test',symbol:'NAVX',usd:100,dryRun:false,at:Date.now(),state:'planned' as const}
 function fixture(){
     const logs:string[]=[], calls:string[]=[], sleeps:number[]=[]
-    const o:WatchOptions={ledgerPath:mkdtempSync(tmpdir()+'/watch-')+'/ledger',maxTicks:1,paths:[1],usd:100,
+    const o:WatchOptions={ledgerPath:withTempDir('watch-')+'/ledger',maxTicks:1,paths:[1],usd:100,
         minEdgeBps:50,maxSlippageBps:50,live:false,disableCircuitBreaker:false}
     const d:WatchDeps={
         discoverTargets:async()=>targets,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { closeSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { runLocal } from './runLocal.ts'
+import { writeFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { corridorFor, primary } from '../src/adapters/index.ts'
 import { latencyTick } from '../src/core/latencyLog.ts'
@@ -300,14 +300,10 @@ test('report counts retry outcomes and scan timeouts by venue', t => {
         .map((name,i) => JSON.stringify({timestamp:1000,venue:i===5?'gate':'kucoin',event:'latency_'+name})).join('\n')
     const {dir} = fixture(t)
     writeFileSync(dir+'/input',input)
-    const out = openSync(dir+'/output','w')
-    try {
-        const args = ['scripts/latency-report.ts','--since','1970-01-01','--until','1970-01-02','--json','--input',dir+'/input']
-        const result = spawnSync(process.execPath,args,{stdio:['ignore',out,'inherit']})
-        assert.ifError(result.error)
-        assert.equal(result.status,0)
-    } finally { closeSync(out) }
-    const {overall,venues} = JSON.parse(readFileSync(dir+'/output','utf8'))
+    const args = ['scripts/latency-report.ts','--since','1970-01-01','--until','1970-01-02','--json','--input',dir+'/input']
+    const result = runLocal(process.execPath, args)
+    assert.equal(result.status, 0, result.stderr)
+    const {overall,venues} = JSON.parse(result.stdout)
     for (const group of [overall,venues.kucoin]) assert.deepEqual([group.presignRetries,group.presignRecovered,group.presignExhausted],[2,1,1])
     assert.deepEqual(overall.scanQuoteTimeoutsByVenue,{kucoin:1,gate:1})
     assert.deepEqual([overall.scanQuoteTimeouts,venues.gate.scanQuoteTimeouts,venues.kucoin.scanQuoteTimeouts],[2,1,1])

@@ -1,3 +1,4 @@
+import { gate } from './asyncGate.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
@@ -8,12 +9,6 @@ import {
     type PriorityLimiter, type PriorityLimiterOptions, type PriorityRunOptions, type PriorityTier
 } from '../src/core/priorityLimiter.ts'
 import { createRoleSuiGraphql, wrapAftermathQuote } from '../src/execution/corridor/suiClients.ts'
-
-function gate() {
-    let open!: () => void
-    const pending = new Promise<void>(resolve => { open = resolve })
-    return { open, wait: () => pending }
-}
 
 const scan: PriorityRunOptions = { tier: 'scan', kind: 'quote' }
 const exec: PriorityRunOptions = { tier: 'execution', kind: 'submit' }

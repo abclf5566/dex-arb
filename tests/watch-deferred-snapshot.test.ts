@@ -1,7 +1,7 @@
+import { withTempDir } from './tempDir.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { corridors } from '../src/core/corridors.ts'
 import { readSnapshots, watchSnapshot } from '../src/dashboard/watchSnapshot.ts'
@@ -10,8 +10,7 @@ import { buildDashboardStatus } from '../src/dashboard/exportStatus.ts'
 const [one, two] = corridors
 const start = 1_800_000_000_000
 async function fixture(t: TestContext) {
-    const dir = mkdtempSync(join(tmpdir(), 'watch-deferred-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = withTempDir('watch-deferred-', t)
     let now = start, calls = 0
     const write = watchSnapshot(dir, one, { getAccounts: async () => [
         { type: 'trade', currency: 'SUI', available: String(++calls) }

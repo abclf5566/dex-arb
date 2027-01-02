@@ -1,7 +1,6 @@
+import { withTempDir } from './tempDir.ts'
 import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { withSuiLoop } from './suiLoopFixture.ts'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import {
@@ -22,8 +21,7 @@ export const first = { tradeId: 'first', symbol: cetus.symbol, target: cetus, us
 export const second = { tradeId: 'second', symbol: deep.symbol, target: deep, usd: 2 }
 
 export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1', bid = 2, cetusBid?: number) {
-    const dir = mkdtempSync(join(tmpdir(), 'closed-loop-'))
-    t.after(() => rmSync(dir, { force: true, recursive: true }))
+    const dir = withTempDir('closed-loop-', t)
     const ledgerPath = join(dir, 'test.jsonl')
     const accounting = ledgerPath + '.accounting.json'
     const events: string[] = []

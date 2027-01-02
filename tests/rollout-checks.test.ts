@@ -1,8 +1,8 @@
+import { inTempDir, withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { runLocal } from './runLocal.ts'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { primary } from '../src/adapters/index.ts'
 import { acceptChecks, assertStage, checkProof, releaseSha } from '../src/core/rollout.ts'
@@ -11,9 +11,7 @@ const sha = 'abcdef1' + '0'.repeat(33)
 const ok = { config: () => true, credentials: () => true }
 
 test('remote Stage 1 accepts only a matching proof with valid config and credentials', t => {
-    const cwd = process.cwd(), dir = mkdtempSync(join(tmpdir(), 'upgrade-'))
-    t.after(() => { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }) })
-    process.chdir(dir)
+    inTempDir(t, 'upgrade-')
     const proof = checkProof(sha, [primary])
     assert.throws(() => acceptChecks(primary, { ...proof, passed: false }, sha, ok), /invalid_check_proof/)
     assert.throws(() => acceptChecks(primary, proof, 'f'.repeat(40), ok), /check_sha_mismatch/)
@@ -28,8 +26,7 @@ test('remote Stage 1 accepts only a matching proof with valid config and credent
 })
 
 test('release SHA must agree with the release directory', t => {
-    const dir = mkdtempSync(join(tmpdir(), 'release-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = withTempDir('release-', t)
     const root = join(dir, 'abcdef1')
     mkdirSync(root)
     symlinkSync(root, join(dir, 'current'))
@@ -41,11 +38,10 @@ test('release SHA must agree with the release directory', t => {
 })
 
 test('the checks stage never runs the full suite', t => {
-    const dir = mkdtempSync(join(tmpdir(), 'upgrade-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = withTempDir('upgrade-', t)
     const npm = join(dir, 'npm.cjs')
     writeFileSync(npm, "require('fs').writeFileSync(__dirname + '/ran', '')")
-    const r = spawnSync(process.execPath, [resolve('scripts/rollout.ts'), 'checks'], { cwd: dir, encoding: 'utf8', env: { npm_execpath: npm } })
+    const r = runLocal(process.execPath, [resolve('scripts/rollout.ts'), 'checks'], { cwd: dir, env: { npm_execpath: npm } })
     assert.equal(r.status, 1)
     assert.match(r.stderr, /run_from_release_root/)
     assert.ok(!existsSync(join(dir, 'ran')))

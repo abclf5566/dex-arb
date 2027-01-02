@@ -77,11 +77,12 @@ test('Transport text cannot impersonate a missing order', async () => {
 });
 
 test('KuCoin order lookup distinguishes missing orders from failures',async()=>{
-    await assert.rejects(lookup(null,404),/unverified_order_miss/)
+    for (const [payload, status, error] of [
+        [null, 404, /unverified_order_miss/], [{code:'400100', msg:'Preorder not existent'}, 200, /code=400100/],
+        [null, 200, /status=200/],
+    ] as const) await assert.rejects(lookup(payload, status), error)
     assert.equal(await lookup({code:'200000',data:null}),null)
     assert.deepEqual(await lookup({code:'200000',data:{id:'found',active:false}}),{id:'found',active:false,isActive:false})
-    await assert.rejects(lookup({code:'400100', msg:'Preorder not existent'}), /code=400100/)
-    await assert.rejects(lookup(null),/status=200/)
     for(const code of ['400006','230003']){
         const msg='Invalid request '+Object.values(credentials).join(' ')
         await assert.rejects(lookup({code,msg}),{
@@ -162,16 +163,13 @@ test('KuCoin HF missing-order handling stays fail-closed for omitted data and no
     const misses: unknown[] = [];
     const client = createKucoinPrivateClient({ credentials, onLookupMiss: (...args) => misses.push(args),
         transport: async () => ({ status: 200, headers: {}, body: JSON.stringify({ code: '200000' }) }) });
-    await assert.rejects(client.getOrderByClientOid('oid', 'HAEDAL-USDT'), error => {
-        assert.ok(error instanceof Error);
-        assert.equal(error.message, 'KuCoin request failed (status=200, code=200000)');
-        return !isOrderNotFound(error);
-    });
-    await assert.rejects(client.getOrder('id', 'HAEDAL-USDT'), error => {
-        assert.ok(error instanceof Error);
-        assert.equal(error.message, 'KuCoin request failed (status=200, code=200000)');
-        return !isOrderNotFound(error);
-    });
+    for (const read of [() => client.getOrderByClientOid('oid', 'HAEDAL-USDT'), () => client.getOrder('id', 'HAEDAL-USDT')]) {
+        await assert.rejects(read(), error => {
+            assert.ok(error instanceof Error)
+            assert.equal(error.message, 'KuCoin request failed (status=200, code=200000)')
+            return !isOrderNotFound(error)
+        })
+    }
     assert.deepEqual(misses, []);
     const nullData = response({ code: '200000', data: null });
     await assert.rejects(nullData.getAccounts('USDT'), /status=200, code=200000/);

@@ -1,7 +1,7 @@
+import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { docSizeLimits, deadCode, fullLossWrites, lintLedger, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
 
@@ -66,8 +66,7 @@ test('ledger lint accepts a reconciled trade and rejects schema violations', () 
 })
 
 test('ledger lint skips a missing directory and checks only exec ledgers', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'ledger-lint-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = withTempDir('ledger-lint-', t)
   assert.deepEqual(lintLedgerDir(join(dir, 'absent')), [])
   writeFileSync(join(dir, 'other.jsonl'), 'garbage')
   assert.deepEqual(lintLedgerDir(dir), [])
@@ -82,8 +81,7 @@ test('loss gate forbids booking the full principal as a loss', () => {
 })
 
 test('doc size limits count bytes for AGENTS and direct Markdown children', t => {
-  const root = mkdtempSync(join(tmpdir(), 'docs-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = withTempDir('docs-', t)
   mkdirSync(join(root, 'docs/nested'), { recursive: true })
   for (const file of ['docs/nested/test.md', 'docs/test.txt'])
     writeFileSync(join(root, file), 'x'.repeat(8193))

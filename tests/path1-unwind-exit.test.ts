@@ -1,61 +1,33 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { executePath1, loadRecords, type Swap } from '../src/execution/corridor/index.ts'
+import { executePath1, loadRecords } from '../src/execution/corridor/index.ts'
 import { widenedDexSlippageBps } from '../src/execution/corridor/unwindExit.ts'
-import { fixture, first, sui, address } from './closedLoopFixture.ts'
+import { first, address } from './closedLoopFixture.ts'
 
-const entryOut = 3_056_950_444n
-const planAmount = 1_998_000_000n
+import { entryOut, planAmount, makeUnwind } from './unwindFixture.ts'
 const atomic = { ...first, returnSuiToCex: true }
 type Mode = 'retry-once' | 'split' | 'dead' | 'lock-on-retry'
 
 // Path 1 fixture: swap output follows the fresh quote scaled by input; failures are injected per swap attempt.
 function setup(t: TestContext, mode: Mode) {
-    const f = fixture(t, entryOut, '3.05695044', 0.7)
-    const api = f.deps.publicClients
-    const quote = api.fetchAftermathQuote
-    let freshCalls = 0
-    api.fetchAftermathQuote = (async (...args: [string, string, bigint]) => {
-        if (args[1] !== sui || !f.events.includes('withdraw')) return (quote as (...a: unknown[]) => ReturnType<typeof quote>)(...args)
-        freshCalls++
-        if (mode === 'dead') throw Error('aftermath_route_unavailable')
-        if (mode === 'retry-once' && freshCalls === 1) throw Error('aftermath_route_unavailable')
-        const out = entryOut * args[2] / planAmount
-        return { coinOutRaw: out, protocols: ['Cetus'], completeRoute: { coinOut: { amount: out + 'n' }, tag: 'fresh-' + out } }
-    }) as unknown as typeof api.fetchAftermathQuote
-    const build = f.adapter.build
-    const intents: Swap[] = []
-    let swaps = 0
-    f.adapter.build = async i => {
-        intents.push(i)
-        if (i.kind === 'swap') {
-            swaps++
+    const f = makeUnwind(t, {
+        onQuote(attempt) {
+            if (mode === 'dead' || (mode === 'retry-once' && attempt === 1)) throw Error('aftermath_route_unavailable')
+        },
+        onSwap(i, swaps) {
             if (mode === 'split' && i.amountRaw > 1_000_000_000n) throw Error('slippage_exceeded')
             if (mode === 'lock-on-retry' && swaps === 2) throw Error('lock_lost')
-        }
-        return build(i)
-    }
-    const drift = (e: Awaited<ReturnType<typeof f.adapter.simulateTransaction>>) => {
-        const i = intents.at(-1)!
-        const rt = i.completeRoute as { tag?: string } | undefined
-        if (i.kind !== 'swap' || !rt?.tag) return e
-        const out = BigInt(rt.tag.slice(6))
-        return { ...e, balanceChanges: e.balanceChanges.map(c => c.coinType === sui && c.owner === i.recipient && c.amount > 0n
-            ? { ...c, amount: out } : c) }
-    }
-    const simulate = f.adapter.simulateTransaction
-    f.adapter.simulateTransaction = async b => drift(await simulate(b))
-    const sign = f.adapter.signAndExecute
-    f.adapter.signAndExecute = async b => drift(await sign(b))
+        },
+    })
     const deposits = f.kucoin.listDeposits
     f.kucoin.listDeposits = async c => {
         const list = await deposits(c)
-        const transfer = intents.filter(i => i.kind === 'transfer').at(-1)
+        const transfer = f.intents.filter(i => i.kind === 'transfer').at(-1)
         const total = transfer?.amountRaw ?? 0n
         if (c !== 'SUI' || !total) return list
         return { items: list.items.map(x => ({ ...x, amount: (Number(total) / 1e9).toFixed(9) })) }
     }
-    return { ...f, intents, freshCalls: () => freshCalls, swaps: () => swaps }
+    return f
 }
 
 async function slices(run: () => Promise<unknown>) {

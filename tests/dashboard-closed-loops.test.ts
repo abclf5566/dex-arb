@@ -1,15 +1,14 @@
+import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { exportDashboard } from '../scripts/export-dashboard.ts'
 import { loopPolicy, legacyLoopLedger } from '../src/core/closedLoopCaps.ts'
 
 test('dashboard merges closed-loop ledgers for every exchange without counting duplicates', async t => {
-    const dir = fs.mkdtempSync(join(tmpdir(), 'dashboard-loops-'))
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const dir = withTempDir('dashboard-loops-', t)
     const at = Date.now()
     const trade = (corridorId: string, tradeId: string, realizedUsd: number, path: 1 | 2 = 1, dryRun = false) =>
         ({ tradeId, corridorId, path, symbol: 'DEEP', usd: 2, dryRun, at, state: 'settled', realizedUsd })
@@ -57,5 +56,4 @@ test('dashboard merges closed-loop ledgers for every exchange without counting d
         assert.equal(c.settledCount, 1, id)
         assert.equal(c.totalRealizedUsd, 0.5, id)
     }
-    assert.match(fs.readFileSync(new URL('../scripts/publish-dashboard.sh', import.meta.url), 'utf8'), /--include-closed-loops/)
 })

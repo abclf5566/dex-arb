@@ -1,7 +1,7 @@
+import { withTempDir } from './tempDir.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { parseSerializedSignature } from '@mysten/sui/cryptography'
@@ -272,8 +272,7 @@ test('capacity and asset locks are per address, including normalized aliases of 
 
 test('dashboard displays each owner and sums only the latest sample per address', t => {
     registry(t)
-    const root = fs.mkdtempSync(join(tmpdir(), 'wallet-samples-'))
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+    const root = withTempDir('wallet-samples-', t)
     fs.mkdirSync(join(root, '.dashboard'))
     const walletAddresses = dashboardWalletAddresses()
     const profiles = [corridorFor('gate'), corridorFor('kucoin'), profile]
@@ -297,8 +296,7 @@ test('optional enabled MEXC adds its dedicated wallet without becoming required 
     const files = registry(t)
     assert.equal(profile.enabled, true)
     assert.equal(profile.wallet, 'sui-mexc-01')
-    const root = fs.mkdtempSync(join(tmpdir(), 'optional-wallet-'))
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+    const root = withTempDir('optional-wallet-', t)
     fs.mkdirSync(join(root, '.dashboard'))
     const now = Date.now()
     function sample(id: string, walletSui: number, owner = shared.publicAddress, at = now) {

@@ -1,7 +1,7 @@
+import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { maintenanceGates } from '../scripts/maintenance-gates.ts'
 import { selectWatchCorridors } from '../scripts/watch.ts'
@@ -102,10 +102,13 @@ test('spot account totals use free + locked and no internal transfer', async () 
 })
 
 test('GET by coin accepts Sui in either field and never creates a missing address', async () => {
-    const rows = [
-        [{ network: 'ETH', address: owner }, { network: 'Sui', address }], [{ netWork: 'sui', address }],
-        [{ network: 'other', netWork: 'SUI', address }], [], [{ network: 'BTC', address }], [{ network: 'SUI', address: owner }],
-    ]
+    const missing = /deposit_address_missing/
+    const cases = [
+        [[{ network: 'ETH', address: owner }, { network: 'Sui', address }], address],
+        [[{ netWork: 'sui', address }], address], [[{ network: 'other', netWork: 'SUI', address }], address],
+        [[], missing], [[{ network: 'BTC', address }], missing], [[{ network: 'SUI', address: owner }], /invalid_deposit_address/],
+    ] as const
+    const rows = cases.map(([response]) => response)
     const { exchange, seen } = fixture(async (_, path) => {
         const params = new URL(path, 'https://test.invalid').searchParams
         assert.equal(params.get('coin'), 'SUI')
@@ -113,9 +116,11 @@ test('GET by coin accepts Sui in either field and never creates a missing addres
         assert.equal(params.has('netWork'), false)
         return reply(rows.shift())
     }, false)
-    for (let i = 0; i < 3; i++) assert.equal(await exchange.depositAddress('SUI', owner), address)
-    for (let i = 0; i < 2; i++) await assert.rejects(exchange.depositAddress('SUI', owner), /deposit_address_missing/)
-    await assert.rejects(exchange.depositAddress('SUI', owner), /invalid_deposit_address/)
+    for (const [, expected] of cases) {
+        const result = exchange.depositAddress('SUI', owner)
+        if (expected instanceof RegExp) await assert.rejects(result, expected)
+        else assert.equal(await result, expected)
+    }
     assert.deepEqual(seen, Array(6).fill('GET /api/v3/capital/deposit/address'))
 })
 
@@ -293,8 +298,7 @@ test('watch skips disabled corridors before checking credentials', () => {
 
 test('Stage 2 confirmations clear the gate and the catalog still rejects non-boolean enabled', t => {
     assert.deepEqual(MEXC_STAGE2_PENDING, { suiNetwork: false, missCodes: false })
-    const root = mkdtempSync(join(tmpdir(), 'mexc-gate-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const root = withTempDir('mexc-gate-', t)
     const dir = join(root, 'config/corridors')
     mkdirSync(dir, { recursive: true })
     const gate = maintenanceGates(root).find(([name]) => name.includes('MEXC'))![1]

@@ -16,11 +16,10 @@ const noDelay={sleep:async()=>{},random:()=>0}
 
 test('proxy settings are isolated and strict, cli overrides the selected venue',()=>{
     const env={GATE_PROXY:'socks5h://127.0.0.1:11001',KUCOIN_PROXY:'direct'}
-    assert.equal(proxyFor('gate',undefined,env),env.GATE_PROXY)
-    assert.equal(proxyFor('kucoin',undefined,env),'direct')
-    assert.equal(proxyFor('gate','direct',env),'direct')
-    assert.equal(proxyFor('gate',undefined,{}),'direct')
-    assert.equal(proxyFor('kucoin',undefined,{}),'socks5h://127.0.0.1:10808')
+    for (const [venue, override, vars, expected] of [
+        ['gate', undefined, env, env.GATE_PROXY], ['kucoin', undefined, env, 'direct'], ['gate', 'direct', env, 'direct'],
+        ['gate', undefined, {}, 'direct'], ['kucoin', undefined, {}, 'socks5h://127.0.0.1:10808'],
+    ] as const) assert.equal(proxyFor(venue, override, vars), expected)
     for(const bad of ['','http://localhost','socks5h://example.com:80','socks5h://127.0.0.1:0','socks5h://127.0.0.1:65536'])
         assert.throws(()=>proxyFor('gate',bad,env),/invalid_proxy/)
 })
@@ -64,11 +63,11 @@ test('Gate distinguishes explicit not-found from endpoint errors and bounds subm
     }})
     const client=gate(profile,direct,api)
     assert.equal(await client.getOrderByClientOid('abc',pair),null)
-    body='{}'
-    await assert.rejects(client.getOrderByClientOid('abc',pair),error=>!isOrderNotFound(error))
-    body='{"label":"ORDER_NOT_FOUND"}'
-    status=500
-    await assert.rejects(client.getOrderByClientOid('abc',pair),error=>!isOrderNotFound(error))
+    for (const [http, payload] of [[404, '{}'], [500, body]] as const) {
+        status = http
+        body = payload
+        await assert.rejects(client.getOrderByClientOid('abc', pair), error => !isOrderNotFound(error))
+    }
     status=404
     calls=0
     await assert.rejects(pollOrder({...client,getOrder:()=>api('/spot/orders/12',{currency_pair:'CETUS_USDT'},true)},
@@ -189,11 +188,9 @@ test('Gate treats CLIENT_ID_NOT_FOUND as a miss for clientOid lookups and ORDER_
     status=200
     assert.equal((await placed.getOrder('456')).id,'456')
     status=404
-    label='ORDER_NOT_FOUND'
-    await assert.rejects(placed.getOrder('456'),isOrderNotFound)
-    label='CLIENT_ID_NOT_FOUND'
-    await assert.rejects(placed.getOrder('456'),isOrderNotFound)
-    label='INVALID_PARAM_VALUE'
-    await assert.rejects(placed.getOrder('456'),error=>!isOrderNotFound(error) && /gate_INVALID_PARAM_VALUE/.test(String(error)))
-    await assert.rejects(placed.getOrder('456'),error=>!isOrderNotFound(error) && /gate_INVALID_PARAM_VALUE/.test(String(error)))
+    for (const code of ['ORDER_NOT_FOUND', 'CLIENT_ID_NOT_FOUND', 'INVALID_PARAM_VALUE', 'INVALID_PARAM_VALUE']) {
+        label = code
+        await assert.rejects(placed.getOrder('456'), code === 'INVALID_PARAM_VALUE'
+            ? error => !isOrderNotFound(error) && /gate_INVALID_PARAM_VALUE/.test(String(error)) : isOrderNotFound)
+    }
 })

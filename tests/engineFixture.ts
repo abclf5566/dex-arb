@@ -1,8 +1,8 @@
+import { withTempDir } from './tempDir.ts'
 import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { withSuiLoop } from './suiLoopFixture.ts'
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { type TestContext } from 'node:test';
 import * as exec from '../src/execution/corridor/index.ts';
@@ -12,8 +12,7 @@ export const target = KUCOIN_SUI_TARGETS[0];
 export const request = { symbol: target.symbol, usd: 20, dryRun: false, tradeId: 'boundary' };
 const output = toRawUnits(2200, target.decimals);
 export function fixture(t: TestContext, path: 1 | 2, swapOutput = path === 1 ? 11_000_000_000n : output) {
-    const dir = mkdtempSync(join(tmpdir(), 'engine-boundary-'));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = withTempDir('engine-boundary-', t);
     const ledgerPath = join(dir, 'trades.jsonl');
     const accounting = ledgerPath + '.accounting.json';
     const states = () => exec.loadRecords(ledgerPath).map(row => row.state);

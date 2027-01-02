@@ -1,3 +1,4 @@
+import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { validateStrategyModule } from '../src/strategies/contract.ts'
@@ -47,8 +48,7 @@ test('public addresses and safe logs', () => {
     assert.deepEqual(scanTextForSecrets(input, 'file'), [])
 })
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { strategies } from '../scripts/verify-hard-gates.ts'
 
@@ -61,8 +61,7 @@ test('strict Sui requirements and numeric bounds', () => {
 })
 
 test('gate requires plugins, wallet coverage and TypeScript-only trees', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'strategy-'))
-  t.after(() => rmSync(root, { recursive: true }))
+  const root = withTempDir('strategy-', t)
   for (const dir of ['src/strategies', 'tests', 'scripts', 'config'])
     mkdirSync(join(root, dir), { recursive: true })
   const wallet = (name: string, status: string) => writeFileSync(join(root, 'config', name + '.json'),
@@ -97,8 +96,7 @@ import { dirname } from 'node:path'
 import { readFileSync } from 'node:fs'
 
 function fixture(t: import('node:test').TestContext) {
-  const root = mkdtempSync(join(tmpdir(), 'gate-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = withTempDir('gate-', t)
   for (const dir of ['src/sub', 'scripts', 'tests', 'config', 'docs']) mkdirSync(join(root, dir), { recursive: true })
   return { root, put: (path: string, data: string) => writeFileSync(join(root, path), data) }
 }

@@ -1,16 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bitgetApi } from '../src/cex/bitgetApi.ts'
-import { bitget } from '../src/cex/bitget.ts'
-import { corridorFor } from '../src/adapters/index.ts'
-
-const fake = { apiKey: 'bitget-test-key', apiSecret: 'bitget-test-secret', passphrase: 'bitget-test-pass' }
-const ok = (data: unknown) => ({ status: 200, headers: {}, body: JSON.stringify({ code: '00000', msg: 'success', data }) })
-const settings = { accountMode: 'unified', assetMode: 'multi_assets', holdMode: 'hedge_mode', accountLevel: 'basic' }
-const instrument = {
-    symbol: 'SUIUSDT', category: 'SPOT', baseCoin: 'SUI', quoteCoin: 'USDT', status: 'online',
-    pricePrecision: '4', quantityPrecision: '2', quotePrecision: '4', minOrderAmount: '1',
-}
+import { makeBitget, ok } from './bitgetFixture.ts'
 
 test('Bitget maps a UTA market buy from amount when qty is 0, and keeps sell and limit sizes on qty', async () => {
     const orders: Record<string, Record<string, string>> = {
@@ -27,20 +17,13 @@ test('Bitget maps a UTA market buy from amount when qty is 0, and keeps sell and
             orderStatus: 'filled', qty: '11.02', amount: '0', cumExecQty: '11.02', cumExecValue: '6.06',
         },
     }
-    const transport = async (_m: string, path: string) => {
-        if (path.includes('/api/v3/account/settings')) return ok(settings)
-        if (path.includes('/api/v2/spot/public/symbols') || path.includes('/api/v3/market/instruments')) return ok([instrument])
-        if (path.includes('/margin/currencies')) return ok([])
-        if (path.includes('/api/v2/spot/public/coins')) return ok([{ coin: 'SUI', chains: [] }, { coin: 'USDT', chains: [] }])
+    const ex = makeBitget('SUI', async (_m: string, path: string) => {
         if (path.includes('/api/v3/trade/order-info')) {
             const oid = ['buy', 'sell', 'limit'].find(key => path.includes(key)) ?? 'buy'
             return ok(orders[oid])
         }
         throw Error('unexpected:' + path)
-    }
-    const pub = (async () => new Response(JSON.stringify({ code: '00000', data: [instrument] }))) as typeof fetch
-    const ex = bitget(corridorFor('bitget'), { owner: '0x' + '2b'.repeat(32), proxyUrl: 'direct', live: true },
-        bitgetApi(true, pub, { sleep: async () => {}, random: () => 0, credentials: fake, transport }))
+    }, 'SUI')
     const buy = await ex.getOrderByClientOid('buy', 'SUI-USDT')
     assert.equal(buy?.funds, '6.063611')
     assert.equal(buy?.dealSize, '11.00898')

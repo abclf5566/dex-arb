@@ -1,7 +1,7 @@
+import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertLoopClear } from '../src/cli/closedLoopTest.ts'
 import { corridorFor } from '../src/adapters/index.ts'
@@ -30,7 +30,7 @@ test('one settled path does not promote, and both paths promote only after each 
     const c = corridorFor('bitget')
     const path1 = rows(1, 'cl1-aaaaaaaaaaaaaaaaaaaa')
     assert.deepEqual(verifyLoopPath(c, path1, 'cl1-aaaaaaaaaaaaaaaaaaaa', 1), { id: 'cl1-aaaaaaaaaaaaaaaaaaaa', path: 1 })
-    const root = mkdtempSync(join(tmpdir(), 'paths-'))
+    const root = withTempDir('paths-')
     assert.equal(mergeLoopPaths(c, 1, 'cl1-aaaaaaaaaaaaaaaaaaaa', root), undefined)
     const both = mergeLoopPaths(c, 2, 'cl2-bbbbbbbbbbbbbbbbbbbb', root)
     assert.deepEqual(both, { ids: ['cl1-aaaaaaaaaaaaaaaaaaaa', 'cl2-bbbbbbbbbbbbbbbbbbbb'] })
@@ -38,7 +38,7 @@ test('one settled path does not promote, and both paths promote only after each 
 
 test('an unresolved Path 2 trade does not block Path 1', () => {
     const c = corridorFor('bitget')
-    const dir = mkdtempSync(join(tmpdir(), 'split-loop-'))
+    const dir = withTempDir('split-loop-')
     const ledger = join(dir, 'loop.jsonl')
     writeFileSync(ledger, rows(2, 'cl2-5e292f18aefc6773181b', false).map(r => JSON.stringify(r)).join('\n') + '\n')
     assert.throws(() => assertLoopClear(c, ledger, undefined, undefined, [2]), /unresolved_loop/)

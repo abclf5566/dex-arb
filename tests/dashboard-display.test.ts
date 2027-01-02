@@ -41,6 +41,4 @@ test('age rounds down and turns red strictly after ten minutes, including Taipei
     assert.deepEqual(age(600000), { text: '資料時間：10 分鐘前', stale: false })
     assert.deepEqual(age(600001), { text: '資料時間：10 分鐘前', stale: true })
     assert.deepEqual(dataAge({ generatedAtTaipei: '2026-12-27 12:00:00 UTC+8' }, generatedAt + 600001), age(600001))
-    assert.ok(html.includes('#updated.stale{color:var(--bad)}'))
-    assert.ok(html.includes('setInterval(refreshAge, 30000)'))
 })

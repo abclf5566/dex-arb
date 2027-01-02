@@ -1,7 +1,7 @@
+import { withTempDir } from './tempDir.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
 
@@ -14,8 +14,7 @@ const sell = { id: 's1', clientOid: 'sell', symbol: 'SUI-USDT', side: 'sell', is
     dealSize: '115.937', dealFunds: '65', fee: '0.065', feeCurrency: 'USDT' }
 
 function setup(t: TestContext, recorded = false, suiPrice = 0.5598) {
-    const dir = mkdtempSync(join(tmpdir(), 'chirp-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = withTempDir('chirp-', t)
     const file = join(dir, 'kucoin-sui-exec.jsonl')
     const base = { tradeId, path: 1, symbol: 'CHIRP', assetId, corridorId: 'kucoin-sui', dryRun: false, usd: 62.15 }
     const events = [

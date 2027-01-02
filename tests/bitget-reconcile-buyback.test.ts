@@ -1,7 +1,7 @@
+import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
 import type { Order } from '../src/core/ports.ts'
@@ -11,11 +11,10 @@ const token = '0x' + '11'.repeat(32) + '::aia::AIA'
 const tradeId = 'cl2-5e292f18aefc6773181b'
 
 function ledger(corridorId: string, events: object[]) {
-    const dir = mkdtempSync(join(tmpdir(), 'buyback-'))
-    const file = join(dir, 'ledger.jsonl')
+    const file = join(withTempDir('buyback-'), 'ledger.jsonl')
     const base = { tradeId, path: 2, symbol: 'AIA', usd: 2, dryRun: false, corridorId, assetId: token }
     writeFileSync(file, events.map(e => JSON.stringify({ ...base, ...e })).join('\n') + '\n')
-    return { dir, file }
+    return file
 }
 
 const buybackEvents = [
@@ -57,23 +56,15 @@ function ports(seen: string[], strictSymbol: boolean): ReconcilePorts {
     }
 }
 
-test('Bitget Path 2 SUI buyback recorded as kucoin_order_placed is reconciled on SUI-USDT', async t => {
-    const { dir, file } = ledger('bitget-sui', buybackEvents)
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const seen: string[] = []
-    const result = await reconcile(file, tradeId, () => ports(seen, true))
-    assert.equal(seen.includes('SUI-USDT:' + tradeId + '-buy-sui'), true)
-    assert.equal(seen.some(item => item.startsWith('AIA-USDT:') && item.endsWith('-buy-sui')), false)
-    assert.equal((('blockers' in result ? result.blockers : []) ?? []).some(b => b.includes('mismatch')), false)
-})
-
-for (const corridorId of ['kucoin-sui', 'gate-sui', 'bybit-sui']) {
-    test(corridorId + ' Path 2 buyback reconciliation stays on SUI-USDT', async t => {
-        const { dir, file } = ledger(corridorId, buybackEvents)
-        t.after(() => rmSync(dir, { recursive: true, force: true }))
+for (const corridorId of ['bitget-sui', 'kucoin-sui', 'gate-sui', 'bybit-sui']) {
+    const strict = corridorId === 'bitget-sui'
+    const title = strict ? 'Bitget Path 2 SUI buyback recorded as kucoin_order_placed is reconciled on SUI-USDT'
+        : corridorId + ' Path 2 buyback reconciliation stays on SUI-USDT'
+    test(title, async () => {
         const seen: string[] = []
-        const result = await reconcile(file, tradeId, () => ports(seen, false))
+        const result = await reconcile(ledger(corridorId, buybackEvents), tradeId, () => ports(seen, strict))
         assert.equal(seen.includes('SUI-USDT:' + tradeId + '-buy-sui'), true)
+        if (strict) assert.equal(seen.some(item => item.startsWith('AIA-USDT:') && item.endsWith('-buy-sui')), false)
         assert.equal((('blockers' in result ? result.blockers : []) ?? []).some(b => b.includes('mismatch')), false)
     })
 }

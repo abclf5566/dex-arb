@@ -1,7 +1,7 @@
+import { gate } from './asyncGate.ts'
+import { withTempDir } from './tempDir.ts'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { runLocal } from './runLocal.ts'
 import test, { type TestContext } from 'node:test'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
@@ -20,12 +20,6 @@ const targets = [KUCOIN_SUI_TARGETS[0], KUCOIN_SUI_TARGETS[3]]
 const [first, second] = targets
 type Row = { event: string } & Record<string, unknown>
 
-function gate() {
-    let open!: () => void
-    const pending = new Promise<void>(resolve => { open = resolve })
-    return { open, pending }
-}
-
 function market(paused = new Set<string>()) {
     return {
         fetchKucoinCurrencySui: async (symbol: string) => ({
@@ -42,8 +36,7 @@ function market(paused = new Set<string>()) {
 }
 
 function fixture(t: TestContext) {
-    const dir = mkdtempSync(tmpdir() + '/r1-watch-')
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = withTempDir('r1-watch-', t)
     const options: WatchOptions = {
         ledgerPath: dir + '/rows', maxTicks: 1, paths: [1], usd: 50, minEdgeBps: 50, maxSlippageBps: 50,
         live: false, disableCircuitBreaker: false, streamDispatch: true, tickTimeoutMs: 100
@@ -223,15 +216,10 @@ test('both CLI parsers accept stream dispatch at 300–500 ms and reject waits o
         } else await assert.rejects(runCli(args, deps), /invalid_coordinator_wait/)
 
         // Exercise watch.ts main as well. Stop valid parses at interval validation, before any ledger or network access.
-        const stderr = options.ledgerPath + '.stderr'
-        const fd = openSync(stderr, 'w')
         const argv = ['scripts/watch.ts', ...flags, '--dry-run', '--usd', '50', '--interval-sec', '1']
-        try {
-            const child = spawnSync(process.execPath, argv, { stdio: ['ignore', 'ignore', fd] })
-            assert.ifError(child.error)
-            assert.equal(child.status, valid ? 2 : 1, readFileSync(stderr, 'utf8'))
-        } finally { closeSync(fd) }
-        const row = JSON.parse(readFileSync(stderr, 'utf8').split('\n').find(line => line.startsWith('{'))!)
+        const { status, stderr } = runLocal(process.execPath, argv)
+        assert.equal(status, valid ? 2 : 1, stderr)
+        const row = JSON.parse(stderr.split('\n').find(line => line.startsWith('{'))!)
         assert.equal(row.event, valid ? 'corridor_paused' : 'watch_rejected')
         assert.equal(row.reason, valid ? 'invalid_interval' : 'invalid_coordinator_wait')
     }

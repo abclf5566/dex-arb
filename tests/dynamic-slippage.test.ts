@@ -1,24 +1,13 @@
+import { makeNavxMarket } from './navxFixture.ts'
+import { withTempDir } from './tempDir.ts'
 import { withSuiReplenishMarket } from './suiLoopFixture.ts'
 import {dryPaths} from './dryPaths.ts'
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import * as exec from '../src/execution/corridor/index.ts';
-import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts';
+import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts';
 const defaults = exec.DEFAULT_KUCOIN_SUI_EXEC_CONFIG;
-const request = { symbol: 'NAVX', usd: 20, dryRun: false, tradeId: 'test' };
-const target = KUCOIN_SUI_TARGETS[0];
-const chain = {
-    chainId: 'sui', contractAddress: target.coinType, isDepositEnabled: true, isWithdrawEnabled: true, withdrawalMinFee: '59.459', withdrawalMinSize: '118.918'
-};
-const publicClients = {
-    fetchKucoinCurrencySui: async () => chain,
-    fetchKucoinSymbol: async () => ({ enableTrading: true, feeCategory: 1, baseIncrement: '0.000001' }),
-    fetchKucoinMidPrice: async () => 2,
-    fetchKucoinOrderbook: async () => ({ asks: [[.01, 1000], [.010243, 100000]], bids: [[.0099, 100000]] }),
-    fetchAftermathQuote: async (input: string) => ({ coinOutRaw: input === SUI_TOKEN.coinType ? 2200000000000n : 10360900000n, protocols: ['Cetus'] })
-};
+const { request, target, publicClients } = makeNavxMarket({ asks: [[.01, 1000], [.010243, 100000]], output: 10360900000n })
 import {computeDynamicSlippage as compute, formatExecutionDiagnostics, parseExecutionDiagnostics}
     from '../src/core/dynamicSlippage.ts'
 
@@ -77,7 +66,7 @@ test('live mocks observe IOC and DEX bounds',async()=>{
     const p=await verify()
     let price=0, reads=0, moved=false
     const swaps:exec.Swap[]=[]
-    const ledgerPath=mkdtempSync(tmpdir()+'/dynamic-')+'/test.jsonl'
+    const ledgerPath=withTempDir('dynamic-')+'/test.jsonl'
     await exec.executePath1(request,{
         testPolicy:{...exec.loadPolicy(dryPaths()),enabled:true},
         config:{ledgerPath,liveTradingEnabled:true}, intervalMs:0, timeoutMs:500, publicClients,
@@ -107,7 +96,7 @@ test('watch reports rejection context',async()=>{
     const logs:string[]=[]
     const d={edgeBps:34,slippageBps:120,effectiveSlippageBps:132.25}
     assert.equal(parseExecutionDiagnostics(formatExecutionDiagnostics({...d,edgeBps:NaN})).edgeBps,null)
-    await exec.runWatchLoop({ledgerPath:mkdtempSync(tmpdir()+'/watch-')+'/ledger',maxTicks:1,paths:[1],usd:20,
+    await exec.runWatchLoop({ledgerPath:withTempDir('watch-')+'/ledger',maxTicks:1,paths:[1],usd:20,
         minEdgeBps:50,maxSlippageBps:50,live:false,disableCircuitBreaker:false},{
         discoverTargets:async()=>[target],publicClients,loadPolicy:()=>exec.loadPolicy(dryPaths()),
         executePath1:async()=>{throw Error('edge_or_slippage'+formatExecutionDiagnostics(d))},log:s=>logs.push(s)

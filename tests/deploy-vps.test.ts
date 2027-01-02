@@ -1,42 +1,31 @@
+import { runLocal } from './runLocal.ts'
+import { withTempDir } from './tempDir.ts'
 import test, {type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
-import {execFileSync, spawnSync} from 'node:child_process'
+import {execFileSync} from 'node:child_process'
 import {
-    closeSync, openSync, lstatSync, chmodSync, renameSync, existsSync, mkdirSync, readlinkSync, realpathSync,
-    symlinkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync
+    lstatSync, chmodSync, renameSync, existsSync, mkdirSync, readlinkSync, realpathSync,
+    symlinkSync, readFileSync, rmSync, statSync, writeFileSync
 } from 'node:fs'
 import {dirname, join, resolve} from 'node:path'
-import {tmpdir} from 'node:os'
 import {systemIo, type Io} from '../src/ops/deployHost.ts'
 import {inspect} from '../src/ops/deployInspect.ts'
 import {remoteDeploy} from '../src/ops/deployRemote.ts'
 
 test('executor rejects invalid flags through current and direct paths',t=>{
-    const cwd=mkdtempSync(join(tmpdir(),'executor-'))
-    t.after(()=>rmSync(cwd,{recursive:true,force:true}))
+    const cwd=withTempDir('executor-', t)
     const current=join(cwd,'current')
     symlinkSync(resolve('.'),current,'dir')
     for(const root of [current,resolve('.')]){
         const script=join(root,'scripts/exec-kucoin-sui.ts')
-        // Keep stdout readable even in sandboxes where Node cannot identify a child process pipe.
-        const output=join(cwd,'stdout')
-        const fd=openSync(output,'w')
-        try {
-            const result=spawnSync(process.execPath,[script,'--bogus-flag'],{
-                cwd,stdio:['ignore',fd,'pipe'],encoding:'utf8',env:{PATH:process.env.PATH,HOME:cwd}
-            })
-            assert.ifError(result.error)
-            assert.equal(result.status,1,script+' '+result.stderr)
-            assert.match(readFileSync(output,'utf8'),/"state":"aborted"/,result.stderr)
-        } finally {
-            closeSync(fd)
-        }
+        const result=runLocal(process.execPath,[script,'--bogus-flag'],{cwd,env:{PATH:process.env.PATH,HOME:cwd}})
+        assert.equal(result.status,1,script+' '+result.stderr)
+        assert.match(result.stdout,/"state":"aborted"/,result.stderr)
     }
 })
 
 function repo(t:TestContext) {
-    const cwd=realpathSync(mkdtempSync(join(tmpdir(),'deploy-')))
-    t.after(()=>rmSync(cwd,{recursive:true,force:true}))
+    const cwd=realpathSync(withTempDir('deploy-', t))
     const options={cwd,stdio:['ignore','pipe','pipe'] as ['ignore','pipe','pipe'],encoding:'utf8' as const,
         env:{PATH:cwd+':'+dirname(process.execPath)+':/usr/bin:/bin',HOME:cwd,GIT_CONFIG_NOSYSTEM:'1',IDLE_TIMEOUT_SEC:'0',VERIFY_TIMEOUT_SEC:'0',EXPECTED_SCANNED:'x-sui=5'}}
     const git=(...args:string[])=>execFileSync('/usr/bin/git',args,options).trim()
@@ -53,7 +42,7 @@ function repo(t:TestContext) {
     put('git','#!/bin/sh\n[ "$1" != archive ] || echo archive >> calls\nexec /usr/bin/git "$@"')
     put('ssh','#!/bin/sh\nprintf "%s\\n" "$@" >> calls\ncat >/dev/null\n/bin/sh -n -c "$2"')
     put('npm','#!/bin/sh\necho "$*" >> "$HOME/checks"\n[ ! -e "$HOME/fail" ] || exit 1\n[ "$2" != rollout ] || echo {} > "$6"')
-    const run=(...args:string[])=>spawnSync(resolve('scripts/deploy-vps.sh'),args,options)
+    const run=(...args:string[])=>runLocal(resolve('scripts/deploy-vps.sh'),args,options)
     return {git,put,log,run,cwd,options}
 }
 
@@ -183,8 +172,8 @@ function host(t:TestContext){
     put('app/releases/aaaaaaa/package-lock.json','{}')
     mkdirSync(join(old,'node_modules'))
     const tree=join(cwd,'src-tree')
-    execFileSync('tar',['-czf',join(bundle,'release.tgz'),'-C',tree,'.'])
-    writeFileSync(join(bundle,'manifest.sha256'),execFileSync('bash',['-c','find . -type f -print0 | xargs -0 sha256sum'],{cwd:tree}))
+    execFileSync('tar',['-czf',join(bundle,'release.tgz'),'-C',tree,'.'],{stdio:'ignore'})
+    writeFileSync(join(bundle,'manifest.sha256'),execFileSync('bash',['-c','find . -type f -print0 | xargs -0 sha256sum'],{cwd:tree,stdio:['ignore','pipe','pipe']}))
     writeFileSync(join(bundle,'sha'),sha+'\n')
     writeFileSync(join(bundle,'CHECK_PROOF.json'),JSON.stringify({sha,passed:true}))
     writeFileSync(join(bundle,'expected-scanned.json'),JSON.stringify({'x-sui':5}))

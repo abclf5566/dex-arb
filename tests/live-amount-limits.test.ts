@@ -1,9 +1,8 @@
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { withTempDir } from './tempDir.ts'
 import type { LedgerRecord } from '../src/execution/corridor/types.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { fixture, request } from './engineFixture.ts'
 import { dryPaths } from './dryPaths.ts'
 import { isolatedRollout } from './rolloutFixture.ts'
@@ -71,10 +70,9 @@ test('live trades above the 100 USDT hard cap remain blocked before any funds mo
     }
     const cwd = process.cwd()
     const { f } = setup(t, 1)
-    const dir = mkdtempSync(join(tmpdir(), 'upgrade-'))
+    const dir = withTempDir('upgrade-', t)
     const old = process.env.ARB_TOTAL_USD_CENTS
     delete process.env.ARB_TOTAL_USD_CENTS
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
     process.chdir(dir)
     try {
         isolatedRollout(t)

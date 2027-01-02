@@ -1,9 +1,9 @@
+import { inTempDir } from './tempDir.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import fs, { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { isolatedRollout } from './rolloutFixture.ts'
 import { watchArgs } from '../scripts/watch.ts'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
@@ -18,15 +18,12 @@ const ledger = ledgerFor(primary)
 const args = ['--usd','10','--live','--confirm-live','--paths','1,2','--proxy','direct','--return-sui-to-cex']
 const policy = { enabled: true, owner: defaults.whitelistedSuiAddress, reserve: 500000000n }
 function isolate(t: TestContext) {
-    const cwd = process.cwd(), dir = mkdtempSync(join(tmpdir(), 'upgrade-'))
+    inTempDir(t, 'upgrade-')
     const oldTotal = process.env.ARB_TOTAL_USD_CENTS
     t.after(() => {
-        process.chdir(cwd)
         if (oldTotal === undefined) delete process.env.ARB_TOTAL_USD_CENTS
         else process.env.ARB_TOTAL_USD_CENTS = oldTotal
-        rmSync(dir, { recursive: true, force: true })
     })
-    process.chdir(dir)
     delete process.env.ARB_TOTAL_USD_CENTS
 }
 

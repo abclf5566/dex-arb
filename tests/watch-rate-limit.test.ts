@@ -1,7 +1,6 @@
+import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { runWatchLoop, type WatchDeps, type WatchOptions } from '../src/execution/corridor/index.ts'
 import { coordinator } from '../src/execution/corridor/coordinator.ts'
 import { scan } from '../src/execution/corridor/watchScanner.ts'
@@ -14,7 +13,7 @@ const record = { tradeId: 'test', symbol: 'X', usd: 10, dryRun: true, at: Date.n
 
 function fixture() {
     const logs: string[] = [], counts = { book: 0, meta: 0, mid: 0 }
-    const o: WatchOptions = { ledgerPath: mkdtempSync(tmpdir() + '/watch-rl-') + '/ledger', maxTicks: 4, paths: [1], usd: 100,
+    const o: WatchOptions = { ledgerPath: withTempDir('watch-rl-') + '/ledger', maxTicks: 4, paths: [1], usd: 100,
         minEdgeBps: 50, maxSlippageBps: 50, live: false, disableCircuitBreaker: true, cooldownSec: 0 }
     const d: WatchDeps = {
         discoverTargets: async () => targets,

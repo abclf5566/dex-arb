@@ -1,6 +1,6 @@
+import { withTempDir } from './tempDir.ts'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, statSync, utimesSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { statSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import test, { type TestContext } from 'node:test'
@@ -85,8 +85,7 @@ for (const path of [1, 2] as const) {
 }
 
 test('execution path lock keeps renewing its 60 s lease while a long poll waits', async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'lock-renew-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = withTempDir('lock-renew-', t)
     const lockPath = join(dir, 'trades.jsonl.path1.lock')
     const lock = acquirePathLock(lockPath)
     try {

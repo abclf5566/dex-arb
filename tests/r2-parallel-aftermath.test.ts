@@ -1,6 +1,5 @@
+import { withTempDir } from './tempDir.ts'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import test, { type TestContext } from 'node:test'
 import { runCli, streamLimits } from '../scripts/exec-kucoin-sui.ts'
 import { watchArgs } from '../scripts/watch.ts'
@@ -200,8 +199,7 @@ test('both parent cancellation and the quote deadline abort the signal seen by f
 })
 
 function options(t: TestContext): WatchOptions {
-    const dir = mkdtempSync(tmpdir() + '/r2-watch-')
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = withTempDir('r2-watch-', t)
     return {
         ledgerPath: dir + '/rows', live: false, disableCircuitBreaker: false, maxTicks: 1,
         paths: [1, 2], usd: 50, minEdgeBps: 50, maxSlippageBps: 50

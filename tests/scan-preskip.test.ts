@@ -1,6 +1,6 @@
+import { makeTempDir } from './tempDir.ts'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { rmSync } from 'node:fs'
 import test, { after, before } from 'node:test'
 import { loadRecords } from '../src/core/ledger.ts'
 import { scan, type ScanReport } from '../src/execution/corridor/watchScanner.ts'
@@ -14,7 +14,7 @@ const wallet = (balanceMist: bigint) => ({ balanceMist, reserveMist, readAt: 0 }
 
 // Isolate the default relative ledger so an accidental transition is observable.
 const cwd = process.cwd()
-const dir = mkdtempSync(tmpdir() + '/scan-preskip-')
+const dir = makeTempDir('scan-preskip-')
 before(() => process.chdir(dir))
 after(() => {
     process.chdir(cwd)

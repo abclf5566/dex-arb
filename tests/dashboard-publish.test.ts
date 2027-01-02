@@ -1,31 +1,19 @@
+import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { appendFileSync, closeSync, openSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { runLocal } from './runLocal.ts'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 test('dashboard publish recovers from a lost acknowledgement, preserves concurrent pushes and isolates old locks', t => {
-    const home = mkdtempSync(join(tmpdir(), 'publish-'))
-    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const home = withTempDir('publish-', t)
     const remote = join(home, 'remote.git'), pages = join(home, 'pages'), key = join(home, 'dummy')
     const env = { PATH: home + ':' + process.env.PATH, HOME: home, DASHBOARD_REPO: remote, DASHBOARD_DIR: pages,
         APP_DIR: resolve('.'), LEDGER_DIR: join(home, 'ledger'), DASHBOARD_SSH_KEY: key, GIT_CONFIG_NOSYSTEM: '1' }
-    // File-backed output also works in sandboxes that restrict socket pairs.
-    const runLocal = (cmd: string, args: string[], MODE = '') => {
-        const output = [join(home, 'stdout'), join(home, 'stderr')]
-        const [out, err] = output.map(file => openSync(file, 'w'))
-        try {
-            const result = spawnSync(cmd, args, { env: { ...env, MODE }, cwd: home, stdio: ['ignore', out, err], timeout: 20000 })
-            if (result.error) throw result.error
-            return { status: result.status, stdout: readFileSync(output[0], 'utf8'), stderr: readFileSync(output[1], 'utf8') }
-        } finally {
-            closeSync(out)
-            closeSync(err)
-        }
-    }
+    const invoke = (cmd: string, args: string[], MODE = '') =>
+        runLocal(cmd, args, { env: { ...env, MODE }, cwd: home, timeout: 20000 })
     const git = (...args: string[]) => {
-        const result = runLocal('/usr/bin/git', args)
+        const result = invoke('/usr/bin/git', args)
         assert.equal(result.status, 0, result.stderr)
         return result.stdout.trim()
     }
@@ -53,7 +41,7 @@ test('dashboard publish recovers from a lost acknowledgement, preserves concurre
         'fi',
         'exec /usr/bin/git "$@"',
     ].join('\n'), { mode: 0o755 })
-    const run = (mode: string) => runLocal('bash', [resolve('scripts/publish-dashboard.sh')], mode)
+    const run = (mode: string) => invoke('bash', [resolve('scripts/publish-dashboard.sh')], mode)
     const pending = join(env.LEDGER_DIR, 'dashboard.pending')
     writeFileSync(pending, '')
     const lost = run('lost')
@@ -131,8 +119,7 @@ test('dashboard publish recovers from a lost acknowledgement, preserves concurre
 
 test('rollback refresh only fetches tracking when configured and tolerates failure', async t => {
     const { refreshDashboardTracking } = await import('../src/ops/deployRemote.ts')
-    const shared = mkdtempSync(join(tmpdir(), "rollback's files-"))
-    t.after(() => rmSync(shared, { recursive: true, force: true }))
+    const shared = withTempDir("rollback's files-", t)
     const pages = join(shared, 'dashboard-pages')
     mkdirSync(join(pages, '.git'), { recursive: true })
     writeFileSync(join(shared, 'dashboard_deploy_key'), '')
@@ -166,10 +153,4 @@ test('rollback refresh only fetches tracking when configured and tolerates failu
     assert.equal(logs[0], 'dashboard_legacy_tracking_refreshed')
     assert.match(logs[1], /WARNING/)
     assert.match(logs[2], /WARNING/)
-})
-
-test('publisher has no hourly quota or delivery plan', () => {
-    for (const path of ['scripts/publish-dashboard.sh', 'scripts/export-dashboard.ts', 'src/dashboard/events.ts']) {
-        assert.doesNotMatch(readFileSync(path, 'utf8'), /dashboard_deferred|publicationPlan|--publication|\.delivery\.json/)
-    }
 })

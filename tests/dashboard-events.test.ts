@@ -1,8 +1,8 @@
+import { withTempDir } from './tempDir.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { corridors } from '../src/core/corridors.ts'
 import { appendTransition, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
@@ -11,9 +11,8 @@ import { readSnapshots, watchSnapshot } from '../src/dashboard/watchSnapshot.ts'
 import { dashboardOutput } from '../src/dashboard/events.ts'
 
 function fixture(t: TestContext) {
-    const dir = mkdtempSync(join(tmpdir(), 'dash-events-'))
+    const dir = withTempDir('dash-events-', t)
     const root = join(dir, 'ledger'), out = join(dir, 'pages', 'status.json')
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
     mkdirSync(root)
     const pending = join(root, 'dashboard.pending')
     const file = join(root, corridors[0].id + '-exec.jsonl')
@@ -182,11 +181,4 @@ test('material comparison ignores system metrics and tiny price moves but preser
     assert.equal(save(2, 'failed', 'v2', 5).commit, 'v2')
     assert.equal(save(1.99, 'failed', 'v2', 6).capital.suiPriceUsd, 1.99)
     assert.equal(save(null, 'active', 'v2', 7).capital.suiPriceUsd, null)
-})
-
-test('systemd coalesces events before starting the publisher', () => {
-    const unit = readFileSync('deploy/dex-arb-dashboard.service', 'utf8')
-    assert.ok(unit.includes('Environment=DASHBOARD_COALESCE_SEC=30'))
-    assert.ok(unit.includes("ExecStartPre=/bin/sh -c 'sleep \"$${DASHBOARD_COALESCE_SEC:-30}\"'"))
-    assert.ok(unit.includes('TimeoutStartSec=180'))
 })

@@ -1,62 +1,35 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify,
-    type Dependencies, type Swap } from '../src/execution/corridor/index.ts'
+    type Dependencies } from '../src/execution/corridor/index.ts'
 import { POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS, unwindFloor, unwindSwap } from '../src/execution/corridor/unwindSlippage.ts'
 import { fixture, first, second, sui, address, owner } from './closedLoopFixture.ts'
 
-const entryOut = 3_056_950_444n
-const planAmount = 1_998_000_000n
+import { entryOut, planAmount, makeUnwind, drift, route } from './unwindFixture.ts'
 const atomic = { ...first, returnSuiToCex: true }
-const drift = (bps: number) => entryOut * BigInt(10000 - bps) / 10000n
-const route = (out: bigint) => ({ coinOut: { amount: out + 'n' }, tag: 'fresh-' + out })
-
-// Path 1 fixture whose Aftermath quote turns into a drifted fresh quote once the withdrawal lands on Sui.
 function setup(t: TestContext, driftBps: number, sellBidAfterCredit?: number) {
-    const f = fixture(t, entryOut, '3.05695044', 0.7)
+    const f = makeUnwind(t, {
+        driftBps,
+        onSwap(i) {
+            const out = BigInt(String((i.completeRoute as { coinOut?: { amount?: string } })?.coinOut?.amount ?? entryOut).replace(/n$/, ''))
+            if (out < i.minOutRaw) throw Error('slippage_exceeded')
+        },
+    })
     const api = f.deps.publicClients
-    const quote = api.fetchAftermathQuote
-    let freshCalls = 0
-    api.fetchAftermathQuote = (async (...args: [string, string, bigint]) => {
-        if (args[1] !== sui || !f.events.includes('withdraw')) return (quote as (...a: unknown[]) => ReturnType<typeof quote>)(...args)
-        freshCalls++
-        const out = drift(driftBps) * args[2] / planAmount
-        return { coinOutRaw: out, protocols: ['Cetus'], completeRoute: route(out) }
-    }) as unknown as typeof api.fetchAftermathQuote
     const book = api.fetchKucoinOrderbook
     api.fetchKucoinOrderbook = async (s?: string) => s === 'SUI-USDT' && sellBidAfterCredit !== undefined &&
         loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited')
         ? { bids: [[sellBidAfterCredit, 100]], asks: [[sellBidAfterCredit + 0.01, 100]] } : book(s)
-    // Mirror suiPtbBuilder.trade(): the route quote must cover minOutRaw, and the simulated output follows the fresh quote.
-    const build = f.adapter.build
-    const intents: Swap[] = []
-    f.adapter.build = async i => {
-        intents.push(i)
-        const out = BigInt(String((i.completeRoute as { coinOut?: { amount?: string } })?.coinOut?.amount ?? entryOut).replace(/n$/, ''))
-        if (i.kind === 'swap' && out < i.minOutRaw) throw Error('slippage_exceeded')
-        return build(i)
-    }
-    const driftOutput = (e: Awaited<ReturnType<typeof f.adapter.simulateTransaction>>) => {
-        const i = intents.at(-1)!
-        const rt = i.completeRoute as { tag?: string } | undefined
-        if (i.kind !== 'swap' || !rt?.tag) return e
-        const out = BigInt(rt.tag.slice(6))
-        return { ...e, balanceChanges: e.balanceChanges.map(c => c.coinType === sui && c.owner === i.recipient && c.amount > 0n ? { ...c, amount: out } : c) }
-    }
-    const simulate = f.adapter.simulateTransaction
-    f.adapter.simulateTransaction = async b => driftOutput(await simulate(b))
-    const sign = f.adapter.signAndExecute
-    f.adapter.signAndExecute = async b => driftOutput(await sign(b))
     const deposits = f.kucoin.listDeposits
     f.kucoin.listDeposits = async c => {
         const list = await deposits(c)
-        const last = intents.filter(i => i.kind === 'swap').at(-1)?.completeRoute as { tag?: string } | undefined
+        const last = f.intents.filter(i => i.kind === 'swap').at(-1)?.completeRoute as { tag?: string } | undefined
         if (c !== 'SUI' || !last?.tag) return list
         const credit = (BigInt(last.tag.slice(6)) / 10n * 10n)
         return { items: list.items.map(x => ({ ...x, amount: (Number(credit) / 1e9).toFixed(8) })) }
     }
     const sells = () => [...f.orders.values()].filter(x => x.side === 'sell')
-    return { ...f, intents, sells, freshCalls: () => freshCalls }
+    return { ...f, sells }
 }
 
 test('pre-entry Path 1 below minEdgeBps is still rejected before any funding', async t => {

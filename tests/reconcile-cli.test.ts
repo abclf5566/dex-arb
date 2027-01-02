@@ -1,7 +1,7 @@
+import { withTempDir } from './tempDir.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
 import { acquirePathLock } from '../src/core/concurrency.ts'
@@ -55,8 +55,7 @@ const order = (id: string, clientOid: string, side: string, dealSize: string, de
     symbol = 'TURBOS-USDT'): Order => ({ id, clientOid, side, dealSize, dealFunds, fee, feeCurrency, symbol, isActive: false })
 
 function setup(t: TestContext, id: string) {
-    const dir = mkdtempSync(join(tmpdir(), 'reconcile-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = withTempDir('reconcile-', t)
     const { events, ...base } = incidents[id]
     const file = join(dir, base.corridorId + '-exec.jsonl')
     writeFileSync(file, events.map(e => JSON.stringify({ ...e, ...base, tradeId: id, symbol: 'TURBOS', dryRun: false, assetId: TURBOS }) + '\n').join(''))

@@ -1,8 +1,8 @@
+import { makeTempDir, withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { closeSync,mkdtempSync,openSync,readFileSync,rmSync,writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { closeSync,openSync,readFileSync,rmSync,writeFileSync } from 'node:fs'
 import { setImmediate as nextBatch } from 'node:timers/promises'
 import { primary,corridorFor } from '../src/adapters/index.ts'
 import { latencyLogger,latencyTick } from '../src/core/latencyLog.ts'
@@ -50,7 +50,7 @@ test('concurrent request counters preserve fetch promise and errors',async t=>{
 })
 
 async function run(routed:boolean,blocked:boolean,enabled:boolean) {
-    const dir=mkdtempSync(tmpdir()+'/r0-')
+    const dir=makeTempDir('r0-')
     const lines:string[]=[], calls:string[]=[]
     const router=routed?coordinator(2):undefined
     const profiles=routed?[primary,corridorFor('gate')]:[primary]
@@ -141,8 +141,7 @@ test('report filters prefixed input, aggregates and uses lower percentiles',t=>{
             {...base,event:'latency_requote',result:i?'passed':'blocked',quotedAt:100,plannedAt:i?100+i:null}
         ].map(row=>'journal[1] '+JSON.stringify(row))
     }).join('\n')
-    const dir=mkdtempSync(tmpdir()+'/latency-report-')
-    t.after(()=>rmSync(dir,{recursive:true,force:true}))
+    const dir=withTempDir('latency-report-', t)
     writeFileSync(dir+'/input',input)
     const stdin=openSync(dir+'/input','r'), stdout=openSync(dir+'/output','w')
     try {
@@ -166,7 +165,7 @@ test('report filters prefixed input, aggregates and uses lower percentiles',t=>{
 })
 
 test('tick deadline emits timeout even without a completed scan',async()=>{
-    const dir=mkdtempSync(tmpdir()+'/deadline-')
+    const dir=makeTempDir('deadline-')
     const lines:string[]=[]
     try {
         await runWatchLoop({usd:50,minEdgeBps:50,maxSlippageBps:50,live:false,disableCircuitBreaker:false,

@@ -1,7 +1,7 @@
+import { inTempDir } from './tempDir.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
@@ -30,10 +30,7 @@ const output = 48_123_000_000n
 const args = ['--exit-path1-trade-id', id, '--venue', 'gate', '--proxy', 'direct']
 
 function fixture(t: TestContext, patch: Partial<LedgerRecord> = {}) {
-    const cwd = process.cwd()
-    const dir = mkdtempSync(join(tmpdir(), 'path1-exit-'))
-    process.chdir(dir)
-    t.after(() => { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }) })
+    inTempDir(t, 'path1-exit-')
     const file = ledgerFor(corridor)
     const row: LedgerRecord = {
         tradeId: id, corridorId: corridor.id, assetId: token.coinType, path: 1, symbol: token.symbol, usd: 100,

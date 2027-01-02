@@ -1,9 +1,9 @@
-import {mkdtempSync,writeFileSync} from 'node:fs'
-import {tmpdir} from 'node:os'
+import { withTempDir } from './tempDir.ts'
+import {writeFileSync} from 'node:fs'
 import {DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults} from '../src/execution/corridor/riskGuard.ts'
 
 export function dryPaths(){
-    const dir=mkdtempSync(tmpdir()+'/dry-')
+    const dir=withTempDir('dry-')
     function fixture(name:string, fields = {}){
         const dest=dir+'/'+name+'.json'
         writeFileSync(dest,JSON.stringify({mode:'dry_run',liveTradingEnabled:false,...fields}))

@@ -1,7 +1,6 @@
+import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import {
   DEFAULT_SIZING_CONFIG,
   fillableDepthUsd,
@@ -283,7 +282,7 @@ test('runWatchLoop dispatches stepped-down optimal size and logs bestUsd + depth
   const logs: string[] = []
   const dispatched: number[] = []
   const o: WatchOptions = {
-    ledgerPath: mkdtempSync(tmpdir() + '/watch-sizing-') + '/ledger',
+    ledgerPath: withTempDir('watch-sizing-') + '/ledger',
     maxTicks: 1,
     paths: [1],
     usd: 100,

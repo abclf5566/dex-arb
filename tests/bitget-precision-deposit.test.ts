@@ -1,27 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bitgetApi } from '../src/cex/bitgetApi.ts'
-import { bitget } from '../src/cex/bitget.ts'
-import { corridorFor } from '../src/adapters/index.ts'
+import { makeBitget, makeBitgetDefaults, ok } from './bitgetFixture.ts'
 
-const fake = { apiKey: 'bitget-test-key', apiSecret: 'bitget-test-secret', passphrase: 'bitget-test-pass' }
-const owner = '0x' + '2b'.repeat(32)
-const depositAddr = '0x' + '3c'.repeat(32)
-const noDelay = { sleep: async () => {}, random: () => 0 }
-const ok = (data: unknown) => ({ status: 200, headers: {}, body: JSON.stringify({ code: '00000', msg: 'success', data }) })
-const settings = { accountMode: 'unified', assetMode: 'multi_assets', holdMode: 'hedge_mode', accountLevel: 'basic' }
-const instrument = {
-    symbol: 'DEEPUSDT', category: 'SPOT', baseCoin: 'DEEP', quoteCoin: 'USDT', status: 'online',
-    pricePrecision: '5', quantityPrecision: '2', quotePrecision: '4', minOrderAmount: '1',
-}
+const { depositAddr } = makeBitgetDefaults()
 
 test('Bitget private orders load market precision without a prior loadMarkets or a temporary precision patch', async () => {
     const bodies: Record<string, unknown>[] = []
-    const transport = async (_method: string, path: string, _h: Record<string, string>, body: string) => {
-        if (path.includes('/api/v3/account/settings')) return ok(settings)
-        if (path.includes('/api/v2/spot/public/symbols') || path.includes('/api/v3/market/instruments')) return ok([instrument])
-        if (path.includes('/margin/currencies')) return ok([])
-        if (path.includes('/api/v2/spot/public/coins')) return ok([{ coin: 'DEEP', chains: [] }, { coin: 'USDT', chains: [] }])
+    const ex = makeBitget('DEEP', async (_method: string, path: string, _h: Record<string, string>, body: string) => {
         if (path.includes('/api/v3/account/fee-rate')) return ok({ makerFeeRate: '0.001', takerFeeRate: '0.001' })
         if (path.includes('/api/v3/trade/place-order')) {
             const placed = JSON.parse(body || '{}')
@@ -37,10 +22,7 @@ test('Bitget private orders load market precision without a prior loadMarkets or
             })
         }
         throw Error('unexpected:' + path)
-    }
-    const pub = (async () => new Response(JSON.stringify({ code: '00000', data: [instrument] }))) as typeof fetch
-    const invoke = bitgetApi(true, pub, { ...noDelay, credentials: fake, transport })
-    const ex = bitget(corridorFor('bitget'), { owner, proxyUrl: 'direct', live: true, sleep: async () => {} }, invoke)
+    })
     await ex.placeOrder({ clientOid: 'mb', symbol: 'DEEP-USDT', side: 'buy', type: 'market', funds: '10.1234' })
     await ex.placeOrder({ clientOid: 'ms', symbol: 'DEEP-USDT', side: 'sell', type: 'market', size: '12.34' })
     await ex.placeOrder({
@@ -57,11 +39,7 @@ test('Bitget pending deposit is credited only with its own funding ledger row an
     const created = String(Date.now())
     let funding = '0', trade = '171.97854015', ledgerAmount: string | null = '171.97854015'
     const transfers: string[] = []
-    const transport = async (method: string, path: string) => {
-        if (path.includes('/api/v3/account/settings')) return ok(settings)
-        if (path.includes('/api/v2/spot/public/symbols') || path.includes('/api/v3/market/instruments')) return ok([instrument])
-        if (path.includes('/margin/currencies')) return ok([])
-        if (path.includes('/api/v2/spot/public/coins')) return ok([{ coin: 'AIA', chains: [] }, { coin: 'USDT', chains: [] }])
+    const ex = makeBitget('AIA', async (method: string, path: string) => {
         if (path.includes('/api/v3/account/funding-assets'))
             return ok([{ coin: 'AIA', available: funding, frozen: '0', balance: funding }])
         if (path.includes('/api/v3/account/assets'))
@@ -82,10 +60,7 @@ test('Bitget pending deposit is credited only with its own funding ledger row an
             return ok({ transferId: 'tr-1' })
         }
         throw Error('unexpected:' + method + ' ' + path)
-    }
-    const pub = (async () => new Response(JSON.stringify({ code: '00000', data: [instrument] }))) as typeof fetch
-    const invoke = bitgetApi(true, pub, { ...noDelay, credentials: fake, transport })
-    const ex = bitget(corridorFor('bitget'), { owner, proxyUrl: 'direct', live: true, sleep: async () => {} }, invoke)
+    })
     const credited = (await ex.listDeposits('AIA')).items
     assert.equal(credited[0].status, 'SUCCESS')
     assert.equal(credited[0].amount, '171.97854015')

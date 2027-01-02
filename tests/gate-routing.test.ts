@@ -176,29 +176,19 @@ test('withdrawal suspension after lookup prevents the first order',async t=>{
     assert.equal(result.reason,'token_transfer_disabled')
     assert.equal(f.orders.size,0)
 })
-test('native withdrawal suspension during simulation prevents the DEX signature',async t=>{
-    const f=fixture(t)
-    const network=f.deps.publicClients.fetchKucoinCurrencySui
-    const simulate=f.adapter.simulateTransaction
-    let closed=false
-    f.adapter.simulateTransaction=async bytes=>{closed=true;return simulate(bytes)}
-    const api:NonNullable<Dependencies['publicClients']>=f.deps.publicClients
-    api.fetchKucoinCurrencySui=async s=>({...await network(s),isWithdrawEnabled:s!=='SUI'||!closed})
-    const result=await executePath2(second,f.deps)
-    assert.equal(result.reason,'sui_withdraw_disabled')
-    assert.ok(!f.events.includes('p2'))
-})
-
-test('token deposit closes during simulation, so Path B never signs',async t=>{
-    const f=fixture(t)
-    const network=f.deps.publicClients.fetchKucoinCurrencySui
-    const simulate=f.adapter.simulateTransaction
-    let closed=false
-    f.adapter.simulateTransaction=async bytes=>{closed=true;return simulate(bytes)}
-    const api:NonNullable<Dependencies['publicClients']>=f.deps.publicClients
-    api.fetchKucoinCurrencySui=async s=>({...await network(s),isDepositEnabled:s==='SUI'||!closed})
-    const result=await executePath2(second,f.deps)
-    assert.equal(result.reason,'token_transfer_disabled')
+for (const [title, native, reason] of [
+    ['native withdrawal suspension during simulation prevents the DEX signature', true, 'sui_withdraw_disabled'],
+    ['token deposit closes during simulation, so Path B never signs', false, 'token_transfer_disabled'],
+] as const) test(title, async t => {
+    const f = fixture(t)
+    const api: NonNullable<Dependencies['publicClients']> = f.deps.publicClients
+    const network = f.deps.publicClients.fetchKucoinCurrencySui
+    const simulate = f.adapter.simulateTransaction
+    let closed = false
+    f.adapter.simulateTransaction = async bytes => { closed = true; return simulate(bytes) }
+    api.fetchKucoinCurrencySui = async s => ({ ...await network(s), ...(native
+        ? { isWithdrawEnabled: s !== 'SUI' || !closed } : { isDepositEnabled: s === 'SUI' || !closed }) })
+    assert.equal((await executePath2(second, f.deps)).reason, reason)
     assert.ok(!f.events.includes('p2'))
 })
 test('withdrawal closure after buy preserves reconciliation without resubmission',async t=>{
@@ -271,16 +261,17 @@ test('Gate deposit address waits for first-time async generation, bounded and fa
     assert.equal(await ok.result,address)
     assert.equal(ok.calls(),3)
     assert.deepEqual(ok.waits,[1500,1500])
-    const stuck=await run([pending])
-    await assert.rejects(stuck.result,/deposit_address_missing/)
-    assert.equal(stuck.calls(),5)
-    assert.equal(stuck.waits.length,4)
-    const emptyReady=await run([{...ready,multichain_addresses:[{chain:'SUI',address:'',obtain_failed:0}]}])
-    await assert.rejects(emptyReady.result,/invalid_deposit_address/)
-    assert.equal(emptyReady.calls(),1)
-    const other=await run([{...pending,multichain_addresses:[{chain:'SUI',address:'',obtain_failed:2}]}])
-    await assert.rejects(other.result,/deposit_address_missing/)
-    assert.equal(other.calls(),1)
+    for (const [responses, error, calls] of [
+        [[pending], /deposit_address_missing/, 5],
+        [[{...ready,multichain_addresses:[{chain:'SUI',address:'',obtain_failed:0}]}], /invalid_deposit_address/, 1],
+        [[{...pending,multichain_addresses:[{chain:'SUI',address:'',obtain_failed:2}]}], /deposit_address_missing/, 1],
+        [[pending,{...pending,currency:'DEEP'},ready], /deposit_address_missing/, 2],
+    ] as const) {
+        const r = await run([...responses])
+        await assert.rejects(r.result, error)
+        assert.equal(r.calls(), calls)
+        if (calls === 5) assert.equal(r.waits.length, 4)
+    }
     for(const bad of [
         {...pending,currency:'DEEP'},
         {...pending,multichain_addresses:[{chain:'ETH',address:'',obtain_failed:1}]},
@@ -292,9 +283,7 @@ test('Gate deposit address waits for first-time async generation, bounded and fa
         assert.equal(r.calls(),1)
         assert.equal(r.waits.length,0)
     }
-    const later=await run([pending,{...pending,currency:'DEEP'},ready])
-    await assert.rejects(later.result,/deposit_address_missing/)
-    assert.equal(later.calls(),2)
+
 })
 
 test('a winning base quote is reused and declining absolute profit stops escalation', async () => {

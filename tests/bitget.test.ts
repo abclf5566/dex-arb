@@ -1,3 +1,5 @@
+import { makeBitgetDefaults, ok } from './bitgetFixture.ts'
+import { makeSpotCase } from './spotFixture.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { hasCredentials, proxyFor } from '../src/cex/ccxtFactory.ts'
@@ -10,9 +12,7 @@ import { policyFor } from '../src/cex/registry.ts'
 import { selectWatchCorridors } from '../scripts/watch.ts'
 import { corridors } from '../src/core/corridors.ts'
 
-const fake = { apiKey: 'bitget-test-key', apiSecret: 'bitget-test-secret', passphrase: 'bitget-test-pass' }
-const owner = '0x' + '2b'.repeat(32)
-const depositAddr = '0x' + '3c'.repeat(32)
+const { fake, settings, owner, depositAddr } = makeBitgetDefaults()
 const direct = { owner, proxyUrl: 'direct', live: true }
 const profile = corridorFor('bitget')
 const cetus = '0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b::cetus::CETUS'
@@ -21,8 +21,6 @@ const chain = (over: Record<string, string> = {}) => ({
     chain: 'SUI', needTag: 'false', withdrawable: 'true', rechargeable: 'true', withdrawFee: '15.22', extraWithdrawFee: '0',
     minDepositAmount: '0.7', minWithdrawAmount: '380.5', contractAddress: cetus, withdrawMinScale: '8', ...over,
 })
-const ok = (data: unknown) => ({ status: 200, headers: {}, body: JSON.stringify({ code: '00000', msg: 'success', data }) })
-const settings = { accountMode: 'unified', assetMode: 'multi_assets', holdMode: 'hedge_mode', accountLevel: 'basic' }
 const instrument = (over: Record<string, string> = {}) => ({
     symbol: 'CETUSUSDT', category: 'SPOT', baseCoin: 'CETUS', quoteCoin: 'USDT', status: 'online',
     pricePrecision: '5', quantityPrecision: '2', quotePrecision: '7', minOrderAmount: '1', ...over,
@@ -66,9 +64,7 @@ test('Bitget preview blocks writes but allows private reads; decimal places beco
     await assert.rejects(invoke('write', api => api.createOrder('CETUS/USDT', 'market', 'buy', 1)), /bitget_private_disabled/)
     assert.equal(bitgetPair('CETUS-USDT'), 'CETUSUSDT')
     assert.throws(() => bitgetPair('CETUS_USDT'), /invalid_bitget_pair/)
-    assert.equal(stepOf('0'), '1')
-    assert.equal(stepOf('2'), '0.01')
-    assert.equal(stepOf('6'), '0.000001')
+    for (const [places, step] of [['0', '1'], ['2', '0.01'], ['6', '0.000001']]) assert.equal(stepOf(places), step)
     assert.throws(() => stepOf(''), /bitget_invalid_pair/)
     assert.throws(() => bitget(profile, direct, invoke) && bitget({ ...profile, account: 'unified' }, direct, invoke), /unsupported_account/)
 })
@@ -76,19 +72,13 @@ test('Bitget preview blocks writes but allows private reads; decimal places beco
 test('Bitget transport signs ACCESS headers with the passphrase, retries GET 429 and never retries writes', async () => {
     const sleeps: number[] = []
     const seen: Record<string, string>[] = []
-    let attempts = 0
     let assetHits = 0
-    const pub = (async (url: string) => {
-        const href = String(url)
-        if (href.includes('/coins')) return new Response(JSON.stringify({ code: '00000', data: [] }))
-        return new Response(JSON.stringify({ code: '00000', data: [] }))
-    }) as typeof fetch
+    const pub = async () => Response.json({ code: '00000', data: [] })
     const invoke = bitgetApi(true, pub, {
         ...noDelay, credentials: fake, sleep: async ms => { sleeps.push(ms) },
         transport: async (method, path, headers) => {
-            attempts++
             seen.push(headers)
-                        if (path.includes('/margin/currencies')) return ok([])
+            if (path.includes('/margin/currencies')) return ok([])
             if (path.includes('/coins')) return ok([{ coin: 'SUI', chains: [chain()] }, { coin: 'USDT', chains: [] }])
             if (path.includes('/symbols') || path.includes('/instruments')) return ok([instrument({ symbol: 'SUIUSDT', baseCoin: 'SUI' })])
             if (path.includes('/api/v3/account/settings')) return ok(settings)
@@ -122,11 +112,10 @@ test('Bitget lookup miss 25204 is verified absence evidence', async () => {
 })
 
 test('Bitget discovery keeps online USDT pairs on the SUI chain and resolves on-chain decimals', async () => {
-    const queried: string[] = []
     const request = (async (url: string, init: RequestInit) => {
         const href = String(url)
         if (href.includes('graphql') || init?.body) {
-            queried.push(JSON.parse(String(init.body)).variables.type)
+            assert.ok(JSON.parse(String(init.body)).variables.type)
             return new Response(JSON.stringify({ data: { coinMetadata: { decimals: 9 } } }))
         }
         if (href.includes('/coins')) return new Response(JSON.stringify({ code: '00000', data: [
@@ -151,7 +140,7 @@ test('Bitget adapter maps UTA precision, funding/unified accounts, transfers, ad
     const seen: { method: string; path: string; body: string }[] = []
     let depositReads = 0
     let placed: Record<string, unknown> = {}
-    const misses: [number, string][] = []
+    const spot = makeSpotCase('bitget')
     const transport = async (method: string, path: string, _h: Record<string, string>, body: string) => {
         seen.push({ method, path, body })
         if (path.includes('/api/v3/account/settings')) return ok(settings)
@@ -200,48 +189,31 @@ test('Bitget adapter maps UTA precision, funding/unified accounts, transfers, ad
         return new Response(JSON.stringify({ code: '00000', data }))
     }) as typeof fetch
     const invoke = bitgetApi(true, pub, { ...noDelay, credentials: fake, transport })
-    const ex = bitget(profile, { ...direct, sleep: async () => {}, onLookupMiss: (s, c) => misses.push([s, c]) }, invoke)
-    const rules = await ex.market('CETUS-USDT')
-    assert.equal(rules.takerFeeBps, 10)
-    assert.equal(rules.baseIncrement, '0.01')
-    assert.equal(rules.quoteIncrement, '0.0000001')
+    const ex = bitget(profile, { ...direct, ...spot.options }, invoke)
+    const { rules, net } = await spot.checkMarket(ex)
     assert.equal(rules.priceIncrement, '0.00001')
     assert.equal(rules.minFunds, '1')
     assert.equal(rules.enableTrading, true)
-    const net = await ex.network('CETUS')
     assert.equal(net?.contractAddress, cetus)
-    assert.equal(net?.withdrawalMinFee, '15.22')
     assert.equal(net?.withdrawalMinSize, '380.5')
-
-    assert.deepEqual(await ex.getAccounts('USDT'), [
-        { currency: 'USDT', type: 'main', available: '12.5', balance: '12.5' },
-        { currency: 'USDT', type: 'trade', available: '50.25', balance: '51.25' },
-    ])
     assert.deepEqual(await ex.innerTransfer({ clientOid: 't1', currency: 'USDT', from: 'main', to: 'trade', amount: '10' }), { orderId: 'tr-1' })
     const transfer = JSON.parse(seen.find(c => c.path.includes('/transfer') && c.method === 'POST')!.body)
     assert.equal(transfer.fromType, 'spot')
     assert.equal(transfer.toType, 'uta')
     assert.equal(transfer.allowBorrow, 'no')
-    assert.equal(await ex.depositAddress('CETUS', owner), depositAddr)
-
-    assert.equal(await ex.getOrderByClientOid('missing-oid', 'CETUS-USDT'), null)
-    assert.deepEqual(misses, [[400, '25204']])
+    await spot.checkLookup(ex, owner, depositAddr)
     await assert.rejects(ex.placeOrder({ clientOid: 'o0', symbol: 'CETUS-USDT', side: 'buy', type: 'market', funds: '0.5' }),
         /bitget_below_minimum/)
-    const { orderId } = await ex.placeOrder({ clientOid: 'o1', symbol: 'CETUS-USDT', side: 'buy', type: 'market', funds: '10.1234' })
-    assert.equal(orderId, 'ord-1')
+    const filled = await spot.checkBuy(ex)
     assert.equal(placed.qty, '10.1234')
     assert.equal(Object.hasOwn(placed, 'createMarketBuyOrderRequiresPrice'), false)
     assert.equal(placed.category, 'SPOT')
-    const filled = await ex.getOrder('ord-1', 'CETUS-USDT')
-    assert.equal(filled.isActive, false)
     assert.equal(filled.funds, '10.1234')
-    assert.equal(filled.fee, '0.1')
-    assert.equal(filled.feeCurrency, 'CETUS')
 
-    await assert.rejects(ex.submitWithdrawal({ currency: 'SUI', amount: '5', address: depositAddr, chain: 'sui', remark: 'r1' }),
+    const withdrawal = { currency: 'SUI', amount: '5', chain: 'sui', remark: 'r1' }
+    await assert.rejects(ex.submitWithdrawal({ ...withdrawal, address: depositAddr }),
         /invalid_destination/)
-    assert.deepEqual(await ex.submitWithdrawal({ currency: 'SUI', amount: '5', address: owner, chain: 'sui', remark: 'r1' }),
+    assert.deepEqual(await ex.submitWithdrawal({ ...withdrawal, address: owner }),
         { withdrawalId: 'wd-9' })
     const wd = JSON.parse(seen.find(c => c.method === 'POST' && c.path.includes('/withdrawal'))!.body)
     assert.equal(wd.accountType, 'funding')

@@ -1,3 +1,4 @@
+import { gate } from './asyncGate.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { setImmediate as nextTurn } from 'node:timers/promises'
@@ -5,12 +6,6 @@ import { acquireResource, reserve, reserved } from '../src/core/concurrency.ts'
 import { latencyTick } from '../src/core/latencyLog.ts'
 import type { Choice } from '../src/core/routing.ts'
 import { streamCoordinator, type StreamAssetSubmission } from '../src/execution/corridor/streamCoordinator.ts'
-
-function gate() {
-    let open!: () => void
-    const pending = new Promise<void>(resolve => { open = resolve })
-    return { open, pending }
-}
 
 function trial(venue: string, asset: string, path: 1 | 2, edge = 200): Choice {
     const usd = 25, profit = usd * edge / 10000

@@ -1,10 +1,11 @@
-import test, { type TestContext } from 'node:test'
+import { withTempDir } from './tempDir.ts'
+import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import fs, { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { runLocal } from './runLocal.ts'
+import { spawn } from 'node:child_process'
+import fs, { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { corridors } from '../src/core/corridors.ts'
 import { credentialNames } from '../src/cex/registry.ts'
@@ -12,11 +13,6 @@ import { readSnapshots, watchSnapshot } from '../src/dashboard/watchSnapshot.ts'
 import { readDashboardLedger } from '../src/dashboard/ledgerCache.ts'
 import { exportDashboard } from '../scripts/export-dashboard.ts'
 
-function temp(t: TestContext) {
-    const dir = mkdtempSync(join(tmpdir(), 'dashboard-snap-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    return dir
-}
 const [one, two] = corridors
 const tick = (started: number) => ({
     started, ready: true, durationMs: 987, scanned: 11, idle: true, trades: 0, price: 2,
@@ -28,7 +24,7 @@ const tick = (started: number) => ({
 const account = { type: 'trade' as const, currency: 'SUI', available: '1', balance: '3' }
 
 test('watch reuses scan totals including locked funds, rate-limits SUI, and refreshes after trades', async t => {
-    const dir = temp(t)
+    const dir = withTempDir('dashboard-snap-', t)
     let now = Date.now(), calls = 0, warnings = 0
     const write = watchSnapshot(dir, one, { getAccounts: async currency => {
         calls++
@@ -62,7 +58,7 @@ test('watch reuses scan totals including locked funds, rate-limits SUI, and refr
 })
 
 test('late SUI replies never overwrite a newer trade and sampling errors back off without aborting watch', async t => {
-    const dir = temp(t)
+    const dir = withTempDir('dashboard-snap-', t)
     let now = Date.now(), calls = 0, warnings = 0
     let finish!: (rows: typeof account[]) => void
     const pending = new Promise<typeof account[]>(resolve => { finish = resolve })
@@ -92,7 +88,7 @@ test('late SUI replies never overwrite a newer trade and sampling errors back of
 })
 
 test('only recent numeric samples with matching ids are accepted and the shared wallet counts once', async t => {
-    const dir = temp(t), now = Date.now()
+    const dir = withTempDir('dashboard-snap-', t), now = Date.now()
     const data = { version: 1, at: now, ready: true, scanned: 4, durationMs: 9000, internal: 'not-public',
         funds: { at: now, walletSui: 5, usdt: 7 }, price: { at: now, value: 4 }, sui: { at: now, value: 3 } }
     const save = (obj: object) => writeFileSync(join(dir, '.dashboard', two.id + '.json'), JSON.stringify(obj))
@@ -113,7 +109,7 @@ test('only recent numeric samples with matching ids are accepted and the shared 
 })
 
 test('snapshot export uses no CCXT, Sui SDK or network and never presents partial capital as a total', async t => {
-    const dir = temp(t), out = join(dir, 'status.json')
+    const dir = withTempDir('dashboard-snap-', t), out = join(dir, 'status.json')
     const fixture = join(dir, 'wallets.json')
     writeFileSync(fixture, JSON.stringify({ wallets: [
         { walletId: 'sui-test-01', chain: 'sui', enabled: true, publicAddress: '0x' + 'ab'.repeat(32) },
@@ -143,7 +139,7 @@ test('snapshot export uses no CCXT, Sui SDK or network and never presents partia
         "await exportDashboard(process.argv.slice(2))",
     ].join('\n')
     const env = { PATH: process.env.PATH, HOME: dir, ...Object.fromEntries(credentialNames.map(k => [k, 'fixture-only-credential'])) }
-    const run = spawnSync(process.execPath, ['--input-type=module', '--eval', code, fixture, ...args], { env, encoding: 'utf8' })
+    const run = runLocal(process.execPath, ['--input-type=module', '--eval', code, fixture, ...args], { env })
     assert.equal(run.status, 0, run.stderr)
     const result = JSON.parse(readFileSync(out, 'utf8'))
     assert.equal(result.watch.complete, true)
@@ -163,7 +159,7 @@ test('snapshot export uses no CCXT, Sui SDK or network and never presents partia
 })
 
 test('ledger projection resumes appends, rejects partial lines and rebuilds after corruption, rotation and truncation', async t => {
-    const dir = temp(t), file = join(dir, one.id + '-exec.jsonl'), out = join(dir, 'status.json')
+    const dir = withTempDir('dashboard-snap-', t), file = join(dir, one.id + '-exec.jsonl'), out = join(dir, 'status.json')
     const read = () => readDashboardLedger(dir, file)
     const event = (tradeId: string, state: string, dryRun = false) => JSON.stringify({
         tradeId, state, dryRun, at: Date.now(), symbol: 'X', path: 1, usd: 7, before: { private: 'not-public' },
@@ -203,7 +199,7 @@ test('ledger projection resumes appends, rejects partial lines and rebuilds afte
 })
 
 test('local follow refreshes the private JSON after an append without publishing', async t => {
-    const dir = temp(t), out = join(dir, 'private', 'status.json')
+    const dir = withTempDir('dashboard-snap-', t), out = join(dir, 'private', 'status.json')
     const child = spawn(process.execPath, ['scripts/export-dashboard.ts', '--follow', '--out', out, '--ledger-dir', dir],
         { env: { PATH: process.env.PATH, HOME: dir }, stdio: 'ignore' })
     t.after(() => { child.kill() })
@@ -227,7 +223,7 @@ test('local follow refreshes the private JSON after an append without publishing
 })
 
 test('cached and offline exports agree on live trades across multiple ledgers and Taipei days', async t => {
-    const dir = temp(t), out = join(dir, 'status.json'), loops = join(dir, 'custom.jsonl')
+    const dir = withTempDir('dashboard-snap-', t), out = join(dir, 'status.json'), loops = join(dir, 'custom.jsonl')
     const args = ['--out', out, '--ledger-dir', dir, '--closed-loop-ledger', loops]
     const at = Date.now() - 2000
     const entry = (corridorId: string, age: number, realizedUsd: number, dryRun = false) => JSON.stringify({
