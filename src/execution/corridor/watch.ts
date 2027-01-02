@@ -257,7 +257,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                 clearTimeout(deadline)
                 timeout.abort()
                 const tick = tickReport({mode:startup.mode,ready:!errors&&!haltReason&&!signal.aborted,
-                    ticks,now,tickStart,scanned,report,slots})
+                    ticks,now,tickStart,scanned,report,slots,latency})
                 latency.emit('latency_tick',{tickStartedAt,durationMs:Date.now()-tickStartedAt,timeoutMs:tickTimeoutMs,
                     timedOut:abort.reason?.message==='tick_timeout',...latency.counters})
                 log('watch_tick', tick)

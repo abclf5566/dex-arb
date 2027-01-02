@@ -68,9 +68,12 @@ function spotClient(api: Clients[Venue]) {
 }
 
 async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:typeof fetch) {
-    const ccxt=await import('ccxt')
+    if (!supportedVenue(venue)) throw Error('unsupported_adapter')
+    // Resolve the ESM entry without evaluating the bundle. CCXT doesn't export venue subpaths.
+    const url = new URL(`./src/${venue}.js`, import.meta.resolve('ccxt'))
+    const Exchange: typeof import('ccxt')[V] = (await import(url.href)).default
     const opts = { ...venues[venue].options, maxRetriesOnFailure: 0 }
-    const api=new ccxt[venue]({
+    const api=new Exchange({
         ...auth, enableRateLimit:true, timeout:10000, verbose:false, fetchHistoryCacheSize:0,
         setLastRequest:()=>{},enableLastHttpResponse:false,enableLastJsonResponse:false,enableLastResponseHeaders:false,
         options:opts,socksProxy:!request && proxy!==DIRECT ? proxy.replace(/^socks5h:/,'socks5:') : undefined

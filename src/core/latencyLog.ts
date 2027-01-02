@@ -97,6 +97,7 @@ export function latencyTick(corridor:string,venue:string,index:number,sink:false
     }
     const context={
         counters,emit,
+        aftermath: { httpCalls: 0, scanWaits: [] as number[] },
         run<T>(fn:()=>T):T { return storage.run(sink?context:null,fn) },
         execQueue(waitMs:number,kind:string) {
             emit('latency_exec_queue',{waitMs,kind})

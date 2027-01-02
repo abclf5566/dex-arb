@@ -67,6 +67,13 @@ export function streamCoordinator(count: number, options: Options = {}) {
         return false
     }
 
+    function hasCandidate(bucket: Bucket) {
+        for (const { trials, threshold, usd } of bucket.items.values()) {
+            if (trials.some(t => t.profit > 0 && t.edge >= threshold && t.usd <= usd)) return true
+        }
+        return false
+    }
+
     function available(item: StreamAssetSubmission) {
         if (stopping || item.signal.aborted) return false
         const reason = active.has(item.venue) ? 'venue_busy' : now() - item.quotedAt > maxQuoteAgeMs ? 'stale_quote' : undefined
@@ -197,7 +204,7 @@ export function streamCoordinator(count: number, options: Options = {}) {
             buckets.set(asset, bucket)
         }
         bucket.items.set(venue, merge(bucket.items.get(venue), item, submittedAt))
-        if (!canReport(asset, bucket)) flush(asset, bucket)
+        if (!canReport(asset, bucket) || !hasCandidate(bucket)) flush(asset, bucket)
         else bucket.timer ??= setTimeout(() => flush(asset, bucket), waitMs)
         return bucket.pending
     }

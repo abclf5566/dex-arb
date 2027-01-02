@@ -1,4 +1,4 @@
-import { countRequest } from '../../core/latencyLog.ts'
+import { countRequest, observation } from '../../core/latencyLog.ts'
 import type { AftermathQuote } from './types.ts'
 import { tagServiceError } from '../../execution/corridor/preSignRetry.ts'
 export { fetchKucoinCurrencySui, fetchKucoinSymbol, fetchKucoinOrderbook, fetchKucoinMidPrice } from '../../cex/kucoinMarkets.ts'
@@ -12,12 +12,15 @@ export function scanQuoteTimeout(value = DEFAULT_SCAN_QUOTE_TIMEOUT_MS): number 
 }
 
 async function request<T>(url: string, options: RequestInit = {}, reqOpts?: AftermathRequestOptions): Promise<T> {
-  const service = 'aggregator(' + new URL(url).host + ')'
+  const host = new URL(url).host
+  const service = 'aggregator(' + host + ')'
   try {
     const timeoutMs = reqOpts?.timeoutMs ?? 10000
     // The CLI accepts fractional milliseconds, while Node requires an integer delay.
     const timeout = AbortSignal.timeout(Math.round(timeoutMs))
     const fetchSignal = reqOpts?.signal ? AbortSignal.any([reqOpts.signal, timeout]) : timeout
+    const tick = observation()
+    if (host === 'aftermath.finance' && tick) tick.aftermath.httpCalls++
     const response = await fetch(url, { ...options, signal: fetchSignal })
     countRequest('aftermath',response.status)
     reqOpts?.onStatus?.(response.status)

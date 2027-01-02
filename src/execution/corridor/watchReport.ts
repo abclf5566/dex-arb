@@ -1,13 +1,18 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import type { latencyTick } from '../../core/latencyLog.ts'
 import { summary } from '../../core/routing.ts'
 import type { ScanReport } from './watchScanner.ts'
 import type { Slot, WatchDeps } from './watchTypes.ts'
 
 type Tick = { mode:string; ready:boolean; ticks:number; now:()=>number; tickStart:number; scanned:number
-    report:ScanReport|undefined; slots:Slot[] }
-export function tickReport({mode,ready,ticks,now,tickStart,scanned,report,slots}:Tick){
+    report:ScanReport|undefined; slots:Slot[]; latency?:ReturnType<typeof latencyTick> }
+export function tickReport({mode,ready,ticks,now,tickStart,scanned,report,slots,latency}:Tick){
     const best=report?.best
+    const waits=latency?.aftermath.scanWaits.slice().sort((a,b)=>a-b) ?? []
     return {mode,ready,tick:ticks,
+        aftermathHttpCalls:latency?.aftermath.httpCalls ?? 0,
+        aftermathScanWaitP50Ms:waits[Math.floor(0.5*(waits.length-1))] ?? 0,
+        aftermathScanWaitMaxMs:waits.at(-1) ?? 0,
         durationMs:now()-tickStart,scanned,bestSymbol:best?.target.symbol??null,
         bestPath:best?.path??null,bestEdgeBps:best?.edge??null,bestUsd:best?.usd??null,
         preSkipped:report?.preSkipped??{gas_reserve:0,min_withdraw:0},

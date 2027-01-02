@@ -120,10 +120,9 @@ export function createPriorityLimiter(options: PriorityLimiterOptions = {}): Pri
         let acquired = false, waitMs = 0
         function acquire() {
             acquired = true
-            if (tier === 'execution') {
-                activeExec++
-                waitMs = Math.max(0, now() - enqueuedAt)
-            } else activeScan++
+            if (tier === 'execution') activeExec++
+            else activeScan++
+            if (tier === 'execution' || service === 'aftermath') waitMs = Math.max(0, now() - enqueuedAt)
             if (service !== undefined) activeService.set(service, (activeService.get(service) ?? 0) + 1)
         }
 
@@ -149,7 +148,7 @@ export function createPriorityLimiter(options: PriorityLimiterOptions = {}): Pri
             if (tier === 'execution') {
                 if (onExecQueue) onExecQueue({ waitMs, kind, service })
                 else observation()?.execQueue(waitMs, kind)
-            }
+            } else if (service === 'aftermath') observation()?.aftermath.scanWaits.push(waitMs)
             signal.throwIfAborted()
             return await fn(signal)
         } finally {

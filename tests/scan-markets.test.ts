@@ -4,6 +4,63 @@ import { bitgetApi, bitgetMarkets, bitgetSpotPairs } from '../src/cex/bitgetApi.
 import { privateApi, publicClient } from '../src/cex/ccxtFactory.ts'
 import { depth } from '../src/cex/unified.ts'
 
+test('loadMarkets preserves spot precision and limits for SUI and DEEP on each venue', async () => {
+  const bases = ['SUI', 'DEEP']
+  for (const venue of ['kucoin', 'gate', 'bybit', 'bitget', 'mexc'] as const) {
+    const api = await publicClient(venue, async input => {
+      const { pathname, searchParams } = new URL(String(input))
+      switch (venue) {
+        case 'kucoin':
+          if (pathname.endsWith('/currencies')) return Response.json({ code: '200000', data: [] })
+          if (pathname.endsWith('/allTickers')) return Response.json({ code: '200000', data: { ticker: [] } })
+          assert.ok(pathname.endsWith('/symbols'), pathname)
+          return Response.json({ code: '200000', data: bases.map(baseCurrency => ({
+            symbol: baseCurrency + '-USDT', baseCurrency, quoteCurrency: 'USDT', enableTrading: true,
+            baseIncrement: '0.01', priceIncrement: '0.0001', baseMinSize: '0.1', quoteMinSize: '1',
+          })) })
+        case 'gate':
+          if (pathname.endsWith('/spot/currencies') || pathname.endsWith('/margin/currency_pairs')) return Response.json([])
+          assert.ok(pathname.endsWith('/spot/currency_pairs'), pathname)
+          return Response.json(bases.map(base => ({
+            id: base + '_USDT', base, quote: 'USDT', trade_status: 'tradable', fee: '0.2',
+            amount_precision: 2, precision: 4, min_base_amount: '0.1', min_quote_amount: '1',
+          })))
+        case 'bybit':
+          assert.equal(searchParams.get('category'), 'spot')
+          return Response.json({ retCode: 0, result: { category: 'spot', list: bases.map(baseCoin => ({
+            symbol: baseCoin + 'USDT', baseCoin, quoteCoin: 'USDT', status: 'Trading',
+            lotSizeFilter: { basePrecision: '0.01', minOrderQty: '0.1', minOrderAmt: '1' },
+            priceFilter: { tickSize: '0.0001' },
+          })) } })
+        case 'bitget':
+          if (pathname.endsWith('/instruments')) assert.equal(searchParams.get('category'), 'SPOT')
+          else if (pathname.endsWith('/coins') || pathname.endsWith('/margin/currencies')) return Response.json({ code: '00000', data: [] })
+          else assert.ok(pathname.endsWith('/symbols'), pathname)
+          return Response.json({ code: '00000', data: bases.map(baseCoin => ({
+            symbol: baseCoin + 'USDT', baseCoin, quoteCoin: 'USDT', status: 'online',
+            quantityPrecision: '2', pricePrecision: '4', minTradeAmount: '0.1', minTradeUSDT: '1',
+          })) })
+        case 'mexc':
+          assert.ok(pathname.endsWith('/exchangeInfo'), pathname)
+          return Response.json({ symbols: bases.map(baseAsset => ({
+            symbol: baseAsset + 'USDT', baseAsset, quoteAsset: 'USDT', status: '1', isSpotTradingAllowed: true,
+            baseAssetPrecision: 2, quoteAssetPrecision: 4, baseSizePrecision: '0.1', quoteAmountPrecision: '1',
+          })) })
+      }
+    })
+    const markets = await api.loadMarkets()
+    assert.deepEqual(Object.keys(markets).sort(), ['DEEP/USDT', 'SUI/USDT'], venue)
+    for (const symbol of Object.keys(markets)) {
+      const market = api.market(symbol)
+      assert.equal(market.spot, true, venue)
+      assert.equal(market.limits.amount?.min, 0.1, venue)
+      assert.equal(market.limits.cost?.min, 1, venue)
+      assert.equal(api.amountToPrecision(symbol, 12.3456), '12.34', venue)
+      assert.equal(api.priceToPrecision(symbol, 1.23456), '1.2346', venue)
+    }
+  }
+})
+
 test('spot books use public depth endpoints and leave market indexes unloaded', async () => {
   const book = { current: 123456789, bids: [['1', '3']], asks: [['2', '4']] }
   for (const [venue, id, path, body] of [

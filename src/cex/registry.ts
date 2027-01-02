@@ -28,7 +28,7 @@ type Policy = {
     classicUnsupportedCode?: string
 }
 
-const spot = { uta: false, unifiedAccount: false }
+const spot = { uta: false, unifiedAccount: false, fetchMarkets: { types: ['spot'] } }
 const publicFees = { trade: 'public', withdrawal: 'missing_or_estimated' } as const
 // Lazy imports keep the dashboard and CLI independent of exchange clients.
 export const venues = Object.freeze({
@@ -58,7 +58,7 @@ export const venues = Object.freeze({
         preview: publicFees,
     },
     bybit: {
-        proxy: DIRECT, passphrase: false, options: { defaultType: 'spot' as const }, separator: '', orderParams: null,
+        proxy: DIRECT, passphrase: false, options: { defaultType: 'spot' as const, fetchMarkets: { types: ['spot'] } }, separator: '', orderParams: null,
         success: (s, d) => s === 200 && d?.retCode === 0,
         code: d => d?.retCode, msg: d => d?.retMsg,
         failure: (code, reason) => 'bybit_' + code + ' (' + reason + ')',

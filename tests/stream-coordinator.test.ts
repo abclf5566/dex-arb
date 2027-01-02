@@ -36,6 +36,44 @@ function block(venue: string, asset: string, reason: string, path = 1) {
     return { tickId: 'test:1', corridor: 'test', venue, asset, path, reason }
 }
 
+test('a bucket without a passing trial resolves immediately and a later candidate gets its own wait', async t => {
+    const { item, executed } = fixture(t)
+    const router = streamCoordinator(3)
+    for (const venue of ['A', 'B', 'C']) router.registerTick(venue, venue, ['X'])
+    const miss = item('A', 'X', 1, 99)
+    miss.trials.push({ ...trial('A', 'X', 2), profit: 0 }, { ...trial('A', 'X', 1), usd: 51 })
+    let resolved = false
+    void router.submitAsset(miss).then(() => { resolved = true })
+    await nextTurn()
+    assert.equal(resolved, true)
+    assert.deepEqual(executed, [])
+
+    t.mock.timers.tick(100)
+    const pass = { ...item('B', 'X', 1, 100), usd: 25 }
+    const pending = router.submitAsset(pass)
+    t.mock.timers.tick(399)
+    await nextTurn()
+    assert.deepEqual(executed, [])
+    t.mock.timers.tick(1)
+    await pending
+    await router.drain()
+    assert.deepEqual(executed, pass.trials)
+})
+
+test('a passing trial keeps the bucket waiting through a missed quote until the final peer reports', async t => {
+    const { item, executed } = fixture(t)
+    const router = streamCoordinator(3)
+    for (const venue of ['A', 'B', 'C']) router.registerTick(venue, venue, ['X'])
+    const first = router.submitAsset(item('A', 'X'))
+    const second = router.submitAsset(item('B', 'X', 1, 99))
+    await nextTurn()
+    assert.deepEqual(executed, [])
+    const best = item('C', 'X', 1, 300)
+    await Promise.all([first, second, router.submitAsset(best)])
+    await router.drain()
+    assert.deepEqual(executed, best.trials)
+})
+
 test('a sole possible reporter flushes at 0 ms even when the peer finishes a pending bucket', async t => {
     const { item, executed } = fixture(t)
     for (const mode of ['single', 'finished', 'excluded', 'finishing']) {
