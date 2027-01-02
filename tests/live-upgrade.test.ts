@@ -1,5 +1,5 @@
 import { loopPolicy } from '../src/core/corridors.ts'
-import { inTempDir } from './tempDir.ts'
+import { inTempDir, restoreAfter } from './tempDir.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import fs, { existsSync, writeFileSync } from 'node:fs'
@@ -19,11 +19,7 @@ const args = ['--usd','10','--live','--confirm-live','--paths','1,2','--proxy','
 const policy = { enabled: true, owner: defaults.whitelistedSuiAddress, reserve: 500000000n }
 function isolate(t: TestContext) {
     inTempDir(t, 'upgrade-')
-    const oldTotal = process.env.ARB_TOTAL_USD_CENTS
-    t.after(() => {
-        if (oldTotal === undefined) delete process.env.ARB_TOTAL_USD_CENTS
-        else process.env.ARB_TOTAL_USD_CENTS = oldTotal
-    })
+    restoreAfter(t, ['ARB_TOTAL_USD_CENTS'])
     delete process.env.ARB_TOTAL_USD_CENTS
 }
 

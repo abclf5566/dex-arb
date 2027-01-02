@@ -21,3 +21,22 @@ export function inTempDir(t: TestContext, prefix: string) {
     t.after(() => process.chdir(cwd))
     process.chdir(withTempDir(prefix, t))
 }
+
+export function saveEnv(...keys: string[]) {
+    const saved = keys.map(key => [key, process.env[key]] as const)
+    return () => {
+        for (const [key, value] of saved) {
+            if (value === undefined) delete process.env[key]
+            else process.env[key] = value
+        }
+    }
+}
+
+export function restoreAfter(t: TestContext, keys: string[], restoreCwd = false) {
+    const restore = saveEnv(...keys)
+    const cwd = process.cwd()
+    t.after(() => {
+        if (restoreCwd) process.chdir(cwd)
+        restore()
+    })
+}

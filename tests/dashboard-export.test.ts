@@ -1,4 +1,4 @@
-import { withTempDir } from './tempDir.ts'
+import { withTempDir, restoreAfter } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { runLocal } from './runLocal.ts'
@@ -189,11 +189,7 @@ test('resolveCommit falls back to a hex release directory name when git is unava
     const plain = join(dir, 'current-release')
     for (const d of [short, full, plain]) mkdirSync(d)
     for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) {
-        const value = process.env[key]
-        t.after(() => {
-            if (value === undefined) delete process.env[key]
-            else process.env[key] = value
-        })
+        restoreAfter(t, [key])
         delete process.env[key]
     }
     assert.equal(resolveCommit(short), 'd3c0eb0')

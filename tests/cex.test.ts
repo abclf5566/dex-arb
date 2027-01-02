@@ -1,3 +1,4 @@
+import { restoreAfter } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { proxyFor, publicClient } from '../src/cex/ccxtFactory.ts'
@@ -138,11 +139,7 @@ test('dry-run adapters block writes on every venue and read only with that venue
 test('closed-loop and watch use the selected venue proxy, explicit override wins',async t=>{
     const {parseClosedLoopArgs}=await import('../src/cli/closedLoopTest.ts')
     const {runCli}=await import('../scripts/exec-kucoin-sui.ts')
-    const old=process.env.GATE_PROXY
-    t.after(()=>{
-        if(old===undefined)delete process.env.GATE_PROXY
-        else process.env.GATE_PROXY=old
-    })
+    restoreAfter(t, ['GATE_PROXY'])
     process.env.GATE_PROXY='socks5h://127.0.0.1:10811'
     assert.equal(parseClosedLoopArgs(['--venue','gate']).proxyUrl,process.env.GATE_PROXY)
     const args=['--watch','--preflight','--dry-run','--usd','10','--ledger','missing-test-ledger']

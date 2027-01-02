@@ -1,3 +1,4 @@
+import { saveEnv } from './tempDir.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -34,14 +35,11 @@ function fixture(t: TestContext) {
     const ledgerDir = join(root, 'ledger'), rolloutDir = join(ledgerDir, 'rollout')
     const file = join(rolloutDir, c.id + '.json')
     const key = credentialEnv(c.exchange).key
-    const priorKey = process.env[key], priorDir = process.env.CLOSED_LOOP_LEDGER_DIR
+    const restore = saveEnv(key, 'CLOSED_LOOP_LEDGER_DIR')
     process.env[key] = 'test-only'
     process.env.CLOSED_LOOP_LEDGER_DIR = join(ledgerDir, 'closed-loop')
     t.after(() => {
-        if (priorKey === undefined) delete process.env[key]
-        else process.env[key] = priorKey
-        if (priorDir === undefined) delete process.env.CLOSED_LOOP_LEDGER_DIR
-        else process.env.CLOSED_LOOP_LEDGER_DIR = priorDir
+        restore()
         rmSync(root, { recursive: true, force: true })
     })
     mkdirSync(join(root, 'config/corridors'), { recursive: true })
@@ -100,29 +98,35 @@ test('both split paths rebind an owner-bound loop receipt with exact replay evid
     } finally { process.chdir(cwd) }
 })
 
+function replayChecker(t: TestContext) {
+    const fx = fixture(t)
+    async function fails(reason: string, overrides: Parameters<typeof fx.run>[0] = {}) {
+        assert.deepEqual(await fx.run(overrides), { ok: false, corridor: c.id, reason })
+        assert.ok(!existsSync(fx.file))
+    }
+    return { ...fx, fails }
+}
+
 test('one extra MIST of output or one less MIST spent fails exact matching', async t => {
-    const { file, run, receipts } = fixture(t)
+    const { fails, receipts } = replayChecker(t)
     const output = receipts.get(digests.path1[0])!.balanceChanges[1]
     output.amount++
-    assert.deepEqual(await run(), { ok: false, corridor: c.id, reason: 'swap_amount_mismatch' })
-    assert.ok(!existsSync(file))
+    await fails('swap_amount_mismatch')
     output.amount--
     receipts.get(digests.path2[0])!.balanceChanges[0].amount++
-    assert.deepEqual(await run(), { ok: false, corridor: c.id, reason: 'swap_amount_mismatch' })
-    assert.ok(!existsSync(file))
+    await fails('swap_amount_mismatch')
 })
 
 test('stale and future settlements fail before replay', async t => {
-    const { file, run, p2 } = fixture(t)
+    const { fails, p2 } = replayChecker(t)
     for (const at of [now - 7 * 86_400_000 - 1, now + 1]) {
         p2[2].at = at
-        assert.deepEqual(await run(), { ok: false, corridor: c.id, reason: 'path2_older_than_7d' })
-        assert.ok(!existsSync(file))
+        await fails('path2_older_than_7d')
     }
 })
 
 test('only the final live event of a non-reconciled trade can qualify', async t => {
-    const { file, run, p1 } = fixture(t)
+    const { fails, p1 } = replayChecker(t)
     const settled = p1[2]
     p1.push(
         { ...settled, state: 'manual_reconcile_required' },
@@ -130,42 +134,34 @@ test('only the final live event of a non-reconciled trade can qualify', async t 
         { ...settled, tradeId: 'dry', dryRun: true },
         { ...settled, tradeId: 'other', corridorId: 'gate-sui' }
     )
-    assert.deepEqual(await run(), { ok: false, corridor: c.id, reason: 'missing_settled_path1' })
-    assert.ok(!existsSync(file))
+    await fails('missing_settled_path1')
 })
 
 test('Path 2 requires the recorded deposit recipient and combined signed gas', async t => {
-    const { file, run, p2 } = fixture(t)
+    const { file, run, fails, p2 } = replayChecker(t)
     const swap = p2[0].knownMovements!
     swap.depositAddress = '0xbb'
     assert.equal((await run()).ok, false)
     assert.ok(!existsSync(file))
     swap.depositAddress = recipient
     p2[2].knownMovements!.gasPaidMist = '2900001'
-    assert.deepEqual(await run(), { ok: false, corridor: c.id, reason: 'total_gas_mismatch' })
-    assert.ok(!existsSync(file))
+    await fails('total_gas_mismatch')
 })
 
 test('failed LOFI swap cannot authorize a rebind', async t => {
-    const { file, run, receipts } = fixture(t)
+    const { fails, receipts } = replayChecker(t)
     t.mock.method(globalThis, 'fetch', async () => Response.json(failed))
     receipts.set(digests.path2[0], (await readTxReceipt(digests.path2[0], true))!)
-    assert.deepEqual(await run(), { ok: false, corridor: c.id, reason: 'invalid_tx_receipt:' + digests.path2[0] })
-    assert.ok(!existsSync(file))
+    await fails('invalid_tx_receipt:' + digests.path2[0])
 })
 
 test('only shared or matching venue changes block replay before any receipt lookup', async t => {
-    const { file, run } = fixture(t)
+    const { fails } = replayChecker(t)
     const changed = ['src/core/amounts.ts', 'src/cex/kucoin.ts']
-    const result = await run({ changedFilesSince: () => ['src/cex/gate.ts', ...changed], readTx: async () => assert.fail('unexpected lookup') })
-    assert.deepEqual(result, { ok: false, corridor: c.id, reason: 'tx_affecting_diff:' + changed.join(',') })
-    assert.ok(!existsSync(file))
+    await fails('tx_affecting_diff:' + changed.join(','), { changedFilesSince: () => ['src/cex/gate.ts', ...changed], readTx: async () => assert.fail('unexpected lookup') })
 })
 
-test('Git resolves the previous receipt revision and a refusal preserves the original', async t => {
-    const { root, file, run, p1 } = fixture(t)
-    const options = { fromRef: undefined, changedFilesSince: undefined }
-    assert.deepEqual(await run(options), { ok: false, corridor: c.id, reason: 'cannot_resolve_receipt_revision' })
+function historyFixture(root: string) {
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@localhost', ...args],
         { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
     const profile = join(root, 'config/corridors', c.id + '.json')
@@ -177,6 +173,14 @@ test('Git resolves the previous receipt revision and a refusal preserves the ori
     const fromRef = git('rev-parse', 'HEAD')
     writeFileSync(profile, JSON.stringify(c))
     git('commit', '-qam', 'verification')
+    return { git, previous, fromRef }
+}
+
+test('Git resolves the previous receipt revision and a refusal preserves the original', async t => {
+    const { root, file, run, p1 } = fixture(t)
+    const options = { fromRef: undefined, changedFilesSince: undefined }
+    assert.deepEqual(await run(options), { ok: false, corridor: c.id, reason: 'cannot_resolve_receipt_revision' })
+    const { previous, fromRef } = historyFixture(root)
     mkdirSync(dirname(file), { recursive: true })
     const original = JSON.stringify({ revision: corridorRevision(previous) })
     writeFileSync(file, original)
@@ -192,17 +196,7 @@ test('Git resolves the previous receipt revision and a refusal preserves the ori
 test('archived replay resolves the historical revision and enforces its exact diff without git', async t => {
     const { root, file, run } = fixture(t)
     const options = { fromRef: undefined, changedFilesSince: undefined }
-    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@localhost', ...args],
-        { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
-    const profile = join(root, 'config/corridors', c.id + '.json')
-    const previous = { ...c, adapterRevision: 2 }
-    git('init', '-q')
-    writeFileSync(profile, JSON.stringify(previous))
-    git('add', 'config')
-    git('commit', '-qm', 'previous')
-    const fromRef = git('rev-parse', 'HEAD')
-    writeFileSync(profile, JSON.stringify(c))
-    git('commit', '-qam', 'verification')
+    const { git, previous, fromRef } = historyFixture(root)
     const history = replayHistory(root)
     const clean = history.stamp(git('rev-parse', 'HEAD'))
     assert.deepEqual(clean.corridors[c.id][0].introduced, ['config/corridors/' + c.id + '.json'])

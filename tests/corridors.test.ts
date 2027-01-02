@@ -1,3 +1,4 @@
+import { restoreAfter } from './tempDir.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
@@ -121,12 +122,7 @@ test('V3 creates only a missing MAIN address and reports the exchange lookup cod
     assert.deepEqual(misses, [[400, '400100']])
 })
 test('rollout receipts bind to the corridor, revision and account, in order', t => {
-    const cwd = process.cwd(), previous = process.env.KUCOIN_API_KEY
-    t.after(() => {
-        process.chdir(cwd)
-        if (previous === undefined) delete process.env.KUCOIN_API_KEY
-        else process.env.KUCOIN_API_KEY = previous
-    })
+    restoreAfter(t, ['KUCOIN_API_KEY'], true)
     process.chdir(fixture(t).dir)
     process.env.KUCOIN_API_KEY = 'fixture'
     assert.throws(() => advance(primary, 'loop', {}, owner), /rollout_required_contract/)
@@ -162,12 +158,7 @@ test('a generic 404 from a stale route cannot pass the contract or authorize an 
 })
 
 test('KuCoin contract accepts the HF data:null miss only with HTTP 200 and keeps legacy 400100', t => {
-    const cwd = process.cwd(), previous = process.env.KUCOIN_API_KEY
-    t.after(() => {
-        process.chdir(cwd)
-        if (previous === undefined) delete process.env.KUCOIN_API_KEY
-        else process.env.KUCOIN_API_KEY = previous
-    })
+    restoreAfter(t, ['KUCOIN_API_KEY'], true)
     process.env.KUCOIN_API_KEY = 'fixture'
     const base = { depositVerified: true, balances: true, lot: '0.01', tick: '0.01' }
     const contract = (miss: { status: number; code: string }) => {
@@ -190,12 +181,7 @@ test('KuCoin contract accepts the HF data:null miss only with HTTP 200 and keeps
 })
 
 test('Gate contract accepts ORDER_NOT_FOUND and CLIENT_ID_NOT_FOUND misses only with 200/400/404 and a verified address', t => {
-    const cwd = process.cwd(), previous = process.env.GATE_API_KEY
-    t.after(() => {
-        process.chdir(cwd)
-        if (previous === undefined) delete process.env.GATE_API_KEY
-        else process.env.GATE_API_KEY = previous
-    })
+    restoreAfter(t, ['GATE_API_KEY'], true)
     process.env.GATE_API_KEY = 'fixture'
     const gateProfile = corridorFor('gate')
     const base = { addressVerified: true, balances: true, lot: '0.01', tick: '0.01' }

@@ -1,4 +1,4 @@
-import { inTempDir } from './tempDir.ts'
+import { inTempDir, restoreAfter } from './tempDir.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -264,12 +264,8 @@ test('CLI checks conflicts, confirmation, policy, ledger override and the closed
     f.deps.testPolicy.enabled = false
     await assert.rejects(f.confirm(), /live_switches_disabled/)
     f.deps.testPolicy.enabled = true
-    const previous = process.env.CLOSED_LOOP_LEDGER_DIR
+    restoreAfter(t, ['CLOSED_LOOP_LEDGER_DIR'])
     process.env.CLOSED_LOOP_LEDGER_DIR = join(process.cwd(), 'loop')
-    t.after(() => {
-        if (previous === undefined) delete process.env.CLOSED_LOOP_LEDGER_DIR
-        else process.env.CLOSED_LOOP_LEDGER_DIR = previous
-    })
     const { ledger, legUsd } = loopPolicy(corridor.id)
     appendTransition({ ...f.row, usd: legUsd + 0.01 }, ledger)
     await assert.rejects(runCli([...args, '--confirm', '--ledger', ledger], f.deps), /exit_cap_exceeded/)

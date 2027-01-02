@@ -1,4 +1,4 @@
-import { withTempDir } from './tempDir.ts'
+import { withTempDir, restoreAfter } from './tempDir.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -195,11 +195,7 @@ test('signing rejects a missing wallet or a mismatched sender before any key loo
 test('only mexc-sui signs with sui-mexc-01 and all other corridors sign with sui-test-01', async t => {
     function signingWallet(wallet: typeof shared, envVarName: string) {
         const key = Ed25519Keypair.generate()
-        const previous = process.env[envVarName]
-        t.after(() => {
-            if (previous === undefined) delete process.env[envVarName]
-            else process.env[envVarName] = previous
-        })
+        restoreAfter(t, [envVarName])
         process.env[envVarName] = key.getSecretKey()
         const entry = { ...wallet, publicAddress: key.toSuiAddress(), signingKey: { envVarName } }
         return { entry, publicKey: key.getPublicKey() }

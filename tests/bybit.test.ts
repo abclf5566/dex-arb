@@ -1,5 +1,5 @@
 import { makeSpotCase } from './spotFixture.ts'
-import { withTempDir } from './tempDir.ts'
+import { withTempDir, restoreAfter } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -161,12 +161,7 @@ test('Bybit order miss 110001 maps to OrderNotFoundError and rollout contract va
     catch (e) { err = e }
     assert.equal(isOrderNotFound(err), true)
 
-    const cwd = process.cwd(), prev = process.env.BYBIT_API_KEY
-    t.after(() => {
-        process.chdir(cwd)
-        if (prev === undefined) delete process.env.BYBIT_API_KEY
-        else process.env.BYBIT_API_KEY = prev
-    })
+    restoreAfter(t, ['BYBIT_API_KEY'], true)
     process.env.BYBIT_API_KEY = 'fixture-bybit'
     process.chdir(withTempDir('dex-arb-bybit-', t))
     advance(profile, 'checks', { passed: true })

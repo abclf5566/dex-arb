@@ -1,3 +1,4 @@
+import { restoreAfter } from './tempDir.ts'
 import type { TestContext } from 'node:test'
 import { tmpdir } from 'node:os'
 import { relative, isAbsolute, sep } from 'node:path'
@@ -10,12 +11,8 @@ export function isolatedRollout(t:TestContext, profile=primary) {
     const dir=relative(tmpdir(),process.cwd())
     if (isAbsolute(dir) || !/^(?:watch|upgrade)-[a-zA-Z0-9]+$/.test(dir) || dir.includes(sep)) throw Error('test_directory_required')
     const key=profile.exchange.toUpperCase()+'_API_KEY'
-    const old=process.env[key]
+    restoreAfter(t,[key])
     process.env[key]='fixture-only'
-    t.after(()=>{
-        if (old===undefined) delete process.env[key]
-        else process.env[key]=old
-    })
     const owner=defaults.whitelistedSuiAddress
     advance(profile,'checks',{passed:true})
     const gate=profile.exchange==='gate'

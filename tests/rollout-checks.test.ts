@@ -1,4 +1,4 @@
-import { inTempDir, withTempDir } from './tempDir.ts'
+import { inTempDir, withTempDir, restoreAfter } from './tempDir.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { runLocal } from './runLocal.ts'
@@ -118,12 +118,8 @@ const policy = { enabled: true, owner, reserve: 500000000n }
 const previous = (c = primary) => ({ ...c, adapterRevision: c.adapterRevision - 1 })
 function isolate(t: TestContext) {
     inTempDir(t, 'upgrade-')
-    const total = process.env.ARB_TOTAL_USD_CENTS
+    restoreAfter(t, ['ARB_TOTAL_USD_CENTS'])
     delete process.env.ARB_TOTAL_USD_CENTS
-    t.after(() => {
-        if (total === undefined) delete process.env.ARB_TOTAL_USD_CENTS
-        else process.env.ARB_TOTAL_USD_CENTS = total
-    })
 }
 
 test('only valid loop evidence bound to the owner and API key permits canary', t => {

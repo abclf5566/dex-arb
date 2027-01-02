@@ -1,3 +1,4 @@
+import { restoreAfter } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { OrderNotFoundError, ExchangeError } from '../src/cex/errors.ts'
@@ -188,13 +189,7 @@ test('withdrawal closure after buy preserves reconciliation without resubmission
 })
 test('CCXT private transport preserves native names and sends a withdrawal only once',async t=>{
     const {gate:Gate}=await import('ccxt')
-    const key=process.env.GATE_API_KEY, secret=process.env.GATE_API_SECRET
-    t.after(()=>{
-        if(key===undefined)delete process.env.GATE_API_KEY
-        else process.env.GATE_API_KEY=key
-        if(secret===undefined)delete process.env.GATE_API_SECRET
-        else process.env.GATE_API_SECRET=secret
-    })
+    restoreAfter(t, ['GATE_API_KEY', 'GATE_API_SECRET'])
     process.env.GATE_API_KEY='test-only'
     process.env.GATE_API_SECRET='test-only'
     const requests:string[]=[]

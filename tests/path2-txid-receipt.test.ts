@@ -50,9 +50,7 @@ function makeContext(overrides: Partial<ReplenishContext> & {
 test('normalizeSuiTxDigest trims whitespace, strips KuCoin :index suffix, and rejects invalid strings', () => {
     assert.equal(normalizeSuiTxDigest(`  ${DIGEST}:0  `), DIGEST)
     assert.equal(normalizeSuiTxDigest(DIGEST), DIGEST)
-    assert.equal(normalizeSuiTxDigest(''), undefined)
-    assert.equal(normalizeSuiTxDigest('0x1234'), undefined)
-    assert.equal(normalizeSuiTxDigest(undefined), undefined)
+    for (const invalid of ['', '0x1234', undefined] as const) assert.equal(normalizeSuiTxDigest(invalid), undefined)
 })
 
 test('confirmSuiReturn verifies by walletTxId despite concurrent Path 1 SUI outflow dropping balance below baseline', async () => {
@@ -99,40 +97,21 @@ test('confirmSuiReturn retries when tx is not yet indexed on Sui GraphQL and acc
 })
 
 test('confirmSuiReturn fails fast on reverted tx or shortfall / wrong owner', async () => {
-    const failed = makeContext({
-        withdrawals: [{ id: 'w-fail', status: 'SUCCESS', amount: '10', walletTxId: DIGEST }],
-        readTx: async (): Promise<TxReceipt> => ({ status: 'FAILURE', balanceChanges: [] }),
-    })
-    await assert.rejects(
-        () => confirmSuiReturn(failed.ctx, { baseline: 0n, expected: 10_000_000_000n, withdrawalId: 'w-fail' }),
-        /withdrawal_tx_failed/,
-    )
-    assert.equal(failed.polls(), 1)
-
-    const wrongOwner = makeContext({
-        withdrawals: [{ id: 'w-other', status: 'SUCCESS', amount: '10', walletTxId: DIGEST }],
-        readTx: async (): Promise<TxReceipt> => ({
-            status: 'SUCCESS',
-            balanceChanges: [{ owner: OTHER, coinType: FULL_SUI, amount: 10_000_000_000n }],
-        }),
-    })
-    await assert.rejects(
-        () => confirmSuiReturn(wrongOwner.ctx, { baseline: 0n, expected: 10_000_000_000n, withdrawalId: 'w-other' }),
-        /withdrawal_tx_shortfall/,
-    )
-    assert.equal(wrongOwner.polls(), 1)
-
-    const shortfall = makeContext({
-        withdrawals: [{ id: 'w-short', status: 'SUCCESS', amount: '10', walletTxId: DIGEST }],
-        readTx: async (): Promise<TxReceipt> => ({
-            status: 'SUCCESS',
-            balanceChanges: [{ owner: OWNER, coinType: FULL_SUI, amount: 9_000_000_000n }],
-        }),
-    })
-    await assert.rejects(
-        () => confirmSuiReturn(shortfall.ctx, { baseline: 0n, expected: 10_000_000_000n, withdrawalId: 'w-short' }),
-        /withdrawal_tx_shortfall/,
-    )
+    const failures: [string, TxReceipt['status'], string, bigint, RegExp, boolean][] = [
+        ['w-fail', 'FAILURE', OWNER, 0n, /withdrawal_tx_failed/, true],
+        ['w-other', 'SUCCESS', OTHER, 10_000_000_000n, /withdrawal_tx_shortfall/, true],
+        ['w-short', 'SUCCESS', OWNER, 9_000_000_000n, /withdrawal_tx_shortfall/, false],
+    ]
+    for (const [id, status, owner, amount, error, checkPolls] of failures) {
+        const { ctx, polls } = makeContext({
+            withdrawals: [{ id, status: 'SUCCESS', amount: '10', walletTxId: DIGEST }],
+            readTx: async (): Promise<TxReceipt> => ({
+                status, balanceChanges: status === 'FAILURE' ? [] : [{ owner, coinType: FULL_SUI, amount }],
+            }),
+        })
+        await assert.rejects(() => confirmSuiReturn(ctx, { baseline: 0n, expected: 10_000_000_000n, withdrawalId: id }), error)
+        if (checkPolls) assert.equal(polls(), 1)
+    }
     assert.equal(receivedFromTxReceipt({ status: 'SUCCESS', balanceChanges: [] }, OWNER, SUI_TOKEN.coinType), 0n)
 })
 
