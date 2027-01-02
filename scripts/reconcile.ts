@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util'
 import { validateAdapters } from '../src/adapters/index.ts'
 import { historicalPrice, proxyFor } from '../src/cex/ccxtFactory.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
+import { baseLot } from '../src/core/amounts.ts'
 import { corridors, ledgerCorridor, ledgerFor, loopPolicy, primary } from '../src/core/corridors.ts'
 import { loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import { loadPolicy } from '../src/execution/corridor/riskGuard.ts'
@@ -27,7 +28,9 @@ function connect(r: LedgerRecord, proxy?: string): ReconcilePorts {
             const t = (await discover({ symbols: [symbol], includeSuspended: true, live: true, proxyUrl }))
                 .find(x => x.coinType === assetId)
             if (!t) throw Error('target_unavailable')
-            return { currency: t.kucoinCurrency, market: t.kucoinSymbol, coinType: t.coinType, decimals: t.decimals }
+            const { kucoinCurrency: currency, kucoinSymbol: market, coinType, decimals } = t
+            const { baseIncrement } = await k.market(market)
+            return { currency, market, coinType, decimals, lotRaw: baseLot(baseIncrement, decimals) }
         },
         order: (market, oid, id) => !id ? k.getOrderByClientOid(oid, market)
             : k.findOrder ? k.findOrder(market, oid, id) : k.getOrder(id, market),

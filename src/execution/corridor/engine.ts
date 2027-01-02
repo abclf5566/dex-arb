@@ -1,7 +1,7 @@
 import { TransactionDataBuilder } from '@mysten/sui/transactions'
 import { transferRecheck } from './transferRecheck.ts'
 import { depositSale } from './depositSale.ts'
-import { engineSetup, type Dependencies, session } from './engineSetup.ts'
+import { engineSetup, session, type Dependencies, type Path1Request, type Path1Result, type Path2Result } from './engineSetup.ts'
 import { serialize as serializeResource } from '../../core/concurrency.ts'
 import { lifecycle } from '../../core/engine.ts'
 import { outcomeRecord } from '../../core/outcome.ts'
@@ -20,12 +20,10 @@ import { availableUsdtRaw, fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnap
     executionFailureInfo, moveFunds, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST, swapMinOut, assertGasReserve, guard, verify } from './riskGuard.ts';
-import { clientOid } from '../../core/ledger.ts';
+import { clientOid, type LedgerRecord } from '../../core/ledger.ts'
 import { executeSui, pollReceipt, readTxReceipt } from './suiSwapAdapter.ts';
 import { assertSwapExcludesDeposit, path2Deposit, splitMetadata } from './path2Deposit.ts'
-import type { Path1Request, Path1Result, Path2Result } from './engineSetup.ts'
 import type { Effects, SuiAdapter } from './suiChecks.ts'
-import type { LedgerRecord } from '../../core/ledger.ts'
 export type { Dependencies }
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
     const setup = engineSetup(path, r, deps)
@@ -124,7 +122,6 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         let before:Awaited<ReturnType<typeof snapshot>>
         const known: Record<string, string> = {}; let inventoryRaw: bigint | undefined
         async function settle(reference:string,gasPaid:bigint,usdtDelta:number,suiDelta:bigint,loopSuiDelta?:bigint){
-            // Path 1 now reads the remaining wallet balance only at settlement. Retry reads without replaying the swap.
             const after = path === 1 ? await withPreSignRetry(snapshot, retry) : await snapshot()
             const pnl=settlementPnl(mid,gasPaid,usdtDelta,suiDelta,loopSuiDelta)
             if(Number.isFinite(pnl))known.unsettledPnlUsd=String(pnl)
@@ -228,16 +225,14 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const { result, transfer, spent } = resumeDeposit ? await path2.resume(startTransfer)
                 : await path2.initial(await entrySwap(), startTransfer)
             releaseCapacity?.()
-            const expectedOutput = result.output
-            const deposit=await credit(currency,recipient,transfer.digest!,expectedOutput,d)
+            const deposit = await credit(currency, recipient, transfer.digest!, result.output, d)
             record('kucoin_deposit_credited', { reference: transfer.digest });
             if (!plan.replenish) throw Error('sui_replenish_unavailable')
             const gasPaid = result.gas + transfer.gas
             // Hold the funds mutex from the token sale through the SUI withdrawal so Path 1 cannot spend the intermediate USDT.
             const replenish = {
                 orders, k, market: plan.replenish, owner, unwindBps: PATH2_SUI_BUYBACK_SPIKE_CAP_BPS,
-                publicClients: ctx.marketData, readTx: txReader,
-                start: depositSince, assertLock, move, poll,
+                publicClients: ctx.marketData, readTx: txReader, start: depositSince, assertLock, move, poll,
                 record: (state: LedgerRecord['state'], extra?: { reference: string }) => { record(state, extra) }
             }
             const lookup = (step: string) => k.getOrderByClientOid(clientOid(id, step), tokenMarket.symbol)
@@ -259,9 +254,13 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 if (sell) {
                     const sold = await sell()
                     netUsdtRaw = sold.netUsdtRaw
-                    if (sold.dust > 0n) record('sell_slice_filled', {
-                        reference: clientOid(id, 'sell'), remainingSize: decimal(sold.dust, d),
-                    })
+                    if (sold.dust > 0n) {
+                        known.dustRaw = decimal(sold.dust, d)
+                        record('sell_slice_filled', { reference: clientOid(id, 'sell'), remainingSize: known.dustRaw })
+                    }
+                } else {
+                    const dust = remaining + deposit.creditedRaw % plan.lot
+                    if (dust > 0n) known.dustRaw = decimal(dust, d)
                 }
                 known.proceedsUsdt=decimal(netUsdtRaw,18)
                 const avail = await availableUsdtRaw(k)

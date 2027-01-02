@@ -88,6 +88,32 @@ test('Path 2 resumes from sui_deposit_submitted without a chain send or a transf
     assert.equal(states.at(-1), 'settled')
 })
 
+for (const sold of [false, true]) {
+    test('Path 2 settles sub-lot dust when resuming ' + (sold ? 'after the sell' : 'with tokens already in trade'), async t => {
+        const { f, resume } = resumeFixture(t, sold ? later.indexOf('kucoin_sell_submitted') : -1)
+        wrapMock(f.deps.publicClients, 'fetchKucoinSymbol', info => async symbol =>
+            symbol === 'DEEP-USDT' ? { ...await info(symbol), baseIncrement: '0.1' } : info(symbol))
+        wrapMock(f.kucoin, 'getAccounts', accounts => async (currency, type) =>
+            currency === 'DEEP' && (sold || f.events.includes('sell'))
+                ? [{ currency, type: 'trade', available: '0.07854' }] : accounts(currency, type))
+        if (sold) f.kucoin.getOrderByClientOid = async oid => oid === tradeId + '-sell' ? {
+            id: 'sell-1', clientOid: oid, symbol: 'DEEP-USDT', side: 'sell', isActive: false,
+            size: '171.9', dealSize: '171.9', dealFunds: '343.8', fee: '0', feeCurrency: 'USDT',
+        } : null
+        await resume()
+        const rows = loadRecords(f.ledgerPath).filter(row => row.tradeId === tradeId)
+        const last = rows.at(-1)!
+        assert.equal(last.state, 'settled', last.reason)
+        assert.equal(last.dustRaw, '0.07854')
+        assert.equal(rows.some(r => r.reason === 'settlement_invariant_failed'), false)
+        assert.equal(f.orders.get(tradeId + '-sell')?.size, sold ? undefined : '171.9')
+        if (!sold) {
+            assert.ok(BigInt(last.before!.token) > BigInt(last.after!.token))
+            assert.equal(rows.filter(r => r.state === 'sell_slice_filled').at(-1)?.remainingSize, last.dustRaw)
+        }
+    })
+}
+
 for (const state of later) {
     test('Path 2 resume continues from ' + state + ' without resubmitting chain or filled orders', async t => {
         const { f, resume } = resumeFixture(t, later.indexOf(state))

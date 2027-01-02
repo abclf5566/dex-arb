@@ -36,7 +36,8 @@ const incidents: Record<string, { path: 1 | 2; usd: number; corridorId: string; 
         {"reference":"w106778980","state":"withdrawal_submitted","at":1798492736723},
         {"state":"withdrawal_confirmed_onchain","at":1798492779726},
         {"state":"sui_swap_submitted","at":1798492784111},
-        {"reason":"execution_failed","detail":"unwind_balance_mismatch soldRaw=0 remainingRaw=922493818000000 suiReceivedRaw=0","reference":"CRynWvQD2LiG7GEqr8ynWMn8kWrURXQqUD35FGBH8s1x","realizedUsd":-14.51,"realizedBps":-10000,"state":"manual_reconcile_required","at":1798492791476},
+        {reason:'execution_failed', detail:'unwind_balance_mismatch soldRaw=0 remainingRaw=922493818000000 suiReceivedRaw=0',
+            reference:UNWIND_TX, realizedUsd:-14.51, realizedBps:-10000, state:'manual_reconcile_required', at:1798492791476},
     ] },
     '41157866dc833dbccd422988': { path: 2, usd: 41.54, corridorId: 'kucoin-sui', events: [
         {"edgeBps":948.6142392874324,"state":"planned","at":1798446712531},
@@ -46,12 +47,14 @@ const incidents: Record<string, { path: 1 | 2; usd: number; corridorId: string; 
         {"reference":"FHq1d25ugw9oXv4iJgVXP95LUsb3n6avi92SFscRYCGQ","state":"kucoin_deposit_credited","at":1798446810735},
         {"state":"kucoin_sell_transfer_pending","at":1798446810740},
         {"reference":"41157866dc833dbccd422988-sell","sellSize":"968282","state":"kucoin_sell_submitted","at":1798446811193},
-        {"reason":"execution_failed","detail":"sell_fill_mismatch","realizedUsd":-41.54,"realizedBps":-10000,"state":"manual_reconcile_required","at":1798446815367},
+        {reason:'execution_failed', detail:'sell_fill_mismatch', realizedUsd:-41.54, realizedBps:-10000,
+            state:'manual_reconcile_required', at:1798446815367},
     ] },
     '5b529949cf5f9685d8d95a37': { path: 2, usd: 43.74, corridorId: 'kucoin-sui', events: [
         {"edgeBps":102.48548239597446,"state":"planned","at":1798465087360},
         {"state":"sui_swap_submitted","at":1798465090174},
-        {"reason":"execution_failed","detail":"invalid effects: tx_failed_or_gas","reference":"BMhLNGCRD5DLwS5R4P6f3RdjLheBQq29zyzeEDGLUfdM","realizedUsd":-43.74,"realizedBps":-10000,"state":"manual_reconcile_required","at":1798465092926},
+        {reason:'execution_failed', detail:'invalid effects: tx_failed_or_gas', reference:FAILED_TX, realizedUsd:-43.74,
+            realizedBps:-10000, state:'manual_reconcile_required', at:1798465092926},
     ] },
 }
 
@@ -146,8 +149,38 @@ test('TURBOS Gate unwind settles as retain_native using the recorded order ID', 
     w.txs[UNWIND_TX] = tx('SUCCESS', [venue, SUI, 176_572_836n], [owner, SUI, 26_462_254_817n], [owner, TURBOS, -922_493_818_000_000n])
     const r = await run({}, true)
     assert.equal(r.status, 'written', JSON.stringify(r))
-    assert.deepEqual({ state: r.record.state, disposition: r.record.disposition, suiDeltaRaw: r.record.suiDeltaRaw }, { state: 'settled', disposition: 'retain_native', suiDeltaRaw: '26462254817' })
+    const { state, disposition, suiDeltaRaw } = r.record
+    assert.deepEqual({ state, disposition, suiDeltaRaw }, { state: 'settled', disposition: 'retain_native', suiDeltaRaw: '26462254817' })
     assert.ok(Math.abs(r.record.realizedUsd! - (26.462254817 * 0.55 - 14.45)) < 1e-9)
+})
+
+test('Bitget Path 2 values MAGMA dust at zero and uses the SUI fill when historical prices fail', async t => {
+    const file = join(withTempDir('reconcile-', t), 'bitget-sui-exec.jsonl'), tradeId = 'magma', assetId = '0xc::magma::MAGMA'
+    const base = { tradeId, assetId, corridorId: 'bitget-sui', path: 2, usd: 6, symbol: 'MAGMA', dryRun: false }
+    const events = [{ state: 'sui_deposit_submitted', reference: DEPOSIT_TX }, { state: 'kucoin_sell_submitted', reference: 'magma-sell' },
+        { state: 'kucoin_sui_buy_submitted', reference: 'magma-buy-sui' }, { state: 'withdrawal_submitted', reference: 'w' },
+        { state: 'manual_reconcile_required', reason: 'settlement_invariant_failed' }]
+    writeFileSync(file, events.map((e, at) => JSON.stringify({ ...base, ...e, at }) + '\n').join(''))
+    const prices: string[] = [], fills = [order('s', 'magma-sell', 'sell', '1.7', '5.42151706', '0', 'USDT', 'MAGMA-USDT'),
+        order('b', 'magma-buy-sui', 'buy', '10.52946', '5.42151706', '0', 'USDT', 'SUI-USDT')]
+    const result = await reconcile(file, tradeId, () => ({
+        owner, asset: async () => ({ currency: 'MAGMA', market: 'MAGMA-USDT', coinType: assetId, decimals: 9, lotRaw: 100_000_000n }),
+        order: async (_, oid) => fills.find(o => o.clientOid === oid) ?? null,
+        deposits: async () => ({ items: [{ currency: 'MAGMA', amount: '1.75699822', address: venue, walletTxId: DEPOSIT_TX, status: 'SUCCESS' }] }),
+        withdrawals: async () => ({ items: [{ id: 'w', currency: 'SUI', amount: '10.52946', address: owner, walletTxId: RETURN_TX, status: 'SUCCESS' }] }),
+        receipt: async d => d === RETURN_TX ? tx('SUCCESS', [owner, SUI, 10_141_411_880n]) : tx('SUCCESS', [owner, SUI, -11_791_858_644n]),
+        price: async c => { prices.push(c); throw Error('historical_price_unavailable') },
+    }), {}, true)
+    assert.equal(result.status, 'written')
+    assert.deepEqual('blockers' in result && result.blockers, [])
+    assert.deepEqual(prices, ['SUI'])
+    const row = loadRecords(file).at(-1)!, price = 5.42151706 / 10.52946
+    assert.equal(row.state, 'settled')
+    assert.equal(row.dustRaw, '0.05699822')
+    assert.equal(row.remainingSize, row.dustRaw)
+    assert.equal(row.suiDeltaRaw, '-1650446764')
+    assert.equal(row.knownMovements?.suiPriceUsd, String(price))
+    assert.equal(row.realizedUsd, -1.650446764 * price)
 })
 
 test('Bybit Path 2 preview deducts a separate withdrawal fee once and preserves the fee-absent result', async t => {
@@ -236,6 +269,7 @@ test('TURBOS partial sell reports remaining inventory and closes only after it i
     const done = await run({ orders: { 'TURBOS:manual-1': 's2', 'SUI:manual-2': 'b1' }, withdrawals: ['w9'] }, true)
     assert.equal(done.status, 'written', JSON.stringify(done))
     assert.equal(done.record.disposition, 'manual_reconcile_liquidated')
+    assert.equal(done.record.dustRaw, '0.21')
     assert.equal(done.record.suiDeltaRaw, '-23762630772')
     assert.ok(Math.abs(done.record.realizedUsd! - (14.927 - 23.762630772 * 0.55)) < 1e-9)
 })

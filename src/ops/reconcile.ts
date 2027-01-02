@@ -9,20 +9,19 @@ import { normalizeSuiHexAddress, tradeWallet } from '../core/walletAddress.ts'
 import { SUI_TOKEN, canonicalCoinTypeMatches } from '../strategies/kucoin-sui-arb/tokens.ts'
 
 type Withdrawal = Awaited<ReturnType<ExchangePort['listWithdrawals']>>['items'][number] & { fee?: string; withdrawFee?: string }
-type Asset = { currency: string; market: string; coinType: string; decimals: number }
+type Asset = { currency: string; market: string; coinType: string; decimals: number; lotRaw?: bigint }
 // Read-only by construction: no order, transfer, withdrawal or address-creation capability.
 export interface ReconcilePorts {
     owner: string
     asset: (symbol: string, assetId: string) => Promise<Asset>
     order: (market: string, clientOid: string, id?: string) => Promise<Order | null>
-    deposits: ExchangePort['listDeposits']
-    withdrawals: ExchangePort['listWithdrawals']
+    deposits: ExchangePort['listDeposits']; withdrawals: ExchangePort['listWithdrawals']
     receipt: (digest: string) => Promise<TxReceipt | null>
     price: (currency: string, at: number) => Promise<number>
 }
 type Evidence = { orders?: Record<string, string>; txs?: string[]; withdrawals?: string[]; maxDustUsd?: number }
 type Proposal = Pick<LedgerRecord, 'state' | 'reason' | 'detail' | 'reference' | 'disposition' | 'realizedUsd' | 'realizedBps' |
-    'suiDeltaRaw' | 'remainingSize' | 'knownMovements' | 'outcome'>
+    'suiDeltaRaw' | 'remainingSize' | 'dustRaw' | 'knownMovements' | 'outcome'>
 
 const NATIVE: Asset = { currency: 'SUI', market: 'SUI-USDT', coinType: SUI_TOKEN.coinType, decimals: 9 }
 const orderStates: Record<string, 'buy' | 'sell'> = { kucoin_order_placed: 'buy', kucoin_sell_submitted: 'sell', kucoin_sui_buy_submitted: 'buy' }
@@ -56,7 +55,6 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
         return r
     }
 
-    // Orders recorded by the engine, plus operator-supplied orders keyed by their own client ID.
     const orders = new Map<string, { a: Asset; side?: 'buy' | 'sell'; id?: string }>()
     for (const r of rows) {
         const side = orderStates[r.state]
@@ -78,8 +76,17 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
             manual = true
         }
     }
+    const fillPrices = new Map<Asset, number>(), seen = new Set<string>()
+    async function priceFor(a: Asset) {
+        try {
+            const price = await p.price(a.currency, last.at)
+            if (price > 0 && Number.isFinite(price)) return price
+        } catch { /* Fall back only to a verified fill for this asset. */ }
+        const fill = fillPrices.get(a) ?? 0
+        if (!(fill > 0) || !Number.isFinite(fill)) throw Error('historical_price_unavailable')
+        return fill
+    }
     let sellBackFilled = false
-    const seen = new Set<string>()
     for (const [oid, { a, side, id }] of orders) {
         const o = await p.order(a.market, oid, id)
         if (!o) { blockers.push('order_not_found:' + oid); continue }
@@ -89,7 +96,10 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
         if (o.isActive !== false) { blockers.push('order_active:' + oid); continue }
         const size = units(o.dealSize, a.decimals), funds = units(o.dealFunds, 18)
         evidence.push(['order', o.id, o.side, o.dealSize, a.currency, 'for', o.dealFunds, 'USDT fee', o.fee, o.feeCurrency].join(' '))
-        if (a === NATIVE && o.side === 'sell' && size > 0n && funds > 0n) sellBackFilled = true
+        if (size > 0n && funds > 0n) {
+            fillPrices.set(a, Number(o.dealFunds) / Number(o.dealSize))
+            if (a === NATIVE && o.side === 'sell') sellBackFilled = true
+        }
         if (size === 0n && funds === 0n) continue
         moved = true
         const sign = o.side === 'buy' ? 1n : -1n
@@ -106,8 +116,7 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
     const out = path === 1 ? token : NATIVE
     const attempted = has(path === 1 ? 'kucoin_withdraw_transfer_pending' : 'kucoin_sui_transfer_pending')
     const ownId = ref('withdrawal_submitted')
-    const extra = new Set(ev.withdrawals ?? [])
-    const withdrawalDigests = new Set<string>()
+    const extra = new Set(ev.withdrawals ?? []), withdrawalDigests = new Set<string>()
     let returnDigest: string | undefined
     if (attempted || ownId || extra.size) {
         let found = false
@@ -150,7 +159,6 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
 
     if (last.state === 'settled' && !returnDigest && !blockers.length) blockers.push('withdrawal_receipt_missing')
 
-    // The wallet's own transactions.
     const digests = new Set<string>()
     for (const r of rows) {
         if (!['sui_swap_confirmed', 'sui_deposit_submitted', 'kucoin_deposit_credited', 'manual_reconcile_required', 'failed'].includes(r.state)) continue
@@ -205,12 +213,11 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
     const sold = /soldRaw=(\d+)/.exec(last.detail ?? '')
     if (path === 1 && sold && BigInt(sold[1]) > 0n && !ev.txs?.length) blockers.push('unwind_slices_missing')
 
-    const left = held.cex + held.wallet
-    const remaining = { currency: token.currency, total: signed(left, token.decimals), cex: signed(held.cex, token.decimals),
-        wallet: signed(held.wallet, token.decimals) }
+    const left = held.cex + held.wallet, { currency, decimals } = token
+    const remaining = { currency, total: signed(left, decimals), cex: signed(held.cex, decimals), wallet: signed(held.wallet, decimals) }
     if (held.cex < 0n || held.wallet < 0n) blockers.push('negative_inventory')
-    if (left > 0n) {
-        const dust = value(left, token.decimals) * await p.price(token.currency, last.at)
+    if (left > 0n && !(token.lotRaw !== undefined && left < token.lotRaw)) {
+        const dust = value(left, decimals) * await priceFor(token)
         if (!(dust <= (ev.maxDustUsd ?? 0.05))) blockers.push('inventory_remaining')
     }
     const report = { tradeId, path, symbol: first.symbol, lastState: last.state, events: rows.length, evidence, remaining, blockers }
@@ -221,12 +228,11 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
     })
     const returned = path === 1 && deposits > 0
     if (returned && !sellBackFilled) return pendingSell()
-    const price = await p.price('SUI', last.at)
-    if (!(price > 0) || !Number.isFinite(price)) throw Error('historical_price_unavailable')
+    const price = await priceFor(NATIVE)
     if (returned && cexSui.n > 0n && value(cexSui.n, 9) * price > (ev.maxDustUsd ?? 0.05)) return pendingSell()
     const realizedUsd = returned ? value(usdt, 18) : value(usdt, 18) + value(sui, 9) * price
     const knownMovements = { usdtDelta: signed(usdt, 18), suiPriceUsd: String(price), pricedAt: String(last.at), cexSui: signed(cexSui.n, 9) }
-    const aborted = !moved
+    const aborted = !moved, dustRaw = !aborted && left > 0n ? remaining.total : undefined
     const disposition = returned ? 'return_to_cex' : manual ? 'manual_reconcile_liquidated'
         : path === 2 ? (withdrawalDigests.size ? 'replenish_native' : 'manual_reconcile_liquidated') : 'retain_native'
     const originalFailure = last.detail ?? last.reason
@@ -235,6 +241,7 @@ async function propose(rows: LedgerRecord[], p: ReconcilePorts, ev: Evidence) {
         detail: 'reconciled from ' + last.state + (originalFailure ? ': ' + originalFailure : ''),
         ...(reference ? { reference } : {}), ...(aborted ? {} : { disposition }),
         realizedUsd, realizedBps: realizedUsd / usd * 10000, suiDeltaRaw: String(sui), remainingSize: remaining.total, knownMovements,
+        ...(dustRaw ? { dustRaw } : {}),
     }
     return { ...report, proposal: blockers.length ? null : proposal, estimateUsd: realizedUsd, returnDigest }
 }

@@ -1,7 +1,6 @@
 import { fileURLToPath } from 'node:url'
-import { isAbsolute, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, resolve } from 'node:path'
 import { closeSync, constants, fsyncSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
 import { dashboardResult, signalDashboard } from './dashboardEvent.ts';
 import { createHash } from 'node:crypto';
 type Common = 'planned' | 'sui_swap_submitted' | 'settled' | 'aborted' | 'failed' | 'manual_reconcile_required' |
@@ -23,10 +22,8 @@ export interface LedgerRecord {
     recordType?: 'settlement_correction' | 'archive_import';
     supersedes?: { at: number; state: Path1State | Path2State; realizedUsd: number; reference?: string };
     previousRealizedUsd?: number;
-    correctionOrderId?: string;
-    correctionReason?: string;
-    corridorId?: string;
-    corridorRevision?: string;
+    correctionOrderId?: string; correctionReason?: string;
+    corridorId?: string; corridorRevision?: string;
     walletId?: string;
     assetId?: string | null;
     assetIdMissing?: true;
@@ -40,16 +37,13 @@ export interface LedgerRecord {
     dryRun: boolean;
     at: number;
     state: Path1State | Path2State;
-    reason?: string;
-    detail?: string;
+    reason?: string; detail?: string;
     before?:Record<string,string>; after?:Record<string,string>;
-    realizedUsd?: number;
-    realizedBps?: number;
+    realizedUsd?: number; realizedBps?: number;
     suiDeltaRaw?: string;
     reference?: string;
-    sellSize?: string;
-    netUsdt?: string;
-    remainingSize?: string;
+    sellSize?: string; netUsdt?: string;
+    remainingSize?: string; dustRaw?: string;
     edgeBps?: number;
 }
 export const defaultLedger = 'ledger/kucoin-sui-exec.jsonl';
@@ -141,7 +135,7 @@ const required: Record<string, (v: unknown) => boolean> = {
 }
 const optional: Record<string, (v: unknown) => boolean> = {
   ...Object.fromEntries([
-    'corridorId', 'walletId', 'assetId', 'reason', 'detail', 'suiDeltaRaw', 'reference', 'sellSize', 'netUsdt', 'remainingSize'
+    'corridorId', 'walletId', 'assetId', 'reason', 'detail', 'suiDeltaRaw', 'reference', 'sellSize', 'netUsdt', 'remainingSize', 'dustRaw'
   ].map(k => [k, isStr])),
   recordType: v => v === 'settlement_correction' || v === 'archive_import',
   corridorRevision: isStr, previousRealizedUsd: isNum, correctionOrderId: isStr, correctionReason: isStr,

@@ -31,7 +31,7 @@ const publicMarkets = (coins: unknown[], pair: unknown = instrument()): typeof f
 
 test('Bitget spot account, revision and loop caps', () => {
     assert.equal(profile.account, 'spot')
-    assert.equal(profile.adapterRevision, 12)
+    assert.equal(profile.adapterRevision, 13)
     assert.deepEqual(loopPolicy('bitget-sui'), { legUsd: 6, totalUsd: 12, sequential: false,
         ledger: new URL('../ledger/closed-loop/bitget.jsonl', import.meta.url).pathname })
 })

@@ -143,12 +143,12 @@ export function settlementPnl(mid: number, gasPaid: bigint, usdtDelta: number, s
 }
 export function settledRecord(path:1|2,usd:number,returnSuiToCex:boolean,before:Snapshot,after:Snapshot,pnl:number,reference:string,
     gasPaid: bigint, known: Record<string, string>, loopSuiDelta?:bigint){
-    if(!Number.isFinite(pnl)||after.target<before.target||after.token<before.token) throw Error('settlement_invariant_failed')
-    const { soldRaw, suiReceivedRaw, spentSuiMist, receivedRaw, swapDigest, depositTransferDigest } = known
+    if (!Number.isFinite(pnl)) throw Error('settlement_invariant_failed')
+    const { soldRaw, suiReceivedRaw, spentSuiMist, receivedRaw, swapDigest, depositTransferDigest, dustRaw } = known
     const knownMovements: Record<string, string> | undefined = path === 1 ? { soldRaw, suiReceivedRaw }
         : swapDigest ? { spentSuiMist, receivedRaw, swapDigest, depositTransferDigest, gasPaidMist: String(gasPaid) } : undefined
     return outcomeRecord({kind:'settled',realizedUsd:pnl,
         fields:{disposition: path === 2 ? 'replenish_native' : returnSuiToCex ? 'return_to_cex' : 'retain_native',
-        before:serializeSnapshot(before),after:serializeSnapshot(after),reference, knownMovements,
+        before:serializeSnapshot(before),after:serializeSnapshot(after),reference, knownMovements, ...(dustRaw ? { dustRaw } : {}),
         ...(loopSuiDelta!==undefined?{suiDeltaRaw:String(loopSuiDelta)}:{})}},usd)
 }
