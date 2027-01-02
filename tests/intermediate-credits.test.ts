@@ -61,20 +61,25 @@ test('only the specified recipient’s coinOut counts toward the minimum', () =>
 })
 
 test('transfers still cannot pay the fee receiver and swaps still enforce minimum output', () => {
-    const transfer: Swap = {
-        kind: 'transfer', owner, recipient: third, coinIn: cetus, coinOut: cetus, amountRaw: 1000n,
-        minOutRaw: 1000n, funding: 'addressBalance', protocols: [], completeRoute: fixture.cetus.intent.completeRoute,
-    }
-    for (const coinType of [cetus, ns, usdc]) {
+    const sui = SUI_TOKEN.coinType
+    for (const coinType of [cetus, ns, usdc, sui]) {
+        const native = coinType === sui
+        const token = native ? sui : cetus
+        const amount = native ? 1_000_000n : 1000n, gas = native ? 1_412_043n : 1n
+        const transfer: Swap = {
+            kind: 'transfer', owner, recipient: third, coinIn: token, coinOut: token,
+            amountRaw: amount, minOutRaw: amount, funding: 'addressBalance', protocols: [],
+            completeRoute: native ? undefined : fixture.cetus.intent.completeRoute,
+        }
         assert.throws(() => verifyEffects(transfer, {
-            success: true, gasEffects: { netRaw: 1n },
+            success: true, digest: native ? 'sim-tx' : undefined, gasEffects: { netRaw: gas },
             balanceChanges: [
-                { owner, coinType: cetus, amount: -1000n },
-                { owner, coinType: SUI_TOKEN.coinType, amount: -1n },
-                { owner: third, coinType: cetus, amount: 1000n },
-                { owner: feeReceiver, coinType: coinType, amount: 1n },
+                { owner, coinType: token, amount: native ? -amount - gas : -amount },
+                ...(native ? [] : [{ owner, coinType: sui, amount: -gas }]),
+                { owner: third, coinType: token, amount },
+                { owner: feeReceiver, coinType, amount: 1n },
             ],
-        }), /unexpected_credit/)
+        }), /invalid effects: unexpected_credit/)
     }
     const { intent, effects } = load([{ owner, coinType: usdc, amount: 1n }])
     assert.throws(() => verifyEffects({ ...intent, minOutRaw: 139_711_995_664n }, effects), /swap_output_below_minimum/)

@@ -1,36 +1,22 @@
+import { corridorFor } from '../src/adapters/index.ts'
+import { session } from '../src/execution/corridor/engineSetup.ts'
+import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/corridor/riskGuard.ts'
+import { first as request } from './closedLoopFixture.ts'
 import { withTempDir } from './tempDir.ts'
 import assert from 'node:assert/strict'
-import test, { type TestContext } from 'node:test'
+import test from 'node:test'
 import { runCli, streamLimits } from '../scripts/exec-kucoin-sui.ts'
 import { watchArgs } from '../scripts/watch.ts'
 import { latencyTick } from '../src/core/latencyLog.ts'
 import { aftermathConcurrency, createPriorityLimiter, type PriorityTier } from '../src/core/priorityLimiter.ts'
 import { wrapAftermathQuote } from '../src/execution/corridor/suiClients.ts'
-import { runWatchLoop, type WatchOptions } from '../src/execution/corridor/watch.ts'
 import { reportStatus, scan } from '../src/execution/corridor/watchScanner.ts'
 import * as clients from '../src/strategies/kucoin-sui-arb/clients.ts'
-import { KUCOIN_SUI_TARGETS, SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
+import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
+import { targets, market, quote } from './aftermathMarket.ts'
 
-const targets = KUCOIN_SUI_TARGETS.slice(0, 2)
 const [first] = targets
 const sui = SUI_TOKEN.coinType
-type Quote = typeof clients.fetchAftermathQuote
-const quote: Quote = async (from, to, amount) => ({
-    protocols: ['Momentum'], coinOutRaw: amount * ([from, to].includes(first.coinType) ? 12n : 13n) / 10n
-})
-
-function market(fetchAftermathQuote: Quote = quote): typeof clients {
-    return {
-        ...clients, fetchAftermathQuote,
-        fetchKucoinCurrencySui: async symbol => ({
-            chainId: 'sui', contractAddress: symbol === 'SUI' ? sui : targets.find(t => t.symbol === symbol)!.coinType,
-            isDepositEnabled: true, isWithdrawEnabled: true, withdrawalMinFee: '0.1', withdrawalMinSize: '1'
-        }),
-        fetchKucoinSymbol: async () => ({ enableTrading: true, feeCategory: 1, baseIncrement: '0.000001' }),
-        fetchKucoinOrderbook: async () => ({ asks: [[1, 10000]], bids: [[1, 10000]] }),
-        fetchKucoinMidPrice: async () => 1
-    }
-}
 
 function observe() {
     const events: Record<string, unknown>[] = []
@@ -91,27 +77,75 @@ test('a rejected Aftermath quote leaves the other path eligible in either direct
     }
 })
 
-test('four venues share one Aftermath cap, including reserved execution capacity', async () => {
-    assert.equal(aftermathConcurrency(), 10)
-    for (const limit of [4, aftermathConcurrency()]) {
-        const limiter = createPriorityLimiter({ serviceLimits: { aftermath: limit }, executionReserve: 2 })
-        const venues = ['a', 'b', 'c', 'd']
-        let active = 0, scans = 0, peak = 0, peakScans = 0
-        function submit(venue: string, tier: PriorityTier) {
-            return wrapAftermathQuote(async () => {
-                peak = Math.max(peak, ++active)
-                if (tier === 'scan') peakScans = Math.max(peakScans, ++scans)
-                await Promise.resolve()
-                active--
-                if (tier === 'scan') scans--
-            }, limiter, tier, venue)
-        }
-        const jobs = venues.flatMap(v => [submit(v, 'scan'), submit(v, 'scan'), submit(v, 'scan')])
-        jobs.push(...venues.map(v => submit(v, 'execution')))
-        await Promise.all(jobs)
-        assert.equal(peak, limit)
-        assert.equal(peakScans, limit - 2)
+const venues = ['gate', 'bitget', 'bybit', 'kucoin']
+function boundRequotes(limiter: ReturnType<typeof createPriorityLimiter>, fetchQuote: typeof clients.fetchAftermathQuote) {
+    const queue: Record<string, unknown>[] = []
+    const asset = request.target.coinType
+    const requotes = venues.map(venue => {
+        const corridor = corridorFor(venue)
+        const tick = latencyTick(corridor.id, venue, 1, (event, data) => {
+            if (event === 'latency_exec_queue') queue.push({ ...data })
+        })
+        const publicClients = market((from, to, amount, opts) => wrapAftermathQuote(
+            signal => fetchQuote(from, to, amount, { ...opts, signal }), limiter, 'execution', 'requote_aftermath', asset, opts?.signal))
+        const bound = session(defaults, { corridor, publicClients }, 1, request, true)
+        return () => tick.run(() => bound.marketData.fetchAftermathQuote(asset, sui, 100n))
+    })
+    return { requotes, queue }
+}
+
+test('Gate execution uses a reserved slot ahead of queued scans', async t => {
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ coinOut: { amount: '120n' } }))
+    const limiter = createPriorityLimiter({maxConcurrency:4,executionReserve:1})
+    const order:string[] = []
+    const { requotes: [gate], queue } = boundRequotes(limiter, async () => {
+        order.push('gate')
+        assert.equal(limiter.stats().activeExec,1)
+        return {protocols:['Momentum'],coinOutRaw:120n}
+    })
+    let release!:() => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const scans = Array.from({length:5},(_,i) => limiter.run({tier:'scan',kind:'scan_aftermath',service:'aftermath'},async () => {
+        order.push('scan'+i)
+        await pending
+    }))
+    try {
+        assert.equal(limiter.stats().activeScan,3)
+        assert.equal(limiter.stats().queuedScan,2)
+        await gate()
+        assert.deepEqual(order,['scan0','scan1','scan2','gate'])
+        assert.deepEqual(queue.map(e => [e.venue,e.kind]),[['gate','requote_aftermath']])
+        assert.equal(typeof queue[0].waitMs,'number')
+    } finally {
+        release()
+        await Promise.all(scans)
     }
+    assert.equal(order.length,6)
+})
+
+test('four venues share one Aftermath cap, including reserved execution capacity', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ coinOut: { amount: '120n' } }))
+    assert.equal(aftermathConcurrency(), 10)
+    for (const [limit, scanCount, perVenue] of [[4, 12, 1], [aftermathConcurrency(), 12, 1], [10, 3, 3]]) {
+        const limiter = createPriorityLimiter({ serviceLimits: { aftermath: limit }, executionReserve: 2 })
+        let active = 0, scans = 0, peak = 0, peakScans = 0
+        async function quote(tier: PriorityTier) {
+            peak = Math.max(peak, ++active)
+            if (tier === 'scan') peakScans = Math.max(peakScans, ++scans)
+            await Promise.resolve()
+            active--
+            if (tier === 'scan') scans--
+            return { protocols: ['Momentum'], coinOutRaw: 120n }
+        }
+        const { requotes, queue } = boundRequotes(limiter, () => quote('execution'))
+        const jobs = Array.from({ length: scanCount }, (_, i) =>
+            wrapAftermathQuote(() => quote('scan'), limiter, 'scan', venues[i % venues.length]))
+        await Promise.all([...jobs, ...requotes.flatMap(requote => Array.from({ length: perVenue }, requote))])
+        assert.equal(peak, limit)
+        assert.equal(peakScans, Math.min(scanCount, limit - 2))
+        for (const venue of venues) assert.equal(queue.filter(e => e.venue === venue).length, perVenue)
+    }
+    assert.equal(fetch.mock.callCount(), 0)
 })
 
 test('execution takes both reserved Aftermath slots immediately and overtakes queued scans', async () => {
@@ -198,52 +232,9 @@ test('both parent cancellation and the quote deadline abort the signal seen by f
     assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [3500, 3500])
 })
 
-function options(t: TestContext): WatchOptions {
-    const dir = withTempDir('r2-watch-', t)
-    return {
-        ledgerPath: dir + '/rows', live: false, disableCircuitBreaker: false, maxTicks: 1,
-        paths: [1, 2], usd: 50, minEdgeBps: 50, maxSlippageBps: 50
-    }
-}
-
-test('watchStream passes a 3500 ms scanStream deadline and a 5000 ms execution requote deadline', async t => {
-    const timeout = t.mock.method(AbortSignal, 'timeout')
-    t.mock.method(globalThis, 'fetch', async () => Response.json({ coinOut: { amount: '120' } }))
-    const scans: clients.AftermathRequestOptions[] = []
-    let execution: clients.AftermathRequestOptions | undefined
-    let active = 0, peak = 0
-    const publicClients = market(async (from, to, amount, opts) => {
-        if (amount === 100n) {
-            execution = opts
-            return clients.fetchAftermathQuote(from, to, amount, opts)
-        }
-        scans.push(opts!)
-        peak = Math.max(peak, ++active)
-        try {
-            const result = await quote(from, to, amount)
-            // Keep Path 2 below threshold so only the mocked Path 1 executes.
-            return from === sui ? { ...result, coinOutRaw: amount } : result
-        } finally { active-- }
-    })
-    const result = await runWatchLoop({ ...options(t), scanQuoteTimeoutMs: 3500 }, {
-        publicClients, discoverTargets: async () => [first], latency: false, log: () => {},
-        executePath2: async () => { throw Error('unexpected Path 2 execution') },
-        executePath1: async ({ symbol, usd, tradeId }, deps) => {
-            await deps!.publicClients!.fetchAftermathQuote!(first.coinType, sui, 100n)
-            return { tradeId: tradeId!, path: 1, symbol, usd, at: Date.now(), dryRun: true, state: 'planned' }
-        }
-    })
-    assert.equal(result.trades, 1)
-    assert.equal(peak, 2)
-    assert.ok(scans.length && scans.every(o => o.timeoutMs === 3500 && o.signal instanceof AbortSignal))
-    assert.ok(execution?.signal instanceof AbortSignal)
-    assert.equal(execution.timeoutMs, 5000)
-    assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [5000])
-})
-
 test('watch CLI validates Aftermath concurrency and scan timeout boundaries', async t => {
     assert.deepEqual(streamLimits({}), { aftermathConcurrency: 10, scanQuoteTimeoutMs: 3500 })
-    const { ledgerPath } = options(t)
+    const ledgerPath = withTempDir('r2-watch-', t) + '/rows'
     function parse(limit: number, ms: number) {
         const flags = ['--stream-dispatch', '--aftermath-concurrency', String(limit), '--scan-quote-timeout-ms', String(ms)]
         return runCli([...watchArgs(flags), '--dry-run', '--preflight', '--ledger', ledgerPath, '--usd', '50'])

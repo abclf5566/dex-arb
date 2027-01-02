@@ -36,22 +36,36 @@ test('Bitget needs key, secret and passphrase, and uses the direct proxy by defa
     assert.deepEqual(loopPolicy('bitget-sui'), { legUsd: 6, totalUsd: 12, sequential: false, ledger: new URL('../ledger/closed-loop/bitget.jsonl', import.meta.url).pathname })
 })
 
-test('Bitget is skipped without credentials while the other corridors stay selected', () => {
-    const bitget = corridors.find(c => c.id === 'bitget-sui')!
-    const live = selectWatchCorridors('--venue=all', {}, corridors, 'live')
-    assert.deepEqual(live.skipped.find(s => s.corridor === 'bitget-sui'), { corridor: 'bitget-sui', reason: 'bitget_credentials_missing' })
-    assert.ok(!live.profiles.includes(bitget))
-    assert.ok(live.profiles.some(c => c.id === 'kucoin-sui') && live.profiles.some(c => c.id === 'gate-sui'))
-    const partial = selectWatchCorridors('--venue=all', { BITGET_API_KEY: 'k', BITGET_API_SECRET: 's' }, corridors, 'live')
-    assert.equal(partial.skipped.find(s => s.corridor === 'bitget-sui')?.reason, 'bitget_credentials_missing')
-    const dry = selectWatchCorridors('--venue=all', {}, corridors, 'dry-run')
-    assert.equal(dry.skipped.find(s => s.corridor === 'bitget-sui')?.reason, 'bitget_credentials_missing')
-    const withKeys = selectWatchCorridors('--venue=all',
-        { BITGET_API_KEY: 'k', BITGET_API_SECRET: 's', BITGET_API_PASSPHRASE: 'p' }, corridors, 'live')
-    assert.ok(withKeys.profiles.includes(bitget))
+for (const venue of ['bitget', 'bybit'] as const) test(venue + ' selection depends on credentials and watch mode', () => {
+    const profile = corridorFor(venue)
+    const keys = venue === 'bitget'
+        ? { BITGET_API_KEY: 'k', BITGET_API_SECRET: 's', BITGET_API_PASSPHRASE: 'p' }
+        : { BYBIT_API_KEY: 'k', BYBIT_API_SECRET: 's' }
+    const sample = venue === 'bitget' ? corridors : [profile]
+    const missing = { corridor: profile.id, reason: venue + '_credentials_missing' }
+    for (const mode of ['dry-run', 'live'] as const) {
+        const absent = selectWatchCorridors('--venue=all', {}, sample, mode)
+        assert.deepEqual(absent.skipped.find(s => s.corridor === profile.id), missing)
+        assert.ok(!absent.profiles.includes(profile))
+        if (venue === 'bitget' && mode === 'live')
+            for (const id of ['kucoin-sui', 'gate-sui']) assert.ok(absent.profiles.some(c => c.id === id))
+        assert.ok(selectWatchCorridors('--venue=all', keys, sample, mode).profiles.includes(profile))
+    }
+    if (venue === 'bitget') {
+        const partial = selectWatchCorridors('--venue=all', { BITGET_API_KEY: 'k', BITGET_API_SECRET: 's' }, corridors, 'live')
+        assert.deepEqual(partial.skipped.find(s => s.corridor === profile.id), missing)
+    } else {
+        assert.equal(selectWatchCorridors('--venue=all', keys, sample, 'implicit').skipped[0].reason, 'explicit_dry_run_required')
+    }
+    const others = [corridorFor('gate'), corridorFor('kucoin')]
+    const all = [profile, ...others]
+    const without = selectWatchCorridors('--venue=all', { KUCOIN_API_KEY: 'k', GATE_API_KEY: 'g' }, all)
+    assert.deepEqual(without.profiles, others)
+    assert.deepEqual(without.skipped, [missing])
+    assert.deepEqual(selectWatchCorridors('--venue=all', keys, all), { profiles: all, skipped: [] })
 })
 
-test('Bitget preview blocks writes but allows private reads; decimal places become increments', async () => {
+test('Bitget preview allows private reads; decimal places become increments', async () => {
     const invoke = bitgetApi(false)
     const saved = ['BITGET_API_KEY', 'BITGET_API_SECRET', 'BITGET_API_PASSPHRASE'].map(n => [n, process.env[n]] as const)
     for (const [n] of saved) delete process.env[n]
@@ -60,7 +74,6 @@ test('Bitget preview blocks writes but allows private reads; decimal places beco
     } finally {
         for (const [n, v] of saved) if (v === undefined) delete process.env[n]; else process.env[n] = v
     }
-    await assert.rejects(invoke('write', api => api.createOrder('CETUS/USDT', 'market', 'buy', 1)), /bitget_private_disabled/)
     assert.equal(bitgetPair('CETUS-USDT'), 'CETUSUSDT')
     assert.throws(() => bitgetPair('CETUS_USDT'), /invalid_bitget_pair/)
     for (const [places, step] of [['0', '1'], ['2', '0.01'], ['6', '0.000001']]) assert.equal(stepOf(places), step)

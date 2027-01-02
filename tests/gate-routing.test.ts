@@ -7,8 +7,6 @@ import { gate } from '../src/cex/gate.ts'
 import { gateMarkets, gateApi, type GateCall } from '../src/cex/gateApi.ts'
 import { corridorFor } from '../src/adapters/index.ts'
 import { ladder, single, split, rank, splitTrials, type Curve } from '../src/core/routing.ts'
-import { parseClosedLoopArgs } from '../src/cli/closedLoopTest.ts'
-import { verifyLoop } from '../src/core/rollout.ts'
 import { fundUsdtTrade } from '../src/execution/corridor/engineHelpers.ts'
 import { type Dependencies, executePath1, executePath2 } from '../src/execution/corridor/engine.ts'
 import { fixture, first, second, address, owner } from './closedLoopFixture.ts'
@@ -142,14 +140,6 @@ for (const mode of ['thin', 'invalid', 'existing', 'split'] as const) {
     })
 }
 
-test('Gate funded acceptance is sequential with five per leg, separate from KuCoin',()=>{
-    const args=['--venue','gate','--usd','5']
-    const parsed=parseClosedLoopArgs(args)
-    assert.ok(parsed.sequential && parsed.totalUsd===10)
-    assert.throws(()=>parseClosedLoopArgs([...args,'--usd','5.01']))
-    assert.throws(()=>parseClosedLoopArgs(['--usd','5']))
-    assert.throws(()=>verifyLoop(profile,[],['one','two']),/sequential/)
-})
 test('withdrawal suspension after lookup prevents the first order',async t=>{
     const f=fixture(t)
     const network=f.deps.publicClients.fetchKucoinCurrencySui
@@ -205,20 +195,6 @@ test('CCXT private transport preserves native names and sends a withdrawal only 
         clientOid:'t-'+'c'.repeat(28)},{baseIncrement:'0.01',priceIncrement:'0.0001',quoteIncrement:'0.000001'})
     await assert.rejects(call('/withdrawals',{},true,{chain:'SUI',currency:'SUI',amount:'1'}),/^Error: gate_WITHDRAW_DISABLED$/)
     assert.deepEqual(requests,['GET /api/v4/spot/orders/t-unknown','POST /api/v4/spot/orders','POST /api/v4/withdrawals'])
-})
-
-test('Gate loop evidence requires two separate completed paths in order',()=>{
-    const common={corridorId:profile.id,dryRun:false,symbol:'CETUS',assetId:first.target.coinType,usd:5,
-        before:{sui:'10'},after:{sui:'11'},reference:'digest',realizedUsd:0.02,at:1}
-    const a=['planned','kucoin_order_placed','kucoin_order_filled','kucoin_withdraw_transfer_pending','withdrawal_submitted',
-        'withdrawal_confirmed_onchain','sui_swap_confirmed','sui_deposit_submitted','kucoin_deposit_credited','kucoin_sell_transfer_pending','kucoin_sell_submitted','settled'] as const
-    const b=['planned','sui_swap_submitted','sui_swap_confirmed','sui_deposit_submitted','kucoin_deposit_credited','kucoin_sell_transfer_pending',
-        'kucoin_sell_submitted','kucoin_sui_bought','kucoin_sui_transfer_pending','withdrawal_submitted','withdrawal_confirmed_onchain','settled'] as const
-    const one=a.map(state=>({...common,path:1 as const,state,tradeId:'a'}))
-    const two=b.map(state=>({...common,path:2 as const,state,tradeId:'b'}))
-    assert.deepEqual(verifyLoop(profile,[...one,...two],['a','b']),{ids:['a','b']})
-    assert.throws(()=>verifyLoop(profile,[one[0],...two,...one.slice(1)],['a','b']),/sequential/)
-    assert.throws(()=>verifyLoop(profile,[...one,...two.map(x=>({...x,usd:5.01}))],['a','b']),/incomplete_loop/)
 })
 
 test('Gate deposit address waits for first-time async generation, bounded and fail-closed',async()=>{

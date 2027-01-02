@@ -35,6 +35,7 @@ test('swap accepts an unspent SUI input dust refund from a DeepBook route', () =
         assert.equal(actual.output, 213_000_000n)
         assert.equal(actual.spent, amountRaw - dust)
         assert.equal(verifyEffects(intent, effects(intent, amountRaw)).output, 213_000_000n)
+        assert.throws(() => verifyEffects(intent, effects(intent, amountRaw - dust, intent.minOutRaw - 1n)), /swap_output_below_minimum/)
     }
 })
 
@@ -42,11 +43,6 @@ test('swap rejects spending more than the input or spending nothing', () => {
     const intent = swap()
     for (const spentIn of [amountRaw + 1n, 0n, -1n])
         assert.throws(() => verifyEffects(intent, effects(intent, spentIn)), /invalid effects/)
-})
-
-test('swap dust refund still requires the minimum output', () => {
-    const intent = swap()
-    assert.throws(() => verifyEffects(intent, effects(intent, amountRaw - dust, intent.minOutRaw - 1n)), /swap_output_below_minimum/)
 })
 
 test('transfer still requires the exact input amount', () => {

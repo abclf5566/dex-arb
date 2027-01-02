@@ -489,23 +489,6 @@ test('P1 rejects a decreasing positive fill even within the original order size'
     assert.equal(result.reason, 'ioc_fill_mismatch');
 });
 
-for (const source of ['prior', 'active poll']) {
-    test('P1 rejects a conflicting ' + source + ' identity before releasing a zero fill', async t => {
-        for (const change of [{ id: 'other' }, { symbol: 'OTHER-USDT' }, { side: 'sell' }]) {
-            const { deps, kucoin, order, assertManual } = fixture(t, 1);
-            const terminal = { ...order, ...zeroFill };
-            const earlier = { ...terminal, isActive: true, ...change };
-            const polls = [terminal];
-            if (source === 'prior') kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : ({ ...earlier, size: order.dealSize });
-            else polls.unshift(earlier);
-            wrapMock(kucoin, 'getOrder', loopOrder1 => async id => id.endsWith('-buy-sui') ? loopOrder1(id) : polls.shift()!);
-            const result = await exec.executePath1(request, deps);
-            assertManual(result);
-            assert.equal(result.reason, 'ioc_metadata_mismatch');
-        }
-    });
-}
-
 test('P1 checks active poll sizes against a new submission or a reused order with size only on the final fill', async t => {
     for (const reused of [false, true]) for (const mismatch of [false, true]) {
         const { deps, kucoin, order, assertManual } = fixture(t, 1);

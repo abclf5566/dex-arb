@@ -6,7 +6,7 @@ import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2,
 import { guardMarketBuy, PATH2_SUI_BUYBACK_SPIKE_CAP_BPS } from '../src/execution/corridor/unwindSlippage.ts'
 import { fixture as engineFixture, request } from './engineFixture.ts'
 import { withSuiReplenishMarket } from './suiLoopFixture.ts'
-import { fixture as loopFixture, first, second } from './closedLoopFixture.ts'
+import { assertMarketSell, fixture as loopFixture, first, second } from './closedLoopFixture.ts'
 
 type Placed = Parameters<KucoinPrivateClient['placeOrder']>[0]
 const sells = (orders: Map<string, Placed>) => [...orders.values()].filter(x => x.side === 'sell')
@@ -45,15 +45,7 @@ test('HF13 Path 1 SUI-USDT sell-back places one market sell after credit', async
     const f = loopFixture(t, 3_056_950_444n, '3.05695044', 0.7)
     const result = await executePath1({ ...first, returnSuiToCex: true }, f.deps)
     assert.equal(result.state, 'settled', result.detail ?? result.reason)
-    assert.deepEqual(sells(f.orders).map(x => [x.symbol, x.type, x.price]), [['SUI-USDT', 'market', undefined]])
-})
-
-test('HF13 Path 2 target sell places one market sell for the credited lots', async t => {
-    const f = loopFixture(t, 1_100_000_000n, '1.1', 2)
-    const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
-    assert.equal(result.state, 'settled', result.detail ?? result.reason)
-    const placed = sells(f.orders)
-    assert.deepEqual(placed.map(x => [x.symbol, x.type, x.timeInForce]), [['DEEP-USDT', 'market', undefined]])
+    assertMarketSell(f.orders, 'SUI-USDT')
 })
 
 for (const path of [1, 2] as const) {

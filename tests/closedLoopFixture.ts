@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { wrapMock } from './mockFixture.ts'
 import { withTempDir } from './tempDir.ts'
 import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
@@ -131,4 +132,9 @@ export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1',
         tradeId: 'other', path: 1, symbol: 'CETUS', usd: 2, dryRun: false, at: Date.now(), state: 'manual_reconcile_required'
     }, ledgerPath)
     return { orders, dir, ledgerPath, accounting, deps, events, adapter, kucoin, reconcile, args: ['--ledger', ledgerPath, '--proxy', 'direct'] }
+}
+
+export function assertMarketSell(orders: ReturnType<typeof fixture>['orders'], symbol: string) {
+    const sells = [...orders.values()].filter(x => x.side === 'sell')
+    assert.deepEqual(sells.map(x => [x.symbol, x.type, x.price, x.timeInForce]), [[symbol, 'market', undefined, undefined]])
 }

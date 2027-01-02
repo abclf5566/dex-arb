@@ -193,68 +193,6 @@ for (const venue of venues) test(venue+' stream binds execution clients', async 
     assert.equal(typeof queue[0].waitMs,'number')
 })
 
-async function boundRequotes(limiter:NonNullable<WatchDeps['limiter']>, fetchQuote:typeof clients.fetchAftermathQuote) {
-    const { wrapAftermathQuote } = await import('../src/execution/corridor/suiClients.ts')
-    const {sink,events} = capture()
-    const requotes = venues.map(venue => {
-        const corridor = corridorFor(venue)
-        const tick = latencyTick(corridor.id,venue,1,sink)
-        const publicClients = market((from,to,amount,opts) => wrapAftermathQuote(
-            signal => fetchQuote(from,to,amount,{...opts,signal}),limiter,'execution','requote_aftermath',asset,opts?.signal))
-        const bound = session(defaults,{corridor,publicClients},1,first,true)
-        return () => tick.run(() => bound.marketData.fetchAftermathQuote(asset,sui,100n))
-    })
-    return {requotes,events}
-}
-
-test('Gate execution uses a reserved slot ahead of queued scans', async t => {
-    mockAftermath(t)
-    const limiter = createPriorityLimiter({maxConcurrency:4,executionReserve:1})
-    const order:string[] = []
-    const {requotes:[gate],events} = await boundRequotes(limiter,async () => {
-        order.push('gate')
-        assert.equal(limiter.stats().activeExec,1)
-        return {protocols:['Momentum'],coinOutRaw:120n}
-    })
-    let release!:() => void
-    const pending = new Promise<void>(resolve => { release = resolve })
-    const scans = Array.from({length:5},(_,i) => limiter.run({tier:'scan',kind:'scan_aftermath',service:'aftermath'},async () => {
-        order.push('scan'+i)
-        await pending
-    }))
-    try {
-        assert.equal(limiter.stats().activeScan,3)
-        assert.equal(limiter.stats().queuedScan,2)
-        await gate()
-        assert.deepEqual(order,['scan0','scan1','scan2','gate'])
-        const queue = events('exec_queue')
-        assert.deepEqual(queue.map(e => [e.venue,e.kind]),[['gate','requote_aftermath']])
-        assert.equal(typeof queue[0].waitMs,'number')
-    } finally {
-        release()
-        await Promise.all(scans)
-    }
-    assert.equal(order.length,6)
-})
-
-test('four venues share the ten-request Aftermath cap across scans and execution', async t => {
-    const fetch = mockAftermath(t)
-    const limiter = createPriorityLimiter({serviceLimits:{aftermath:10}})
-    let active = 0, peak = 0
-    async function quote() {
-        peak = Math.max(peak,++active)
-        await Promise.resolve()
-        active--
-        return {protocols:['Momentum'],coinOutRaw:120n}
-    }
-    const {requotes,events} = await boundRequotes(limiter,quote)
-    const scans = Array.from({length:3},() => limiter.run({tier:'scan',kind:'scan_aftermath',service:'aftermath'},quote))
-    await Promise.all([...scans,...requotes.flatMap(requote => Array.from({length:3},requote))])
-    assert.equal(fetch.mock.callCount(),0)
-    assert.equal(peak,10)
-    for (const venue of venues) assert.equal(events('exec_queue').filter(e => e.venue === venue).length,3)
-})
-
 test('four stream venues reserve funds only once for the same Path 1 asset', async t => {
     mockAftermath(t)
     const { streamCoordinator } = await import('../src/execution/corridor/streamCoordinator.ts')

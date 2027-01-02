@@ -1,5 +1,5 @@
 import { mockWallets } from './walletFixture.ts'
-import { loopPolicy, ledgerFor } from '../src/core/corridors.ts'
+import { ledgerFor } from '../src/core/corridors.ts'
 import { isolateUpgrade } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -28,11 +28,6 @@ test('established pair keeps the original watch amount after resizing, including
     isolateUpgrade(t)
     assert.throws(()=>liveLimits(primary,policy,10),/rollout_required_loop/)
     isolatedRollout(t)
-    const canary = liveLimits({ ...primary, adapterRevision: 1 }, policy, 10)
-    assert.equal(canary.rollout, 'canary')
-    const cap = Math.min(1000, Number(loopPolicy(primary.id).legUsd) * 100)
-    assert.equal(canary.perTradeLimit, cap)
-    assert.equal(canary.limit, Math.min(1000, cap * 2))
     assert.deepEqual(liveLimits(primary, policy, 10), { limit: 1000, perTradeLimit: 1000, normalLimit: 1000, source: 'watch_usd', rollout: 'loop' })
     const config = { ...defaults, liveTradingEnabled: true, watchUsd: 10 }
     const request = { symbol: 'NAVX', usd: 5 }

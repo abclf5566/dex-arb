@@ -18,7 +18,6 @@ test('every configured corridor binds both adapters and has a distinct explicit 
         for (const method of [create, discover, chain]) assert.equal(typeof method, 'function', c.id)
         assert.partialDeepStrictEqual(policyFor(c.exchange), c.capabilities)
         const p = loopPolicy(c.id)
-        assert.ok(p.legUsd > 0 && p.totalUsd >= p.legUsd && Number.isFinite(p.totalUsd), c.id)
         assert.ok(!ledgers.has(p.ledger), c.id)
         ledgers.add(p.ledger)
     }

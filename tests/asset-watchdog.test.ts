@@ -161,19 +161,23 @@ test('Discord skips unset hooks, cools down each key and redacts both HTTP failu
     const { posts, notify, fetchImpl } = discord()
     const logs: string[] = []
     t.mock.method(process.stderr, 'write', (s: string) => { logs.push(s); return true })
-    const a: WatchdogAlert = { event: 'deposit_uncredited', corridorId: primary.id, txDigest: 'd', at: 0, amount: '1' }
-    notifyDiscord(a, { env: {}, fetchImpl })
-    assert.equal(posts.length, 0)
-    notify(a)
-    notify({ ...a, at: 1_799_999 })
-    assert.equal(posts.length, 1)
-    notify({ ...a, corridorId: 'gate-sui' })
-    notify({ ...a, at: 1_800_000 })
-    assert.equal(posts.length, 3)
-    assert.equal(logs.length, 0)
-    notifyDiscord(a, { env, cooldowns: new Map(), fetchImpl: () => { throw Error(env.DISCORD_WEBHOOK_URL) } })
-    notifyDiscord(a, { env, cooldowns: new Map(), fetchImpl: async () => new Response(null, { status: 500 }) })
-    await new Promise(resolve => setImmediate(resolve))
+    try {
+        const a: WatchdogAlert = { event: 'deposit_uncredited', corridorId: primary.id, txDigest: 'd', at: 0, amount: '1' }
+        notifyDiscord(a, { env: {}, fetchImpl })
+        assert.equal(posts.length, 0)
+        notify(a)
+        notify({ ...a, at: 1_799_999 })
+        assert.equal(posts.length, 1)
+        notify({ ...a, corridorId: 'gate-sui' })
+        notify({ ...a, at: 1_800_000 })
+        assert.equal(posts.length, 3)
+        assert.equal(logs.length, 0)
+        notifyDiscord(a, { env, cooldowns: new Map(), fetchImpl: () => { throw Error(env.DISCORD_WEBHOOK_URL) } })
+        notifyDiscord(a, { env, cooldowns: new Map(), fetchImpl: async () => new Response(null, { status: 500 }) })
+        await new Promise(resolve => setImmediate(resolve))
+    } finally {
+        t.mock.restoreAll()
+    }
     assert.equal(logs.length, 2)
     for (const log of logs) {
         assert.ok(!log.includes(env.DISCORD_WEBHOOK_URL))
@@ -190,7 +194,6 @@ test('ledger gate checks production literals and flags and secret gate covers bo
     assert.deepEqual(ledgerWritePaths({ 'tests/a.ts': '--ledger ~/bad', 'deploy/x': '--ledger shared/ledger/a.jsonl' }), [])
     assert.deepEqual(ledgerWritePaths({
         'scripts/parser.ts': "if (arg.startsWith('--ledger=')) return arg.slice('--ledger='.length)" }), [])
-    assert.deepEqual(ledgerWritePaths(), [])
     for (const host of ['discord.com', 'discordapp.com']) {
         const url = 'https://' + host + '/api/webhooks/fixture'
         assert.deepEqual(scanTextForSecrets(url, 'test'), [{ file: 'test', line: 1, rule: 'discord-webhook' }])

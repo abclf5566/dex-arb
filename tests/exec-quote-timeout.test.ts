@@ -1,3 +1,5 @@
+import { withTempDir } from './tempDir.ts'
+import { targets, market, quote } from './aftermathMarket.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
@@ -8,7 +10,7 @@ import { executePath1, executePath2 } from '../src/execution/corridor/engine.ts'
 import { createRoleSuiGraphql } from '../src/execution/corridor/suiClients.ts'
 import { createSuiAdapter, readBalance } from '../src/execution/corridor/suiSwapAdapter.ts'
 import { runWatchLoop } from '../src/execution/corridor/watch.ts'
-import { fetchAftermathQuote } from '../src/strategies/kucoin-sui-arb/clients.ts'
+import { fetchAftermathQuote, type AftermathRequestOptions } from '../src/strategies/kucoin-sui-arb/clients.ts'
 import { first, second, fixture, owner, sui } from './closedLoopFixture.ts'
 
 const flag = '--exec-quote-timeout-ms'
@@ -50,6 +52,47 @@ test('direct CLI passes the inclusive boundaries to both paths', async () => {
     }
 })
 
+function assertDeadlines(scans: (AftermathRequestOptions | undefined)[], execution: AftermathRequestOptions | undefined, ms = 5000) {
+    assert.ok(scans.length && scans.every(o => o?.timeoutMs === 3500 && o.signal instanceof AbortSignal))
+    assert.ok(execution?.signal instanceof AbortSignal)
+    assert.equal(execution.timeoutMs, ms)
+}
+
+test('watchStream passes a 3500 ms scanStream deadline and a 5000 ms execution requote deadline', async t => {
+    const [first] = targets
+    const timeout = t.mock.method(AbortSignal, 'timeout')
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ coinOut: { amount: '120' } }))
+    const scans: AftermathRequestOptions[] = []
+    let execution: AftermathRequestOptions | undefined
+    let active = 0, peak = 0
+    const publicClients = market(async (from, to, amount, opts) => {
+        if (amount === 100n) {
+            execution = opts
+            return fetchAftermathQuote(from, to, amount, opts)
+        }
+        scans.push(opts!)
+        peak = Math.max(peak, ++active)
+        try {
+            const result = await quote(from, to, amount)
+            // Keep Path 2 below threshold so only the mocked Path 1 executes.
+            return from === sui ? { ...result, coinOutRaw: amount } : result
+        } finally { active-- }
+    })
+    const result = await runWatchLoop({ ledgerPath: withTempDir('r2-watch-', t) + '/rows', live: false, disableCircuitBreaker: false,
+        maxTicks: 1, paths: [1, 2], usd: 50, minEdgeBps: 50, maxSlippageBps: 50, scanQuoteTimeoutMs: 3500 }, {
+        publicClients, discoverTargets: async () => [first], latency: false, log: () => {},
+        executePath2: async () => { throw Error('unexpected Path 2 execution') },
+        executePath1: async ({ symbol, usd, tradeId }, deps) => {
+            await deps!.publicClients!.fetchAftermathQuote!(first.coinType, sui, 100n)
+            return { tradeId: tradeId!, path: 1, symbol, usd, at: Date.now(), dryRun: true, state: 'planned' }
+        }
+    })
+    assert.equal(result.trades, 1)
+    assert.equal(peak, 2)
+    assertDeadlines(scans, execution)
+    assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [5000])
+})
+
 test('watch keeps scan deadlines independent of execution', async t => {
     const timeout = t.mock.method(AbortSignal, 'timeout')
     t.mock.method(globalThis, 'fetch', async (_: string, init: RequestInit) => {
@@ -74,12 +117,8 @@ test('watch keeps scan deadlines independent of execution', async t => {
             }
         })
         assert.ok('trades' in result && result.trades === 1)
-        assert.ok(scans > 0)
-        const scanMs = 3500
-        assert.ok(calls.slice(0, scans).every(a => a[3]?.timeoutMs === scanMs))
-        assert.equal(calls[scans][3]?.timeoutMs, custom ?? 5000)
-        assert.ok(calls[scans][3]?.signal instanceof AbortSignal)
-        assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [...Array(scans).fill(scanMs), custom ?? 5000])
+        assertDeadlines(calls.slice(0, scans).map(a => a[3]), calls[scans][3], custom)
+        assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [...Array(scans).fill(3500), custom ?? 5000])
     }
 })
 

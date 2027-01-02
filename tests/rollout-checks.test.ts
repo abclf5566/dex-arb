@@ -8,7 +8,7 @@ import { verifyDeposit } from '../scripts/rollout.ts'
 import { isolatedRollout } from './rolloutFixture.ts'
 import { owner } from './closedLoopFixture.ts'
 import { corridorFor, primary } from '../src/adapters/index.ts'
-import { ledgerFor } from '../src/core/corridors.ts'
+import { ledgerFor, loopPolicy } from '../src/core/corridors.ts'
 import { appendTransition } from '../src/core/ledger.ts'
 import { liveLimits } from '../src/execution/corridor/riskGuard.ts'
 import { runWatchLoop, type WatchDeps } from '../src/execution/corridor/watch.ts'
@@ -138,8 +138,11 @@ test('only valid loop evidence bound to the owner and API key permits canary', t
 
 test('canary caps both watch and allocation budgets at the venue leg limit', t => {
     isolateUpgrade(t)
-    for (const [c, limit] of [[primary, 250], [corridorFor('gate'), 500]] as const) {
-        isolatedRollout(t, previous(c))
+    for (const [c, prior, limit] of [
+        [{ ...primary, adapterRevision: 1 }, primary, Math.min(1000, loopPolicy(primary.id).legUsd * 100)],
+        [primary, previous(), 250], [corridorFor('gate'), previous(corridorFor('gate')), 500]
+    ] as const) {
+        isolatedRollout(t, prior)
         assert.deepEqual(liveLimits(c, policy, 10), { limit: Math.min(1000, limit * 2), perTradeLimit: limit, normalLimit: 1000, source: 'watch_usd', rollout: 'canary' })
         assert.equal(liveLimits(c, policy, 1).perTradeLimit, 100)
     }

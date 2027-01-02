@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import test, { type TestContext } from 'node:test'
 import * as exec from '../src/execution/corridor/index.ts'
-import { DEFAULT_POLL_TIMEOUT_MS, pollUntil } from '../src/execution/corridor/engineHelpers.ts'
+import { DEFAULT_POLL_TIMEOUT_MS } from '../src/execution/corridor/engineHelpers.ts'
 import { pollReceipt } from '../src/execution/corridor/suiChecks.ts'
 import { acquirePathLock } from '../src/core/concurrency.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
@@ -24,10 +24,6 @@ function virtualClock(t: TestContext) {
 
 test('default execution poll timeout is 20 minutes', () => {
     assert.equal(DEFAULT_POLL_TIMEOUT_MS, 1_200_000)
-})
-
-test('pollUntil timeout throws a non-empty poll_timeout error', async () => {
-    await assert.rejects(pollUntil(async () => undefined, 20, 1), /^Error: poll_timeout$/)
 })
 
 test('pollReceipt without an explicit timeout waits the 20-minute default', async t => {

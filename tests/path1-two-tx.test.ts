@@ -31,11 +31,14 @@ test('Path 1 return_to_cex swaps to the wallet, then sends a clean SUI transfer 
     assert.equal(intents[1].amountRaw, 3_056_950_444n)
     assert.equal(intents[1].minOutRaw, 3_056_950_444n)
     const rows = states(f.ledgerPath)
+    assert.ok(!rows.some(r => r.state === 'sui_swap_settled'))
+    assert.deepEqual(rows.filter(r => r.state === 'deposit_transfer_pending').map(r => r.reference), ['transfer'])
     assert.deepEqual(rows.map(r => r.state).slice(5), [
         'withdrawal_confirmed_onchain', 'sui_swap_submitted', 'sui_swap_confirmed', 'deposit_transfer_pending', 'sui_deposit_submitted',
         'kucoin_deposit_credited', 'kucoin_sell_transfer_pending', 'kucoin_sell_submitted', 'settled'
     ])
     assert.equal(rows.find(r => r.state === 'sui_swap_confirmed')?.reference, 'p1')
+    assert.deepEqual(f.events.filter(e => ['p1', 'p2', 'transfer'].includes(e)), ['p1', 'transfer'])
     assert.deepEqual(signing[1], ['deposit_transfer_pending', 'transfer'])
     for (const caseValue of ['sui_deposit_submitted', 'kucoin_deposit_credited'] as const) assert.equal(rows.find(r => r.state === caseValue)?.reference, 'transfer', 'case: ' + String(caseValue))
     assert.equal(result.reference, 'transfer')
@@ -44,7 +47,7 @@ test('Path 1 return_to_cex swaps to the wallet, then sends a clean SUI transfer 
 })
 
 test('Path 1 retain_native executes only the swap to the wallet', async t => {
-    for (const request of [first, atomic]) {
+    for (const request of [first, { ...first, returnSuiToCex: false }, atomic]) {
         const f = fixture(t, 3_056_950_444n, '3.05695044', 0.7)
         const build = t.mock.method(f.adapter, 'build')
         if (request === atomic) {
@@ -55,8 +58,10 @@ test('Path 1 retain_native executes only the swap to the wallet', async t => {
         assert.equal(result.state, 'settled', result.detail)
         assert.equal(result.disposition, 'retain_native')
         assert.deepEqual(build.mock.calls.map(c => [c.arguments[0].kind, c.arguments[0].recipient]), [['swap', owner]])
-        assert.ok(!f.events.includes('transfer'))
-        assert.ok(!states(f.ledgerPath).some(r => r.state === 'sui_deposit_submitted'))
+        assert.deepEqual(f.events.filter(e => ['p1', 'p2', 'transfer'].includes(e)), ['p1'])
+        const rows = states(f.ledgerPath)
+        for (const state of ['sui_swap_settled', 'deposit_transfer_pending', 'sui_deposit_submitted'])
+            assert.ok(!rows.some(r => r.state === state), state)
     }
 })
 

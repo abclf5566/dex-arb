@@ -4,7 +4,7 @@ import test, { type TestContext } from 'node:test'
 import { MAX_SELL_ORDERS } from '../src/cex/orders.ts'
 import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, loadRecords, verify, type Dependencies } from '../src/execution/corridor/index.ts'
 import { POST_WITHDRAWAL_UNWIND_SLIPPAGE_CAP_BPS, unwindFloor, unwindSwap } from '../src/execution/corridor/unwindSlippage.ts'
-import { fixture, first, second, sui, address, owner } from './closedLoopFixture.ts'
+import { assertMarketSell, fixture, first, second, sui, address, owner } from './closedLoopFixture.ts'
 
 import { entryOut, planAmount, makeUnwind, drift, route } from './unwindFixture.ts'
 const atomic = { ...first, returnSuiToCex: true }
@@ -27,8 +27,7 @@ function setup(t: TestContext, driftBps: number, sellBidAfterCredit?: number) {
         const credit = (BigInt(last.tag.slice(6)) / 10n * 10n)
         return { items: list.items.map(x => ({ ...x, amount: (Number(credit) / 1e9).toFixed(8) })) }
     })
-    const sells = () => [...f.orders.values()].filter(x => x.side === 'sell')
-    return { ...f, sells }
+    return f
 }
 
 test('pre-entry Path 1 below minEdgeBps is still rejected before any funding', async t => {
@@ -92,18 +91,14 @@ test('configured unwind tolerance is bounded by the 5000 bps empty-pool cap', as
 })
 
 for (const [label, bid] of [
-    ['after 1 tick drift', 0.6999], ['after 5 tick drift', 0.6995], ['after 50 bps drift', 0.6965], ['after 100 bps drift', 0.693],
-    ['while the fresh bid stays above the planned limit', undefined]
-] as const) {
-    test('Path 1 SUI-USDT sell-back uses a market sell ' + label, async t => {
-        const f = setup(t, 0, bid)
-        const result = await executePath1(atomic, f.deps)
-        assert.equal(result.state, 'settled', 'case: ' + label + ': ' + (result.detail ?? result.reason ?? ''))
-        const sell = f.sells().find(x => x.symbol === 'SUI-USDT')!
-        assert.deepEqual([sell.type, sell.price], ['market', undefined], 'case: ' + label)
-        if (bid !== undefined) assert.equal(sell.timeInForce, undefined, 'case: ' + label)
-    })
-}
+    ['1 tick', 0.6999], ['5 ticks', 0.6995], ['50 bps', 0.6965], ['100 bps', 0.693],
+    ['fresh bid above planned limit', undefined]
+] as const) test('Path 1 SUI-USDT market sell after credit, ' + label, async t => {
+    const f = setup(t, 0, bid)
+    const result = await executePath1(atomic, f.deps)
+    assert.equal(result.state, 'settled', result.detail ?? result.reason)
+    assertMarketSell(f.orders, 'SUI-USDT')
+})
 
 for (const mode of ['partial', 'unknown'] as const) {
     test('Path 2 thin book: ' + mode + ' sale stops before SUI buy-back and is never resubmitted', async t => {
@@ -157,16 +152,15 @@ test('Path 1 books actual proceeds after a 50% drop, not the entry or estimated 
     assert.ok(Math.abs(result.realizedUsd! - expected) < 1e-12, String(result.realizedUsd) + ' vs ' + expected)
 })
 
-test('Path 2 post-deposit token sell fills with a market sell on a moderate fresh bid drop', async t => {
+for (const drop of [false, true]) test('HF13 Path 2 market sell after credit, moderate bid drop=' + drop, async t => {
     const f = fixture(t, 1_100_000_000n, '1.1', 2)
     const api = f.deps.publicClients
-    wrapMock(api, 'fetchKucoinOrderbook', book => async (s?: string) => s === second.symbol + '-USDT' &&
+    if (drop) wrapMock(api, 'fetchKucoinOrderbook', book => async (s?: string) => s === second.symbol + '-USDT' &&
         loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited') ? { bids: [[1.995, 100000]], asks: [[2.01, 100000]] }
         : book(s))
     const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
     assert.equal(result.state, 'settled', result.detail ?? result.reason)
-    const sell = [...f.orders.values()].find(x => x.side === 'sell')!
-    assert.deepEqual([sell.type, sell.price], ['market', undefined])
+    assertMarketSell(f.orders, 'DEEP-USDT')
 })
 
 const plan = { amount: 1000n, minimumOutputRaw: 10n, quote: { coinOutRaw: 1_000_000n }, coinIn: 'a', coinOut: sui, dexSlippageBps: 20 }

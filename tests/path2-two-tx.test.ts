@@ -1,8 +1,8 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { Transaction, TransactionDataBuilder } from '@mysten/sui/transactions'
-import { fixture, deep, first, address, owner, sui } from './closedLoopFixture.ts'
-import { executePath1, executePath2, type Swap, type Effects } from '../src/execution/corridor/index.ts'
+import { fixture, deep, address, owner, sui } from './closedLoopFixture.ts'
+import { executePath2, type Swap, type Effects } from '../src/execution/corridor/index.ts'
 import { loadRecords } from '../src/core/ledger.ts'
 import { runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
 import type { TxReceipt } from '../src/execution/corridor/suiChecks.ts'
@@ -186,28 +186,6 @@ test('Path 2 does not credit a deposit that matches only the first swap digest',
     assert.equal(x.rows().some(r => r.state === 'kucoin_deposit_credited'), false)
     assert.equal(x.rows().at(-1)?.state === 'deposit_transfer_failed', false)
 })
-
-for (const returnSuiToCex of [false, true]) {
-    test('Path 1 keeps its existing disposition, return flag=' + returnSuiToCex, async t => {
-        const x = setup(t)
-        const result = await executePath1({ ...first, returnSuiToCex }, x.deps)
-        assert.equal(result.state, 'settled', JSON.stringify(result))
-        assert.equal(result.disposition, returnSuiToCex ? 'return_to_cex' : 'retain_native')
-        assert.deepEqual(x.sent.map(i => [i.kind, i.recipient]), returnSuiToCex
-            ? [['swap', owner], ['transfer', address]] : [['swap', owner]])
-        const rows = x.rows()
-        assert.equal(rows.some(r => r.state === 'sui_swap_settled'), false)
-        const pending = rows.filter(r => r.state === 'deposit_transfer_pending')
-        assert.equal(pending.length, returnSuiToCex ? 1 : 0)
-        if (returnSuiToCex) {
-            const transfer = pending[0]!
-            assert.ok(transfer.reference)
-            const submitted = rows[rows.indexOf(transfer) + 1]
-            assert.equal(submitted?.state, 'sui_deposit_submitted')
-            assert.equal(submitted?.reference, transfer.reference)
-        }
-    })
-}
 
 test('closed-loop CLI rejects removed flags before execution', async t => {
     const x = setup(t)

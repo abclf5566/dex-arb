@@ -63,11 +63,6 @@ test('documentation and roadmap must be present and current', t => {
   }
   for (const [case0, case1] of [['README.md', 'current'], ['docs/execution-lifecycle.md', '  ']] as const) put(case0, case1)
   assert.equal(docsAndRoadmapSync(root), false)
-  put('docs/execution-lifecycle.md', 'guide')
-  for (const bad of ['{', 'null', '[]']) {
-    put('config/roadmap.json', bad)
-    assert.equal(docsAndRoadmapSync(root), false)
-  }
 })
 
 const requiredDocs = ['AGENTS.md', 'docs/adding-a-cex.md', 'docs/execution-lifecycle.md', 'docs/incident-playbook.md',

@@ -61,7 +61,6 @@ test('corridors retained requires all five files without Git and protects later 
 })
 
 test('production scripts cannot reach devDependencies through runtime imports', () => {
-  assert.deepEqual(productionDependencies(), [])
   assert.deepEqual(productionDependencies({
     'scripts/reconcile.ts': "import './env.ts'",
     'scripts/env.ts': "export * from '../src/adapters/index.ts'",

@@ -169,17 +169,26 @@ test('recordCanarySettlement promotes when whichever settles first fills Path 1 
 
 test('notifyDiscord logs discord_webhook_sent on success without leaking URL', async t => {
     const logs: string[] = []
-    const orig = process.stdout.write.bind(process.stdout)
-    t.mock.method(process.stdout, 'write', (chunk: string) => { logs.push(String(chunk)); return true })
-    notifyDiscord(
-        { event: 'reconcile_drift', corridorId: 'all', at: 1, diffUsd: 2.5 },
-        {
-            env: { DISCORD_WEBHOOK_URL: 'https://example.invalid/hook/secret-token' },
-            cooldowns: new Map(),
-            fetchImpl: async () => new Response('ok', { status: 200 }),
-        },
-    )
-    await new Promise(r => setTimeout(r, 20))
-    orig('')
+    // Node sends binary test reports through the same stream under process isolation.
+    const write = process.stdout.write.bind(process.stdout)
+    t.mock.method(process.stdout, 'write', (chunk: string | Uint8Array) => {
+        if (typeof chunk !== 'string') return write(chunk)
+        logs.push(chunk)
+        return true
+    })
+    try {
+        notifyDiscord(
+            { event: 'reconcile_drift', corridorId: 'all', at: 1, diffUsd: 2.5 },
+            {
+                env: { DISCORD_WEBHOOK_URL: 'https://example.invalid/hook/secret-token' },
+                cooldowns: new Map(),
+                fetchImpl: async () => new Response('ok', { status: 200 }),
+            },
+        )
+        await new Promise(resolve => setImmediate(resolve))
+    } finally {
+        t.mock.restoreAll()
+    }
+    assert.doesNotMatch(logs.join(''), /example\.invalid|secret-token/)
     assert.ok(logs.some(l => l.includes('"discord_webhook_sent"') && !l.includes('secret-token')))
 })

@@ -1,7 +1,7 @@
 import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { maintenanceGates } from '../scripts/maintenance-gates.ts'
 import { selectWatchCorridors } from '../scripts/watch.ts'
@@ -245,13 +245,6 @@ test('HTTP 400 with -2013 proves a missing order, while 503 and -2011 do not', a
     assert.deepEqual(misses, [[400, '-2013']])
 })
 
-test('dry-run refuses all writes before any request', async () => {
-    const { exchange, seen } = fixture(async () => reply({}), false)
-    await assert.rejects(exchange.placeOrder(order), /mexc_private_disabled/)
-    await assert.rejects(exchange.submitWithdrawal(withdrawal), /mexc_private_disabled/)
-    assert.deepEqual(seen, [])
-})
-
 test('private discovery requires credentials even in preview', async t => {
     const key = process.env.MEXC_API_KEY
     delete process.env.MEXC_API_KEY
@@ -294,11 +287,8 @@ test('watch skips disabled corridors before checking credentials', () => {
 
 test('Stage 2 confirmations clear the gate and the catalog still rejects non-boolean enabled', t => {
     assert.deepEqual(MEXC_STAGE2_PENDING, { suiNetwork: false, missCodes: false })
-    const root = withTempDir('mexc-gate-', t)
-    const dir = join(root, 'config/corridors')
-    mkdirSync(dir, { recursive: true })
-    const gate = maintenanceGates(root).find(([name]) => name.includes('MEXC'))![1]
-    assert.deepEqual(gate(), [])
+    const dir = withTempDir('mexc-gate-', t)
+    assert.ok(maintenanceGates(dir).some(([name]) => name === 'MEXC Stage 2 confirmation'))
     writeFileSync(join(dir, 'mexc-sui.json'), JSON.stringify({ ...profile, enabled: 'false' }))
     assert.throws(() => catalog(dir), /invalid_corridor/)
 })

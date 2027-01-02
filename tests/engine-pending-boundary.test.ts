@@ -103,22 +103,27 @@ for (const invalid of [
 for (const source of ['prior', 'active poll']) {
     test('Path 1 checks ' + source + ' before releasing a terminal zero fill without metadata', async t => {
         for (const change of [
+            { id: 'other' }, { symbol: 'OTHER-USDT' }, { side: 'sell' },
             {}, { timeInForce: 'GTC' }, { type: 'market' }, { clientOid: 'different' },
             { timeInForce: undefined }, { type: null }, { clientOid: undefined },
             { dealSize: '1' }, { dealFunds: '0.01' }, { fee: '0.001' },
             { dealSize: undefined }, { dealFunds: '0e0' }, { fee: 0 }
         ]) {
             const { deps, kucoin, order, assertManual, accounting } = fixture(t, 1);
-            const terminal = { ...order, ...unfilled };
-            const active = { ...terminal, isActive: true, timeInForce: 'IOC', type: 'limit', clientOid: 'boundary-buy' };
+            const identity = 'id' in change || 'symbol' in change || 'side' in change;
+            const terminal = identity ? { ...order, dealSize: '0', dealFunds: '0', fee: '0' } : { ...order, ...unfilled };
+            const metadata = identity ? {} : { timeInForce: 'IOC', type: 'limit', clientOid: 'boundary-buy' };
+            const active = { ...terminal, ...metadata, isActive: true };
             const earlier = { ...active, ...change } as exec.Order;
-            const polls: exec.Order[] = [active, terminal];
+            const polls: exec.Order[] = identity ? [terminal] : [active, terminal];
             if (source === 'prior') kucoin.getOrderByClientOid = async () => ({ ...earlier, size: order.dealSize });
             else polls.unshift(earlier);
             kucoin.getOrder = async () => polls.shift()!;
             const result = await exec.executePath1(request, deps);
-            if (Object.keys(change).length) assertManual(result);
-            else {
+            if (Object.keys(change).length) {
+                assertManual(result);
+                if (identity) assert.equal(result.reason, 'ioc_metadata_mismatch');
+            } else {
                 assert.equal(result.state, 'aborted');
                 assert.equal(result.reason, 'ioc_unfilled');
                 assert.equal(existsSync(accounting), false);

@@ -34,13 +34,14 @@ test('Bybit closed-loop rejects legs above 6 and totals above 12', () => {
 
 test('KuCoin and Gate closed-loop caps are unchanged', () => {
     for (const [case0, case1] of [['kucoin-sui', 2.5], ['gate-sui', 5]] as const) assert.partialDeepStrictEqual(loopPolicy(case0), { legUsd: case1, totalUsd: 5 }, 'case: ' + [case0, case1].map(String).join(', '))
-    assert.throws(() => loopPolicy('unknown-sui'), /missing_loop_policy/)
+    assert.throws(() => parseClosedLoopArgs(['--usd', '5']), /invalid_total_usd/)
     assert.equal(parseClosedLoopArgs(['--usd', '2.5']).totalUsd, 5)
     assert.throws(() => parseClosedLoopArgs(['--usd', '2.51']), /invalid_total_usd/)
     assert.throws(() => parseClosedLoopArgs(['--venue', 'kucoin', '--usd', '3']), /invalid_total_usd/)
     assert.throws(() => parseClosedLoopArgs(['--path1-usd', '2.5', '--path2-usd', '3']), /invalid_total_usd/)
     const gate = parseClosedLoopArgs(['--venue', 'gate', '--usd', '5'])
     assert.ok(gate.sequential && gate.totalUsd === 10)
+    assert.throws(() => parseClosedLoopArgs(['--venue', 'gate', '--usd', '5', '--usd', '5.01']))
     for (const caseValue of ['5.01', '6'] as const) assert.throws(() => parseClosedLoopArgs(['--venue', 'gate', '--usd', caseValue]), 'case: ' + String(caseValue))
 })
 
@@ -62,6 +63,13 @@ test('loop evidence accepts Bybit 6 USDT legs and keeps KuCoin and Gate leg caps
         assert.deepEqual(verifyLoop(corridorFor(table0), rows(table1, table2), ids), { ids }, 'case: ' + [table0, table1, table2, table3].map(String).join(', '))
         assert.throws(() => verifyLoop(corridorFor(table0), rows(table1, table3), ids), /incomplete_loop/, 'case: ' + [table0, table1, table2, table3].map(String).join(', '))
     }
+    const gate = corridorFor('gate')
+    const evidence = rows(gate.id, 5).map(r => ({ ...r, symbol: 'CETUS' }))
+    const one = evidence.filter(r => r.path === 1), two = evidence.filter(r => r.path === 2)
+    assert.deepEqual(verifyLoop(gate, evidence, ids), { ids })
+    assert.throws(() => verifyLoop(gate, [], ids), /sequential/)
+    assert.throws(() => verifyLoop(gate, [one[0], ...two, ...one.slice(1)], ids), /sequential/)
+    assert.throws(() => verifyLoop(gate, [...one, ...two.map(r => ({ ...r, usd: 5.01 }))], ids), /incomplete_loop/)
 })
 
 test('Bybit migration keeps unresolved legacy tests blocked without inheriting other corridors', () => {

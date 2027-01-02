@@ -10,7 +10,8 @@ export function makeTempDir(prefix: string) {
 
 export function withTempDir(prefix: string, t?: TestContext) {
     const dir = makeTempDir(prefix)
-    const cleanup = () => rmSync(dir, { recursive: true, force: true })
+    // A pending dashboard signal can create its marker during recursive removal.
+    const cleanup = () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
     if (t) t.after(cleanup)
     else after(cleanup)
     return dir

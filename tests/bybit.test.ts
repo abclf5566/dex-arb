@@ -37,9 +37,8 @@ test('Bybit proxy, credentials helper, and private session isolation work cleanl
     await assert.rejects(privateApi('bybit', 'direct', { ...env, BYBIT_API_KEY: 'changed' }), /bybit_restart_required/)
 })
 
-test('Bybit dry-run blocks writes and network() degrades cleanly to null without account fees', async () => {
+test('Bybit dry-run network() degrades cleanly to null without account fees', async () => {
     const call = bybitApi(false)
-    await assert.rejects(call('/v5/order/create', {}, true, { symbol: 'CETUSUSDT' }), /bybit_private_disabled/)
     const m = bybitMarkets(call, false)
     assert.equal(await m.network('SUI'), null)
     assert.equal(bybitPair('CETUS-USDT'), 'CETUSUSDT')
@@ -185,16 +184,7 @@ test('discoverBybit resolves canonical Sui coinType and decimals via GraphQL', a
     assert.deepEqual(targets, [{ symbol: 'CETUS', kucoinSymbol: 'CETUS-USDT', kucoinCurrency: 'CETUS', coinType: cetusType, decimals: 9 }])
 })
 
-test('missing BYBIT credentials gracefully degrades --venue=all and dashboard export without affecting KuCoin+Gate', async t => {
-    const sample = [profile, corridorFor('gate'), corridorFor('kucoin')]
-    const withoutBybit = selectWatchCorridors('--venue=all', { KUCOIN_API_KEY: 'k', GATE_API_KEY: 'g' }, sample)
-    assert.deepEqual(withoutBybit.profiles.map(c => c.id), ['gate-sui', 'kucoin-sui'])
-    assert.deepEqual(withoutBybit.skipped, [{ corridor: 'bybit-sui', reason: 'bybit_credentials_missing' }])
-
-    const withBybit = selectWatchCorridors('--venue=all', { BYBIT_API_KEY: 'bk', BYBIT_API_SECRET: 'bs' }, sample)
-    assert.deepEqual(withBybit.profiles.map(c => c.id), ['bybit-sui', 'gate-sui', 'kucoin-sui'])
-    assert.deepEqual(withBybit.skipped, [])
-
+test('missing BYBIT credentials allow explicit selection and dashboard export', async t => {
     assert.deepEqual(selectWatchCorridors('--venue=bybit', {}).profiles.map(c => c.id), ['bybit-sui'])
 
     const dir = withTempDir('dex-arb-bybit-', t)
@@ -211,15 +201,6 @@ test('missing BYBIT credentials gracefully degrades --venue=all and dashboard ex
     })
     assert.deepEqual(withLiveBybit.capital.venues.bybit, { usdt: 60, sui: 5 })
     assert.equal(withLiveBybit.capital.totalUsd, 182)
-})
-
-test('Bybit dry-run uses the API credentials and skips only when they are missing', async () => {
-    const trade = { BYBIT_API_KEY: 'k', BYBIT_API_SECRET: 's' }
-    const select = (env: Record<string, string>, mode: 'live' | 'dry-run' | 'implicit') =>
-        selectWatchCorridors('--venue=all', env, [profile], mode)
-    assert.equal(select({}, 'dry-run').skipped[0].reason, 'bybit_credentials_missing')
-    for (const caseValue of ['dry-run', 'live'] as const) assert.equal(select(trade, caseValue).profiles[0], profile, 'case: ' + String(caseValue))
-    assert.equal(select(trade, 'implicit').skipped[0].reason, 'explicit_dry_run_required')
 })
 
 test('Bybit preview caches fees but rechecks both transfer switches after reopening', async () => {

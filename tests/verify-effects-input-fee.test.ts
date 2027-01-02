@@ -5,7 +5,6 @@ import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 import type { Effects, Swap } from '../src/execution/corridor/suiChecks.ts'
 
 const owner = '0x2bb8a7650efca55edd0af4ed7ffe8b120438c78da912a4315e7c1ad3e6dbdd07'
-const remote = '0x' + 'b'.repeat(64)
 const attacker = '0x' + 'c'.repeat(64)
 const feeReceiver = '0x1fb0c0a6790860fc83c8f26f6fa089868ad94de9468348f98dfb4cdf89a53777'
 const ika = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA'
@@ -50,20 +49,4 @@ test('swap accepts unusual signed gas and large fees while booking the exact inp
         const result = verifyEffects(reverseSwap, effects)
         assert.deepEqual({ output: result.output, spent: result.spent, gas: result.gas }, { output: suiOutRaw, spent: ikaAmountRaw, gas: netRaw })
     }
-})
-
-test('transfer never allows credits to Aftermath fee receiver', () => {
-    const transfer: Swap = {
-        kind: 'transfer', owner, recipient: remote, coinIn: SUI_TOKEN.coinType, coinOut: SUI_TOKEN.coinType,
-        amountRaw: 1_000_000n, minOutRaw: 1_000_000n, funding: 'addressBalance', protocols: []
-    }
-    const effects: Effects = {
-        success: true, digest: 'sim-tx', gasEffects: { netRaw: gas },
-        balanceChanges: [
-            { owner, coinType: SUI_TOKEN.coinType, amount: -1_000_000n - gas },
-            { owner: remote, coinType: SUI_TOKEN.coinType, amount: 1_000_000n },
-            { owner: feeReceiver, coinType: SUI_TOKEN.coinType, amount: 1n }
-        ]
-    }
-    assert.throws(() => verifyEffects(transfer, effects), /invalid effects: unexpected_credit/)
 })

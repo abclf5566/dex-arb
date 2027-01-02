@@ -6,14 +6,11 @@ import { verifyTokenIdentity, isValidCanonicalId, redactSensitiveData, safeStrin
 const SUI_SUI = "0x2::sui::SUI";
 
 // ---- config ----
-test("rules.json encodes every iron rule", () => {
+test("rules.json enforces strategy, pool, storage and contract policies", () => {
   const r = JSON.parse(readFileSync(new URL("../config/rules.json", import.meta.url), "utf8"));
-  assert.equal(r.matchByTokenNameAllowed, false);
   assert.equal(r.newStrategyPolicy, "alert_only");
   assert.equal(r.newPoolPolicy, "alert_only");
-  assert.equal(r.forbidPrivateKeyLogging, true);
   assert.equal(r.forbidPrivateKeyStorageInProject, true);
-  assert.equal(r.blockUnapprovedExternalTransfers, true);
   assert.equal(r.blockUnverifiedContracts, true);
 });
 

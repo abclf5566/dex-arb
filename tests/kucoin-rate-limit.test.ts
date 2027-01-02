@@ -101,12 +101,11 @@ test('pollUntil survives transient 429 and returns once the deposit is credited'
     assert.equal(sleeps[2], 2000)
 })
 
-test('pollUntil still surfaces non-429 errors and times out cleanly under persistent 429', async () => {
+test('pollUntil surfaces non-429 errors and times out on empty results or persistent 429', async () => {
     await assert.rejects(pollUntil(async () => { throw Error('KuCoin request failed (status=401)') }, 1000, 0), /status=401/)
+    const timedOut = (error: unknown) => error instanceof Error && error.message === 'poll_timeout' && String(error) === 'Error: poll_timeout'
+    await assert.rejects(pollUntil(async () => undefined, 20, 1), timedOut)
     const start = Date.now()
-    await assert.rejects(pollUntil(async () => { throw Error('status=429, code=429001') }, 30, 0), error => {
-        assert.ok(error instanceof Error && error.message === 'poll_timeout')
-        return true
-    })
+    await assert.rejects(pollUntil(async () => { throw Error('status=429, code=429001') }, 30, 0), timedOut)
     assert.ok(Date.now() - start < 1000)
 })
