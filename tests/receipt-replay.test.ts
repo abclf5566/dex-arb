@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { credentialEnv } from '../src/cex/registry.ts'
 import { loopPolicy } from '../src/core/closedLoopCaps.ts'
-import type { Corridor } from '../src/core/corridors.ts'
+import { primary, type Corridor } from '../src/core/corridors.ts'
 import type { LedgerRecord } from '../src/core/ledger.ts'
 import { replayHistory } from '../src/core/replayHistory.ts'
 import { replayRebindCorridor } from '../src/core/receiptReplay.ts'
@@ -14,7 +14,7 @@ import { assertStage, corridorRevision } from '../src/core/rollout.ts'
 import { readTxReceipt, type TxReceipt } from '../src/execution/corridor/suiChecks.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 
-const c: Corridor = {
+const c: Corridor = { ...primary,
     id: 'kucoin-sui', exchange: 'kucoin', chain: 'sui', account: 'test', wallet: 'test', adapterRevision: 3,
     allocationBps: 10000, nativeFloorRaw: '1', refillBelowRaw: '2'
 }

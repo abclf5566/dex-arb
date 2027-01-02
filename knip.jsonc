@@ -12,7 +12,7 @@
     "scripts/export-dashboard.ts",
     "scripts/reconcile.ts",
     "scripts/latency-report.ts",
-    "scripts/mexc-contract-test.ts"
+    "src/cex/gate.ts"
   ],
   "project": ["src/**/*.ts", "scripts/**/*.ts"],
   "ignore": ["tests/**"],

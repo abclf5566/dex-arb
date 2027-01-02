@@ -44,10 +44,12 @@ trap 'rm -rf "$work"' EXIT
 bundle=$work/bundle
 mkdir -p "$bundle/helper/scripts" "$bundle/helper/src/ops" "$bundle/helper/src/core"
 echo '{"type":"module"}' >"$bundle/helper/package.json"
-for file in scripts/deploy-remote.ts src/ops/deployRemote.ts src/ops/deployReuse.ts src/ops/deployHost.ts src/ops/deployPlan.ts src/ops/deployStage.ts src/core/ledger.ts src/core/dashboardEvent.ts; do
+for file in scripts/deploy-remote.ts src/ops/deployRemote.ts src/ops/deployReuse.ts src/ops/deployHost.ts src/ops/deployPlan.ts src/ops/deployStage.ts src/core/corridors.ts src/core/ledger.ts src/core/dashboardEvent.ts; do
     cp "$here/$file" "$bundle/helper/$file"
 done
-cp "$here/deploy/expected-scanned.json" "$bundle/"
+mkdir -p "$bundle/helper/config/corridors"
+cp "$here"/config/corridors/*.json "$bundle/helper/config/corridors/"
+(cd "$bundle/helper" && node --input-type=module -e 'import { expectedScanned } from "./src/ops/deployStage.ts"; console.log(JSON.stringify(expectedScanned))') >"$bundle/expected-scanned.json"
 
 if [[ $mode == deploy ]]; then
     git diff --quiet && git diff --cached --quiet || die "Dirty tracked tree. Commit or restore changes first."

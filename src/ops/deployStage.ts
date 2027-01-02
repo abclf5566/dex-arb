@@ -1,8 +1,11 @@
+import { corridors } from '../core/corridors.ts'
+
+export const expectedScanned = Object.fromEntries(corridors.map(c => [c.id, c.expectedScanned]))
 // Deploy verification judges each corridor by its rollout receipt (ledger/rollout/<corridor>.json, field "stage").
 const ROLLOUT_STAGES = ['checks', 'contract', 'loop'] as const
 // Live corridors that predate stage-aware verification. They stay required even if their receipt cannot be read,
 // so a missing or unreadable ledger can never turn a trading corridor into an optional one.
-export const BASELINE_LOOP_CORRIDORS: readonly string[] = ['kucoin-sui', 'gate-sui', 'bybit-sui']
+export const BASELINE_LOOP_CORRIDORS: readonly string[] = corridors.filter(c => c.baseline).map(c => c.id)
 
 type StageRead = { stage: string; readable: boolean }
 
@@ -30,28 +33,22 @@ export function corridorStages(ids: string[], receipts: Record<string, string | 
 type WatchEvent = { event?: string; corridor?: string; ready?: boolean; mode?: string; scanned?: number; reason?: string }
 type Expectation = { corridors: string[]; rounds: number; mode: string; scanned: Record<string, number> }
 
-// A corridor the checked release does not ship (for example bitget-sui on an older release) is optional there.
-const absent = (stages: CorridorStage[], want: Expectation) =>
-    [...new Set([...want.corridors, ...Object.keys(want.scanned)])].filter(id => !stages.some(s => s.id === id))
-// Only a corridor present in the checked release and required by its receipt must pass.
-const requiredIds = (stages: CorridorStage[], want: Expectation) =>
-    [...new Set([...want.corridors, ...Object.keys(want.scanned)])].filter(id => stages.some(s => s.id === id && s.required))
 // An event without a corridor (watch_rejected) is never optional.
 const optionalEvent = (stages: CorridorStage[], id: string) => !!id && !stages.some(s => s.id === id && s.required)
 
 // The latest skip or pause of this corridor is newer than its latest tick (or it never ticked).
 function held(events: WatchEvent[], id: string) {
-    const mine = events.filter(e => e.corridor === id)
-    const last = mine.filter(e => e.event === 'corridor_skipped' || e.event === 'corridor_paused').at(-1)
-    const ticks = mine.filter(e => e.event === 'watch_tick')
-    return !!last && (!ticks.length || mine.lastIndexOf(last) > mine.lastIndexOf(ticks.at(-1)!))
+    const last = events.filter(e => e.corridor === id && ['corridor_skipped','corridor_paused','watch_tick'].includes(e.event ?? '')).at(-1)
+    return last?.event === 'watch_tick' ? undefined : last
 }
 
 // Required corridors keep the previous rule exactly. Optional corridors (stage below loop, or absent from the
 // release) never fail or hold verification, but each is reported as "<id>: optional (stage=<x|none>) status=<...>".
 export function evaluateStages(events: WatchEvent[], want: Expectation, stages: CorridorStage[]) {
     const fatal: string[] = [], pending: string[] = []
-    const required = requiredIds(stages, want)
+    const ids = [...new Set([...want.corridors, ...Object.keys(want.scanned)])]
+    const required = ids.filter(id => stages.some(s => s.id === id && s.required))
+    const missing = ids.filter(id => !stages.some(s => s.id === id))
     const streak = new Map<string, number>()
     for (const e of events) {
         const id = e.corridor ?? ''
@@ -63,7 +60,6 @@ export function evaluateStages(events: WatchEvent[], want: Expectation, stages: 
         const ok = e.ready === true && (e.scanned ?? 0) >= Math.max(1, want.scanned[id] ?? 1)
         streak.set(id, ok ? (streak.get(id) ?? 0) + 1 : 0)
     }
-    const missing = absent(stages, want)
     if (!required.length && !stages.some(s => !s.required) && !missing.length) fatal.push('no_corridors')
     for (const id of required) if ((streak.get(id) ?? 0) < want.rounds) pending.push('ticks:' + id + ':' + (streak.get(id) ?? 0))
     const optional = [
@@ -74,10 +70,8 @@ export function evaluateStages(events: WatchEvent[], want: Expectation, stages: 
 }
 
 function optionalStatus(events: WatchEvent[], id: string, want: Expectation) {
-    if (held(events, id)) {
-        const last = events.filter(e => e.corridor === id && (e.event === 'corridor_skipped' || e.event === 'corridor_paused')).at(-1)!
-        return last.event + (last.reason ? ':' + last.reason : '')
-    }
+    const last = held(events, id)
+    if (last) return last.event + (last.reason ? ':' + last.reason : '')
     const ticks = events.filter(e => e.corridor === id && e.event === 'watch_tick')
     if (!ticks.length) return 'no_tick'
     const t = ticks.at(-1)!

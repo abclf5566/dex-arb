@@ -1,8 +1,10 @@
 # 新增交易所
 
-## 1. 註冊交易所能力
+新增相容交易所只需兩個檔案，轉接器 `src/cex/<exchange>.ts` 和走廊設定 `config/corridors/<id>.json`。
 
-依官方文件與公開回應核對端點、簽名、欄位。用 CCXT ID 註冊於 `registry.ts` 的 `venues`。`credentialEnv()` 推導憑證變數。
+## 1. 核對協定與能力
+
+依官方文件與公開回應核對端點、簽名、欄位。`exchange` 用 CCXT ID，`credentialEnv()` 推導憑證。預設用同名協定。沿用其他協定時，設定 `protocol` 為 `registry.ts` 的協定鍵，須核對下表前四列完全相容。新協定須另實作登錄表函式。後四列填入走廊的 `capabilities`。
 
 | 欄位 | 用途 |
 | --- | --- |
@@ -15,11 +17,11 @@
 | `returnSuiToCex` | 單所 `watch` 的 Path 1 是否預設回充 SUI |
 | `preview` | 無憑證時的公開費率來源 |
 
-MEXC 用 `useFetchSpotMarkets: true`。KuCoin 的 `ipv4Only: true` 只限直連。
+精度來源見 MEXC 的 `useFetchSpotMarkets` 與 Bitget 的 `spotMarketsOnly`，搭配 `marketSharing`。
 
 ## 2. 實作轉接器
 
-依 `baseExchange.ts` 實作 `SpotExchange`（繼承 `ExchangePort`）。參考 `src/cex/` 的 `bybit.ts`、`bybitApi.ts`、`gate.ts`、`bitget.ts`、`bitgetApi.ts`。
+依 `baseExchange.ts` 實作 `SpotExchange`（繼承 `ExchangePort`）。
 
 | 介面 | 方法 |
 | --- | --- |
@@ -36,9 +38,9 @@ MEXC 用 `useFetchSpotMarkets: true`。KuCoin 的 `ipv4Only: true` 只限直連�
 
 ## 3. 接線
 
-1. 在 `src/adapters/index.ts` 註冊 `create` 和 `discover`。以 `resolveSuiTargets` 篩選 `CurrencyNetwork`，限有 Sui 合約且 USDT 現貨交易中的幣。用 `https://graphql.mainnet.sui.io/graphql` 的 `coinMetadata` 核對 `decimals`，跨走廊比對 `canonical coin type`，不憑代號辨識。
-2. 新增 `config/corridors/<id>.json`，依最低下單額設定 `src/core/closedLoopCaps.ts`。共用模組登記於 `scripts/maintenance-gates.ts` 的 `sharedCex`。
-3. 將 `scanned` 下限同步到 `deploy/expected-scanned.json`、`tests/deploy-plan.test.ts` 和 [部署文件](deploy.md)。看板共用取樣，缺憑證仍須可匯出，匯出禁連交易所。
+1. 匯出與 `exchange` 同名的工廠和一個以 `discover` 開頭的探索函式，啟動時自動載入。以 `resolveSuiTargets` 篩選 `CurrencyNetwork`，限有 Sui 合約且 USDT 現貨交易中的幣。用 `https://graphql.mainnet.sui.io/graphql` 的 `coinMetadata` 核對 `decimals`，跨走廊比對 `canonical coin type`，不憑代號辨識。
+2. 依最低下單額設定 `loop.legUsd`、`loop.totalUsd` 與 `loop.sequential`。僅 Bybit 加 `checkKucoinLedger: true`。
+3. 設 `expectedScanned` 為掃描下限，部署自動產生清單。新增走廊設 `baseline: false`，僅舊三所無收據仍必過。看板禁連交易所。
 
 ### 走廊欄位
 
@@ -53,15 +55,15 @@ MEXC 用 `useFetchSpotMarkets: true`。KuCoin 的 `ipv4Only: true` 只限直連�
 | `allocationBps` | 1–10000。共用同一 Sui 錢包的啟用走廊合計不得超過 10000。 |
 | `nativeFloorRaw`, `refillBelowRaw` | MIST 整數字串，後者不得較小 |
 
-`sui-test-01` 的四條走廊各分配 2500。`mexc-sui` 使用專用錢包 `sui-mexc-01`，可分配 10000。
-
 `enabled` 預設為 `true`。停用仍驗證欄位與唯一性，額度不計入。`budget()` 與單所實盤拒絕執行，`--venue=all` 查憑證前以 `corridor_disabled` 跳過。
 
 ## 4. 契約測試
 
 `tests/venue-contract.test.ts` 和 `tests/cex.test.ts` 不得豁免。另測代理與憑證隔離、精度邊界、帳戶劃轉、地址讀回、充提開關、查無單證據、讀取限流、禁止重送、預演權限及缺憑證行為。
 
-### MEXC 唯讀契約確認
+用 `node --test tests/venue-contract.test.ts` 離線驗證全部走廊。經授權後以現有憑證跑 `npm run probe-venue -- --venue mexc-sui`（亦可填 `mexc`）。唯讀 JSON 列出合約比對、精度、下限、費率與充提狀態。未提供的確認數與風控欄位回傳 null。無收據。
+
+### MEXC 注意事項
 
 遇 `10212` 先核對提幣白名單。
 
@@ -69,10 +71,6 @@ MEXC 用 `useFetchSpotMarkets: true`。KuCoin 的 `ipv4Only: true` 只限直連�
 - `GET /api/v3/capital/deposit/address` 只傳 `coin`。提幣用 `netWork: "SUI"`，充值地址回傳 `network: "Sui"`。本機比對 `network` 或 `netWork`，忽略大小寫。地址轉小寫並左補零至 64 位後，回傳最小者的原字串。無地址報 `deposit_address_missing`，禁止建址。入帳須核對所選地址與 `digest`。
 - `baseSizePrecision` 為 0 表示無最低數量。步長看 `baseAssetPrecision`，最低金額看 `quoteAmountPrecision`，市價單優先用 `quoteAmountPrecisionMarket`。
 - 用 `orderId` 或 `origClientOrderId` 查無單須見 HTTP 400、`-2013`、`Order does not exist.`，503 不算。成交費用不全時用 `orderId` 查 `GET /api/v3/myTrades`，最多三次。只加總同單同幣原始 `commission`，限基礎幣或 USDT，混幣、MX 或缺資料皆報錯。
-
-經授權後在東京 VPS 設 `MEXC_API_KEY` 和 `MEXC_API_SECRET`，執行 `node scripts/mexc-contract-test.ts`。不寫收據。出口 IP、餘額和地址只限受控環境檢視。`apiKeyInfo` 回 HTTP 200、`730002 Parameter error` 只告警。核對權限，歷史不足時登入確認充值進 `SPOT`。逐幣核對身分、精度、充提、費率、最小額及市場，GraphQL 失敗時保留待確認狀態。
-
-授權後依第 6 節驗收，`--venue mexc`。
 
 ## 5. 缺憑證時跳過
 

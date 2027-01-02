@@ -10,6 +10,7 @@
   "scripts": {
     "exec:kucoin-sui": "node scripts/exec-kucoin-sui.ts",
     "test:closed-loop": "node src/cli/closedLoopTest.ts",
+    "probe-venue": "node scripts/probe-venue.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "verify:gates": "node scripts/verify-hard-gates.ts",

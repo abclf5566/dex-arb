@@ -17,7 +17,7 @@ test('rollout receipt stage is read from the stage field and anything unreadable
     assert.deepEqual(receiptStage(undefined), { stage: 'none', readable: false })
     assert.deepEqual(receiptStage('{bad'), { stage: 'none', readable: false })
     assert.deepEqual(receiptStage('{"stage":"done"}'), { stage: 'none', readable: false })
-    assert.deepEqual([...BASELINE_LOOP_CORRIDORS], ['kucoin-sui', 'gate-sui', 'bybit-sui'])
+    assert.deepEqual([...BASELINE_LOOP_CORRIDORS].sort(), ['bybit-sui', 'gate-sui', 'kucoin-sui'])
 })
 
 test('a corridor at loop that is skipped fails verification', () => {

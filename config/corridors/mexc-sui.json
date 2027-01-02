@@ -8,5 +8,23 @@
   "allocationBps": 10000,
   "enabled": true,
   "nativeFloorRaw": "1000000000",
-  "refillBelowRaw": "2000000000"
+  "refillBelowRaw": "2000000000",
+  "expectedScanned": 8,
+  "baseline": false,
+  "loop": {
+    "legUsd": 5,
+    "totalUsd": 10,
+    "sequential": false
+  },
+  "capabilities": {
+    "addressProof": "addressVerified",
+    "requiresCredentials": true,
+    "returnSuiToCex": true,
+    "preview": {
+      "trade": "public",
+      "withdrawal": "missing_or_estimated"
+    },
+    "useFetchSpotMarkets": true,
+    "marketSharing": "fetchSpotMarkets"
+  }
 }

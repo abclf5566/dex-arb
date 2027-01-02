@@ -1,37 +1,25 @@
+import { corridors, type Corridor } from '../core/corridors.ts'
 import type { OrderRequest } from '../core/ports.ts'
 
 export const DIRECT = 'direct'
 export const LOCAL_SOCKS = 'socks5h://127.0.0.1:10808'
 export type RawResponse = { code?: unknown; msg?: unknown; label?: unknown; retCode?: unknown; retMsg?: unknown }
-type Policy = {
+type Policy = Corridor['capabilities'] & {
     ipv4Only?: boolean
-    proxy: string
-    passphrase: boolean
-    options: object
-    separator: string
+    proxy: string; passphrase: boolean; options: object; separator: string
     orderParams: ((order: OrderRequest) => object) | null
     success: (status: number, data?: RawResponse) => boolean
     code: (data?: RawResponse) => unknown
     msg: (data?: RawResponse) => unknown
     failure: (code: string, reason: string) => string
     missCodes: readonly string[]
-    numericCode?: boolean
-    emptyLookup?: string
+    numericCode?: boolean; emptyLookup?: string
     missMessage?: (msg: unknown) => boolean
-    addressProof: 'created' | 'addressVerified'
-    requiresCredentials: boolean
-    returnSuiToCex: boolean
-    preview: { trade: 'public' | 'category'; withdrawal: 'public' | 'missing_or_estimated' }
-    useFetchSpotMarkets?: boolean
-    marketSharing?: 'loadMarkets' | 'fetchSpotMarkets'
-    spotMarketsOnly?: boolean
     classicUnsupportedCode?: string
 }
 
 const spot = { uta: false, unifiedAccount: false, fetchMarkets: { types: ['spot'] } }
-const publicFees = { trade: 'public', withdrawal: 'missing_or_estimated' } as const
-// Lazy imports keep the dashboard and CLI independent of exchange clients.
-export const venues = Object.freeze({
+const protocols = {
     kucoin: {
         ipv4Only: true,
         proxy: LOCAL_SOCKS, passphrase: true, options: spot, separator: '-',
@@ -42,8 +30,6 @@ export const venues = Object.freeze({
         missCodes: ['400100'], emptyLookup: '200000',
         missMessage: msg => typeof msg === 'string' && (/^(?:the\s+)?order\s+(?:does\s+)?not\s+exist\.?$/i.test(msg.trim()) ||
             /^(?:order_not_exist|(?:validation\.queryOrder\.)?orderNotExist)$/i.test(msg.trim())),
-        addressProof: 'created', requiresCredentials: false, returnSuiToCex: false,
-        preview: { trade: 'category', withdrawal: 'public' },
     },
     gate: {
         proxy: DIRECT, passphrase: false, options: spot, separator: '_',
@@ -54,8 +40,6 @@ export const venues = Object.freeze({
         success: (s, d) => s >= 200 && s < 300 && d != null && d.label === undefined,
         code: d => d?.label, msg: d => d?.msg, failure: code => 'gate_' + code,
         missCodes: ['ORDER_NOT_FOUND', 'CLIENT_ID_NOT_FOUND'],
-        addressProof: 'addressVerified', requiresCredentials: false, returnSuiToCex: true,
-        preview: publicFees,
     },
     bybit: {
         proxy: DIRECT, passphrase: false, options: { defaultType: 'spot' as const, fetchMarkets: { types: ['spot'] } }, separator: '', orderParams: null,
@@ -63,8 +47,6 @@ export const venues = Object.freeze({
         code: d => d?.retCode, msg: d => d?.retMsg,
         failure: (code, reason) => 'bybit_' + code + ' (' + reason + ')',
         missCodes: ['110001'], numericCode: true, emptyLookup: '0',
-        addressProof: 'addressVerified', requiresCredentials: true, returnSuiToCex: true,
-        preview: publicFees,
     },
     mexc: {
         proxy: DIRECT, passphrase: false, options: { defaultType: 'spot' as const }, separator: '', orderParams: null,
@@ -72,9 +54,6 @@ export const venues = Object.freeze({
         code: d => d?.code, msg: d => d?.msg,
         failure: (code, reason) => 'mexc_' + code + ' (' + reason + ')',
         missCodes: ['-2013'], numericCode: true, // Stage 2 confirmed HTTP 400 for both orderId and origClientOrderId.
-        useFetchSpotMarkets: true, marketSharing: 'fetchSpotMarkets', // Currency configuration is account-specific.
-        addressProof: 'addressVerified', requiresCredentials: true, returnSuiToCex: true,
-        preview: publicFees,
     },
     bitget: {
         proxy: DIRECT, passphrase: true, options: { defaultType: 'spot' as const, fetchMarkets: { types: ['spot'] } }, separator: '', orderParams: null,
@@ -82,12 +61,14 @@ export const venues = Object.freeze({
         code: d => d?.code, msg: d => d?.msg,
         failure: (code, reason) => 'bitget_' + code + ' (' + reason + ')',
         missCodes: ['25204'], emptyLookup: '00000', classicUnsupportedCode: '40085',
-        spotMarketsOnly: true, marketSharing: 'loadMarkets',
-        addressProof: 'addressVerified', requiresCredentials: true, returnSuiToCex: true,
-        preview: publicFees,
     },
-} satisfies Record<string, Policy>)
-export type Venue = keyof typeof venues
+} satisfies Record<string, Omit<Policy, keyof Corridor['capabilities']>>
+export type Venue = keyof typeof protocols
+export const venues = Object.freeze(Object.fromEntries(corridors.map(({ exchange, protocol = exchange, capabilities }) => {
+    if (!Object.hasOwn(protocols, protocol) || Object.hasOwn(protocols, exchange) && protocol !== exchange)
+        throw Error('unsupported_adapter')
+    return [exchange, { ...capabilities, ...protocols[protocol as Venue] }]
+})))
 export const venueIds = Object.freeze(Object.keys(venues) as Venue[])
 export const supportedVenue = (id: string): id is Venue => Object.hasOwn(venues, id)
 // The only place credential variable names are spelled out. Passphrase names exist only where the venue needs one.

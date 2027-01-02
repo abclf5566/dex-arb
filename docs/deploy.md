@@ -24,7 +24,7 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 | `IDLE_TICK_MAX_AGE_SEC` | 120（`watch_tick`） |
 | `VERIFY_TIMEOUT_SEC` | 180 |
 | `VERIFY_ROUNDS` | 3（下限） |
-| `EXPECTED_SCANNED` | `kucoin-sui=14,gate-sui=16,bybit-sui=3,bitget-sui=6,mexc-sui=8`（其餘 > 0） |
+| `EXPECTED_SCANNED` | 依各走廊 `expectedScanned` 產生，可用 `id=數量` 覆寫 |
 | `DASHBOARD_TIMEOUT_SEC` | 120 |
 | `VERIFY_MODE` | `live` |
 | `DEPLOY_ALLOW_PARKED` | 0（1 略過待對帳交易） |

@@ -7,5 +7,21 @@
   "wallet": "sui-test-01",
   "allocationBps": 2500,
   "nativeFloorRaw": "1000000000",
-  "refillBelowRaw": "2000000000"
+  "refillBelowRaw": "2000000000",
+  "expectedScanned": 14,
+  "baseline": true,
+  "loop": {
+    "legUsd": 2.5,
+    "totalUsd": 5,
+    "sequential": false
+  },
+  "capabilities": {
+    "addressProof": "created",
+    "requiresCredentials": false,
+    "returnSuiToCex": false,
+    "preview": {
+      "trade": "category",
+      "withdrawal": "public"
+    }
+  }
 }

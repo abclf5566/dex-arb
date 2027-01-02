@@ -4,6 +4,19 @@ import { fileURLToPath } from 'node:url'
 import { openTrades, type LedgerRecord } from './ledger.ts'
 
 export interface Corridor {
+    protocol?: string
+    expectedScanned: number
+    baseline: boolean
+    loop: { legUsd: number; totalUsd: number; sequential: boolean; checkKucoinLedger?: boolean }
+    capabilities: {
+        addressProof: 'created' | 'addressVerified'
+        requiresCredentials: boolean
+        returnSuiToCex: boolean
+        preview: { trade: 'public' | 'category'; withdrawal: 'public' | 'missing_or_estimated' }
+        useFetchSpotMarkets?: boolean
+        marketSharing?: 'loadMarkets' | 'fetchSpotMarkets'
+        spotMarketsOnly?: boolean
+    }
     adapterRevision: number
     id: string
     exchange: string
@@ -24,7 +37,19 @@ export function catalog(dir = root): readonly Readonly<Corridor>[] {
     const routes = new Set<string>()
     const profiles = readdirSync(dir).filter(x => x.endsWith('.json')).sort().map(file => {
         const c: Corridor = JSON.parse(readFileSync(join(dir, file), 'utf8'))
-        if (!Number.isSafeInteger(c.adapterRevision) || c.adapterRevision < 1 ||
+        const { loop: l, capabilities: a } = c
+        if (c.protocol !== undefined && !validId(c.protocol) ||
+            !Number.isSafeInteger(c.expectedScanned) || c.expectedScanned < 1 || typeof c.baseline !== 'boolean' ||
+            !l || !Number.isFinite(l.legUsd) || l.legUsd <= 0 || !Number.isFinite(l.totalUsd) || l.totalUsd < l.legUsd ||
+            typeof l.sequential !== 'boolean' || l.checkKucoinLedger !== undefined && typeof l.checkKucoinLedger !== 'boolean' ||
+            !a || Object.keys(a).some(k => !['addressProof','requiresCredentials','returnSuiToCex','preview',
+                'marketSharing','useFetchSpotMarkets','spotMarketsOnly'].includes(k)) ||
+            typeof a.requiresCredentials !== 'boolean' || typeof a.returnSuiToCex !== 'boolean' ||
+            !['created','addressVerified'].includes(a.addressProof) || !['public','category'].includes(a.preview?.trade) ||
+            !['public','missing_or_estimated'].includes(a.preview?.withdrawal) ||
+            a.marketSharing !== undefined && !['loadMarkets','fetchSpotMarkets'].includes(a.marketSharing) ||
+            [a.useFetchSpotMarkets, a.spotMarketsOnly].some(x => x !== undefined && typeof x !== 'boolean') ||
+            !Number.isSafeInteger(c.adapterRevision) || c.adapterRevision < 1 ||
             ![c.id, c.exchange, c.chain, c.account, c.wallet].every(validId) || file !== c.id + '.json' ||
             (c.enabled !== undefined && typeof c.enabled !== 'boolean') ||
             !Number.isSafeInteger(c.allocationBps) || c.allocationBps < 1 || c.allocationBps > 10000 ||
@@ -38,6 +63,9 @@ export function catalog(dir = root): readonly Readonly<Corridor>[] {
             if (total > 10000) throw Error('invalid_allocation')
             totalsByWallet.set(c.wallet, total)
         }
+        Object.freeze(l)
+        Object.freeze(a.preview)
+        Object.freeze(a)
         return Object.freeze(c)
     })
     if (!profiles.length) throw Error('invalid_allocation')
