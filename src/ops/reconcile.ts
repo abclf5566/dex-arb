@@ -1,12 +1,11 @@
 import { decimal, scaledUnits } from '../core/amounts.ts'
 import { acquirePathLock } from '../core/concurrency.ts'
-import { tradeWallet } from '../core/walletAddress.ts'
 import { appendTransition, isTerminal, loadRecords, type LedgerRecord } from '../core/ledger.ts'
 import { ONCHAIN_TX_FAILED_GAS_ONLY } from '../core/outcome.ts'
 import type { ExchangePort, Order } from '../core/ports.ts'
 import { matchesDepositDigest } from '../execution/corridor/engineHelpers.ts'
 import { failedTxGasOnlyDelta, normalizeSuiTxDigest, receivedFromTxReceipt, type TxReceipt } from '../execution/corridor/suiChecks.ts'
-import { normalizeSuiHexAddress } from '../core/walletAddress.ts'
+import { normalizeSuiHexAddress, tradeWallet } from '../core/walletAddress.ts'
 import { SUI_TOKEN, canonicalCoinTypeMatches } from '../strategies/kucoin-sui-arb/tokens.ts'
 
 type Withdrawal = Awaited<ReturnType<ExchangePort['listWithdrawals']>>['items'][number] & { fee?: string; withdrawFee?: string }
