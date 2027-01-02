@@ -1,3 +1,4 @@
+import { loopPolicy } from '../src/core/closedLoopCaps.ts'
 import { inTempDir } from './tempDir.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -38,8 +39,10 @@ test('established pair keeps the original watch amount after resizing, including
     isolate(t)
     assert.throws(()=>liveLimits(primary,policy,10),/rollout_required_loop/)
     isolatedRollout(t)
-    assert.throws(()=>liveLimits({...primary,adapterRevision:1},policy,10),/rollout_required_loop/)
-    assert.deepEqual(liveLimits(primary, policy, 10), { limit: 1000, source: 'watch_usd', rollout: 'loop' })
+    const canary = liveLimits({ ...primary, adapterRevision: 1 }, policy, 10)
+    assert.equal(canary.rollout, 'canary')
+    assert.equal(canary.limit, Math.min(1000, Number(loopPolicy(primary.id).legUsd) * 100))
+    assert.deepEqual(liveLimits(primary, policy, 10), { limit: 1000, normalLimit: 1000, source: 'watch_usd', rollout: 'loop' })
     const config = { ...defaults, liveTradingEnabled: true, watchUsd: 10 }
     const request = { symbol: 'NAVX', usd: 5 }
     for (const path of [1, 2] as const) assert.equal(session(config, {}, path, request, false, policy).limit, 1000)
@@ -102,7 +105,7 @@ test('both venues enforce their own rollout and use the same capital policy',t=>
     isolatedRollout(t,gate)
     for(const venue of [gate,primary]){
         const result=liveLimits(venue,policy,100)
-        assert.deepEqual(result,{limit:10000,source:'watch_usd',rollout:'loop'})
+        assert.deepEqual(result,{limit:10000,normalLimit:10000,source:'watch_usd',rollout:'loop'})
         assert.equal(session({...defaults,liveTradingEnabled:true,watchUsd:100},{corridor:venue},2,{symbol:'NAVX',usd:40},false,policy).limit,10000)
     }
     process.env.ARB_TOTAL_USD_CENTS='10001'

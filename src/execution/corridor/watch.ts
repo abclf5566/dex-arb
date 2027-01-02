@@ -8,6 +8,7 @@ import { dirname } from 'node:path'
 import { watchSnapshot } from '../../dashboard/watchSnapshot.ts'
 import {feeTTL,observeFees} from '../../cex/feeManager.ts'
 import { bind } from '../../adapters/index.ts'
+import { recordCanarySettlement } from '../../core/rollout.ts'
 import { cents, exposure } from '../../core/corridors.ts'
 import {parseExecutionDiagnostics} from "../../core/dynamicSlippage.ts"
 import {valid,discoverKucoinSuiTargets} from './discovery.ts'
@@ -31,38 +32,33 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const scanQuoteTimeoutMs=clients.scanQuoteTimeout(o.scanQuoteTimeoutMs)
     const {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
         profile,adapter,funding,limits,limit,proxyUrl,sizing,config}=watchSetup(o,d)
-    const now=d.now??Date.now
+    const now=d.now??Date.now, fullLimit=limits?.normalLimit??limit
+    let inCanary=limits?.rollout==='canary', activeLimit=limit
     const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),corridor:profile.id,event,...data}))
-    const controller=new AbortController()
-    const {signal}=controller
-    const stop=()=>controller.abort()
-    const sleep=watchSleep(d,signal)
+    const controller=new AbortController(), {signal}=controller
+    const stop=()=>controller.abort(), sleep=watchSleep(d,signal)
     const decimalsCache=new Map<string,number>()
     const discover=d.discoverTargets??(()=>adapter.discover({symbols,decimalsCache,includeSuspended:true,live,proxyUrl}))
-    let targets:Target[]|undefined,lastRefresh=0,ticks=0,trades=0,errors=0
+    let targets:Target[]|undefined,lastRefresh=0,marketRefresh=0,ticks=0,trades=0,errors=0
     const {concurrency=6,tickTimeoutMs=30000}=o
     if(!Number.isInteger(concurrency)||concurrency<1||concurrency>12)throw Error('invalid_concurrency')
     if(!Number.isFinite(tickTimeoutMs)||tickTimeoutMs<=0)throw Error('invalid_tick_timeout')
-    let marketRefresh=0
     const cache=new Map() as Parameters<typeof scan>[6]
-    const bound = bind(profile, { proxyUrl, owner: config.whitelistedSuiAddress, live })
-    const { exchange, chain } = bound
+    const bound = bind(profile, { proxyUrl, owner: config.whitelistedSuiAddress, live }), { exchange, chain } = bound
     const publicApi = { ...clients, fetchKucoinOrderbook: exchange.orderbook, ...observeFees(exchange,log),
         fetchAftermathQuote: chain.quote, fetchKucoinMidPrice: exchange.mid, ...d.publicClients }
     const limiter=d.limiter??createPriorityLimiter({serviceLimits:{aftermath}})
     const waitMs=coordinatorWait(o.coordinatorWaitMs)
     const streamRouter=d.streamRouter??streamCoordinator(1,{waitMs,limiter,now})
     const ownedRouter=d.streamRouter ? undefined : streamRouter
-    const scanGql=createRoleSuiGraphql('scan',limiter)
-    const execGql=createRoleSuiGraphql('execution',limiter)
+    const scanGql=createRoleSuiGraphql('scan',limiter), execGql=createRoleSuiGraphql('execution',limiter)
     const levels=watchLevels(d,profile,funding,!d.getPoolAvailableUsd && !d.publicClients ?
         {exchange,chain:{...chain,balance:scanGql.readBalance}} : bound,log)
     const slots:Slot[]=[1,2].map(()=>({reservedUsd:0,cooldownUntil:0}))
     let haltReason:string|undefined,lastResult:Awaited<ReturnType<typeof executePath1>>|Awaited<ReturnType<typeof executePath2>>|undefined
     function halt(reason:string){haltReason??=reason;stop()}
     const recentDurations:number[]=[]
-    const suspended = new Set<string>()
-    const transferBlocks = new Set<string>()
+    const suspended = new Set<string>(), transferBlocks = new Set<string>()
     let blocked = new Set<string>(), remaining = limit
     function check(){
         const rows = loadRecords(ledgerPath)
@@ -72,7 +68,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         for (const assetId of state.blocked) if (!blocked.has(assetId)) log('asset_paused', {assetId})
         blocked = state.blocked
         const unposted = slots.filter(s => s.tradeId && !rows.some(r => r.tradeId === s.tradeId))
-        remaining = limit - state.used - unposted.reduce((sum, s) => sum + cents(s.reservedUsd), 0)
+        remaining = activeLimit - state.used - unposted.reduce((sum, s) => sum + cents(s.reservedUsd), 0)
         if(!disableCircuitBreaker){
             const stats=riskStats(state.riskRows,now(),{ignoreActiveInFlight:true})
             if(stats.dailyPnl<=-defaults.maxDailyLossUsd||stats.failures>=defaults.maxConsecutiveFailures)halt('breaker')
@@ -92,12 +88,18 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             lastResult=result.reason===undefined?result:{...result,reason}
             halt(state==='manual_reconcile_required'?state:reason)
         }
+        if (live && funding && inCanary && state === 'settled' && result.tradeId &&
+            recordCanarySettlement(profile, path, result.tradeId, funding.owner)) {
+            inCanary = false
+            activeLimit = fullLimit
+            check()
+            log('canary_promoted', { corridor: profile.id, limitCents: fullLimit })
+        }
         slot.cooldownUntil=now()+cooldownSec*1000
         log(failed?'watch_warning':'watch_trade',{state,reason,path,symbol,...(result.detail !== undefined ? {detail:result.detail} : {})})
     }
     function onError(e:unknown,path:1|2,target:Target){
-        const symbol=target.symbol
-        const reason=redactErrorMessage(e)
+        const symbol=target.symbol, reason=redactErrorMessage(e)
         if (/manual_reconcile_required|duplicate_or_inflight|asset_inflight/.test(reason)) {
             try { check() } catch { halt('ledger_unavailable') }
             if (!blocked.has(target.coinType) && reason !== 'asset_inflight') halt(reason)
@@ -129,8 +131,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             const latency=latencyTick(profile.id,profile.exchange,ticks,d.latency)
             const {timeout,abort,deadline,bounded}=tickDeadline(signal,tickTimeoutMs)
             let report:Awaited<ReturnType<typeof scan>>|undefined
-            let deferredByTrade = false
-            let period=intervalSec, funds: Awaited<ReturnType<typeof levels>>, scanned = 0
+            let deferredByTrade = false, period=intervalSec, funds: Awaited<ReturnType<typeof levels>>, scanned = 0
             try {
                 // While a live trade is in flight and no slot can dispatch, skip CEX scanning to leave rate-limit headroom.
                 const activeSlots=slots.filter(s=>s.active).length
@@ -143,33 +144,32 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                         activeTradeId:slots.find(s=>s.active)?.tradeId ?? null })
                 } else {
                     if(!targets||now()-lastRefresh>=refreshTokensMin*60000){
-                        const next=(await bounded(latency.run(()=>discover(symbols)))).filter(t=>valid(t.symbol)&&(symbols==='ALL'||symbols.includes(t.symbol)))
+                        const discovered=await bounded(latency.run(()=>discover(symbols)))
+                        const next=discovered.filter(t=>valid(t.symbol)&&(symbols==='ALL'||symbols.includes(t.symbol)))
                         const previous=(targets??[]).map(t=>t.symbol), current=next.map(t=>t.symbol)
                         targets=next
-                        if (transferBlocks.size) {
-                            const tracked = new Set(current)
-                            for (const block of transferBlocks) if (!tracked.has(block.split(':')[0])) transferBlocks.delete(block)
-                        }
+                        const tracked = new Set(current)
+                        for (const block of transferBlocks) if (!tracked.has(block.split(':')[0])) transferBlocks.delete(block)
                         cache.clear()
                         lastRefresh=now()
                         log('tokens_refreshed',{count:current.length,added:current.filter(s=>!previous.includes(s)),
                             removed:previous.filter(s=>!current.includes(s))})
                     }
                     if(tickStart>=marketRefresh){ cache.clear();marketRefresh=tickStart+feeTTL.status }
-                    const workers=activeSlots>0?Math.min(concurrency,2):concurrency
-                    const readAt = now()
+                    const workers=activeSlots>0?Math.min(concurrency,2):concurrency, readAt=now()
                     funds = await bounded(latency.run(levels))
                     const candidates = targets.filter(t => !blocked.has(t.coinType))
                     scanned = candidates.length
                     const size = Math.min(usd, remaining / 100)
-                    if (size >= Math.min(5, usd) && scanned) {
+                    if (size >= Math.min(5, usd, activeLimit / 100) && scanned) {
                         const args:Parameters<typeof scan>=[candidates,paths,size,minEdgeBps,publicApi,abort,cache,workers,
                             config.returnSuiToCex && !funds?.native.retain,
                             {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,now,...sizing,
                                 wallet: funds && funding ? { balanceMist: funds.native.free, reserveMist: funding.reserve,
                                     path2FloorMist: funds.native.floor, readAt } : undefined}]
                         report=await latency.run(()=>runStreamTick({
-                            args,d,profile,config,streamRouter,limiter,execGql,signal,bounded,tickId:profile.id+':'+ticks,latency,log,now,slots,
+                            args,d,profile,config,streamRouter,limiter,execGql,signal,bounded,latency,log,now,slots,
+                            tickId:profile.id+':'+ticks,
                             get blocked(){return blocked},get remaining(){return remaining},getRemaining(){check();return remaining},
                             pulse:lock.pulse,onResult,onError,scanQuoteTimeoutMs,execQuoteTimeoutMs
                         }))

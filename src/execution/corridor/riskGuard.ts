@@ -1,4 +1,5 @@
-import { assertStage } from '../../core/rollout.ts'
+import { loopPolicy } from '../../core/closedLoopCaps.ts'
+import { assertStage, rolloutMode } from '../../core/rollout.ts'
 import { corridorOwner, loadWalletsConfig, normalizeSuiHexAddress, registeredWallet } from '../../core/walletAddress.ts'
 import { primary, budget, type Corridor } from '../../core/corridors.ts'
 import { LOCAL_SOCKS } from '../../cex/ccxtFactory.ts'
@@ -48,7 +49,8 @@ export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecor
     const target = r.target ?? KUCOIN_SUI_TARGETS.find(t => t.symbol === r.symbol);
     if (!target || target.symbol !== r.symbol || !/^[A-Z0-9]+$/.test(r.symbol) || target.kucoinCurrency !== r.symbol ||
             target.kucoinSymbol !== r.symbol + '-USDT' ||
-        !Number.isInteger(target.decimals) || target.decimals < 0 || target.decimals > 18 || normalizeSuiCoinType(target.coinType) !== target.coinType ||
+        !Number.isInteger(target.decimals) || target.decimals < 0 || target.decimals > 18 ||
+        normalizeSuiCoinType(target.coinType) !== target.coinType ||
         !verifyTokenIdentity("sui", target, {...target, coinType:r.coinType ?? target.coinType}).ok ||
             !canonicalCoinTypeMatches(r.coinType ?? target.coinType, target.coinType))
         throw Error('identity');
@@ -76,7 +78,8 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     if (!chain || !gate.ok || !verifyTokenIdentity('sui',t,{...t,coinType:chain.contractAddress}).ok)
         throw Error('token_gate');
     const min = Number(chain.withdrawalMinSize), fee = Number(chain.withdrawalMinFee);
-    if (path===1 && (![chain.withdrawalMinSize, chain.withdrawalMinFee].every(x => typeof x === 'number' || typeof x === 'string' && x.trim().length)
+    if (path===1 && (![chain.withdrawalMinSize, chain.withdrawalMinFee].every(x =>
+        typeof x === 'number' || typeof x === 'string' && x.trim().length)
         || ![min, fee].every(x => Number.isFinite(x) && x >= 0)))
         throw Error('invalid_metadata');
     const withdrawUnit = withdrawalUnit(t.decimals, chain.withdrawPrecision)
@@ -148,11 +151,11 @@ export function availableSuiSwapMist(balanceMist: bigint, reserveMist: bigint): 
 export function liveLimits(c: Corridor, policy: ReturnType<typeof loadPolicy>, usd: number, closedLoop = false) {
     if (policy?.enabled !== true || policy.owner !== corridorOwner(c))
         throw Error('live_switches_disabled')
-    const rollout = closedLoop ? 'contract' : 'loop'
-    assertStage(c,rollout,policy.owner)
-    if (process.env.ARB_TOTAL_USD_CENTS !== undefined)
-        return { limit: budget(c), source: 'allocation', rollout }
-    const limit = Number(toRawUnits(usd, 2))
-    if (usd > defaults.maxTradeUsd || limit < 1 || usd !== limit / 100) throw Error('invalid_watch_budget')
-    return { limit, source: 'watch_usd', rollout }
+    if (closedLoop) assertStage(c, 'contract', policy.owner)
+    const rollout = closedLoop ? 'contract' : rolloutMode(c, policy.owner)
+    const allocated = process.env.ARB_TOTAL_USD_CENTS !== undefined
+    const normalLimit = allocated ? budget(c) : Number(toRawUnits(usd, 2))
+    if (!allocated && (usd > defaults.maxTradeUsd || normalLimit < 1 || usd !== normalLimit / 100)) throw Error('invalid_watch_budget')
+    const limit = rollout === 'canary' ? Math.min(normalLimit, Number(toRawUnits(loopPolicy(c.id).legUsd, 2))) : normalLimit
+    return { limit, normalLimit, source: allocated ? 'allocation' : 'watch_usd', rollout } as const
 }

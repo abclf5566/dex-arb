@@ -1,5 +1,5 @@
 {
-  "adapterRevision": 10,
+  "adapterRevision": 11,
   "depositCreditTimeoutMin": 30,
   "id": "kucoin-sui",
   "exchange": "kucoin",

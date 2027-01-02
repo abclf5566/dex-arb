@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2027-01-02T19:15:00+08:00",
+  "srcLineCeiling": 11439,
+  "updatedAt": "2027-01-02T19:20:01+08:00",
   "rules": {
     "writers": [
       "researcher",

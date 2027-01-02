@@ -1,15 +1,26 @@
 # 部署與回滾
 
-限授權套利錢包執行官部署。新所在正式目錄跑 `npm run rollout -- checks／contract`，禁複製測試收據。
-僅改驗證、Path 1、2 均在 7 天內結算，可用 `npm run rollout -- replay --venue <venue>`。改資金流程或重播遭拒須實盤重跑三關。
+限授權套利錢包執行官部署。禁止複製或手填驗收收據。
 
-`config/tx-affecting-files.json` 將影響交易的檔案標為 `chain` 或 `cex`。
-本次修訂若所有影響交易的變更皆為 `chain`，選一個啟用中的交易所實跑 Path 1 與 Path 2。
-其餘受影響交易所先通過 `contract`，再執行
-`npm run test:closed-loop -- --venue <venue> --mode both --path1-symbol A --path2-symbol B --usd N`
-（不加 `--execute`），兩路均完成規劃即記錄模擬 `loop` 收據。
-若涉及任何 `cex` 變更（如 `orders.ts`、`baseExchange.ts`、`precision.ts`）或歷史不明，所有受影響交易所都須加 `--execute` 實跑。
-只有其他啟用中的交易所持有其目前修訂版的有效實盤 `loop` 收據時，模擬收據才有效，實盤啟動時由 `assertStage` 再次核對。
+## 走廊驗收與 canary
+
+新走廊須在正式目錄依序通過 `checks`、`contract` 與兩路實盤閉環。建立地址及動用資金前須取得明確授權。
+閉環使用專用帳本，只有加上 `--execute` 並通過結算驗證才會寫入 `loop` 收據。試跑只做規劃。
+
+```sh
+npm run rollout -- checks --venue <venue>
+npm run rollout -- contract --venue <venue> --symbol A --create-address
+npm run test:closed-loop -- --venue <venue> --mode both --path1-symbol A --path2-symbol B --usd N --execute
+```
+
+既有走廊升版改用 canary，無須逐版重跑專用閉環。保留原有 `loop` 收據，重跑 `checks` 會覆寫收據並清除分路進度。
+收據須有效且綁定相同錢包地址和交易所 API 金鑰。缺件或綁定不符會阻擋啟動，須重新驗收。
+
+- `watch_start` 的 `rollout` 為 `loop` 表示收據符合本版，使用正常額度。
+- 舊版收據啟動 `canary`，額度取正常預算與走廊 `loop.legUsd` 的較小值，KuCoin 為 2.5 美元，Gate 為 5 美元。
+- 監控沿用現有交易條件與停機規則。若要交易失敗即停，請勿使用 `--disable-circuit-breaker`。沒有機會或只結算一路時，持續限額監控。
+- 每版各路首次實盤結算的交易 ID 存於 `ledger/rollout/<id>.paths.json`。重啟可續接，跨版不累計。
+  兩路均結算且 ID 相異時，自動寫入本版 `loop` 收據、清除進度並恢復正常額度。查 `canary_promoted` 的 `limitCents` 確認。
 
 ## 環境
 
@@ -19,7 +30,7 @@
 
 ```sh
 WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1,2 --usd 50 --min-edge-bps 50 \
---live --confirm-live --disable-circuit-breaker --proxy direct"
+--live --confirm-live --proxy direct"
 ```
 
 多走廊隔 3 秒啟動，逾時 60 秒（單所 30 秒），可設 `--tick-timeout-sec 90`。KuCoin 回充用 `--return-sui-to-cex`。
@@ -41,7 +52,7 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 | `VERIFY_MODE` | `live` |
 | `DEPLOY_ALLOW_PARKED` | 0（1 略過待對帳交易） |
 
-`mexc-sui` 已啟用，專用錢包 `sui-mexc-01`，實盤須過三關。
+`mexc-sui` 已啟用，專用錢包 `sui-mexc-01`，首次實盤須過三關。
 
 ## 上線
 

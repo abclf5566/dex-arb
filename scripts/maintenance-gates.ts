@@ -146,6 +146,14 @@ export function ledgerWritePaths(sources = loadSources()) {
     })
   }, 'unsafe ledger path')
 }
+function srcLineCeiling(sources: Sources, root: string) {
+  const ceiling = JSON.parse(readFileSync(join(root, 'config/roadmap.json'), 'utf8')).srcLineCeiling
+  const total = Object.keys(sources).filter(f => f.startsWith('src/') && f.endsWith('.ts')).reduce((sum, f) => {
+    const s = sources[f]
+    return sum + (s.match(/\n/g)?.length ?? 0) + (s && !s.endsWith('\n') ? 1 : 0)
+  }, 0)
+  return !Number.isSafeInteger(ceiling) || total > ceiling ? [`src lines: ${total}, ceiling: ${ceiling}`] : []
+}
 export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const sources = loadSources(root)
   const production = scanProduction(Object.fromEntries(Object.entries(sources).filter(([f]) => /\.(ts|sh)$/.test(f))))
@@ -163,6 +171,7 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
     }],
     ['COMPAT markers', () => compatMarkers(production, JSON.parse(readFileSync(join(root, 'config/retained-releases.json'), 'utf8')))],
     ['Config keys', () => configKeys(production.names, root)],
+    ['Src line ceiling', () => srcLineCeiling(sources, root)],
     ['Production dependencies', () => productionDependencies(sources, root)],
     ['Shared engine venue isolation', () => venueImports(sources)],
     ['Single caps module', () => scatteredCaps(sources)],

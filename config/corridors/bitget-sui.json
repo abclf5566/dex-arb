@@ -1,5 +1,5 @@
 {
-  "adapterRevision": 7,
+  "adapterRevision": 8,
   "depositCreditTimeoutMin": 15,
   "id": "bitget-sui",
   "exchange": "bitget",

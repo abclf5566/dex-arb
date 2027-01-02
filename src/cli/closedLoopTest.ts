@@ -9,8 +9,6 @@ import type { SpotExchange } from '../cex/baseExchange.ts'
 import { bindWithMocks, corridorFor, primary, validateAdapters } from '../adapters/index.ts'
 import { corridorOwner } from '../core/walletAddress.ts'
 import { randomBytes } from 'node:crypto'
-import { realpathSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import {
     assertIsolatedTestLedgerPath, checkClosedLoopLimits, createClosedLoopCapability
@@ -101,9 +99,8 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
     const dryRun = !execute
     if (resumeTradeId !== undefined && (mode !== 'path2' || !execute || !/^cl2-[0-9a-f]{20}$/.test(resumeTradeId)))
         throw Error('invalid_resume')
-    if (execute && !deps.testPolicy && resumeTradeId === undefined &&
-        legs.some(l => l.usd < MIN_LIVE_LOOP_USD)) throw Error('invalid_live_loop')
-    if (execute && resumeTradeId !== undefined && legs.some(l => l.usd < MIN_LIVE_LOOP_USD)) throw Error('invalid_live_loop')
+    if (execute && (!deps.testPolicy || resumeTradeId !== undefined) && legs.some(l => l.usd < MIN_LIVE_LOOP_USD))
+        throw Error('invalid_live_loop')
     if (resumeTradeId !== undefined) {
         const rows = loadRecords(ledgerPath).filter(row => row.tradeId === resumeTradeId)
         const last = rows.at(-1)
@@ -116,8 +113,8 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
             'sell_slice_filled', 'kucoin_sui_buy_submitted', 'kucoin_sui_bought', 'kucoin_sui_transfer_pending',
             'withdrawal_submitted', 'withdrawal_confirmed_onchain',
         ])
-        if (!anchor || !(resumable.has(anchor.state) || path2ResumableSwap(anchor)) || anchor.path !== 2 || anchor.dryRun || anchor.symbol !== legs[0].symbol ||
-            anchor.usd !== legs[0].usd) throw Error('resume_state_mismatch')
+        if (!anchor || !(resumable.has(anchor.state) || path2ResumableSwap(anchor)) || anchor.path !== 2 || anchor.dryRun ||
+            anchor.symbol !== legs[0].symbol || anchor.usd !== legs[0].usd) throw Error('resume_state_mismatch')
         const open = openTrades(loadRecords(ledgerPath).filter(row => (row.corridorId ?? corridor.id) === corridor.id))
         if (open.some(row => row.tradeId !== resumeTradeId && row.path === 2)) throw Error('unresolved_loop')
     } else if (execute && !deps.testPolicy) assertLoopClear(corridor, ledgerPath, repoRoot, loadRecords, legs.map(l => l.path))
@@ -169,25 +166,20 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
     return { venue:corridor.exchange, mode, dryRun, totalUsd, ledgerPath, results, exitCode }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (import.meta.main) {
     cliInvoked('closed-loop')
     try {
         const result = await runClosedLoopTest(process.argv.slice(2))
-        const corridor = corridorFor(result.venue)
-        if (result.dryRun && result.exitCode === 0 && result.mode === 'both') {
-            const written = advance(corridor, 'loop', { simulated: true, ids: result.results.map(r => r.tradeId) }, corridorOwner(corridor))
-            Object.assign(result, { simulatedLoopReceiptWritten: written })
-        } else if (!result.dryRun && result.exitCode === 0) {
-            const rows = loadRecords(result.ledgerPath)
-            if (result.results.length === 1) {
-                const only = result.results[0]
-                verifyLoopPath(corridor, rows, only.tradeId, only.path)
-                const evidence = mergeLoopPaths(corridor, only.path, only.tradeId)
-                if (evidence) advance(corridor, 'loop', evidence, corridorOwner(corridor))
-            } else {
-                const evidence = verifyLoop(corridor, rows, result.results.map(r => r.tradeId))
-                advance(corridor, 'loop', evidence, corridorOwner(corridor))
+        if (!result.dryRun && result.exitCode === 0) {
+            const corridor = corridorFor(result.venue), rows = loadRecords(result.ledgerPath)
+            const [first, second] = result.results
+            let evidence
+            if (second) evidence = verifyLoop(corridor, rows, [first.tradeId, second.tradeId])
+            else {
+                verifyLoopPath(corridor, rows, first.tradeId, first.path)
+                evidence = mergeLoopPaths(corridor, first.path, first.tradeId)
             }
+            if (evidence) advance(corridor, 'loop', evidence, corridorOwner(corridor))
         }
         console.log(JSON.stringify(result))
         process.exitCode = result.exitCode
