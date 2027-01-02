@@ -1,4 +1,4 @@
-import { corridorOwner } from '../core/walletAddress.ts'
+import { corridorOwner, tradeWallet } from '../core/walletAddress.ts'
 import { resolve } from 'node:path'
 import { TransactionDataBuilder } from '@mysten/sui/transactions'
 import { bindWithMocks, corridorFor, primary, validateAdapters, type Connection } from '../adapters/index.ts'
@@ -68,7 +68,6 @@ async function exit(o: {
     const corridor = deps.corridor ?? (o.venue !== undefined ? corridorFor(o.venue) : primary)
     retryContext.getStore()!.trade = { tradeId:id, venue:corridor.exchange, corridor:corridor.id, path:1 }
     const { ledgerPath: file, proxyUrl } = config
-    const owner = corridorOwner(corridor)
     const locks: ReturnType<typeof acquire>[] = []
     let pathLock: ReturnType<typeof acquirePathLock> | undefined
     try {
@@ -84,6 +83,8 @@ async function exit(o: {
         const last = latestStates(rows).get(id)!
         if (last.path !== 1) throw Error('exit_path1_only')
         if (isTerminal(last)) throw Error('already_closed')
+        const identity = tradeWallet(rows, corridor)
+        const owner = corridorOwner({ chain: corridor.chain, wallet: identity.walletId })
         if (!allowed.has(last.state) && !(last.state === 'deposit_transfer_pending' && !last.reference)) throw Error('exit_state_mismatch')
         const loop = loopPolicy(corridor.id)
         if (!(last.usd > 0 && last.usd <= Math.min(100, config.maxTradeUsd)) ||
@@ -161,8 +162,8 @@ async function exit(o: {
         function record(state: LedgerRecord['state'], extra?: Partial<LedgerRecord>) {
             assertLock()
             return appendTransition({
-                corridorId: last.corridorId ?? corridor.id, assetId: token.coinType, path: 1, tradeId: id,
-                symbol: last.symbol, usd: last.usd, dryRun: false, state, at: Date.now(), ...extra
+                assetId: token.coinType, path: 1, tradeId: id,
+                symbol: last.symbol, usd: last.usd, dryRun: false, state, at: Date.now(), ...extra, ...identity
             }, file)
         }
 

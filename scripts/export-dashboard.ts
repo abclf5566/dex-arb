@@ -130,9 +130,9 @@ function exportOnce(args: Args, commit: string | null) {
     const now = Date.now()
     const stages = corridorStages(corridors.map(c => c.id), receipts)
     const required = new Set(stages.filter(s => s.required).map(s => s.id))
-    const active = corridors.filter(c => c.chain === 'sui' && required.has(c.id))
+    const active = corridors.filter(c => c.chain === 'sui' && (c.enabled !== false || required.has(c.id)))
     const walletAddresses = dashboardWalletAddresses()
-    const snapshot = args.snapshot ? readSnapshots(args.ledgerDir, active, now, walletAddresses) : undefined
+    const snapshot = args.snapshot ? readSnapshots(args.ledgerDir, active, now, walletAddresses, required) : undefined
     const states = Object.fromEntries(stages.map(s => {
         const exchange = corridors.find(c => c.id === s.id)!.exchange
         // A local reader may lack the watch service's credentials. A recent heartbeat proves the watcher is running.

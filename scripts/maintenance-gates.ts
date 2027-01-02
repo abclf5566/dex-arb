@@ -151,7 +151,7 @@ const required: Record<string, (v: unknown) => boolean> = {
   dryRun: v => typeof v === 'boolean', at: isNum, state: v => isStr(v) && Object.hasOwn(states, v as string),
 }
 const optional: Record<string, (v: unknown) => boolean> = {
-  ...Object.fromEntries(['corridorId', 'assetId', 'reason', 'detail', 'suiDeltaRaw', 'reference', 'sellSize', 'netUsdt', 'remainingSize'].map(k => [k, isStr])),
+  ...Object.fromEntries(['corridorId', 'walletId', 'assetId', 'reason', 'detail', 'suiDeltaRaw', 'reference', 'sellSize', 'netUsdt', 'remainingSize'].map(k => [k, isStr])),
   recordType: v => v === 'settlement_correction', previousRealizedUsd: isNum, correctionOrderId: isStr, correctionReason: isStr,
   supersedes: v => {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false

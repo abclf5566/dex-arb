@@ -1,10 +1,10 @@
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { primary, validateAdapters } from '../src/adapters/index.ts'
+import { validateAdapters } from '../src/adapters/index.ts'
 import { historicalPrice, proxyFor } from '../src/cex/ccxtFactory.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
-import { corridors, ledgerFor } from '../src/core/corridors.ts'
+import { corridors, ledgerCorridor, ledgerFor } from '../src/core/corridors.ts'
 import { loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import { loadPolicy } from '../src/execution/corridor/riskGuard.ts'
 import { readTxReceipt } from '../src/execution/corridor/suiChecks.ts'
@@ -13,14 +13,10 @@ import { loopPolicy } from '../src/core/closedLoopCaps.ts'
 import { correctSettledTrade } from '../src/ops/reconcileCorrection.ts'
 import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
 
-const corridorOf = (r: LedgerRecord) => {
-    const c = corridors.find(x => x.id === (r.corridorId ?? primary.id))
-    if (!c) throw Error('unknown_corridor')
-    return c
-}
-
 function connect(r: LedgerRecord, proxy?: string): ReconcilePorts {
-    const c = corridorOf(r), { owner } = loadPolicy(undefined, c), proxyUrl = proxyFor(c.exchange, proxy)
+    const c = ledgerCorridor(r.corridorId)
+    const { owner } = loadPolicy(undefined, { ...c, wallet: r.walletId ?? c.wallet })
+    const proxyUrl = proxyFor(c.exchange, proxy)
     const { create, discover } = validateAdapters(c)
     // Private reads need the authenticated client; only read methods leave this function.
     const k = create(c, { owner, proxyUrl, live: true })

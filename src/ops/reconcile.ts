@@ -1,5 +1,6 @@
 import { decimal, scaledUnits } from '../core/amounts.ts'
 import { acquirePathLock } from '../core/concurrency.ts'
+import { tradeWallet } from '../core/walletAddress.ts'
 import { appendTransition, isTerminal, loadRecords, type LedgerRecord } from '../core/ledger.ts'
 import type { ExchangePort, Order } from '../core/ports.ts'
 import { matchesDepositDigest } from '../execution/corridor/engineHelpers.ts'
@@ -243,13 +244,14 @@ export async function reconcile(file: string, tradeId: string, connect: (row: Le
         rows = tradeRows(file, tradeId)
         const last = rows.at(-1)!
         if (isTerminal(last)) return closed(rows)
-        const report = await propose(rows, await connect(rows[0]), ev)
+        const identity = tradeWallet(rows)
+        const report = await propose(rows, await connect({ ...rows[0], ...identity }), ev)
         if (!lock) return { ...report, status: 'preview' }
         if (!report.proposal) return { ...report, status: 'blocked' }
         lock.assertLock()
         if (tradeRows(file, tradeId).length !== rows.length) throw Error('ledger_changed')
-        const { path, symbol, usd, corridorId, assetId } = last
-        const record = appendTransition({ ...report.proposal, path, tradeId, symbol, usd, dryRun: false, corridorId, assetId, at: Date.now() }, file)
+        const { path, symbol, usd, assetId } = last
+        const record = appendTransition({ ...report.proposal, path, tradeId, symbol, usd, dryRun: false, ...identity, assetId, at: Date.now() }, file)
         return { ...report, status: 'written', record }
     } finally { lock?.release() }
 }

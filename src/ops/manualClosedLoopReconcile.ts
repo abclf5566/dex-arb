@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { acquirePathLock } from '../core/concurrency.ts'
+import { tradeWallet } from '../core/walletAddress.ts'
 import { appendTransition, isTerminal, loadRecords } from '../core/ledger.ts'
 import { assertIsolatedTestLedgerPath } from '../execution/corridor/closedLoopCapability.ts'
 
@@ -19,7 +20,7 @@ export function manualClosedLoopReconcile(file: string, tradeId: string, realize
         const pnl = Number(realizedUsd)
         const record = {
             path: last.path, tradeId, symbol: last.symbol, usd: last.usd, dryRun: false,
-            ...(last.corridorId ? { corridorId: last.corridorId } : {}),
+            ...tradeWallet(latest),
             ...(last.assetId ? { assetId: last.assetId } : {}),
             ...(last.reference ? { reference: last.reference } : {}),
             state: 'settled' as const, outcome: 'reconciled' as const, reason: 'manual_reconciled',

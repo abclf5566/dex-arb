@@ -1,6 +1,7 @@
 import { observation } from './latencyLog.ts'
 import { acquirePathLock } from './concurrency.ts'
 import { exposure, cents, type Corridor } from './corridors.ts'
+import { tradeWallet } from './walletAddress.ts'
 import { appendTransition, hasManualReconcile, hasTrade, inFlight, latestStates, loadRecords, type LedgerRecord } from './ledger.ts'
 
 type Trade = Pick<LedgerRecord, 'path' | 'tradeId' | 'symbol' | 'usd' | 'dryRun'>
@@ -28,8 +29,9 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
     const { trade, corridor, file } = o
     const { tradeId: id, path, dryRun } = trade
     let assetId: string, pending = false, unlock: (() => void) | undefined
+    let walletId = corridor.wallet
     const record = (state: LedgerRecord['state'], extra: Partial<LedgerRecord> = {}) =>
-        appendTransition({ ...extra, ...trade, corridorId: corridor.id, assetId, state, at: Date.now() }, file)
+        appendTransition({ ...extra, ...trade, corridorId: corridor.id, walletId, assetId, state, at: Date.now() }, file)
     function check() {
         const history = loadRecords(file)
         const last = latestStates(history).get(id)
@@ -44,6 +46,7 @@ export function lifecycle<T extends Plan>(o: Lifecycle<T>) {
                 (anchor.state === 'sui_swap_confirmed' && anchor.knownMovements?.path2Flow === 'split')) &&
             !anchor.dryRun && anchor.path === 2 && anchor.symbol === trade.symbol && anchor.usd === trade.usd
         if (o.resumeDeposit && (!resumeDeposit || !anchor)) throw Error('resume_state_mismatch')
+        if (resume || resumeDeposit) walletId = tradeWallet(progress.filter(row => !row.dryRun), corridor).walletId
         const rows = resume || resumeDeposit ? history.filter(row => row.tradeId !== id) : history
         const state = exposure(rows, corridor.id)
         if (hasManualReconcile(state.riskRows)) throw Error('manual_reconcile_required')

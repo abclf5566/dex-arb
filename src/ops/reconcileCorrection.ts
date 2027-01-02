@@ -1,5 +1,6 @@
 import { decimal, isDecimal, scaledUnits } from '../core/amounts.ts'
 import { acquirePathLock } from '../core/concurrency.ts'
+import { tradeWallet } from '../core/walletAddress.ts'
 import { appendTransition, loadRecords, type LedgerRecord } from '../core/ledger.ts'
 import { canonicalCoinTypeMatches } from '../strategies/kucoin-sui-arb/tokens.ts'
 import type { ReconcilePorts } from './reconcile.ts'
@@ -101,14 +102,16 @@ export async function correctSettledTrade(file: string, tradeId: string, connect
         const first = rows[0], last = rows.at(-1)!
         if (last.state !== 'settled' || !Number.isFinite(last.realizedUsd)) throw Error('correction_requires_settled')
         const sells = sellOrders(tradeId, input.orders)
-        const { blockers, evidence, usdt, netSellUsdt, totalSoldSui, unsoldDustRaw, reference } = await verify(rows, await connect(first), sells)
+        const identity = tradeWallet(rows)
+        const ports = await connect({ ...first, ...identity })
+        const { blockers, evidence, usdt, netSellUsdt, totalSoldSui, unsoldDustRaw, reference } = await verify(rows, ports, sells)
         const report = { tradeId, blockers, evidence }
         if (blockers.length) return { ...report, status: 'blocked' as const, proposal: null }
 
         const realizedUsd = Number(usdt) / 1e18, previousRealizedUsd = last.realizedUsd!
         const unsoldSuiDust = decimal(unsoldDustRaw, 9)
         const record: LedgerRecord = {
-            corridorId: last.corridorId, assetId: last.assetId ?? first.assetId, path: 1, tradeId, symbol: last.symbol, usd: last.usd,
+            ...identity, assetId: last.assetId ?? first.assetId, path: 1, tradeId, symbol: last.symbol, usd: last.usd,
             dryRun: false, at: Math.max(Date.now(), last.at + 1), state: 'settled', outcome: 'reconciled', disposition: 'return_to_cex',
             recordType: 'settlement_correction', reason: 'settlement_correction', detail: 'settlement_correction: ' + reason,
             reference, realizedUsd, realizedBps: realizedUsd / first.usd * 10000,

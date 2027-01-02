@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
-import type { Corridor } from './corridors.ts'
+import { ledgerCorridor, type Corridor } from './corridors.ts'
+import { isTerminal, type LedgerRecord } from './ledger.ts'
 
 export interface SuiWalletConfig {
   chain: string
@@ -50,4 +51,16 @@ export function registeredWallet(c: Pick<Corridor, 'wallet' | 'chain'>, registry
 
 export function corridorOwner(c: Pick<Corridor, 'wallet' | 'chain'>, registry = loadWalletsConfig()) {
     return registeredWallet(c, registry).publicAddress
+}
+
+// Callers pass the live history of a single trade. Older rows may predate wallet stamping.
+export function tradeWallet(rows: readonly LedgerRecord[], corridor = ledgerCorridor(rows[0].corridorId)) {
+    if (rows.some(r => r.corridorId !== undefined && r.corridorId !== corridor.id)) throw Error('ledger_corridor_mismatch')
+    const recorded = rows.find(r => r.walletId !== undefined)?.walletId
+    if (recorded !== undefined) {
+        registeredWallet({ chain: corridor.chain, wallet: recorded })
+        if (rows.some(r => r.walletId !== undefined && r.walletId !== recorded) ||
+            (recorded !== corridor.wallet && !isTerminal(rows.at(-1)!))) throw Error('wallet_mismatch')
+    }
+    return { corridorId: corridor.id, walletId: recorded ?? corridor.wallet }
 }

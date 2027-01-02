@@ -94,6 +94,9 @@ svg{width:100%;height:200px;display:block}
     });
     kpi(box, 'Sui 錢包合計 (SUI)', fmt(w.sui, 4));
     if (w.address) kpi(box, 'Sui 錢包地址', w.address.slice(0, 10) + '…' + w.address.slice(-6));
+    else (c.wallets || []).forEach(function (wallet) {
+      kpi(box, wallet.address.slice(0, 10) + '…' + wallet.address.slice(-6) + ' (SUI)', fmt(wallet.sui, 4));
+    });
   }
   function uptime(s) {
     if (!isNum(s)) return '—';

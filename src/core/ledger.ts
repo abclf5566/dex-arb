@@ -18,6 +18,7 @@ export interface LedgerRecord {
     correctionOrderId?: string;
     correctionReason?: string;
     corridorId?: string;
+    walletId?: string;
     assetId?: string;
     disposition?: 'retain_native' | 'return_to_cex' | 'replenish_native' | 'manual_reconcile_liquidated';
     outcome?: 'settled' | 'aborted' | 'gas_only' | 'partial' | 'manual' | 'reconciled';
