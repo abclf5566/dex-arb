@@ -57,7 +57,7 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 各所首筆 Path 2 記兩筆 `digest`、gas、入帳時間（UTC+8）。第二筆須符 `walletTxId`／`recordId`，異常停該所 Path 2 並回報。
 
-閉環預設 `ledger/closed-loop/<venue>.jsonl`，禁進 git。`--ledger` 優先於 `CLOSED_LOOP_LEDGER_DIR`（限絕對路徑）。`--include-closed-loops` 合併各所共用閉環帳本並去重。自訂用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>`。
+閉環預設 `ledger/closed-loop/<venue>.jsonl`，禁進 git。`--ledger` 優先於 `CLOSED_LOOP_LEDGER_DIR`（限絕對路徑）。看板預設讀取並去重閉環帳本，損益另列，保留 `--include-closed-loops` 相容舊指令。自訂用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>`。
 
 ## 回滾
 

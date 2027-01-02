@@ -58,8 +58,8 @@ test('dashboard aggregates ledger snapshot capital, operations, 14-day series an
     assert.equal(o.settledCount, 3)
     assert.equal(o.failedCount, 1)
     assert.equal(o.abortedCount, 1)
-    assert.equal(o.totalRealizedUsd, 0.35)
-    assert.equal(o.dailyPnlUsd, 0.45)
+    assert.equal(o.totalRealizedUsd, 0.4)
+    assert.equal(o.dailyPnlUsd, 0.5)
     assert.equal(o.winRatePct, 66.67)
     assert.equal(o.avgRealizedBps, 13.33)
     assert.deepEqual(o.corridors.map(c => [c.corridorId, c.manualReconcileRequired, c.inFlightCount, c.settledCount]),
@@ -68,7 +68,7 @@ test('dashboard aggregates ledger snapshot capital, operations, 14-day series an
     assert.equal(s.dailySeries.length, 14)
     assert.equal(s.dailySeries[13].date, '2026-12-27')
     assert.equal(s.dailySeries[0].date, '2026-12-14')
-    assert.deepEqual(s.dailySeries[13], { date: '2026-12-27', trades: 4, settled: 1, realizedUsd: 0.45, volumeUsd: 40 })
+    assert.deepEqual(s.dailySeries[13], { date: '2026-12-27', trades: 4, settled: 1, realizedUsd: 0.5, volumeUsd: 40 })
     assert.deepEqual(s.dailySeries[12], { date: '2026-12-26', trades: 1, settled: 1, realizedUsd: -0.2, volumeUsd: 10 })
     assert.equal(s.dailySeries.reduce((n, d) => n + d.trades, 0), 5)
 
@@ -98,7 +98,7 @@ test('dashboard prefers live balances and caps recent trades at 50 newest first'
     input.live = { suiPriceUsd: 2, walletSui: 10, venues: { kucoin: { usdt: 200, sui: 3 }, gate: { usdt: 60, sui: 0 } } }
     assert.equal(buildDashboardStatus(input).capital.balanceSource, 'live')
 
-    const many = Array.from({ length: 60 }, (_, i) => row({ tradeId: 'm' + i, at: NOW - i * 60000 }))
+    const many = Array.from({ length: 60 }, (_, i) => row({ tradeId: 'm' + i, realizedUsd: 0, at: NOW - i * 60000 }))
     const capped = buildDashboardStatus({ now: NOW, ledgers: [{ corridorId: 'kucoin-sui', rows: many }] })
     assert.equal(capped.recentTrades.length, 50)
     assert.equal(capped.recentTrades[0].tradeId, 'm0')

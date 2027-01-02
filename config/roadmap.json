@@ -29,6 +29,11 @@
   "scanPerformanceNote": "進行中：本機每輪 latency_quote 次數幾乎不變（36→36、42→41.8），已恢復原選額上限公式並移除同輪跨所 Aftermath 報價共用。保留幣種與充提狀態 30 秒快取及 CCXT 市場清單共用。掃描依各檔預估數量套用實盤 gas 保留額與兩路提幣下限檢查，watch_tick.preSkipped 分類計數。CCXT 只載入使用中的交易所類別，五所只載入現貨市場。協調器在該資產沒有通過門檻的候選時提前結束等待。watch_tick 記錄 Aftermath HTTP 次數，以及掃描層 Aftermath 限流等待的 p50 與最大值。",
   "inProgress": [
     {
+      "id": "RM-047",
+      "title": "發布統一損益看板，分列自動交易、閉環與待人工對帳暫記金額",
+      "status": "in_progress"
+    },
+    {
       "id": "RM-046",
       "title": "修正 CHIRP Path 1 回充對帳，缺 SUI 賣回成交或餘額超過粉塵時以 sell_back_pending 阻擋結案",
       "status": "in_progress"

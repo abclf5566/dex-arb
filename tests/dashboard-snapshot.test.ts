@@ -170,7 +170,7 @@ test('ledger projection resumes appends, rejects partial lines and rebuilds afte
     const dir = withTempDir('dashboard-snap-', t), file = join(dir, one.id + '-exec.jsonl'), out = join(dir, 'status.json')
     const read = () => readDashboardLedger(dir, file)
     const event = (tradeId: string, state: string, dryRun = false) => JSON.stringify({
-        tradeId, state, dryRun, at: Date.now(), symbol: 'X', path: 1, usd: 7, before: { private: 'not-public' },
+        tradeId, state, dryRun, realizedUsd: 0, at: Date.now(), symbol: 'X', path: 1, usd: 7, before: { private: 'not-public' },
     }) + '\n'
     assert.deepEqual(read(), [])
     writeFileSync(file, event('a', 'planned').repeat(3000))
@@ -224,7 +224,7 @@ test('local follow refreshes the private JSON after an append without publishing
     }
     await waitForCount(0)
     writeFileSync(join(dir, one.id + '-exec.jsonl'), JSON.stringify({
-        tradeId: 'fixture', dryRun: false, state: 'settled', at: Date.now(), path: 1, usd: 1, symbol: 'X',
+        tradeId: 'fixture', dryRun: false, state: 'settled', realizedUsd: 0, at: Date.now(), path: 1, usd: 1, symbol: 'X',
     }) + '\n')
     await waitForCount(1)
     assert.deepEqual(readdirSync(join(dir, 'private')), ['status.json'])
@@ -240,7 +240,8 @@ test('cached and offline exports agree on live trades across multiple ledgers an
     writeFileSync(join(dir, one.id + '-exec.jsonl'), entry(one.id, 100, 1))
     writeFileSync(loops, entry(one.id, 0, 2) + entry(two.id, 86400000, 3) + entry(two.id, 0, 4, true))
     const expected = await exportDashboard(args)
-    assert.equal(expected.operations.totalRealizedUsd, 5)
+    assert.equal(expected.operations.totalRealizedUsd, 1)
+    assert.equal(expected.operations.closedLoopRealizedUsd, 5)
     for (let i = 0; i < 2; i++) {
         const status = await exportDashboard([...args, '--watch-snapshot'])
         assert.deepEqual(status.operations, expected.operations)

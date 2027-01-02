@@ -97,7 +97,7 @@ test('dashboard publish recovers from a lost acknowledgement, preserves concurre
     const github = git('--git-dir', remote, 'rev-parse', 'main:.github')
     for (let i = 0; i < 11; i++) {
         const tradeId = i ? 'sample-' + i : 'sample'
-        appendFileSync(file, JSON.stringify({ state: 'settled', at: Date.now(), tradeId, dryRun: false, usd: 3, path: 1 }) + '\n')
+        appendFileSync(file, JSON.stringify({ state: 'settled', realizedUsd: 0, at: Date.now(), tradeId, dryRun: false, usd: 3, path: 1 }) + '\n')
         const published = run('normal')
         assert.equal(published.status, 0, published.stderr)
         assert.match(published.stdout, /dashboard_published/)

@@ -1,11 +1,11 @@
 import { corridorOwner, loadWalletsConfig } from '../core/walletAddress.ts'
 import { corridors as catalog } from '../core/corridors.ts'
 import { credentialNames, policyFor, venueIds, type Venue } from '../cex/registry.ts'
-import { hasManualReconcile, inFlight, latestStates, type LedgerRecord } from '../core/ledger.ts'
+import { hasManualReconcile, inFlight, type LedgerRecord } from '../core/ledger.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
+import { finite, OFFSET, round, unifiedPnl, type CorridorLedger, type PnlInput } from './unifiedPnl.ts'
 
 type WatchSummary = ReturnType<typeof import('./watchSnapshot.ts').readSnapshots>['watch']
-interface CorridorLedger { corridorId: string; rows: LedgerRecord[] }
 interface VenueBalance { usdt: number | null; sui: number | null }
 interface WalletBalance { address: string; sui: number }
 export interface LiveBalances {
@@ -17,8 +17,7 @@ export interface LiveBalances {
 export interface ServiceStatus {
     active: string | null; subState: string | null; uptimeSec: number | null; rssMb: number | null; unit: string | null
 }
-export interface DashboardInput {
-    ledgers: CorridorLedger[]
+export interface DashboardInput extends PnlInput {
     now?: number
     commit?: string | null
     service?: Partial<ServiceStatus>
@@ -54,17 +53,16 @@ interface DashboardStatus {
         venues: Partial<Record<Venue, VenueBalance>>
     }
     operations: Omit<CorridorSummary, 'corridorId'> & {
+        closedLoopRealizedUsd: number
+        manualReconcile: { count: number; realizedUsd: number }
         corridors: (CorridorSummary & { walletAddress: string | null; walletSui: number | null; state: string; reason: string | null })[]
     }
     dailySeries: DailyPoint[]
     recentTrades: RecentTrade[]
 }
 
-const DAY = 86400000, OFFSET = 28800000
-const round = (n: number, d = 6) => Math.round(n * 10 ** d) / 10 ** d
-const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
+const DAY = 86400000
 const num = (n: unknown) => finite(n) ? n : null
-const taipeiDate = (at: number) => new Date(at + OFFSET).toISOString().slice(0, 10)
 const taipeiTime = (at: number) => new Date(at + OFFSET).toISOString().slice(0, 19).replace('T', ' ') + ' UTC+8'
 
 // Ledger snapshots store raw integers as strings: CEX balances at 18 decimals, wallet SUI in MIST (9).
@@ -120,7 +118,14 @@ function capital(input: DashboardInput) {
     const { live, walletAddresses } = input
     const owners = new Set(Object.values(walletAddresses ?? {}).filter(Boolean))
     const address = walletAddresses ? (owners.size === 1 ? [...owners][0] : null) : input.walletAddress
-    const ledgers = input.watch ? [] : input.ledgers
+    const byCorridor = new Map<string, LedgerRecord[]>()
+    if (!input.watch) for (const source of input.ledgers) for (const row of source.rows) {
+        if (row.dryRun || !row.after) continue
+        const id = source.closedLoop ? row.corridorId || source.corridorId : source.corridorId
+        if (!byCorridor.has(id)) byCorridor.set(id, [])
+        byCorridor.get(id)!.push(row)
+    }
+    const ledgers = Array.from(byCorridor, ([corridorId, rows]) => ({ corridorId, rows }))
     const snaps = ledgers.map(l => ({ id: l.corridorId, ...snapshot(l.rows) }))
     const samples = finite(live?.walletSui) ? live.wallets ?? [] : ledgerWallets(ledgers, input)
     const wallets = samples.filter(w => /^0x[0-9a-f]{64}$/.test(w.address))
@@ -153,22 +158,11 @@ function capital(input: DashboardInput) {
     return { totalUsd, suiPriceUsd, balanceSource, wallet, wallets, venues } as const
 }
 
-function tradesOf(ledgers: CorridorLedger[]) {
-    return ledgers.flatMap(({ corridorId, rows }) => [...latestStates(rows).values()]
-        .filter(r => !r.dryRun).map(r => ({ ...r, corridorId: r.corridorId ?? corridorId })))
-}
-
-function summarize(corridorId: string, rows: LedgerRecord[], trades: LedgerRecord[], now: number): CorridorSummary {
-    const today = taipeiDate(now)
+function summarize(trades: LedgerRecord[]) {
     const settled = trades.filter(r => r.state === 'settled')
     const wins = settled.filter(r => (r.realizedUsd ?? 0) > 0).length
     const bps = settled.map(r => r.realizedBps).filter(finite)
     return {
-        corridorId,
-        manualReconcileRequired: hasManualReconcile(rows),
-        inFlightCount: inFlight(rows).length,
-        dailyPnlUsd: round(trades.filter(r => taipeiDate(r.at) === today).reduce((s, r) => s + (r.realizedUsd ?? 0), 0)),
-        totalRealizedUsd: round(trades.reduce((s, r) => s + (r.realizedUsd ?? 0), 0)),
         settledCount: settled.length,
         failedCount: trades.filter(r => r.state === 'failed').length,
         abortedCount: trades.filter(r => r.state === 'aborted').length,
@@ -177,7 +171,7 @@ function summarize(corridorId: string, rows: LedgerRecord[], trades: LedgerRecor
     }
 }
 
-function dailySeries(trades: LedgerRecord[], now: number): DailyPoint[] {
+function dailySeries(trades: LedgerRecord[], now: number, days: Map<string, number>): DailyPoint[] {
     const today = Math.floor((now + OFFSET) / DAY)
     const groups = new Map<number, LedgerRecord[]>()
     for (const r of trades) {
@@ -191,7 +185,7 @@ function dailySeries(trades: LedgerRecord[], now: number): DailyPoint[] {
         const day = groups.get(today - 13 + i) ?? []
         return {
             date, trades: day.length, settled: day.filter(r => r.state === 'settled').length,
-            realizedUsd: round(day.reduce((s, r) => s + (r.realizedUsd ?? 0), 0)),
+            realizedUsd: round(days.get(date) ?? 0),
             volumeUsd: round(day.reduce((s, r) => s + (finite(r.usd) ? r.usd : 0), 0)),
         }
     })
@@ -211,28 +205,20 @@ function recentTrade(r: LedgerRecord & { corridorId: string }): RecentTrade {
 
 export function buildDashboardStatus(input: DashboardInput): DashboardStatus {
     const now = input.now ?? Date.now()
-    const trades = tradesOf(input.ledgers)
+    const pnl = unifiedPnl(input, now)
+    const trades = [...pnl.ledgers.values()].flat()
     // Snapshot mode never substitutes a historic ledger balance for a missing live sample.
     const funds = capital(input)
     // Operations are included in dashboard material changes even if the wallet total is unchanged.
     const balances = new Map(funds.wallets.map(w => [w.address, w.sui]))
-    const corridors = input.ledgers.map(l => ({
-        ...summarize(l.corridorId, l.rows, trades.filter(t => t.corridorId === l.corridorId), now),
-        walletAddress: input.walletAddresses?.[l.corridorId] ?? null,
-        walletSui: balances.get(input.walletAddresses?.[l.corridorId] ?? '') ?? null,
-        state: input.states?.[l.corridorId]?.state ?? 'active', reason: input.states?.[l.corridorId]?.reason ?? null,
+    const corridors = Array.from(pnl.ledgers, ([id, rows]) => ({
+        corridorId: id, ...summarize(rows),
+        manualReconcileRequired: hasManualReconcile(rows), inFlightCount: inFlight(rows).length,
+        dailyPnlUsd: round(pnl.daily.get(id) ?? 0), totalRealizedUsd: round(pnl.totals.get(id) ?? 0),
+        walletAddress: input.walletAddresses?.[id] ?? null,
+        walletSui: balances.get(input.walletAddresses?.[id] ?? '') ?? null,
+        state: input.states?.[id]?.state ?? 'active', reason: input.states?.[id]?.reason ?? null,
     }))
-    // Aggregate per corridor: trade ids are only unique inside one corridor ledger.
-    const sum = (k: 'dailyPnlUsd' | 'totalRealizedUsd' | 'settledCount' | 'failedCount' | 'abortedCount') =>
-        round(corridors.reduce((n, c) => n + c[k], 0))
-    const settled = trades.filter(r => r.state === 'settled')
-    const bps = settled.map(r => r.realizedBps).filter(finite)
-    const totals = {
-        dailyPnlUsd: sum('dailyPnlUsd'), totalRealizedUsd: sum('totalRealizedUsd'), settledCount: sum('settledCount'),
-        failedCount: sum('failedCount'), abortedCount: sum('abortedCount'),
-        winRatePct: settled.length ? round(settled.filter(r => (r.realizedUsd ?? 0) > 0).length / settled.length * 100, 2) : null,
-        avgRealizedBps: bps.length ? round(bps.reduce((a, b) => a + b, 0) / bps.length, 2) : null,
-    }
     const s = input.service ?? {}
     const watch = input.watch && corridors.some(c => c.inFlightCount > 0)
         ? { ...input.watch, complete: false } : input.watch
@@ -247,10 +233,11 @@ export function buildDashboardStatus(input: DashboardInput): DashboardStatus {
             ? { ...funds, totalUsd: null, balanceSource: funds.balanceSource === 'ledger' ? 'unavailable' : funds.balanceSource }
             : funds,
         operations: {
-            ...totals, manualReconcileRequired: corridors.some(c => c.manualReconcileRequired),
+            ...pnl.operations, ...summarize(trades),
+            manualReconcileRequired: corridors.some(c => c.manualReconcileRequired),
             inFlightCount: corridors.reduce((n, c) => n + c.inFlightCount, 0), corridors,
         },
-        dailySeries: dailySeries(trades, now),
+        dailySeries: dailySeries(trades, now, pnl.days),
         recentTrades: trades.sort((a, b) => b.at - a.at).slice(0, 50).map(recentTrade),
     }
 }

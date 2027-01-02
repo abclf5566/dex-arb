@@ -111,13 +111,16 @@ svg{width:100%;height:200px;display:block}
     kpi(box, '取樣時 RSS (MB)', fmt(svc.rssMb, 1));
     kpi(box, 'Commit', s.commit || '—');
     kpi(box, '今日損益 (USD)', sign(o.dailyPnlUsd, 4), pnlCls(o.dailyPnlUsd));
-    kpi(box, '累計已實現 (USD)', sign(o.totalRealizedUsd, 4), pnlCls(o.totalRealizedUsd));
+    kpi(box, '自動交易 (USD)', sign(o.totalRealizedUsd, 4), pnlCls(o.totalRealizedUsd));
+    kpi(box, '閉環 (USD)', sign(o.closedLoopRealizedUsd, 4), pnlCls(o.closedLoopRealizedUsd));
+    var manual = o.manualReconcile;
+    if (manual && manual.count > 0) kpi(box, '待人工對帳暫記 (USD)（' + manual.count + ' 筆）', sign(manual.realizedUsd, 4), pnlCls(manual.realizedUsd));
     kpi(box, '勝率', isNum(o.winRatePct) ? fmt(o.winRatePct, 1) + '%' : '—');
     kpi(box, '平均已實現 bps', sign(o.avgRealizedBps, 1), pnlCls(o.avgRealizedBps));
     kpi(box, '在途交易', fmt(o.inFlightCount, 0));
     kpi(box, 'Settled / Failed / Aborted', fmt(o.settledCount, 0) + ' / ' + fmt(o.failedCount, 0) + ' / ' + fmt(o.abortedCount, 0));
     kpi(box, '需人工對帳', o.manualReconcileRequired ? '是' : '否', o.manualReconcileRequired ? 'neg' : 'pos');
-    table($('corridors'), ['走廊', 'Sui 錢包地址', '狀態', '事件取樣 (台北)', '耗時', '掃描幣數', '充提受限或未確認', '今日損益', '累計損益', 'Settled', 'Failed', 'Aborted', '勝率', '平均 bps', '在途', '需對帳'],
+    table($('corridors'), ['走廊', 'Sui 錢包地址', '狀態', '事件取樣 (台北)', '耗時', '掃描幣數', '充提受限或未確認', '今日損益', '自動交易累計損益', 'Settled', 'Failed', 'Aborted', '勝率', '平均 bps', '在途', '需對帳'],
       (o.corridors || []).map(function (c) {
         var run = (c.state || 'active') + (c.reason ? ' (' + c.reason + ')' : '');
         var tick = s.watch && s.watch.scans && s.watch.scans[c.corridorId];

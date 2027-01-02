@@ -85,7 +85,7 @@ export function followDashboard(files: string[], refresh: () => void) {
         for (const [dir, names] of directories) {
             if (watchers.has(dir)) continue
             try {
-                const listener = watch(dir, (_, name) => { if (!name || names.has(name)) queue() })
+                const listener = watch(dir, (_, name) => { if (!name || names.has(name) || names.has('*.jsonl') && name.endsWith('.jsonl')) queue() })
                 listener.on('error', () => listener.close())
                 listener.on('close', () => watchers.delete(dir))
                 watchers.set(dir, listener)

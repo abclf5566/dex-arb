@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto'
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { parseRecords, type LedgerRecord } from '../core/ledger.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
 import { assertNoSecrets } from './exportStatus.ts'
+import { groupDashboardRows } from './unifiedPnl.ts'
 
 // Disposable read model. Never feed this back to risk checks, execution or reconciliation.
 type Cache = { source: string; size: number; modified: string; anchor: string; rows: LedgerRecord[] }
 const digest = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
-const key = (r: LedgerRecord) => JSON.stringify([r.corridorId, r.tradeId])
 
 function project(r: LedgerRecord): LedgerRecord {
     const { corridorId, tradeId, path, symbol, usd, at, state, disposition, realizedUsd, realizedBps, edgeBps, reference } = r
@@ -51,7 +51,9 @@ function persist(file: string, cache: Cache) {
     } catch { rmSync(tmp, { force: true }) }
 }
 
-export function readDashboardLedger(root: string, path: string) {
+export function readDashboardLedger(root: string, path: string, ledger = {
+    corridorId: basename(path, '-exec.jsonl'), closedLoop: !path.endsWith('-exec.jsonl'),
+}) {
     let fd: number
     try { fd = openSync(path, 'r') } catch (e) {
         if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
@@ -62,11 +64,11 @@ export function readDashboardLedger(root: string, path: string) {
         const stat = fstatSync(fd, { bigint: true })
         const size = Number(stat.size)
         if (!size) return []
-        const source = ['v2', stat.dev, stat.ino, stat.birthtimeNs].join('/')
+        const source = ['v3', ledger.closedLoop, stat.dev, stat.ino, stat.birthtimeNs].join('/')
         const modified = stat.mtimeNs + '/' + stat.ctimeNs
         const cache = restore(file, fd, source, size, modified)
         if (cache?.size === size) return cache.rows
-        const latest = new Map(cache?.rows.map(r => [key(r), r]))
+        const latest = groupDashboardRows(cache?.rows ?? [], ledger)
         const chunkSize = 256 * 1024
         let offset = cache?.size ?? 0
         while (offset < size) {
@@ -77,15 +79,11 @@ export function readDashboardLedger(root: string, path: string) {
                 chunk = bytes(fd, offset, length)
             }
             const end = offset + length === size ? length : chunk.lastIndexOf(10) + 1
-            for (const r of parseRecords(chunk.toString('utf8', 0, end))) {
-                if (r.dryRun) continue
-                const id = key(r)
-                latest.delete(id)
-                latest.set(id, project(r))
-            }
+            const records = parseRecords(chunk.toString('utf8', 0, end))
+            groupDashboardRows(records.filter(r => r.dryRun !== true).map(project), ledger, latest)
             offset += end
         }
-        const rows = [...latest.values()]
+        const rows = Array.from(latest.values(), g => g.row)
         persist(file, { source, size, modified, anchor: anchor(fd, size), rows })
         return rows
     } finally { closeSync(fd) }

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readSnapshots } from '../src/dashboard/watchSnapshot.ts'
@@ -7,23 +7,23 @@ import { dashboardOutput, followDashboard, materialWatch, writeDashboardFile } f
 import { readDashboardLedger } from '../src/dashboard/ledgerCache.ts'
 import { policyFor, supportedVenue } from '../src/cex/registry.ts'
 import { corridors } from '../src/core/corridors.ts'
-import { latestStates, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
-import { loopPolicy } from '../src/core/closedLoopCaps.ts'
+import { loadRecords } from '../src/core/ledger.ts'
+import { closedLoopDir } from '../src/core/closedLoopCaps.ts'
 import { assertNoSecrets, buildDashboardStatus, dashboardWalletAddresses, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
 import { corridorRunState, corridorStages } from '../src/ops/deployStage.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
 
-type Args = { out: string; ledgerDir: string; service?: string; snapshot: boolean; includeClosedLoops: boolean; closedLoopLedgers: string[] }
+type Args = { out: string; ledgerDir: string; service?: string; snapshot: boolean; closedLoopLedgers: string[] }
 function parseArgs(argv: string[]): Args {
-    const args: Args = { out: '', ledgerDir: 'ledger', snapshot: false, includeClosedLoops: false, closedLoopLedgers: [] }
+    const args: Args = { out: '', ledgerDir: 'ledger', snapshot: false, closedLoopLedgers: [] }
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i]
         if (arg === '--out') args.out = argv[++i] ?? ''
         else if (arg === '--ledger-dir') args.ledgerDir = argv[++i] ?? ''
         else if (arg === '--service') args.service = argv[++i] ?? ''
         else if (arg === '--watch-snapshot' || arg === '--live-balances') args.snapshot = true
-        else if (arg === '--include-closed-loops') args.includeClosedLoops = true
+        else if (arg === '--include-closed-loops') continue
         else if (arg === '--closed-loop-ledger') {
             const file = argv[++i]
             if (!file) throw Error('invalid_dashboard_option')
@@ -73,52 +73,24 @@ function policyMissing(exchange: string) {
     return supportedVenue(exchange) && policyFor(exchange).requiresCredentials && !hasCredentials(exchange)
 }
 
-function prefers(candidate: LedgerRecord, current: LedgerRecord) {
-    if (candidate.dryRun !== current.dryRun) return !candidate.dryRun
-    return candidate.at > current.at
-}
-
-function sourcesFor(args: Args) {
-    return [
-        ...(args.includeClosedLoops ? corridors.map(c => ({
-            corridorId: c.id, file: loopPolicy(c.id, args.ledgerDir).ledger,
-        })) : []),
-        ...args.closedLoopLedgers.map(file => ({ corridorId: '', file })),
-    ]
+function directFiles(dir: string, pattern: RegExp) {
+    try {
+        return readdirSync(dir, { withFileTypes: true }).filter(f => f.isFile() && pattern.test(f.name))
+            .map(f => resolve(dir, f.name))
+    } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+        throw e
+    }
 }
 
 function ledgerFiles(args: Args) {
-    return [...corridors.map(c => join(args.ledgerDir, c.id + '-exec.jsonl')), ...sourcesFor(args).map(s => s.file)]
-}
-
-function readLedgers(args: Args) {
-    const sources = sourcesFor(args)
-    const read = (file: string) => args.snapshot ? readDashboardLedger(args.ledgerDir, file) : loadRecords(file)
-    const ledgers = corridors.map(c => ({ corridorId: c.id, rows: read(join(args.ledgerDir, c.id + '-exec.jsonl')) }))
-    const seenFiles = new Set<string>()
-    for (const source of sources) {
-        const file = resolve(source.file)
-        if (seenFiles.has(file)) continue
-        seenFiles.add(file)
-        const rows = read(file)
-        for (const ledger of ledgers) {
-            const selected = rows.filter(r => (r.corridorId ?? source.corridorId) === ledger.corridorId)
-            if (!selected.length) continue
-            const existing = latestStates(ledger.rows)
-            const replace = new Set<string>()
-            const keep = new Set<string>()
-            for (const [id, latest] of latestStates(selected)) {
-                const old = existing.get(id)
-                if (!old || prefers(latest, old)) replace.add(id)
-                else keep.add(id)
-            }
-            ledger.rows = [
-                ...ledger.rows.filter(r => !replace.has(r.tradeId)),
-                ...selected.filter(r => !keep.has(r.tradeId)),
-            ].sort((a, b) => a.at - b.at)
-        }
-    }
-    return ledgers
+    const closed = new Set([...directFiles(closedLoopDir(args.ledgerDir), /\.jsonl$/), ...args.closedLoopLedgers.map(f => resolve(f))])
+    const roots = directFiles(args.ledgerDir, /^[a-z0-9]+-sui-exec\.jsonl$/)
+    return [...new Set([...roots, ...closed])].sort().map(file => {
+        const closedLoop = closed.has(file)
+        const venue = basename(file).match(/^([a-z0-9]+)(?:-sui-exec|\.jsonl)/)?.[1]
+        return { file, closedLoop, corridorId: venue ? venue + '-sui' : '' }
+    })
 }
 
 function exportOnce(args: Args, commit: string | null) {
@@ -141,12 +113,14 @@ function exportOnce(args: Args, commit: string | null) {
     const service = readService(args.service)
     const out = resolve(args.out)
     const { suiPriceUsd, ...balances } = snapshot?.live ?? {}
-    const inputs = [commit, service.unit, service.active, service.subState,
+    const files = ledgerFiles(args)
+    const inputs = [files.map(f => f.closedLoop), commit, service.unit, service.active, service.subState,
         states, walletAddresses, balances, materialWatch(snapshot?.watch)]
-    const output = args.snapshot ? dashboardOutput(out, args.ledgerDir, ledgerFiles(args), inputs, suiPriceUsd ?? null, now) : undefined
+    const output = args.snapshot ? dashboardOutput(out, args.ledgerDir, files.map(f => f.file), inputs, suiPriceUsd ?? null, now) : undefined
     if (output?.current) return output.current
     const status = buildDashboardStatus({
-        ledgers: readLedgers(args), now, commit, service, walletAddresses, states, ...snapshot,
+        ledgers: files.map(f => ({ ...f, rows: args.snapshot ? readDashboardLedger(args.ledgerDir, f.file, f) : loadRecords(f.file) })),
+        corridorIds: corridors.map(c => c.id), now, commit, service, walletAddresses, states, ...snapshot,
     })
     if (output?.save) return output.save(status)
     const json = JSON.stringify(status, null, 2) + '\n'
@@ -163,7 +137,8 @@ function follow(argv: string[]) {
     const args = parseArgs([...argv.filter(x => x !== '--follow'), '--watch-snapshot'])
     const commit = resolveCommit()
     const files = corridors.flatMap(c => ['rollout', '.dashboard'].map(dir => join(args.ledgerDir, dir, c.id + '.json')))
-    followDashboard([...ledgerFiles(args), ...files], () => {
+    followDashboard([...ledgerFiles(args).map(f => f.file), ...files, join(args.ledgerDir, '*.jsonl'),
+        join(closedLoopDir(args.ledgerDir), '*.jsonl')], () => {
         try { exportOnce(args, commit) }
         catch (error) {
             process.stderr.write(JSON.stringify({ event: 'dashboard_refresh_failed', reason: redactErrorMessage(error) }) + '\n')
