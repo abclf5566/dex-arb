@@ -3,7 +3,7 @@ import { existsSync, globSync, readFileSync, readdirSync, statSync } from 'node:
 import { join, posix, relative } from 'node:path'
 import { MEXC_STAGE2_PENDING } from '../src/cex/mexcApi.ts'
 import { lintLedger } from '../src/core/ledger.ts'
-import { parseSync } from 'oxc-parser'
+import { parseSync, Visitor, type Node } from 'oxc-parser'
 import { revisionGate } from './revision-gate.ts'
 import { compatMarkers, configKeys, scanProduction } from './defense-gates.ts'
 type Sources = Record<string, string>
@@ -125,6 +125,56 @@ const negate = /\b0\s*-\s*(?:[\w$]+\.)*usd\b|-1\s*\*\s*(?:[\w$]+\.)*usd\b|\busd\
 export function fullLossWrites(sources: Sources) {
   return scanLines(sources, (_, l) => !/^\s*\/\//.test(l) && (fullLoss.test(l) || negate.test(l)), 'full-principal loss write')
 }
+export function failureOutcomes(sources: Sources) {
+  const findings: string[] = []
+  function unwrap(n: Node): Node {
+    return n.type === 'TSAsExpression' || n.type === 'TSSatisfiesExpression' || n.type === 'ParenthesizedExpression'
+      ? unwrap(n.expression) : n
+  }
+  const literal = (n: Node) => n.type === 'Literal' ? n.value :
+    n.type === 'TemplateLiteral' && !n.expressions.length ? n.quasis[0].value.cooked : undefined
+  const name = (n: Node) => n.type === 'Identifier' ? n.name : literal(n)
+  const failure = (n: Node) => {
+    const state = literal(unwrap(n))
+    return state === 'aborted' || state === 'manual_reconcile_required'
+  }
+  for (const [file, source] of Object.entries(sources)) {
+    if (!/^src\/.*\.ts$/.test(file) || file === 'src/core/outcome.ts' || !/aborted|manual_reconcile_required/.test(source)) continue
+    new Visitor({
+      CallExpression(call) {
+        if (!call.arguments.length) return
+        const callee = unwrap(call.callee)
+        const method = name(callee.type === 'MemberExpression' ? callee.property : callee)
+        const arg = unwrap(call.arguments[0])
+        const direct = method === 'record' && failure(arg)
+        const append = method === 'appendTransition' && arg.type === 'ObjectExpression' && arg.properties.some(p =>
+          p.type === 'Property' && name(p.key) === 'state' && failure(p.value))
+        if (direct || append) findings.push('direct failure outcome: ' + file + ':' + source.slice(0, call.start).split('\n').length)
+      }
+    }).visit(parseSync(file, source).program)
+  }
+  return findings
+}
+
+export function corridorsRetained(root = '.') {
+  const dir = 'config/corridors/'
+  const required = new Set(['kucoin', 'gate', 'bybit', 'bitget', 'mexc'].map(id => dir + id + '-sui.json'))
+  let staged: Set<string> | undefined
+  if (existsSync(join(root, '.git'))) {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const has = (ref: string) => spawnSync('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: root, stdio: 'ignore' }).status === 0
+    const cached = git('diff', '--cached', '--name-only', '-z')
+    if (cached) staged = new Set(git('ls-files', '-z', '--', dir).split('\0'))
+    const working = !cached && !process.env.ARB_CHECK_STAGED && git('status', '--porcelain', '-z')
+    const base = cached || working ? 'HEAD' : 'HEAD~1'
+    if (has(base)) {
+      for (const file of git('ls-tree', '--name-only', '-z', base, '--', dir).split('\0'))
+        if (file.endsWith('.json')) required.add(file)
+    }
+  }
+  return [...required].filter(file => !statSync(join(root, file), { throwIfNoEntry: false })?.isFile() || staged && !staged.has(file))
+    .map(file => 'missing corridor: ' + file)
+}
 const rawNote = /\/\/ raw-endpoint: \S/
 export function ledgerWritePaths(sources = loadSources()) {
   const flag = /--ledger(?:-dir)?(?:=(?!['"]\.)|\s+|['"]\s*,\s*)['"\x60]?([^\s'"\x60,;)\]]+)/g
@@ -167,6 +217,7 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const production = scanProduction(Object.fromEntries(Object.entries(sources).filter(([f]) => /\.(ts|sh)$/.test(f))))
   return [
     ['Adapter revision gate', () => revisionGate(root)],
+    ['Corridors retained', () => corridorsRetained(root)],
     ['MEXC Stage 2 confirmation', () => {
       if (!Object.values(MEXC_STAGE2_PENDING).some(Boolean)) return []
       const file = join(root, 'config/corridors/mexc-sui.json')
@@ -187,6 +238,7 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
     ['No stale docs', () => staleDocs(loadDocs(root))],
     ['Documentation paths', () => docPaths(root)],
     ['No full-principal loss writes', () => fullLossWrites(sources)],
+    ['Failure outcomes', () => failureOutcomes(sources)],
     ['Ledger schema', () => lintLedgerDir(join(root, 'ledger'))],
     ['Ledger write paths', () => ledgerWritePaths(sources)],
     ['Credential names from registry', () => scanLines(sources, (f, l) => f !== 'src/cex/registry.ts' &&

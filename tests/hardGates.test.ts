@@ -1,15 +1,15 @@
 import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { scanTextForSecrets, typescriptOnly, docsAndRoadmapSync, docsGate, moduleSizeAndReadability, archiveBoundary, liveConfigIndependentTests } from '../scripts/verify-hard-gates.ts'
+import { hygiene, scanTextForSecrets, typescriptOnly, docsAndRoadmapSync, docsGate, moduleSizeAndReadability, archiveBoundary, liveConfigIndependentTests } from '../scripts/verify-hard-gates.ts'
 
 const hex = '0x' + 'a'.repeat(64)
 for (const [rule, sample] of [
   ['sui-key', 'suipriv' + 'key1abc'],
   ['api-key', 'sk-' + 'proj-abc'],
   ['api-key', 'sk-' + 'live-abc'],
-  ['console', 'console.log(' + 'privateKey)'],
-  ['console', 'console.error(format(' + 'seed))'],
+  ['console', 'console.' + 'log(privateKey)'],
+  ['console', 'console.' + 'error(format(seed))'],
   ['raw-key', '"wallet_private_key": "' + hex + '"'],
   ['mnemonic', '"' + Array(12).fill('word').join(' ') + '"'],
   ['mnemonic', '"' + Array(24).fill('word').join(' ') + '"'],
@@ -89,7 +89,7 @@ function syncedRepo(t: import('node:test').TestContext) {
     mkdirSync(dirname(join(f.root, path)), { recursive: true })
     f.put(path, data)
   }
-  t.mock.method(console, 'error', () => {})
+  const errors = t.mock.method(console, 'error', () => {})
   git('init', '-q')
   for (const doc of [...requiredDocs, 'README.md', 'docs/unrelated.md']) put(doc, 'initial')
   put('config/roadmap.json', '{}')
@@ -97,8 +97,31 @@ function syncedRepo(t: import('node:test').TestContext) {
     put(file, 'initial')
   git('add', '.')
   git('commit', '-qm', 'initial')
-  return { ...f, put, git }
+  return { ...f, put, git, errors }
 }
+
+test('secret hygiene rejects forbidden tracked names even when absent from disk', t => {
+  const { root, git, put, errors } = syncedRepo(t)
+  put('config/wallets.example.json', '{}')
+  git('add', 'config/wallets.example.json')
+  assert.equal(hygiene(root), true)
+  const blob = git('rev-parse', ':config/wallets.example.json').toString().trim()
+  const forbidden = ['.env', '.env.local', 'tests/.env.test', ['config', 'wallets.json'].join('/'),
+    'ledger/nested/trades.jsonl', 'test.key', 'docs/test.pem', 'hidden.seed']
+  for (const path of forbidden) git('update-index', '--add', '--cacheinfo', '100644', blob, path)
+  assert.equal(hygiene(root), false)
+  assert.deepEqual(errors.mock.calls.map(c => c.arguments[0]).sort(), forbidden.map(p => p + ':forbidden-tracked-file').sort())
+})
+
+test('secret hygiene applies all rules outside the production directories', t => {
+  const { root, git, put, errors } = syncedRepo(t)
+  put('docs/example.md', 'safe\0sk-' + 'live-sample')
+  put('tests/example.ts', 'console.' + 'log(privateKey)')
+  assert.equal(hygiene(root), true)
+  git('add', 'docs/example.md', 'tests/example.ts')
+  assert.equal(hygiene(root), false)
+  assert.deepEqual(errors.mock.calls.map(c => c.arguments[0]), ['docs/example.md:1:api-key', 'tests/example.ts:1:console'])
+})
 
 test('combined documentation gate rejects broken roadmap, stale README and missing required documents', t => {
   const { root, put } = syncedRepo(t)

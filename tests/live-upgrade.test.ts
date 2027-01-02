@@ -82,7 +82,7 @@ test('preflight uses live validation without taking locks, scanning or dispatchi
     assert.equal(calls, 0)
 })
 
-test('both venues enforce their own rollout and use the same capital policy',t=>{
+test('both venues enforce separate rollouts and share a capital policy',t=>{
     isolateUpgrade(t)
     const gate=corridorFor('gate')
     isolatedRollout(t)

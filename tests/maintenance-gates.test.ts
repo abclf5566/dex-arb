@@ -1,10 +1,64 @@
 import { withTempDir } from './tempDir.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { docPaths, docSizeLimits, fullLossWrites, productionDependencies, lintLedgerDir, scatteredCaps, staleDocs, venueImports , suiSignerSerialization } from '../scripts/maintenance-gates.ts'
 import { lintLedger } from '../src/core/ledger.ts'
+import { corridorsRetained, failureOutcomes } from '../scripts/maintenance-gates.ts'
+
+test('failure outcomes belong in outcome.ts and comparisons and CLI output are allowed', () => {
+  const source = [
+    "if (row.state === 'aborted') console.error(JSON.stringify({ state: 'aborted' }))",
+    "record('aborted', { reason })",
+    'action.record(\n  "manual_reconcile_required", info)',
+    "ledger.appendTransition({\n  ...row, state: 'aborted'\n}, path)",
+    "appendTransition({ 'state': 'manual_reconcile_required' as const } satisfies LedgerRecord, path)",
+    "record(...outcomeRecord({ kind: 'aborted', info }, usd))",
+    "// record('aborted')",
+  ].join('\n')
+  assert.deepEqual(failureOutcomes({ 'src/core/outcome.ts': source, 'tests/example.ts': source, 'src/sub/example.ts': source }),
+    [2, 3, 5, 8].map(line => 'direct failure outcome: src/sub/example.ts:' + line))
+})
+
+test('corridors retained requires all five files without Git and protects later additions against deletion', t => {
+  const root = withTempDir('corridors-retained-', t)
+  const dir = 'config/corridors/'
+  mkdirSync(join(root, dir), { recursive: true })
+  const files = ['kucoin', 'gate', 'bybit', 'bitget', 'mexc'].map(id => dir + id + '-sui.json')
+  const put = (file: string) => writeFileSync(join(root, file), '{}')
+  files.forEach(put)
+  assert.deepEqual(corridorsRetained(root), [])
+  for (const file of files) {
+    rmSync(join(root, file))
+    assert.deepEqual(corridorsRetained(root), ['missing corridor: ' + file])
+    put(file)
+  }
+  for (const key of Object.keys(process.env)) {
+    if (!key.startsWith('GIT_') && key !== 'ARB_CHECK_STAGED') continue
+    const saved = process.env[key]
+    delete process.env[key]
+    t.after(() => { process.env[key] = saved })
+  }
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+  const future = dir + 'future-sui.json'
+  const missing = ['missing corridor: ' + future]
+  put(future)
+  git('init', '-q')
+  git('add', '.')
+  git('commit', '-qm', 'base')
+  assert.deepEqual(corridorsRetained(root), [])
+  rmSync(join(root, future))
+  assert.deepEqual(corridorsRetained(root), missing)
+  git('add', '-u')
+  put(future)
+  assert.deepEqual(corridorsRetained(root), missing)
+  rmSync(join(root, future))
+  git('commit', '-qm', 'deletion')
+  assert.deepEqual(corridorsRetained(root), missing)
+})
 
 test('production scripts cannot reach devDependencies through runtime imports', () => {
   assert.deepEqual(productionDependencies(), [])

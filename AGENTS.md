@@ -33,7 +33,6 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
 ## 安全與執行護欄
 
 - 寫入結果不明時禁止重送，保留本金待對帳（`tests/pre-sign-retry.test.ts`）。
-- 失敗結果只經 `src/core/outcome.ts` 寫入帳本。
 - 不輸出或提交金鑰、`.env`、`config/wallets.json`、`ledger/`。未經老闆確認，不改 `config/rules.json` 與 `src/bots/executor/bot.config.json`。
 - 沒有明確授權不得動用資金、建立真實地址或部署。部署只由套利錢包執行官執行。
 - `npm run check` 包含 Knip 死碼檢查與 adapter revision gate。更動 `config/tx-affecting-files.json` 列出的檔案須提升受影響走廊的 `adapterRevision`。

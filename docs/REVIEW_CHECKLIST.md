@@ -11,8 +11,6 @@
 ## 交易與資金改動
 
 - [ ] 成交與到帳用本筆 receipt 或交易所紀錄認定，並測過共用錢包並行交易的情況。
-- [ ] 寫入前先記帳；結果不明不重送。只有確定未動用資金才記 `aborted`。
-- [ ] 鎖與 SUI 預留在所有路徑都會釋放，且不重複扣減。
 - [ ] 既有帳本仍可讀。協定或資金語意改變時已提升 `adapterRevision`。
   - 不升級 `adapterRevision` 的豁免條件與前例見 `AGENTS.md` 和 `config/roadmap.json` 的 `adapterRevisionExemptions`。
 - [ ] 沒有明顯增加每輪的外部請求數。

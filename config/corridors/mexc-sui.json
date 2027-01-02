@@ -1,5 +1,5 @@
 {
-  "adapterRevision": 8,
+  "adapterRevision": 9,
   "depositCreditTimeoutMin": 10,
   "id": "mexc-sui",
   "exchange": "mexc",

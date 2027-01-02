@@ -140,7 +140,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 const book = await k.orderbook(tokenMarket.symbol)
                 const expected = expectedBuyBaseRaw(book, r.usd, tokenMarket.limitPrice, d)
                 if (belowWithdrawMinimum(expected, plan.withdrawUnit, fee, min, d))
-                    return record('aborted', { reason: 'below_withdraw_after_fee', outcome: 'aborted' })
+                    return record(...outcomeRecord({ kind: 'aborted', info: { reason: 'below_withdraw_after_fee' } }, r.usd))
                 const buy = await serializeFunds(async () => {
                     const avail = await availableUsdtRaw(k)
                     let releaseUsdt: () => void
@@ -152,9 +152,9 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                         return await fundUsdtTrade(k, r.usd, id, interval, mark) ? executeIocBuy(orders, tokenMarket) : undefined
                     } finally { releaseUsdt() }
                 })
-                if (!buy) return record('aborted', { reason: 'insufficient_kucoin_usdt' })
+                if (!buy) return record(...outcomeRecord({ kind: 'aborted', info: { reason: 'insufficient_kucoin_usdt' } }, r.usd))
                 const { orderId, fill } = buy
-                if (!fill) return record('aborted', { reason: 'ioc_unfilled', reference: orderId });
+                if (!fill) return record(...outcomeRecord({ kind: 'aborted', info: { reason: 'ioc_unfilled', reference: orderId } }, r.usd));
                 const filled = raw(fill.dealSize, d) - (fill.feeCurrency === currency ? raw(fill.fee, d) : 0n)
                 const spent = Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0)
                 known.spentUsdt = String(spent)
@@ -163,11 +163,11 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 record('kucoin_order_filled', { reference: fill.id });
                 if (belowMinimum) {
                     const sold = await sellBackPartialFill(orders, tokenMarket, filled)
-                    return record('aborted', {
-                        reason: 'partial_fill_below_withdraw_min', outcome: 'aborted',
+                    return record(...outcomeRecord({ kind: 'aborted', info: {
+                        reason: 'partial_fill_below_withdraw_min',
                         realizedUsd: partialFillPnl(sold.netUsdtRaw, known.spentUsdt ?? '0'),
                         remainingSize: decimal(sold.remainingRaw, d),
-                    })
+                    } }, r.usd))
                 }
                 const quantity = decimal(bought, d);
                 record('kucoin_withdraw_transfer_pending');

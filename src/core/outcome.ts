@@ -6,7 +6,7 @@ type Movements = Record<string, string>
 type Info = { reason?: string; detail?: string; reference?: string }
 export type Outcome =
     | { kind: 'settled'; realizedUsd: number; fields: Partial<LedgerRecord> }
-    | { kind: 'aborted'; info: Info }
+    | { kind: 'aborted'; info: Info & Pick<LedgerRecord, 'realizedUsd' | 'remainingSize'> }
     | { kind: 'gasOnly'; info: Info; digest: string; gasDeltaMist: bigint; realizedUsd: number; known?: Movements; remainingSize?: string }
     | { kind: 'partial'; info: Info; proceedsUsdt: string; remainingSize: string; realizedUsd: number }
     | { kind: 'manualReconcile'; info: Info; known: Movements; remainingSize?: string }

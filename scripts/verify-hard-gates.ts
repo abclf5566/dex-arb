@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { corridors, loopPolicy, MIN_LIVE_LOOP_USD } from '../src/core/corridors.ts'
 import { primary, validateAdapters } from '../src/adapters/index.ts'
@@ -27,10 +27,9 @@ function logsSensitiveIdentifier(text: string, start: number) {
   return false
 }
 
-export function scanTextForSecrets(text: string, filePath: string, webhookOnly = false) {
+export function scanTextForSecrets(text: string, filePath: string) {
   const findings = []
   for (const [rule, pattern] of rules) {
-    if (webhookOnly && rule !== 'discord-webhook') continue
     for (const match of text.matchAll(pattern)) {
       if (rule === 'console' && !logsSensitiveIdentifier(text, match.index + match[0].length)) continue
       findings.push({ file: filePath, line: text.slice(0, match.index).split('\n').length, rule })
@@ -47,15 +46,28 @@ function* files(dir: string): Generator<string> {
   }
 }
 
-function hygiene() {
+const forbiddenTracked = /(?:^|\/)\.env(?:\.[^/]*)?$|^config\/wallets\.json$|^ledger\/|\.(?:key|pem|seed)$/i
+
+export function hygiene(root = '.') {
   let ok = true
-  const local = new Set(['src', 'config', 'scripts'].flatMap(dir => [...files(dir)]))
-  const tracked = existsSync('.git') ? execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0') : []
-  for (const path of new Set([...local, ...tracked])) {
-    if (!path || !existsSync(path) || !lstatSync(path).isFile()) continue
-    const data = readFileSync(path)
-    if (data.includes(0)) continue
-    for (const { file, line, rule } of scanTextForSecrets(data.toString(), path, !local.has(path))) {
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  const paths = new Set<string>()
+  if (existsSync(join(root, '.git'))) {
+    const tracked = git('ls-files', '-z')
+    for (const path of tracked.split('\0').filter(Boolean)) {
+      if (forbiddenTracked.test(path)) {
+        console.error(path + ':forbidden-tracked-file')
+        ok = false
+      }
+      paths.add(path)
+    }
+  }
+  for (const dir of ['src', 'config', 'scripts'])
+    for (const path of files(join(root, dir))) paths.add(relative(root, path).replaceAll('\\', '/'))
+  for (const path of paths) {
+    const fullPath = join(root, path)
+    const data = lstatSync(fullPath, { throwIfNoEntry: false })?.isFile() ? readFileSync(fullPath, 'utf8') : git('show', ':' + path)
+    for (const { file, line, rule } of scanTextForSecrets(data, path)) {
       console.error([file, line, rule].join(':'))
       ok = false
     }

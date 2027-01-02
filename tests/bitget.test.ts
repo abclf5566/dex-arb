@@ -32,7 +32,7 @@ test('Bitget needs key, secret and passphrase, and uses the direct proxy by defa
     assert.equal(hasCredentials('bitget', { BITGET_API_KEY: 'k', BITGET_API_SECRET: 's' }), false)
     assert.equal(proxyFor('bitget', undefined, {}), 'direct')
     assert.equal(profile.account, 'spot')
-    assert.equal(profile.adapterRevision, 9)
+    assert.equal(profile.adapterRevision, 10)
     assert.deepEqual(loopPolicy('bitget-sui'), { legUsd: 6, totalUsd: 12, sequential: false, ledger: new URL('../ledger/closed-loop/bitget.jsonl', import.meta.url).pathname })
 })
 
