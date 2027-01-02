@@ -1,7 +1,7 @@
 # 部署與回滾
 
-限獲授權的套利錢包執行官部署。
-新所收據（`npm run rollout -- checks／contract`）須在正式目錄重建，禁複製測試收據。
+限授權套利錢包執行官部署。新所在正式目錄跑 `npm run rollout -- checks／contract`，禁複製測試收據。
+僅改驗證、Path 1、2 均在 7 天內結算，可用 `npm run rollout -- replay --venue <venue>`。改資金流程或重播遭拒須實盤重跑三關。
 
 ## 環境
 
@@ -14,7 +14,7 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 多走廊隔 3 秒啟動，逾時 60 秒（單所 30 秒），可設 `--tick-timeout-sec 90`。KuCoin 回充用 `--return-sui-to-cex`。
 
-`--atomic-deposit-ptb`、`--confirm-over-limit` 已忽略，每程序報一次 `deprecated_option_ignored`。
+忽略 `--atomic-deposit-ptb`、`--confirm-over-limit`，每程序報一次 `deprecated_option_ignored`。
 
 ```sh
 scripts/deploy-vps.sh --dry-run
@@ -38,12 +38,12 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]
 | `VERIFY_MODE` | `live` |
 | `DEPLOY_ALLOW_PARKED` | 0（1 略過待對帳交易） |
 
-`mexc-sui` 已啟用，使用專用錢包 `sui-mexc-01`。正式實盤須通過三關。
+`mexc-sui` 已啟用，專用錢包 `sui-mexc-01`，實盤須過三關。
 
 ## 上線
 
-1. 本機乾淨且 `HEAD=origin/master`。執行 `npm run rollout -- local-checks`。
-2. 解開 `git archive <sha>`，逐檔驗 SHA256 後移入 `releases/<短sha>`，寫 `RELEASE_SHA`、`CHECK_PROOF.json`。重用先驗 SHA、`manifest.sha256`、連結與 `node_modules` 再更新證明。缺證明或不符即停。同版不重啟。
+1. 本機乾淨且 `HEAD=origin/master`，跑 `npm run rollout -- local-checks`。
+2. 解開 `git archive <sha>`，逐檔驗 SHA256 後移入 `releases/<短sha>`，寫 `RELEASE_SHA`、`CHECK_PROOF.json`。重用先驗 SHA、`manifest.sha256`、連結與 `node_modules` 再更新證明。缺證或不符即停。同版不重啟。
 3. 依賴（含開發）與 `package-lock.json` 相同才共用 `node_modules`，否則跑 `npm ci --omit=dev`。
 4. 移除同名版控檔，依表連結。
 5. `ledger/*-sui-exec.jsonl` 須無未決交易。必過走廊須無延後掃描、`tick` 有效且 `activeSlots=0`（多所恆為零）。近期跳過或暫停者免查後兩項。逾時中止。
@@ -62,11 +62,11 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]
 | `ledger` | `shared/ledger` |
 | `node_modules` | `/opt/dex-arb/releases/9cdead7/node_modules` |
 
-部署、回滾及 `--dry-run` 的 `liveHealth` 依目標版列 `stage`。KuCoin、Gate、Bybit 或 `shared/ledger/rollout/<corridor>.json` 為 `stage=loop` 者必過（`required`）。`optional` 列 `status=`，也列入 `idle.optional`，允許 `corridor_skipped`、`corridor_paused`，免查 `tick` 和 `scanned`。版本缺走廊列 `status=absent`。
+`liveHealth` 列目標版 `stage`（含回滾、`--dry-run`）。KuCoin、Gate、Bybit 或 `shared/ledger/rollout/<corridor>.json` 為 `stage=loop` 者必過（`required`）。`optional` 列 `status=`、`idle.optional`，允許 `corridor_skipped`、`corridor_paused`，免查 `tick`、`scanned`。缺走廊列 `status=absent`。
 
 各所首筆 Path 2 記兩筆 `digest`、gas、入帳時間（UTC+8）。第二筆須符 `walletTxId`／`recordId`，異常停該所 Path 2 並回報。
 
-閉環帳本預設 `ledger/closed-loop/<venue>.jsonl`（東京為 `/opt/dex-arb/shared/ledger/closed-loop/<venue>.jsonl`），禁進 git。`--ledger` 優先於 `CLOSED_LOOP_LEDGER_DIR`（皆絕對路徑）。`--include-closed-loops` 合併 `/tmp` 去重。自訂用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>`。舊帳未決報 `closed_loop_legacy_ledger_migration_required`。
+閉環預設 `ledger/closed-loop/<venue>.jsonl`，禁進 git。`--ledger` 優先於 `CLOSED_LOOP_LEDGER_DIR`（限絕對路徑）。`--include-closed-loops` 合併 `/tmp` 去重。自訂用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>`。舊帳未決報 `closed_loop_legacy_ledger_migration_required`。
 
 ## 回滾
 

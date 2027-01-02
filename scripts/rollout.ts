@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { parseArgs } from 'node:util'
 import { bind, validateAdapters, corridorFor, primary } from '../src/adapters/index.ts'
 import { acceptChecks, advance, assertStage, checkProof, releaseSha } from '../src/core/rollout.ts'
+import { replayRebindCorridor } from '../src/core/receiptReplay.ts'
 import { corridors, type Corridor } from '../src/core/corridors.ts'
 import { validate } from '../src/execution/corridor/discovery.ts'
 import { redactErrorMessage } from '../src/cex/errors.ts'
@@ -72,17 +73,30 @@ function remoteChecks(c: Corridor, file?: string) {
     console.log(JSON.stringify({ event: 'checks_accepted', corridor: c.id, sha }))
 }
 
+async function replay(venue: string, fromRef?: string) {
+    const targets = venue === 'all' ? corridors.filter(c => c.enabled !== false) : [corridorFor(venue)]
+    for (const c of targets) {
+        const result = await replayRebindCorridor(c, { root, fromRef })
+        console.log(JSON.stringify(result))
+        if (!result.ok) process.exitCode = 1
+    }
+}
+
 try {
     const { positionals, values } = parseArgs({ allowPositionals: true, options: {
-        venue: { type:'string' }, symbol: { type: 'string' }, 'create-address': { type: 'boolean' }, proof: { type: 'string' }
+        venue: { type:'string' }, symbol: { type: 'string' }, 'create-address': { type: 'boolean' }, proof: { type: 'string' },
+        from: { type: 'string' }
     } })
-    const corridor=corridorFor(values.venue??primary.exchange)
     const [stage] = positionals
     if (positionals.length !== 1) throw Error('invalid_stage')
-    if (stage === 'local-checks' && values.proof) localChecks(values.proof)
-    else if (stage === 'checks') remoteChecks(corridor, values.proof)
-    else if (stage === 'contract' && values.symbol && values['create-address']) await probe(corridor,values.symbol)
-    else throw Error('invalid_stage_or_missing_consent')
+    if (stage === 'replay' && values.venue) await replay(values.venue, values.from)
+    else {
+        const corridor = corridorFor(values.venue ?? primary.exchange)
+        if (stage === 'local-checks' && values.proof) localChecks(values.proof)
+        else if (stage === 'checks') remoteChecks(corridor, values.proof)
+        else if (stage === 'contract' && values.symbol && values['create-address']) await probe(corridor, values.symbol)
+        else throw Error('invalid_stage_or_missing_consent')
+    }
 } catch (error) {
     console.error(JSON.stringify({ event: 'rollout_blocked', reason: redactErrorMessage(error) }))
     process.exitCode = 1

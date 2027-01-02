@@ -10,6 +10,7 @@ import { openTrades, type LedgerRecord } from './ledger.ts'
 type Stage = 'checks' | 'contract' | 'loop'
 type Receipt = { stage: Stage; revision: string; binding?: string; at: number; evidence: object }
 const revision = (c: Corridor) => createHash('sha256').update(JSON.stringify(c)).digest('hex')
+export const corridorRevision = revision
 const binding = (exchange: string, owner: string) => {
     const key = process.env[credentialEnv(exchange).key]
     if (!owner || !key) throw Error('missing_account_binding')
@@ -27,7 +28,7 @@ function validateEvidence(stage: Stage, evidence: object, c: Corridor) {
 }
 
 const dir = 'ledger/rollout'
-const receiptPath = (c: Corridor) => join(dir, c.id + '.json')
+const receiptPath = (c: Corridor, root = dir) => join(root, c.id + '.json')
 
 export function assertStage(c: Corridor, stage: Stage, owner?: string) {
     let receipt: Receipt
@@ -42,10 +43,20 @@ export function advance(c: Corridor, stage: Stage, evidence: object, owner?: str
     validateEvidence(stage, evidence,c)
     const receipt: Receipt = { stage, revision: revision(c), at: Date.now(), evidence }
     if (stage !== 'checks') receipt.binding = binding(c.exchange, owner ?? '')
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const tmp = join(dir, randomUUID())
+    writeReceipt(c, receipt, dir)
+}
+function writeReceipt(c: Corridor, receipt: Receipt, root: string) {
+    mkdirSync(root, { recursive: true, mode: 0o700 })
+    const tmp = join(root, randomUUID())
     writeFileSync(tmp, JSON.stringify(receipt), { flag: 'wx', mode: 0o600, flush: true })
-    renameSync(tmp, receiptPath(c))
+    renameSync(tmp, receiptPath(c, root))
+}
+export function rebindLoop(c: Corridor, evidence: {
+    ids: [string, string]; rebound_by_replay: true; sourceTradeIds: [string, string]
+    digests: { path1: string[]; path2: string[] }; fromRef: string
+}, owner: string, root = dir) {
+    validateEvidence('loop', evidence, c)
+    writeReceipt(c, { stage: 'loop', revision: revision(c), binding: binding(c.exchange, owner), at: Date.now(), evidence }, root)
 }
 // Stage 1 is split: the full check runs off the VPS and binds its result to a commit; the VPS only verifies that proof.
 type CheckProof = { sha: string; passed: boolean; at: number; corridors: Record<string, { adapterRevision: number; revision: string }> }

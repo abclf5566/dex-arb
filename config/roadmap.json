@@ -141,14 +141,15 @@
       "title": "簡化換幣驗證",
       "status": "done",
       "evidence": "6ecd810 換幣成功以 balanceChanges 核對收款人實收達 minOut、實際投入為正且不超過計畫，按成交量入帳。移除換幣 gas 範圍、手續費與中間幣粉塵限制。轉帳仍核對目的地與精確金額，五條 Sui 走廊已提升 adapterRevision，待重跑三關。"
+    },
+    {
+      "id": "RM-042",
+      "title": "資金流程變更檢查與唯讀收據重綁",
+      "status": "done",
+      "evidence": "依 config/tx-affecting-files.json 的 32 個檔案檢查受影響走廊的 adapterRevision 是否遞增。無資金流程變更時，rollout replay 唯讀核對 7 天內已結算的 Path 1、2 鏈上收據，兩者皆通過才重綁 loop。"
     }
   ],
   "backlog": [
-    {
-      "id": "RM-042",
-      "title": "下一輪：新增 gate，資金流程相關檔案有改、但 adapterRevision 沒動時就失敗，除非有明確的豁免標記",
-      "status": "planned"
-    },
     {
       "id": "RM-043",
       "title": "下一輪：東京 WATCH_ARGS 清乾淨之後，整個刪除 --atomic-deposit-ptb 及其相容處理",

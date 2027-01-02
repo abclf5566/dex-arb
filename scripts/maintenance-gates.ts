@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { MEXC_STAGE2_PENDING } from '../src/cex/mexcApi.ts'
 import { isTerminal, type LedgerRecord } from '../src/core/ledger.ts'
+import { revisionGate } from './revision-gate.ts'
 type Sources = Record<string, string>
 function loadSources(root = '.'): Sources {
   const out: Sources = {}
@@ -222,6 +223,7 @@ function rawEndpointNotes(sources: Sources) {
 export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const sources = loadSources(root)
   return [
+    ['Adapter revision gate', () => revisionGate(root)],
     ['MEXC Stage 2 confirmation', () => {
       if (!Object.values(MEXC_STAGE2_PENDING).some(Boolean)) return []
       const file = join(root, 'config/corridors/mexc-sui.json')
