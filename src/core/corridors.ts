@@ -1,8 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openTrades, type LedgerRecord } from './ledger.ts'
-
+import { closedLoopDir, openTrades, type LedgerRecord } from './ledger.ts'
 export interface Corridor {
     protocol?: string
     expectedScanned: number
@@ -92,7 +91,6 @@ export const cents = (usd: number) => {
     if (String(usd).includes('e')) return Math.ceil(usd * 100)
     return Number(whole) * 100 + Number(fraction.padEnd(2, '0').slice(0, 2)) + Number(/[1-9]/.test(fraction.slice(2)))
 }
-
 // One append-only ledger per corridor. Do not release principal just because we quarantined an asset.
 export function exposure(rows: LedgerRecord[], corridor: string, active = new Set<string>()) {
     const blocked = new Set<string>(), isolated = new Set<string>()
@@ -120,4 +118,12 @@ export function inventory(c: Corridor, balance: bigint, gasFloor: bigint, commit
 }
 export async function supervise<T>(profiles: readonly Corridor[], run: (profile: Corridor) => Promise<T>) {
     return Promise.allSettled(profiles.map(c => Promise.resolve().then(() => run(c))))
+}
+export const MIN_LIVE_LOOP_USD = 1
+export const DEFAULT_LOOP_USD = 2
+export const LEGACY_LOOP_CORRIDOR = 'kucoin-sui'
+export function loopPolicy(id: string, ledgerDir?: string) {
+    const policy = corridors.find(c => c.id === id)?.loop
+    if (!policy) throw Error('missing_loop_policy')
+    return { ...policy, ledger: join(closedLoopDir(ledgerDir), id.replace(/-sui$/, '') + '.jsonl') }
 }

@@ -1,5 +1,5 @@
 import { sui } from '../../adapters/sui.ts'
-import { loopPolicy, MIN_LIVE_LOOP_USD } from '../../core/closedLoopCaps.ts'
+import { loopPolicy, MIN_LIVE_LOOP_USD } from '../../core/corridors.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { reservedSui } from './concurrencyGuards.ts'

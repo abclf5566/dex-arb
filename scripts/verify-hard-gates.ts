@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { corridors } from '../src/core/corridors.ts'
-import { loopPolicy, MIN_LIVE_LOOP_USD } from '../src/core/closedLoopCaps.ts'
+import { loopPolicy, MIN_LIVE_LOOP_USD } from '../src/core/corridors.ts'
 import { primary, validateAdapters } from '../src/adapters/index.ts'
 import { docsChangeSync, docSizeLimits, maintenanceGates } from './maintenance-gates.ts'
 

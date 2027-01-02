@@ -1,3 +1,5 @@
+import { loopPolicy } from '../../core/corridors.ts'
+import { claimLoopRequest, runClosedLoopTest } from '../../cli/closedLoopTest.ts'
 import { execQuoteTimeout } from './execTimeout.ts'
 import { aftermathConcurrency, createPriorityLimiter } from '../../core/priorityLimiter.ts'
 import { coordinatorWait, streamCoordinator } from './streamCoordinator.ts'
@@ -123,7 +125,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const timer=setInterval(()=>{try{lock.pulse()}catch{halt('lock_lost')}},10000)
     try {
         unregister=(d.registerSignals??signals)(()=>{ownedRouter?.stop();stop()})
-        if (live && inCanary) cleanCanaryPaths(profile, ledgerPath)
+        if (live && inCanary) cleanCanaryPaths(profile, [ledgerPath, loopPolicy(profile.id).ledger])
         if (live) log('watch_start', startup)
         while(!signal.aborted&&ticks<(maxTicks??Infinity)){
             const tickStart=now(), beforeTrades=trades, tickStartedAt=Date.now()
@@ -131,6 +133,30 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             if(signal.aborted)break
             ticks++
             const latency=latencyTick(profile.id,profile.exchange,ticks,d.latency)
+            const req = live && funding ? claimLoopRequest(profile.id, dirname(ledgerPath),
+                ps => ps.every(p => !slots[p - 1].active && !streamRouter.busy(profile.exchange, p))) : undefined
+            if (req && funding) {
+                const finishes: (() => void)[] = []
+                for (const l of req.legs) {
+                    slots[l.path - 1].reservedUsd = l.usd
+                    slots[l.path - 1].active = new Promise<void>(r => { finishes.push(r) })
+                }
+                void runClosedLoopTest(req.argv, {
+                    execQuoteTimeoutMs, publicClients: d.publicClients, balance: execGql.readBalance,
+                    sui: d.createSuiAdapter?.(live) ?? execGql.createAdapter(live, profile.wallet),
+                }).then(out => {
+                    for (const r of out.results) {
+                        if (inCanary && r.state === 'settled' &&
+                            recordCanarySettlement(profile, r.path, r.tradeId, funding.owner, undefined, [ledgerPath, out.ledgerPath])) {
+                            inCanary = false; activeLimit = fullLimit; activeTradeCap = fullLimit
+                            log('canary_promoted', { corridor: profile.id, limitCents: fullLimit })
+                        }
+                    }
+                }).catch(e => log('loop_request_failed', { reason: redactErrorMessage(e) })).finally(() => {
+                    for (const l of req.legs) { delete slots[l.path - 1].active; slots[l.path - 1].reservedUsd = 0 }
+                    for (const done of finishes) done()
+                })
+            }
             const {timeout,abort,deadline,bounded}=tickDeadline(signal,tickTimeoutMs)
             let report:Awaited<ReturnType<typeof scan>>|undefined
             let deferredByTrade = false, period=intervalSec, funds: Awaited<ReturnType<typeof levels>>, scanned = 0

@@ -29,7 +29,7 @@ test('venue isolation gate blocks venue-specific imports in the shared engine', 
 })
 
 test('caps gate flags thresholds outside the caps module', () => {
-  assert.deepEqual(scatteredCaps({ 'src/core/closedLoopCaps.ts': "const p = { 'x-sui': { legUsd: 2.5 } }" }), [])
+  assert.deepEqual(scatteredCaps({ 'src/core/corridors.ts': "const p = { 'x-sui': { legUsd: 2.5 } }" }), [])
   for (const line of ['const cap = 2.5', 'const p = { legUsd: 6 }', 'if (totalUsd > 12) stop()', 'const MAX_LEG_USD = 5',
     "const p = { 'x-sui': 6 }", "const f = '/tmp/dex-arb-x-loop.jsonl'", 'loopPolicy(id); if (r.usd < 1) stop()'])
     assert.equal(scatteredCaps({ 'src/x.ts': line }).length, 1, line)

@@ -63,7 +63,7 @@ function scanLines(sources: Sources, test: (f: string, line: string, prev: strin
     return lines.flatMap((line, i) => test(f, line, lines[i - 1] ?? '') ? [message + ': ' + f + ':' + (i + 1)] : [])
   })
 }
-const capsModule = 'src/core/closedLoopCaps.ts'
+const capsModule = 'src/core/corridors.ts'
 const capPatterns = [
   /(?<![\w.])2\.5(?![\w.])/, /\b(?:legUsd|totalUsd)\s*(?::|=(?!=)|[<>]=?)\s*[1-9]/,
   /\b(?:MAX|MIN|DEFAULT)_\w*(?:LOOP|LEG)\w*\s*=\s*[\d.]/, /['"\x60][a-z0-9]+-sui['"\x60]\s*:\s*[{[\d]/,

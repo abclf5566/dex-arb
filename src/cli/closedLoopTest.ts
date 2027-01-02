@@ -1,14 +1,16 @@
 import { cliInvoked } from './cliInvoked.ts'
 import { type Corridor } from '../core/corridors.ts'
-import { latestStates, loadRecords, openTrades, isTerminal } from '../core/ledger.ts'
+import { latestStates, loadRecords, loopRequestsDir, openTrades, isTerminal } from '../core/ledger.ts'
 import { path2ResumableSwap } from '../execution/corridor/path2Deposit.ts'
 import { advance, mergeLoopPaths, verifyLoop, verifyLoopPath } from '../core/rollout.ts'
-import { loopPolicy, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD } from '../core/closedLoopCaps.ts'
+import { loopPolicy, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD } from '../core/corridors.ts'
 import * as clients from '../strategies/kucoin-sui-arb/clients.ts'
 import type { SpotExchange } from '../cex/baseExchange.ts'
 import { bindWithMocks, corridorFor, primary, validateAdapters } from '../adapters/index.ts'
 import { corridorOwner } from '../core/walletAddress.ts'
 import { randomBytes } from 'node:crypto'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
     assertIsolatedTestLedgerPath, checkClosedLoopLimits, createClosedLoopCapability
@@ -17,16 +19,14 @@ import { discoverKucoinSuiTargets, validate } from '../execution/corridor/discov
 import { executePath1, executePath2, type Dependencies } from '../execution/corridor/engine.ts'
 import { redactErrorMessage } from '../cex/errors.ts'
 import { proxyFor } from '../cex/ccxtFactory.ts'
-
 const str = { type: 'string' } as const
 const flag = { type: 'boolean' } as const
-
 export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
     const { values: v } = parseArgs({
         args: argv, options: {
             venue: str, mode: str, symbol: str, 'path1-symbol': str, 'path2-symbol': str,
             usd: str, 'path1-usd': str, 'path2-usd': str, ledger: str, proxy: str,
-            'allow-loss-test': flag, execute: flag, 'resume-trade-id': str
+            'allow-loss-test': flag, execute: flag, direct: flag, 'resume-trade-id': str
         }
     })
     const corridor = corridorFor(v.venue ?? primary.exchange)
@@ -51,12 +51,10 @@ export function parseClosedLoopArgs(argv: string[], repoRoot?: string) {
         allowLossTest: v['allow-loss-test'] === true, returnSuiToCex: true, resumeTradeId: v['resume-trade-id']
     }
 }
-
 interface TestDependencies extends Omit<Dependencies, 'closedLoop'> {
     discoverTargets?: typeof discoverKucoinSuiTargets
     repoRoot?: string
 }
-
 export function assertLoopClear(c: Corridor, path: string, root?: string, read = loadRecords, legs?: readonly (1 | 2)[]) {
     const matches = (r: ReturnType<typeof loadRecords>[number]) => !legs || legs.includes(r.path)
     const open = (rows: ReturnType<typeof loadRecords>) => openTrades(rows.filter(r => (r.corridorId ?? c.id) === c.id))
@@ -74,7 +72,6 @@ export function assertLoopClear(c: Corridor, path: string, root?: string, read =
         throw Error('unresolved_loop')
     }
 }
-
 async function marketFloor(exchange: SpotExchange, pair: string, withdraw?: string) {
     const [info, book, chain] = await Promise.all([
         exchange.market(pair), exchange.orderbook(pair), withdraw ? exchange.network(withdraw) : null
@@ -90,7 +87,6 @@ async function marketFloor(exchange: SpotExchange, pair: string, withdraw?: stri
     return Math.max(minimum(info.minFunds ?? 0), minimum(info.quoteMinSize ?? 0),
         minimum(info.baseMinSize ?? 0) * price, withdraw ? minimum(chain?.withdrawalMinSize) * price : 0)
 }
-
 export async function runClosedLoopTest(argv: string[], deps: TestDependencies = {}) {
     const options = parseClosedLoopArgs(argv, deps.repoRoot)
     const {corridor,sequential} = options
@@ -165,11 +161,41 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
     const exitCode = results.length === requests.length && results.every(r => r.state === (dryRun ? 'planned' : 'settled')) ? 0 : 1
     return { venue:corridor.exchange, mode, dryRun, totalUsd, ledgerPath, results, exitCode }
 }
-
+export function enqueueClosedLoopRequest(argv: string[], ledgerDir?: string) {
+    const parsed = parseClosedLoopArgs(argv)
+    const dir = loopRequestsDir(ledgerDir ?? dirname(dirname(parsed.ledgerPath)))
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, parsed.corridor.id + '-' + Date.now() + '-' + randomBytes(4).toString('hex') + '.json')
+    const tmp = file + '.tmp'
+    writeFileSync(tmp, JSON.stringify({ corridorId: parsed.corridor.id, argv, createdAt: Date.now() }) + '\n')
+    renameSync(tmp, file)
+    return { queued: true, requestFile: file, corridorId: parsed.corridor.id, mode: parsed.mode, legs: parsed.legs }
+}
+export function claimLoopRequest(corridorId: string, ledgerDir: string, canRun: (paths: readonly (1 | 2)[]) => boolean) {
+    const reqDir = loopRequestsDir(ledgerDir)
+    let files: string[] = []
+    try { files = readdirSync(reqDir).filter(f => f.startsWith(corridorId + '-') && f.endsWith('.json')).sort() } catch {}
+    for (const name of files) {
+        const file = join(reqDir, name)
+        try {
+            const req: { corridorId?: string; argv?: string[] } = JSON.parse(readFileSync(file, 'utf8'))
+            if (req.corridorId !== corridorId || !Array.isArray(req.argv)) throw Error()
+            const parsed = parseClosedLoopArgs(req.argv)
+            if (!canRun(parsed.legs.map(l => l.path))) continue
+            try { rmSync(file) } catch { continue }
+            return { argv: req.argv, legs: parsed.legs }
+        } catch { rmSync(file, { force: true }) }
+    }
+}
 if (import.meta.main) {
     cliInvoked('closed-loop')
     try {
-        const result = await runClosedLoopTest(process.argv.slice(2))
+        const argv = process.argv.slice(2)
+        if (argv.includes('--execute') && !argv.includes('--direct')) {
+            console.log(JSON.stringify(enqueueClosedLoopRequest(argv)))
+            process.exitCode = 0
+        } else {
+        const result = await runClosedLoopTest(argv)
         if (!result.dryRun && result.exitCode === 0) {
             const corridor = corridorFor(result.venue), rows = loadRecords(result.ledgerPath)
             const [first, second] = result.results
@@ -183,6 +209,7 @@ if (import.meta.main) {
         }
         console.log(JSON.stringify(result))
         process.exitCode = result.exitCode
+        }
     } catch (error) {
         const message = redactErrorMessage(error)
         const reason = /^[a-z_]+$/.test(message) ? message : 'invalid_arguments_or_preflight_failed'

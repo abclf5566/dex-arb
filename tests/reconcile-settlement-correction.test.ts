@@ -131,11 +131,11 @@ test('a concurrent ledger append prevents correction and releases the lock', asy
     assert.equal((await run(true)).status, 'written')
 })
 
-test('CLI keeps manual reconciliation isolated and rejects conflicting correction options', async () => {
+test('CLI rejects removed manual-realized-usd and conflicting correction options', async () => {
     const file = 'ledger/kucoin-sui-exec.jsonl'
     for (const [args, expected] of [
-        [['--trade-id', tradeId, '--manual-realized-usd', '1', '--note', 'manual'], /production_ledger_forbidden/],
-        [['--correct-settled', tradeId, '--note', 'manual'], /invalid_correction_arguments/],
+        [['--trade-id', tradeId, '--manual-realized-usd', '1'], /Unknown option/],
+        [['--correct-settled', tradeId, '--trade-id', tradeId], /invalid_correction_arguments/],
     ] as const) {
         await assert.rejects(main(['--ledger', file, ...args]), expected)
     }

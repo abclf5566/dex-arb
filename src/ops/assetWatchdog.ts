@@ -1,13 +1,12 @@
 import { closeSync, constants, existsSync, fsyncSync, openSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Venue } from '../cex/registry.ts'
-import { closedLoopDir } from '../core/closedLoopCaps.ts'
+import { closedLoopDir } from '../core/ledger.ts'
 import { corridors, type Corridor } from '../core/corridors.ts'
 import { signalDashboard } from '../core/dashboardEvent.ts'
 import { loadRecords, openTrades } from '../core/ledger.ts'
 import { finite, OFFSET, round, unifiedPnl } from '../dashboard/unifiedPnl.ts'
 import { readSnapshots } from '../dashboard/watchSnapshot.ts'
-
 export type AssetSnapshot = {
     at: number; suiPriceUsd: number; venues: Record<string, { usdt: number; sui: number }>
     wallets: { address: string; sui: number }[]; inTransitUsd: number; totalUsd: number
@@ -34,9 +33,9 @@ export function notifyDiscord(alert: WatchdogAlert, opts: {
             body: JSON.stringify({ content }), signal: AbortSignal.timeout(5000)
         })
         if (!response.ok) throw Error()
+        process.stdout.write(JSON.stringify({ event: 'discord_webhook_sent', alertEvent: event, corridorId }) + '\n')
     })().catch(() => process.stderr.write('{"event":"discord_webhook_failed"}\n'))
 }
-
 const day = 86_400_000, snapshots = 'asset-snapshots.jsonl', alerts = 'watchdog-alerts.jsonl'
 const enabled = corridors.filter(c => c.enabled !== false)
 const records = (dir: string, id: string) => loadRecords(join(dir, id + '-exec.jsonl'))
@@ -62,7 +61,6 @@ function publish(dir: string, alert: WatchdogAlert, { dryRun, notify = notifyDis
     void signalDashboard(dir).catch(() => {})
     notify(alert)
 }
-
 export function recordAssetSnapshot(dir: string, now = Date.now(), profiles: readonly Corridor[] = enabled): AssetSnapshot | null {
     // readSnapshots only exposes individual wallet balances when given the owner for each corridor.
     const owners: Record<string, string> = {}
@@ -90,7 +88,6 @@ export function recordAssetSnapshot(dir: string, now = Date.now(), profiles: rea
     append(join(dir, snapshots), snapshot)
     return snapshot
 }
-
 export function checkReconcileDrift(dir: string, now = Date.now(), opts: Options = {}) {
     const rows = read<AssetSnapshot>(dir, snapshots).filter(r => finite(r.totalUsd))
     if (rows.length < 2) return { status: 'insufficient_snapshots' as const }
@@ -113,7 +110,6 @@ export function checkReconcileDrift(dir: string, now = Date.now(), opts: Options
     if (drift) publish(dir, { event: 'reconcile_drift', at: now, corridorId: 'all', ...details, amount: String(diffUsd) }, opts)
     return { status: drift ? 'drift' as const : 'ok' as const, ...details }
 }
-
 export function checkUncreditedDeposits(dir: string, now = Date.now(), opts: Options & { enabledCorridors?: readonly Corridor[] } = {}) {
     const history = read<WatchdogAlert>(dir, alerts), triggered: WatchdogAlert[] = []
     for (const c of opts.enabledCorridors ?? enabled) for (const r of openTrades(records(dir, c.id))) {

@@ -16,14 +16,13 @@ import type { SpotExchange } from '../src/cex/baseExchange.ts'
 import { runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
 import { exitPath1Production } from '../src/cli/exitPath1Production.ts'
 import { corridors, ledgerFor } from '../src/core/corridors.ts'
-import { lintLedger, appendTransition, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
+import { loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import { buildDashboardStatus, dashboardWalletAddresses } from '../src/dashboard/exportStatus.ts'
 import { readSnapshots } from '../src/dashboard/watchSnapshot.ts'
 import { acquireAssetLock, reservedSui, reserveSuiCapacity } from '../src/execution/corridor/concurrencyGuards.ts'
 import { engineSetup } from '../src/execution/corridor/engineSetup.ts'
 import { corridorConfig, createSuiAdapter, executePath1, executePath2, loadPolicy } from '../src/execution/corridor/index.ts'
 import { liveLimits } from '../src/execution/corridor/riskGuard.ts'
-import { manualClosedLoopReconcile } from '../src/ops/manualClosedLoopReconcile.ts'
 import { reconcile, type ReconcilePorts } from '../src/ops/reconcile.ts'
 import { correctSettledTrade } from '../src/ops/reconcileCorrection.ts'
 import { fixture, request, target } from './engineFixture.ts'
@@ -51,20 +50,6 @@ function registry(t: TestContext, wallets: object[] = [shared, separate]) {
     t.after(() => { mock.mock.restore(); syncBuiltinESMExports() })
     return files
 }
-
-test('manual closed-loop reconciliation stamps legacy trades without changing the original rows', t => {
-    registry(t)
-    const { ledgerPath: file } = fixture(t, 1)
-    appendTransition({ ...pending, tradeId: 'legacy', corridorId: undefined }, file)
-    appendTransition(pending, file)
-    manualClosedLoopReconcile(file, 'legacy', '0', 'checked', true)
-    manualClosedLoopReconcile(file, pending.tradeId, '0', 'checked', true)
-    assert.deepEqual(loadRecords(file).map(r => [r.corridorId, r.walletId]), [
-        [undefined, undefined], [profile.id, undefined],
-        ['kucoin-sui', shared.walletId], [profile.id, separate.walletId],
-    ])
-    assert.deepEqual(lintLedger(fs.readFileSync(file, 'utf8')), [])
-})
 
 test('closed-loop plans carry their corridor and wallet on both paths', async t => {
     registry(t)
@@ -123,7 +108,6 @@ test('an open trade cannot switch wallets or use an unregistered wallet before q
         fs.writeFileSync(file, before)
         await assert.rejects(reconcile(file, pending.tradeId, () => assert.fail('unexpected connection')), { message })
         await assert.rejects(reconcileCli(['--ledger', file, '--trade-id', pending.tradeId]), { message })
-        assert.throws(() => manualClosedLoopReconcile(file, pending.tradeId, '0', 'checked', true), { message })
         await assert.rejects(exitPath1Production({
             id: pending.tradeId, config: corridorConfig(profile, { ledgerPath: file }),
             deps: { corridor: profile, loadPolicy: () => assert.fail('unexpected policy lookup') },

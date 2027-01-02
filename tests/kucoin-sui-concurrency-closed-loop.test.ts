@@ -5,7 +5,7 @@ import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { parseClosedLoopArgs, runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
 import { acquireAssetLock, reserveSuiCapacity } from '../src/execution/corridor/concurrencyGuards.ts'
-import { loopPolicy } from '../src/core/closedLoopCaps.ts'
+import { loopPolicy } from '../src/core/corridors.ts'
 import { assertClosedLoopPlan, createClosedLoopCapability } from '../src/execution/corridor/closedLoopCapability.ts'
 import {
     appendTransition, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults, executePath1, executePath2, executeSui,

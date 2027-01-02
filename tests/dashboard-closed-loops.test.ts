@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { join } from 'node:path'
 import { exportDashboard } from '../scripts/export-dashboard.ts'
-import { loopPolicy } from '../src/core/closedLoopCaps.ts'
+import { loopPolicy } from '../src/core/corridors.ts'
 
 test('dashboard merges closed-loop ledgers for every exchange without counting duplicates', async t => {
     const dir = withTempDir('dashboard-loops-', t)

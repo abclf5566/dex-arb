@@ -1,4 +1,4 @@
-import { loopPolicy } from '../src/core/closedLoopCaps.ts'
+import { loopPolicy } from '../src/core/corridors.ts'
 import { inTempDir } from './tempDir.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'

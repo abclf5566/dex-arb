@@ -7,7 +7,7 @@ import { bitgetApi, bitgetMarkets, bitgetPair, stepOf } from '../src/cex/bitgetA
 import { bitget, discoverBitget } from '../src/cex/bitget.ts'
 import { corridorFor } from '../src/adapters/index.ts'
 import { isOrderNotFound } from '../src/cex/errors.ts'
-import { loopPolicy } from '../src/core/closedLoopCaps.ts'
+import { loopPolicy } from '../src/core/corridors.ts'
 import { policyFor } from '../src/cex/registry.ts'
 import { selectWatchCorridors } from '../scripts/watch.ts'
 import { corridors } from '../src/core/corridors.ts'

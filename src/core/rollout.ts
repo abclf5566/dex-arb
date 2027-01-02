@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync, mkdirSync, renameSync, rmSync, 
 import { basename, join } from 'node:path'
 import { exposure, ledgerFor, type Corridor } from './corridors.ts'
 import { credentialEnv, policyFor, verifiedMiss } from '../cex/registry.ts'
-import { loopPolicy, MIN_LIVE_LOOP_USD } from './closedLoopCaps.ts'
+import { loopPolicy, MIN_LIVE_LOOP_USD } from './corridors.ts'
 import { loadRecords, openTrades, type LedgerRecord } from './ledger.ts'
 
 type Stage = 'checks' | 'contract' | 'loop'
@@ -139,7 +139,7 @@ function verifyLeg(c: Corridor, rows: LedgerRecord[], id: string, path: 1 | 2) {
 }
 
 type Leg = { path: 1 | 2; id: string }
-function savePath(c: Corridor, root: string, leg?: Leg, ledgerPath?: string) {
+function savePath(c: Corridor, root: string, leg?: Leg, ledgerPath?: string | readonly string[]) {
     const file = join(root, c.id + '.paths.json'), current = revision(c)
     let saved: { revision: string; path1?: string; path2?: string } = { revision: current }
     try {
@@ -150,7 +150,7 @@ function savePath(c: Corridor, root: string, leg?: Leg, ledgerPath?: string) {
         if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
     if (ledgerPath !== undefined) {
-        const rows = loadRecords(ledgerPath)
+        const rows = (Array.isArray(ledgerPath) ? ledgerPath : [ledgerPath]).flatMap(loadRecords)
         const valid = (path: 1 | 2, id?: string) => {
             const first = id && rows.find(r => r.tradeId === id && r.dryRun !== true)
             return first && first.state === 'planned' && first.dryRun === false && first.path === path &&
@@ -171,8 +171,9 @@ function savePath(c: Corridor, root: string, leg?: Leg, ledgerPath?: string) {
 export function mergeLoopPaths(c: Corridor, path: 1 | 2, id: string, root = dir) {
     return savePath(c, root, { path, id })
 }
-export const cleanCanaryPaths = (c: Corridor, ledgerPath: string, root = dir) => savePath(c, root, undefined, ledgerPath)
-export function recordCanarySettlement(c: Corridor, path: 1 | 2, id: string, owner: string, root = dir, ledgerPath = ledgerFor(c)) {
+export const cleanCanaryPaths = (c: Corridor, ledgerPath: string | readonly string[], root = dir) => savePath(c, root, undefined, ledgerPath)
+export function recordCanarySettlement(c: Corridor, path: 1 | 2, id: string, owner: string, root = dir,
+    ledgerPath: string | readonly string[] = [ledgerFor(c), loopPolicy(c.id).ledger]) {
     const evidence = savePath(c, root, { path, id }, ledgerPath)
     if (!evidence) return false
     writeStage(c, 'loop', { ...evidence, canary: true }, owner, root)

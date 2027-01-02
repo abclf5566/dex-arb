@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+import { isAbsolute, resolve } from 'node:path'
 import { closeSync, constants, fsyncSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { dashboardResult, signalDashboard } from './dashboardEvent.ts';
@@ -5,11 +7,18 @@ import { createHash } from 'node:crypto';
 type Common = 'planned' | 'sui_swap_submitted' | 'settled' | 'aborted' | 'failed' | 'manual_reconcile_required' |
     'sell_slice_filled' | 'withdrawal_submitted' | 'withdrawal_confirmed_onchain' |
     'sui_swap_confirmed' | 'sui_deposit_submitted' | 'kucoin_deposit_credited' | 'kucoin_sell_transfer_pending' | 'kucoin_sell_submitted'
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
+export function closedLoopDir(ledgerDir = resolve(repoRoot, 'ledger')) {
+    const override = process.env.CLOSED_LOOP_LEDGER_DIR
+    if (override === undefined) return resolve(ledgerDir, 'closed-loop')
+    if (!isAbsolute(override)) throw Error('invalid_closed_loop_ledger_dir')
+    return resolve(override)
+}
+export const loopRequestsDir = (ledgerDir = resolve(repoRoot, 'ledger')) => resolve(ledgerDir, 'loop-requests')
 export type Path1State = Common | 'kucoin_transfer_pending' | 'unreferenced_deposit_cleared'
      | 'kucoin_order_placed' | 'kucoin_order_filled' | 'kucoin_withdraw_transfer_pending';
 export type Path2State = Common | 'sui_swap_settled' | 'deposit_transfer_pending' | 'deposit_transfer_failed'
     | 'kucoin_sui_buy_submitted' | 'kucoin_sui_bought' | 'kucoin_sui_transfer_pending';
-
 export interface LedgerRecord {
     recordType?: 'settlement_correction' | 'archive_import';
     supersedes?: { at: number; state: Path1State | Path2State; realizedUsd: number; reference?: string };
@@ -43,12 +52,10 @@ export interface LedgerRecord {
     remainingSize?: string;
     edgeBps?: number;
 }
-
 export const defaultLedger = 'ledger/kucoin-sui-exec.jsonl';
 export const tradeId = (path:number,symbol:string,usd:number,bucket=Math.floor(Date.now()/60000)) =>
     createHash('sha256').update(JSON.stringify([path,symbol,usd,bucket])).digest('hex').slice(0, 24);
 export const clientOid = (id: string, step: string) => id + '-' + step;
-
 export function appendTransition(record: LedgerRecord, path = defaultLedger) {
     mkdirSync(dirname(path), { recursive: true });
     const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = constants;
@@ -63,14 +70,12 @@ export function appendTransition(record: LedgerRecord, path = defaultLedger) {
     if (!record.dryRun && basename(root) === 'ledger' && dashboardResult(record)) void signalDashboard(root).catch(() => {})
     return record;
 }
-
 // Use the same token boundary for newly redacted messages and legacy ledger details.
 export function ledgerFailureInfo(message: string) {
     const code = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?=\s|$)/.exec(message)?.[0]
     if (!code) return { reason: message.slice(0, 480) }
     return message.slice(code.length).trim() ? { reason: code, detail: message.slice(0, 480) } : { reason: code }
 }
-
 export function parseRecords(data: string): LedgerRecord[] {
     if (data && !data.endsWith('\n')) throw Error('incomplete ledger');
     return data.trimEnd().split('\n').filter(Boolean).map(line => {
@@ -80,7 +85,6 @@ export function parseRecords(data: string): LedgerRecord[] {
         return row
     });
 }
-
 export function loadRecords(path = defaultLedger): LedgerRecord[] {
     try { return parseRecords(readFileSync(path, 'utf8')) }
     catch (e) {
@@ -104,7 +108,6 @@ export const hasTrade = (rows: LedgerRecord[], id: string) => latestStates(rows)
 export const inFlight = (rows: LedgerRecord[],path?:1|2) =>
     [...latestStates(rows).values()].filter(r => (!path||r.path===path) && !r.dryRun && !['settled', 'failed', 'aborted'].includes(r.state))
 const day = (at: number) => Math.floor((at + 28800000) / 86400000);
-
 export const hasManualReconcile=(rows:LedgerRecord[])=>[...latestStates(rows.filter(r=>!r.dryRun)).values()].some(r=>
     r.state==="manual_reconcile_required"||r.state==="failed"&&r.realizedUsd===undefined)
 export function riskStats(rows:LedgerRecord[],now=Date.now(),options?:{path?:1|2;ignoreActiveInFlight?:boolean}){
@@ -119,7 +122,6 @@ export function riskStats(rows:LedgerRecord[],now=Date.now(),options?:{path?:1|2
     }
     return { dailyPnl, failures };
 }
-
 const states: Record<LedgerRecord['state'], true> = {
   planned: true, sui_swap_submitted: true, settled: true, aborted: true, failed: true, manual_reconcile_required: true,
   sell_slice_filled: true, sui_swap_confirmed: true, sui_swap_settled: true, deposit_transfer_pending: true,
