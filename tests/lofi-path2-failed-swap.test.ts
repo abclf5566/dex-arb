@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import fixtureData from './fixtures/lofi-path2-failed-swap.json' with { type: 'json' }
@@ -29,16 +30,14 @@ test('LOFI 4z7G99 closes gas_only from signed effects with stream balance inject
     const target = KUCOIN_SUI_TARGETS.find(t => t.symbol === 'LOFI')!
     const request = { symbol: target.symbol, target, tradeId: 'b586446631f0a7706584f1ff', usd: 2 }
     const api = f.deps.publicClients
-    const network = api.fetchKucoinCurrencySui
-    api.fetchKucoinCurrencySui = async symbol => symbol === 'LOFI'
-        ? { ...await network(symbol), contractAddress: target.coinType } : network(symbol)
+    wrapMock(api, 'fetchKucoinCurrencySui', network => async symbol => symbol === 'LOFI'
+        ? { ...await network(symbol), contractAddress: target.coinType } : network(symbol))
     api.fetchAftermathQuote = async () => ({ coinOutRaw: 4_400_000_000n, protocols: ['Cetus'] })
-    const simulate = f.adapter.simulateTransaction
-    f.adapter.simulateTransaction = async bytes => {
+    wrapMock(f.adapter, 'simulateTransaction', simulate => async bytes => {
         const e = await simulate(bytes)
         e.balanceChanges.find(c => c.coinType === target.coinType)!.amount = 4_400_000_000n
         return e
-    }
+    })
     const sign = t.mock.method(f.adapter, 'signAndExecute', async () => failed)
     const result = await executePath2(request, { ...f.deps, sharedWallet: true })
     assert.equal(result.outcome, 'gas_only', JSON.stringify(result))
@@ -65,11 +64,10 @@ for (const extra of [
 
 test('a confirmed gas-only deposit failure does not close a filled Path 2 swap', async t => {
     const f = fixture(t)
-    const sign = f.adapter.signAndExecute
-    f.adapter.signAndExecute = async bytes => {
+    wrapMock(f.adapter, 'signAndExecute', sign => async bytes => {
         const e = await sign(bytes)
         return e.digest === 'transfer' ? { ...failed, digest: e.digest } : e
-    }
+    })
     const result = await executePath2(second, f.deps)
     assert.equal(result.state, 'deposit_transfer_failed')
     assert.equal(result.reference, 'transfer')

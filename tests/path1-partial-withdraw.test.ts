@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture, first } from './closedLoopFixture.ts'
@@ -9,18 +10,16 @@ test('Path 1 partial fill below the withdrawal minimum is recorded, sold back, a
     const f = fixture(t, 20_000_000_000n)
     f.deps.publicClients.fetchKucoinOrderbook = async (symbol?: string) => symbol === 'SUI-USDT'
         ? { asks: [[2.01, 100000]], bids: [[2, 100000]] } : { asks: [[0.01, 100000]], bids: [[0.009, 100000]] }
-    const currency = f.deps.publicClients.fetchKucoinCurrencySui
-    f.deps.publicClients.fetchKucoinCurrencySui = async (symbol: string) => ({
+    wrapMock(f.deps.publicClients, 'fetchKucoinCurrencySui', currency => async (symbol: string) => ({
         ...await currency(symbol),
         ...(symbol === 'CETUS' ? { withdrawalMinFee: '23', withdrawalMinSize: '46', precision: 8, withdrawPrecision: 8 } : {}),
-    })
+    }))
     f.kucoin.placeOrder = async x => {
         f.events.push(x.side)
         f.orders.set(x.clientOid, x)
         return { orderId: x.clientOid }
     }
-    const read = f.kucoin.getOrder
-    f.kucoin.getOrder = async id => {
+    wrapMock(f.kucoin, 'getOrder', read => async id => {
         const order = f.orders.get(id)
         if (order?.side === 'buy' && order.symbol === 'CETUS-USDT') return {
             ...order, id, isActive: false, dealSize: '30.8929', dealFunds: '0.476', fee: '0', feeCurrency: 'USDT',
@@ -29,7 +28,7 @@ test('Path 1 partial fill below the withdrawal minimum is recorded, sold back, a
             ...order, id, isActive: false, dealSize: order.size!, dealFunds: '0.47593', fee: '0', feeCurrency: 'USDT',
         }
         return read(id)
-    }
+    })
     const result = await executePath1({ ...first, usd: 2.5, returnSuiToCex: true }, {
         
         ...f.deps, testPolicy: { enabled: true, owner: f.deps.testPolicy.owner, reserve: 500_000_000n },
@@ -49,11 +48,10 @@ test('Path 1 partial fill below the withdrawal minimum is recorded, sold back, a
 
 test('Path 1 skips the buy when the expected fill cannot cover the withdrawal minimum', async t => {
     const f = fixture(t, 20_000_000_000n)
-    const currency = f.deps.publicClients.fetchKucoinCurrencySui
-    f.deps.publicClients.fetchKucoinCurrencySui = async (symbol: string) => ({
+    wrapMock(f.deps.publicClients, 'fetchKucoinCurrencySui', currency => async (symbol: string) => ({
         ...await currency(symbol),
         ...(symbol === 'CETUS' ? { withdrawalMinFee: '23', withdrawalMinSize: '46' } : {}),
-    })
+    }))
     f.deps.publicClients.fetchKucoinOrderbook = async (symbol?: string) => symbol === 'SUI-USDT'
         ? { asks: [[2.01, 100000]], bids: [[2, 100000]] } : { asks: [[0.04, 80], [0.2, 100000]], bids: [[0.039, 100000]] }
     await assert.rejects(executePath1({ ...first, usd: 2.5, returnSuiToCex: true }, f.deps), /withdrawal_min/)
@@ -61,8 +59,7 @@ test('Path 1 skips the buy when the expected fill cannot cover the withdrawal mi
 })
 
 test('empty thrown errors are named at the source', async () => {
-    assert.throws(() => raw('bad', 8), /invalid_decimal/)
-    assert.throws(() => raw('1.123', 2), /decimal_precision_exceeded/)
+    for (const [case0, case1, case2] of [['bad', 8, /invalid_decimal/], ['1.123', 2, /decimal_precision_exceeded/]] as const) assert.throws(() => raw(case0, case1), case2)
 })
 
 test('expected buy size ignores asks above the IOC limit', async () => {

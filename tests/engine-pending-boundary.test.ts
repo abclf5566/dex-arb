@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -181,12 +182,11 @@ test('Path 2 simulation failure aborts before signing and caps the redacted reas
 for (const failure of ['lock', 'gas']) {
     test('Path 2 aborts on final ' + failure + ' check after simulation', async t => {
         const { deps, sui, events, loseLock, assertAborted } = fixture(t, 2);
-        const simulate = sui.simulateTransaction;
-        sui.simulateTransaction = async bytes => {
+        wrapMock(sui, 'simulateTransaction', simulate => async bytes => {
             const result = await simulate(bytes);
             if (failure === 'lock') loseLock();
             return result;
-        };
+        });
         if (failure === 'gas') deps.balance = async () => events.includes('simulate') ? 0n : 100000000000n;
         assertAborted(await exec.executePath2(request, deps));
         assert.deepEqual(events, ['simulate']);
@@ -209,11 +209,10 @@ test('Path 2 aborts without signing if the lock is lost during the final gas rea
 for (const failure of ['signAndExecute', 'verifyEffects']) {
     test('Path 2 requires reconciliation on ' + failure + ' failure after submission starts', async t => {
         const { deps, sui, states, assertManual } = fixture(t, 2);
-        const sign = sui.signAndExecute;
-        sui.signAndExecute = async bytes => {
+        wrapMock(sui, 'signAndExecute', sign => async bytes => {
             if (failure === 'signAndExecute') throw Error('submission failed');
             return { ...await sign(bytes), success: false };
-        };
+        });
         assertManual(await exec.executePath2(request, deps));
         assert.deepEqual(states(), ['planned', 'sui_swap_submitted', 'manual_reconcile_required']);
     });
@@ -277,12 +276,11 @@ test('Path 2 settles after two transient getOrder misses', async t => {
     const { deps, kucoin, order, events } = fixture(t, 2);
     deps.timeoutMs = 2000;
     const ids: string[] = [];
-    const getOrder = kucoin.getOrder;
-    kucoin.getOrder = async id => {
+    wrapMock(kucoin, 'getOrder', getOrder => async id => {
         ids.push(id);
         if (ids.length <= 2) return missingOrder();
         return getOrder(id);
-    };
+    });
     assert.equal((await exec.executePath2(request, deps)).state, 'settled');
     assert.deepEqual(ids.slice(0, 3), [order.id, order.id, order.id]);
     assert.deepEqual(events, ['simulate', 'simulate', 'swap', 'simulate', 'simulate', 'transfer', 'transferFunds', 'sell', 'buy', 'buy-sui', 'xfer-sui', 'transferFunds', 'withdraw', 'withdraw-sui']);

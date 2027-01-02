@@ -8,17 +8,13 @@ const market = {symbol:'DEEP-USDT', decimals:2, lot:5n, minSize:10n, minFunds:3}
 
 test('exit trigger is current bid vs whole remaining VWAP, strictly greater than 2%', () => {
     const size = (p:number) => nextSell(validBids([[p,5],[100,5]]), 1000n, market, 3)
-    assert.equal(size(96), 1000n)
-    assert.equal(size(95.99), 500n)
-    assert.equal(nextSell([[1,100]], 1000n, market, 3), 1000n)
-    assert.equal(nextSell([[100,0.01]], 1000n, market, 3), 330n)
-    assert.equal(nextSell([[100,0.01]], 1000n, market, 1), 1000n)
+    for (const [case0, case1] of [[96, 1000n], [95.99, 500n]] as const) assert.equal(size(case0), case1)
+    for (const [case0, case1, case2, case3] of [[1, 100, 3, 1000n], [100, 0.01, 3, 330n], [100, 0.01, 1, 1000n]] as const) assert.equal(nextSell([[case0,case1]], 1000n, market, case2), case3)
     assert.throws(() => validBids([[' ',10],[1,0],['1x',1]]), /unwind_book_empty/)
 })
 
 test('enforce lot and minimums on both sides of a split or sell the unsplittable balance once', () => {
-    assert.equal(nextSell([[1,9.9]], 1000n, market, 3), 690n)
-    assert.equal(nextSell([[1,1]], 500n, market, 3), 500n)
+    for (const [case0, case1, case2] of [[9.9, 1000n, 690n], [1, 500n, 500n]] as const) assert.equal(nextSell([[1,case0]], case1, market, 3), case2)
     assert.equal(nextSell([[10,8]], 1000n, {...market, minSize:303n}, 3), 695n)
 })
 

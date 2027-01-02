@@ -29,8 +29,7 @@ for (const venue of ['gate','kucoin'] as const) {
         const next = {...sell, size:'4', clientOid: gate ? 't-'+'b'.repeat(28) : 'trade-sell3'}
         await Promise.all([submitSpot(api,sell,steps),submitSpot(api,next,{...steps,baseIncrement:'1'})])
         for (const order of [buy,entry]) await submitSpot(api,order,steps)
-        await assert.rejects(submitSpot(api,{...sell,size:'5.11'},steps), /spot_precision_changed/)
-        await assert.rejects(submitSpot(api,{...sell,size:'9007199254740993'},steps), /spot_precision_changed/)
+        for (const caseValue of ['5.11', '9007199254740993'] as const) await assert.rejects(submitSpot(api,{...sell,size:caseValue},steps), /spot_precision_changed/)
         await assert.rejects(submitSpot(api,sell,{...steps,baseIncrement:'1'}), /spot_precision_changed/)
         const common = {currency_pair:'SUI_USDT',account:'spot',time_in_force:'ioc',text:clientOid}
         assert.deepEqual(requests,gate ? [

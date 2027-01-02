@@ -201,9 +201,7 @@ test('latency report aggregates execution waits and selected blocks separately f
     tick.selectedBlocked('A', 1, 'busy')
     tick.requote('B', 2, 'trade1', 10, null, 'blocked')
     tick.requote('C', 1, 'trade2', 20, 21, null)
-    tick.emit('latency_tick', { durationMs: 5, timedOut: true })
-    tick.emit('latency_tick', { durationMs: 30000, timedOut: false })
-    tick.emit('latency_tick', { durationMs: 40000, timedOut: false })
+    for (const [case0, case1] of [[5, true], [30000, false], [40000, false]] as const) tick.emit('latency_tick', { durationMs: case0, timedOut: case1 })
     const args = ['scripts/latency-report.ts', '--since', timestamp, '--until', '2027-01-01T00:00:01Z', '--json']
     const argv = process.argv
     const stdin = Object.getOwnPropertyDescriptor(process, 'stdin')!
@@ -219,11 +217,10 @@ test('latency report aggregates execution waits and selected blocks separately f
     const { overall, venues } = JSON.parse(output)
     assert.deepEqual(venues.venue, overall)
     assert.deepEqual(overall.execQueueWaitMs, { p50: 50, p90: 90, p99: 99 })
-    assert.equal(overall.execQueueCount, 101)
-    assert.equal(overall.selectedBlocked, 1)
-    assert.equal(overall.blocked, 1)
-    assert.equal(overall.passed, 1)
-    assert.equal(overall.blockedShare, 2 / 3)
-    assert.equal(overall.timedOutShare, 1 / 3)
-    assert.equal(overall.atLeast30sShare, 2 / 3)
+    assert.deepEqual([
+        overall.execQueueCount, overall.selectedBlocked, overall.blocked, overall.passed, overall.blockedShare, overall.timedOutShare, overall.atLeast30sShare
+    ],
+    [
+        101, 1, 1, 1, 2 / 3, 1 / 3, 2 / 3
+    ])
 })

@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { existsSync, writeFileSync } from 'node:fs'
@@ -18,8 +19,7 @@ test('order notional and SUI withdrawal at best ask raise both legs and the tota
 test('target withdrawal raises path one and never reduces an existing request', async t => {
     const f = fixture(t)
     const api = f.deps.publicClients
-    const network = api.fetchKucoinCurrencySui
-    api.fetchKucoinCurrencySui = async c => ({ ...await network(c), withdrawalMinSize: c === 'CETUS' ? '2.3' : '0.01' })
+    wrapMock(api, 'fetchKucoinCurrencySui', network => async c => ({ ...await network(c), withdrawalMinSize: c === 'CETUS' ? '2.3' : '0.01' }))
     for (const usd of [2, 2.5]) {
         const run = await runClosedLoopTest([...f.args, '--mode', 'path1', '--usd', String(usd)], f.deps)
         assert.equal(run.results[0].usd, Math.max(usd, 2.3))
@@ -29,8 +29,7 @@ test('target withdrawal raises path one and never reduces an existing request', 
 test('second leg above cap aborts before either dispatch', async t => {
     const f = fixture(t)
     const api = f.deps.publicClients
-    const market = api.fetchKucoinSymbol
-    api.fetchKucoinSymbol = async s => ({ ...await market(s), minFunds: s === 'DEEP-USDT' ? '2.51' : '1' })
+    wrapMock(api, 'fetchKucoinSymbol', market => async s => ({ ...await market(s), minFunds: s === 'DEEP-USDT' ? '2.51' : '1' }))
     await assert.rejects(runClosedLoopTest(f.args, f.deps), /venue_minimum_exceeds_closed_loop_cap/)
     assert.equal(existsSync(f.ledgerPath), false)
 })
@@ -43,8 +42,7 @@ test('a higher venue minimum cannot resize a resumed trade', async t => {
     writeFileSync(f.ledgerPath, ['planned', 'sui_swap_submitted', 'sui_swap_confirmed', 'sui_deposit_submitted']
         .map(state => JSON.stringify({ ...base, state, reference: 'transfer' }) + '\n').join(''))
     const api = f.deps.publicClients
-    const market = api.fetchKucoinSymbol
-    api.fetchKucoinSymbol = async s => ({ ...await market(s), minFunds: '8' })
+    wrapMock(api, 'fetchKucoinSymbol', market => async s => ({ ...await market(s), minFunds: '8' }))
     const run = await runClosedLoopTest([...f.args, '--mode', 'path2', '--execute', '--resume-trade-id', tradeId], {
         ...f.deps, readTx: async () => { throw Error('fixture_receipt_unavailable') }
     })

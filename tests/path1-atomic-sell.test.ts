@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
@@ -18,16 +19,14 @@ test('atomic CETUS settles recovered USDT, leaving only the credited sub-lot in 
     const { deps, kucoin, adapter, orders, ledgerPath, events } = closedLoop(t)
     const build = t.mock.method(adapter, 'build')
     const transfer = t.mock.method(kucoin, 'innerTransfer')
-    const accounts = kucoin.getAccounts
-    kucoin.getAccounts = async currency => {
+    wrapMock(kucoin, 'getAccounts', accounts => async currency => {
         if (events.includes('sell')) {
             if (currency === 'USDT') return [{ currency, type: 'trade', available: '10.196' }]
             if (currency === 'SUI') return [{ currency, type: 'main', available: '0.05695044' }]
         }
         return accounts(currency)
-    }
-    const balance = deps.balance
-    deps.balance = async (owner, coin) => events.includes('p1') ? (coin === sui ? 9_999_999_999n : 0n) : balance(owner, coin)
+    })
+    wrapMock(deps, 'balance', balance => async (owner, coin) => events.includes('p1') ? (coin === sui ? 9_999_999_999n : 0n) : balance(owner, coin))
     const result = await executePath1(atomic, deps)
     assert.equal(result.state, 'settled', result.detail)
     assert.ok(Math.abs((result.realizedUsd ?? 0) - (0.196 - 4e-9 + 0.05695044 * 2)) < 1e-9)
@@ -136,13 +135,11 @@ for (const [credit, size] of [['0.09', '0.1'], ['0.15', '0.2']]) {
     test('partial buy scales swap minimum but credited ' + credit + ' SUI cannot meet sell minimum ' + size, async t => {
         const { deps, kucoin, events, ledgerPath } = fixture(t, BigInt(Number(credit) * 1e9), credit, 0.7)
         const api = deps.publicClients
-        const symbol = api.fetchKucoinSymbol
-        api.fetchKucoinSymbol = async s => s === 'SUI-USDT' ? { ...suiMarket, baseMinSize: size } : symbol(s)
+        wrapMock(api, 'fetchKucoinSymbol', symbol => async s => s === 'SUI-USDT' ? { ...suiMarket, baseMinSize: size } : symbol(s))
         // The fresh post-withdrawal route is quoted for the actual receipt, so scale the fixture quote with its input.
         api.fetchAftermathQuote = (async (...args: [string, string, bigint]) =>
             ({ coinOutRaw: 3_056_950_444n * args[2] / 1_998_000_000n, protocols: ['Cetus'] })) as typeof api.fetchAftermathQuote
-        const getOrder = kucoin.getOrder
-        kucoin.getOrder = async id => ({ ...await getOrder(id), dealSize: '0.05', dealFunds: '0.05' })
+        wrapMock(kucoin, 'getOrder', getOrder => async id => ({ ...await getOrder(id), dealSize: '0.05', dealFunds: '0.05' }))
         deps.balance = async (_, coin) => coin === sui ? 10_000_000_000n : events.includes('withdraw') ? 50_000_000n : 0n
         const result = await executePath1(atomic, deps)
         assert.equal(result.state, 'manual_reconcile_required')

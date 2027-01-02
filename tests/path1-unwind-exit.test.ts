@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { executePath1, loadRecords } from '../src/execution/corridor/index.ts'
@@ -19,15 +20,20 @@ function setup(t: TestContext, mode: Mode) {
             if (mode === 'lock-on-retry' && swaps === 2) throw Error('lock_lost')
         },
     })
-    const deposits = f.kucoin.listDeposits
-    f.kucoin.listDeposits = async c => {
+    wrapMock(f.kucoin, 'listDeposits', deposits => async c => {
         const list = await deposits(c)
         const transfer = f.intents.filter(i => i.kind === 'transfer').at(-1)
         const total = transfer?.amountRaw ?? 0n
         if (c !== 'SUI' || !total) return list
         return { items: list.items.map(x => ({ ...x, amount: (Number(total) / 1e9).toFixed(9) })) }
-    }
+    })
     return f
+}
+
+async function runUnwind(f: ReturnType<typeof setup>) {
+    let result!: Awaited<ReturnType<typeof executePath1>>
+    const logs = await slices(async () => { result = await executePath1(atomic, f.deps) })
+    return { result, logs }
 }
 
 async function slices(run: () => Promise<unknown>) {
@@ -41,15 +47,12 @@ async function slices(run: () => Promise<unknown>) {
 }
 
 test('widened DEX slippage is bounded between 300 and 500 bps', () => {
-    assert.equal(widenedDexSlippageBps(50), 300)
-    assert.equal(widenedDexSlippageBps(200), 400)
-    assert.equal(widenedDexSlippageBps(400), 500)
+    for (const [case0, case1] of [[50, 300], [200, 400], [400, 500]] as const) assert.equal(widenedDexSlippageBps(case0), case1)
 })
 
 test('Path 1 full swap quote failure retries once with a fresh quote and widened slippage, then settles', async t => {
     const f = setup(t, 'retry-once')
-    let result!: Awaited<ReturnType<typeof executePath1>>
-    const logs = await slices(async () => { result = await executePath1(atomic, f.deps) })
+    const { result, logs } = await runUnwind(f)
     assert.equal(result.state, 'settled', result.detail ?? result.reason)
     assert.equal(f.freshCalls(), 2)
     const swaps = f.intents.filter(i => i.kind === 'swap')
@@ -64,8 +67,7 @@ test('Path 1 full swap quote failure retries once with a fresh quote and widened
 
 test('Path 1 repeated full-size failure splits into slices, accumulates SUI and gas, and sends one SUI deposit', async t => {
     const f = setup(t, 'split')
-    let result!: Awaited<ReturnType<typeof executePath1>>
-    const logs = await slices(async () => { result = await executePath1(atomic, f.deps) })
+    const { result, logs } = await runUnwind(f)
     assert.equal(result.state, 'settled', result.detail ?? result.reason)
     assert.deepEqual(logs.map(l => l.outcome), ['retry', 'split', 'filled', 'filled'])
     const filled = logs.filter(l => l.outcome === 'filled')
@@ -84,8 +86,7 @@ test('Path 1 repeated full-size failure splits into slices, accumulates SUI and 
 
 test('Path 1 dead pool exhausts bounded attempts, records sold and remaining amounts, and requires reconciliation', async t => {
     const f = setup(t, 'dead')
-    let result!: Awaited<ReturnType<typeof executePath1>>
-    const logs = await slices(async () => { result = await executePath1(atomic, f.deps) })
+    const { result, logs } = await runUnwind(f)
     assert.equal(result.state, 'manual_reconcile_required')
     assert.match(result.detail ?? '', /soldRaw=0 remainingRaw=1900000000 suiReceivedRaw=0/)
     assert.ok(logs.length <= 12, String(logs.length))
@@ -107,8 +108,7 @@ test('Path 1 lock loss during the unwind retry aborts immediately without furthe
         }
         return build(i)
     }
-    let result!: Awaited<ReturnType<typeof executePath1>>
-    const logs = await slices(async () => { result = await executePath1(atomic, f.deps) })
+    const { result, logs } = await runUnwind(f)
     assert.equal(result.state, 'manual_reconcile_required')
     assert.match(String(result.detail ?? result.reason), /lock_lost/)
     assert.equal(n, 2)

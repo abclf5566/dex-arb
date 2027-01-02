@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFileSync } from 'node:fs'
@@ -29,21 +30,19 @@ function resumeFixture(t: TestContext, stop = -1) {
         ...later.slice(0, stop + 1).map(state => ({ ...base, state })),
     ]) appendFileSync(f.ledgerPath, JSON.stringify(row) + '\n')
     const transfers: string[] = []
-    const accounts = f.kucoin.getAccounts
-    f.kucoin.getAccounts = async (currency = '', type) => {
+    wrapMock(f.kucoin, 'getAccounts', accounts => async (currency = '', type) => {
         if (currency === 'SUI' || currency === 'USDT') return accounts(currency, type)
         const rows: { currency: string; type: 'main' | 'trade'; available: string }[] = [
             { currency, type: 'main', available: '0' },
             { currency, type: 'trade', available: '171.978540' },
         ]
         return type ? rows.filter(row => row.type === type) : rows
-    }
-    const move = f.kucoin.innerTransfer
-    f.kucoin.innerTransfer = async x => {
+    })
+    wrapMock(f.kucoin, 'innerTransfer', move => async x => {
         if (x.from === 'main' && x.to === 'trade') return { orderId: 'bitget-transfer-noop' }
         transfers.push(x.clientOid)
         return move(x)
-    }
+    })
     f.kucoin.listDeposits = async currency => ({ items: [{
         currency: currency!, address, status: 'SUCCESS', amount: '171.978540', walletTxId: digest,
     }] })
@@ -92,8 +91,7 @@ for (const state of later) {
         const { f, resume } = resumeFixture(t, later.indexOf(state))
         const sold = later.indexOf(state) >= later.indexOf('kucoin_sell_submitted')
         const bought = later.indexOf(state) >= later.indexOf('kucoin_sui_bought')
-        const readOrder = f.kucoin.getOrder
-        f.kucoin.getOrder = async id => {
+        wrapMock(f.kucoin, 'getOrder', readOrder => async id => {
             if (id === 'sell-1') return {
                 id, clientOid: tradeId + '-sell', symbol: 'DEEP-USDT', side: 'sell', type: 'market',
                 isActive: false, size: '171.97854', dealSize: '171.97854', dealFunds: '343.95708', fee: '0', feeCurrency: 'USDT',
@@ -103,7 +101,7 @@ for (const state of later) {
                 isActive: false, dealSize: '11.00898', dealFunds: '6.063611', fee: '0', feeCurrency: 'USDT',
             }
             return readOrder(id)
-        }
+        })
         f.kucoin.getOrderByClientOid = async (oid, symbol) => {
             if (sold && oid === tradeId + '-sell') return {
                 id: 'sell-1', clientOid: oid, symbol: symbol ?? 'DEEP-USDT', side: 'sell', type: 'market',

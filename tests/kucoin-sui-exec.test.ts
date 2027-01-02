@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import { makeNavxMarket } from './navxFixture.ts'
 import { withTempDir } from './tempDir.ts'
 import { createKucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
@@ -294,8 +295,7 @@ test('transfer verifies exact sender, gas and recipient deltas',()=>{
             ]})
         assert.equal(check().output,10n)
         assert.throws(()=>check(-9n))
-        assert.throws(()=>check(-10n,8n))
-        assert.throws(()=>check(-10n,12n))
+        for (const caseValue of [8n, 12n] as const) assert.throws(()=>check(-10n,caseValue))
         assert.throws(()=>check(-10n,10n,0n))
     }
 })
@@ -347,8 +347,7 @@ test('disabled circuit breaker still blocks inFlight and manual_reconcile_requir
         deps.config = { ...deps.config, disableCircuitBreaker: true };
         exec.appendTransition({ ...request, tradeId: 'stuck', path: 1, state, at: Date.now() }, ledgerPath);
         await assert.rejects(exec.executePath1({ ...request, tradeId: 'fresh1' }, deps), state==='manual_reconcile_required'?/manual_reconcile_required/:/duplicate_or_inflight/);
-        assert.ok(!events.includes('swap'));
-        assert.ok(!events.includes('withdraw'));
+        for (const caseValue of ['swap', 'withdraw'] as const) assert.ok(!events.includes(caseValue));
     }
 
     const rows: exec.LedgerRecord[] = [{ ...request, path: 1, state: 'settled', at: Date.now(), realizedUsd: -5 }];
@@ -418,9 +417,8 @@ for(const first of [true,false]){
             const balance=deps.balance!
             deps.balance=async(a,t)=>t===SUI_TOKEN.coinType?100000000000n:balance(a,t)
             withSuiSell(deps)
-            const read=k.getAccounts
-            k.getAccounts=async c=>c==='USDT'&&events.includes('sell')?
-                [{currency:c,type:'trade',available:'102.058'}]:read(c)
+            wrapMock(k, 'getAccounts', read => async c=>c==='USDT'&&events.includes('sell')?
+                [{currency:c,type:'trade',available:'102.058'}]:read(c))
             k.listDeposits=async()=>{
                 events.push('credit')
                 return {items:[{walletTxId:'digest:1',currency:'SUI',status:'SUCCESS',address:remote,amount:'11'}]}
@@ -570,7 +568,7 @@ for (const [path, run] of [[1, exec.executePath1], [2, exec.executePath2]] as co
     test('Path ' + path + ' read-only preflight balance failure aborts without fake loss', async () => {
         const { deps, events, ledgerPath } = fixture(path === 1)
         const healthy = deps.balance
-        deps.balance = async () => { throw Error('balance unavailable (status=200, code=GRAPHQL_VALIDATION_FAILED)') }
+    deps.balance = async () => { throw Error('balance unavailable (status=200, code=GRAPHQL_VALIDATION_FAILED)') }
         const result = await run({ ...request, tradeId: 'preflight' + path }, deps)
         assert.equal(result.state, 'aborted')
         assert.equal(result.reason, 'balance unavailable (status=200, code=GRAPHQL_VALIDATION_FAILED)')
@@ -591,9 +589,7 @@ test('failure after a side effect starts still requires reconciliation and recor
     deps.kucoin!.placeOrder = async () => { throw Error('order rejected') }
     assert.ok(!existsSync(ledgerPath + '.accounting.json'))
     const result = await exec.executePath1(request, deps)
-    assert.equal(result.state, 'manual_reconcile_required')
-    assert.equal(result.realizedUsd, undefined)
-    assert.equal(result.outcome, 'manual')
+    assert.deepEqual({ state: result.state, realizedUsd: result.realizedUsd, outcome: result.outcome }, { state: 'manual_reconcile_required', realizedUsd: undefined, outcome: 'manual' })
     await assert.rejects(exec.executePath2({ ...request, tradeId: 'next' }, deps), /manual_reconcile_required/)
 })
 

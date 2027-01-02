@@ -137,9 +137,7 @@ test('TURBOS Gate unwind settles as retain_native using the recorded order ID', 
     w.txs[UNWIND_TX] = tx('SUCCESS', [venue, SUI, 176_572_836n], [owner, SUI, 26_462_254_817n], [owner, TURBOS, -922_493_818_000_000n])
     const r = await run({}, true)
     assert.equal(r.status, 'written', JSON.stringify(r))
-    assert.equal(r.record.state, 'settled')
-    assert.equal(r.record.disposition, 'retain_native')
-    assert.equal(r.record.suiDeltaRaw, '26462254817')
+    assert.deepEqual({ state: r.record.state, disposition: r.record.disposition, suiDeltaRaw: r.record.suiDeltaRaw }, { state: 'settled', disposition: 'retain_native', suiDeltaRaw: '26462254817' })
     assert.ok(Math.abs(r.record.realizedUsd! - (26.462254817 * 0.55 - 14.45)) < 1e-9)
 })
 

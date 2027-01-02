@@ -40,9 +40,7 @@ function fixture(): DashboardInput {
 }
 test('dashboard aggregates ledger snapshot capital, operations, 14-day series and recent trades', () => {
     const s = buildDashboardStatus(fixture())
-    assert.equal(s.schemaVersion, 1)
-    assert.equal(s.generatedAtTaipei, '2026-12-27 12:00:00 UTC+8')
-    assert.equal(s.commit, 'abc1234')
+    assert.deepEqual({ schemaVersion: s.schemaVersion, generatedAtTaipei: s.generatedAtTaipei, commit: s.commit }, { schemaVersion: 1, generatedAtTaipei: '2026-12-27 12:00:00 UTC+8', commit: 'abc1234' })
     assert.deepEqual(s.service, { unit: 'dex-arb-watch.service', active: 'active', subState: 'running', uptimeSec: 3600, rssMb: 120.5 })
     assert.equal(s.capital.balanceSource, 'ledger')
     assert.deepEqual(s.capital.venues, { kucoin: { usdt: 120.5, sui: 2 }, gate: { usdt: 50, sui: 1 } })
@@ -51,20 +49,16 @@ test('dashboard aggregates ledger snapshot capital, operations, 14-day series an
     assert.equal(s.capital.suiPriceUsd, null)
     assert.equal(s.capital.totalUsd, null)
     const o = s.operations
-    assert.equal(o.manualReconcileRequired, true)
-    assert.equal(o.inFlightCount, 1)
-    assert.equal(o.settledCount, 3)
-    assert.equal(o.failedCount, 1)
-    assert.equal(o.abortedCount, 1)
-    assert.equal(o.totalRealizedUsd, 0.4)
-    assert.equal(o.dailyPnlUsd, 0.5)
-    assert.equal(o.winRatePct, 66.67)
-    assert.equal(o.avgRealizedBps, 13.33)
+    assert.deepEqual([
+        o.manualReconcileRequired, o.inFlightCount, o.settledCount, o.failedCount, o.abortedCount, o.totalRealizedUsd, o.dailyPnlUsd, o.winRatePct, o.avgRealizedBps
+    ],
+    [
+        true, 1, 3, 1, 1, 0.4, 0.5, 66.67, 13.33
+    ])
     assert.deepEqual(o.corridors.map(c => [c.corridorId, c.manualReconcileRequired, c.inFlightCount, c.settledCount]),
         [['kucoin-sui', false, 0, 3], ['gate-sui', true, 1, 0]])
     assert.equal(s.dailySeries.length, 14)
-    assert.equal(s.dailySeries[13].date, '2026-12-27')
-    assert.equal(s.dailySeries[0].date, '2026-12-14')
+    for (const [case0, case1] of [[13, '2026-12-27'], [0, '2026-12-14']] as const) assert.equal(s.dailySeries[case0].date, case1)
     assert.deepEqual(s.dailySeries[13], { date: '2026-12-27', trades: 4, settled: 1, realizedUsd: 0.5, volumeUsd: 40 })
     assert.deepEqual(s.dailySeries[12], { date: '2026-12-26', trades: 1, settled: 1, realizedUsd: -0.2, volumeUsd: 10 })
     assert.equal(s.dailySeries.reduce((n, d) => n + d.trades, 0), 5)
@@ -95,8 +89,7 @@ test('dashboard prefers live balances and caps recent trades at 50 newest first'
     const many = Array.from({ length: 60 }, (_, i) => row({ tradeId: 'm' + i, realizedUsd: 0, at: NOW - i * 60000 }))
     const capped = buildDashboardStatus({ now: NOW, ledgers: [{ corridorId: 'kucoin-sui', rows: many }] })
     assert.equal(capped.recentTrades.length, 50)
-    assert.equal(capped.recentTrades[0].tradeId, 'm0')
-    assert.equal(capped.recentTrades[49].tradeId, 'm49')
+    for (const [case0, case1] of [[0, 'm0'], [49, 'm49']] as const) assert.equal(capped.recentTrades[case0].tradeId, case1)
     assert.equal(capped.operations.manualReconcileRequired, false)
 })
 test('assertNoSecrets blocks secret values and patterns but allows public addresses and digests', () => {
@@ -162,8 +155,7 @@ test('export CLI refuses to write when the ledger reason leaks an environment se
 })
 test('dashboard page is static, dependency free and renders untrusted text safely', () => {
     const html = readFileSync(resolve('dashboard/index.html'), 'utf8')
-    assert.doesNotMatch(html, /<script[^>]+src=|<link[^>]+stylesheet|https?:\/\/[^"']*cdn/i)
-    assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|document\.write/)
+    for (const caseValue of [/<script[^>]+src=|<link[^>]+stylesheet|https?:\/\/[^"']*cdn/i, /innerHTML|insertAdjacentHTML|document\.write/] as const) assert.doesNotMatch(html, caseValue)
     assert.match(html, /fetch\('\.\/status\.json', \{ cache: 'no-cache' \}/)
 })
 test('export CLI runs through a symlinked release path such as /opt/dex-arb/current', t => {

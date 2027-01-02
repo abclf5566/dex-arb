@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import { withTempDir } from './tempDir.ts'
 import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { withSuiLoop } from './suiLoopFixture.ts'
@@ -115,8 +116,7 @@ export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1',
         }
     } satisfies Dependencies & { discoverTargets: () => Promise<typeof cetus[]> }
     withSuiLoop(deps, events, { keepSuiSymbol: true, sharedSuiAccounts: true })
-    const readOrder = kucoin.getOrder
-    kucoin.getOrder = async id => {
+    wrapMock(kucoin, 'getOrder', readOrder => async id => {
         const fill = await readOrder(id)
         const x = orders.get(id)
         if (x?.symbol === 'SUI-USDT' && x.side === 'buy' && fill.isActive === false && !events.includes('bought-' + id)) {
@@ -124,12 +124,11 @@ export function fixture(t: TestContext, output = 1_100_000_000n, credit = '1.1',
             boughtSui.trade += Number((x as { filled?: string }).filled ?? fill.dealSize)
         }
         return fill
-    }
-    const submit = kucoin.submitWithdrawal
-    kucoin.submitWithdrawal = async x => {
+    })
+    wrapMock(kucoin, 'submitWithdrawal', submit => async x => {
         if (x.currency === 'SUI') boughtSui.main -= Number(x.amount)
         return submit(x)
-    }
+    })
     const reconcile = () => appendTransition({
         tradeId: 'other', path: 1, symbol: 'CETUS', usd: 2, dryRun: false, at: Date.now(), state: 'manual_reconcile_required'
     }, ledgerPath)

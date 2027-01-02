@@ -17,8 +17,7 @@ test('Bybit closed-loop allows 6 USDT per leg and 12 USDT for mode both', () => 
         assert.deepEqual(parsed.legs.map(l => l.usd), [Number(usd), Number(usd)])
         assert.equal(parsed.totalUsd, 2 * Number(usd))
     }
-    assert.doesNotThrow(() => checkClosedLoopLimits(6, 12, 'bybit-sui'))
-    assert.doesNotThrow(() => checkClosedLoopLimits(6, 6, 'bybit-sui'))
+    for (const caseValue of [12, 6] as const) assert.doesNotThrow(() => checkClosedLoopLimits(6, caseValue, 'bybit-sui'))
     assert.partialDeepStrictEqual(loopPolicy('bybit-sui'), { legUsd: 6, totalUsd: 12 })
     const cap = createClosedLoopCapability({ corridorId: 'bybit-sui', tradeId: 'cl1-bybit', path: 1, symbol: 'DEEP',
         allowLossTest: false, ledgerPath: '/tmp/dex-arb-bybit-cap-test.jsonl', legUsd: 6, totalUsd: 12 })
@@ -30,13 +29,11 @@ test('Bybit closed-loop rejects legs above 6 and totals above 12', () => {
     assert.throws(() => parseClosedLoopArgs([...bybit, '--path1-usd', '6', '--path2-usd', '6.5']), /invalid_total_usd/)
     assert.throws(() => parseClosedLoopArgs([...bybit, '--path1-usd', '6.5', '--path2-usd', '5']), /invalid_leg_usd/)
     assert.throws(() => parseClosedLoopArgs([...bybit, '--mode', 'path1', '--symbol', 'DEEP', '--usd', '6.01']), /invalid_leg_usd/)
-    assert.throws(() => checkClosedLoopLimits(6, 12.01, 'bybit-sui'), /invalid_total_usd/)
-    assert.throws(() => checkClosedLoopLimits(6.01, 12, 'bybit-sui'), /invalid_leg_usd/)
+    for (const [case0, case1, case2] of [[6, 12.01, /invalid_total_usd/], [6.01, 12, /invalid_leg_usd/]] as const) assert.throws(() => checkClosedLoopLimits(case0, case1, 'bybit-sui'), case2)
 })
 
 test('KuCoin and Gate closed-loop caps are unchanged', () => {
-    assert.partialDeepStrictEqual(loopPolicy('kucoin-sui'), { legUsd: 2.5, totalUsd: 5 })
-    assert.partialDeepStrictEqual(loopPolicy('gate-sui'), { legUsd: 5, totalUsd: 5 })
+    for (const [case0, case1] of [['kucoin-sui', 2.5], ['gate-sui', 5]] as const) assert.partialDeepStrictEqual(loopPolicy(case0), { legUsd: case1, totalUsd: 5 })
     assert.throws(() => loopPolicy('unknown-sui'), /missing_loop_policy/)
     assert.equal(parseClosedLoopArgs(['--usd', '2.5']).totalUsd, 5)
     assert.throws(() => parseClosedLoopArgs(['--usd', '2.51']), /invalid_total_usd/)
@@ -44,8 +41,7 @@ test('KuCoin and Gate closed-loop caps are unchanged', () => {
     assert.throws(() => parseClosedLoopArgs(['--path1-usd', '2.5', '--path2-usd', '3']), /invalid_total_usd/)
     const gate = parseClosedLoopArgs(['--venue', 'gate', '--usd', '5'])
     assert.ok(gate.sequential && gate.totalUsd === 10)
-    assert.throws(() => parseClosedLoopArgs(['--venue', 'gate', '--usd', '5.01']))
-    assert.throws(() => parseClosedLoopArgs(['--venue', 'gate', '--usd', '6']))
+    for (const caseValue of ['5.01', '6'] as const) assert.throws(() => parseClosedLoopArgs(['--venue', 'gate', '--usd', caseValue]))
 })
 
 test('loop evidence accepts Bybit 6 USDT legs and keeps KuCoin and Gate leg caps', () => {

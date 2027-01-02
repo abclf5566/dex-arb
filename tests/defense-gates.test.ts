@@ -31,10 +31,8 @@ test('config checks nested keys, excluding only dynamic paths, comments and test
   })
   const findings = configKeys(names, root)
   assert.equal(findings.length, 2)
-  assert.match(findings.join(), /unread key unread/)
-  assert.match(findings.join(), /unread key reason/)
-  names.add('reason')
-  names.add('unread')
+  for (const caseValue of [/unread key unread/, /unread key reason/] as const) assert.match(findings.join(), caseValue)
+  for (const caseValue of ['reason', 'unread'] as const) names.add(caseValue)
   assert.deepEqual(configKeys(names, root), [])
 })
 
@@ -47,9 +45,7 @@ test('exec entry emits one redacted stderr event and keeps stdout JSON', () => {
   assert.equal(result.stderr.trim().split('\n').length, 1)
   assert.doesNotMatch(result.stderr, /opaque|private789/)
   const event = JSON.parse(result.stderr)
-  assert.equal(event.event, 'cli_invoked')
-  assert.equal(event.command, 'exec')
-  assert.equal(event.sha, 'b2eb705')
+  assert.deepEqual({ event: event.event, command: event.command, sha: event.sha }, { event: 'cli_invoked', command: 'exec', sha: 'b2eb705' })
   assert.ok(event.args.includes('--bogus'))
 })
 

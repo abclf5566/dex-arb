@@ -29,9 +29,7 @@ test('factory separates private sessions by venue, validates credentials and avo
     const env={GATE_API_KEY:'test-g',GATE_API_SECRET:'g-secret',KUCOIN_API_KEY:'test-k',KUCOIN_API_SECRET:'k-secret'}
     const g=await privateApi('gate','direct',env)
     assert.equal(g,await privateApi('gate','direct',env))
-    assert.equal(g.id,'gate')
-    assert.equal(g.apiKey,env.GATE_API_KEY)
-    assert.equal(g.socksProxy,undefined)
+    assert.deepEqual({ id: g.id, apiKey: g.apiKey, socksProxy: g.socksProxy }, { id: 'gate', apiKey: env.GATE_API_KEY, socksProxy: undefined })
     assert.equal((await publicClient('gate')).apiKey,undefined)
     await assert.rejects(privateApi('kucoin','direct',env),/kucoin_credentials_missing/)
     await assert.rejects(privateApi('gate','direct',{...env,GATE_API_KEY:'other'}),/gate_restart_required/)

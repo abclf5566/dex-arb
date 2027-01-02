@@ -28,8 +28,7 @@ test('trade status follows each path and hides internal progress states', () => 
             assert.equal(tradeStatus(i + 1, state), '進行中（第 ' + (j + 1) + ' 步）')
         }
     }))
-    assert.equal(tradeStatus(1, 'unknown'), '進行中')
-    assert.equal(tradeStatus(2, 'manual_reconcile_required'), '需人工對帳')
+    for (const [case0, case1, case2] of [[1, 'unknown', '進行中'], [2, 'manual_reconcile_required', '需人工對帳']] as const) assert.equal(tradeStatus(case0, case1), case2)
     for (const state of ['settled', 'aborted', 'failed']) assert.equal(tradeStatus(1, state), state)
     assert.match(html, /stateBadge\(t.path, t.state\)/)
 })
@@ -37,8 +36,7 @@ test('trade status follows each path and hides internal progress states', () => 
 test('age rounds down and turns red strictly after ten minutes, including Taipei fallback', () => {
     const generatedAt = Date.UTC(2026, 11, 27, 4)
     const age = (ms: number) => dataAge({ generatedAt }, generatedAt + ms)
-    assert.deepEqual(age(59999), { text: '資料時間：0 分鐘前', stale: false })
-    assert.deepEqual(age(600000), { text: '資料時間：10 分鐘前', stale: false })
+    for (const [case0, case1] of [[59999, '資料時間：0 分鐘前'], [600000, '資料時間：10 分鐘前']] as const) assert.deepEqual(age(case0), { text: case1, stale: false })
     assert.deepEqual(age(600001), { text: '資料時間：10 分鐘前', stale: true })
     assert.deepEqual(dataAge({ generatedAtTaipei: '2026-12-27 12:00:00 UTC+8' }, generatedAt + 600001), age(600001))
 })

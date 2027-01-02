@@ -23,9 +23,7 @@ async function setup(t: TestContext, suiAsk = 1.85) {
 test('loss-test P2 keeps the full DEX slippage budget below the quoted lot boundary', async t => {
     const api = await setup(t)
     const plan = await verify(2, { ...request, returnSuiToCex: true }, config, [], api, true)
-    assert.equal(plan.lot, lot)
-    assert.equal(plan.sellableRaw, 10_000_000_000n)
-    assert.equal(plan.dexSlippageBps, config.maxSlippageBps)
+    assert.deepEqual({ lot: plan.lot, sellableRaw: plan.sellableRaw, dexSlippageBps: plan.dexSlippageBps }, { lot: lot, sellableRaw: 10_000_000_000n, dexSlippageBps: config.maxSlippageBps })
     const floor = quoted * BigInt(10000 - plan.dexSlippageBps) / 10000n
     assert.ok(floor < plan.sellableRaw)
     assert.equal(plan.requiredOutputRaw, lot)

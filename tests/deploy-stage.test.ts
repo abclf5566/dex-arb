@@ -36,11 +36,8 @@ test('another corridor’s deferred scans cannot satisfy a silent Gate', () => {
 })
 
 test('rollout receipt stage is read from the stage field and anything unreadable is none', () => {
-    assert.deepEqual(receiptStage(receipt('loop')), { stage: 'loop', readable: true })
-    assert.deepEqual(receiptStage(receipt('contract')), { stage: 'contract', readable: true })
-    assert.deepEqual(receiptStage(undefined), { stage: 'none', readable: false })
-    assert.deepEqual(receiptStage('{bad'), { stage: 'none', readable: false })
-    assert.deepEqual(receiptStage('{"stage":"done"}'), { stage: 'none', readable: false })
+    for (const caseValue of ['loop', 'contract'] as const) assert.deepEqual(receiptStage(receipt(caseValue)), { stage: caseValue, readable: true })
+    for (const caseValue of [undefined, '{bad', '{"stage":"done"}'] as const) assert.deepEqual(receiptStage(caseValue), { stage: 'none', readable: false })
     assert.deepEqual([...BASELINE_LOOP_CORRIDORS].sort(), ['bybit-sui', 'gate-sui', 'kucoin-sui'])
 })
 

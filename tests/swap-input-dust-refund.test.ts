@@ -62,14 +62,19 @@ test('transfer still requires the exact input amount', () => {
         assert.throws(() => verifyEffects(intent, make(spentIn)), /invalid effects/)
 })
 
-test('Path 2 uses the signed SUI spend after refund in the swap record and settlement', async t => {
+function refundFixture(t: import('node:test').TestContext, digest: string) {
     const f = fixture(t)
     const sign = f.adapter.signAndExecute
     f.adapter.signAndExecute = async bytes => {
         const e = await sign(bytes)
-        if (e.digest === 'p2') e.balanceChanges[0].amount += dust
+        if (e.digest === digest) e.balanceChanges[0].amount += dust
         return e
     }
+    return f
+}
+
+test('Path 2 uses the signed SUI spend after refund in the swap record and settlement', async t => {
+    const f = refundFixture(t, 'p2')
     const result = await executePath2(second, f.deps)
     assert.equal(result.state, 'settled', result.detail)
     const rows = loadRecords(f.ledgerPath)
@@ -82,13 +87,7 @@ test('Path 2 uses the signed SUI spend after refund in the swap record and settl
 })
 
 test('Path 1 books the signed token debit after refund without a second receipt lookup', async t => {
-    const f = fixture(t)
-    const sign = f.adapter.signAndExecute
-    f.adapter.signAndExecute = async bytes => {
-        const e = await sign(bytes)
-        if (e.digest === 'p1') e.balanceChanges[0].amount += dust
-        return e
-    }
+    const f = refundFixture(t, 'p1')
     const result = await executePath1(first, f.deps)
     assert.equal(result.state, 'settled', result.detail)
     assert.equal(result.knownMovements?.soldRaw, String(1_900_000_000n - dust))

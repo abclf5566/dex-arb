@@ -58,16 +58,13 @@ test('documentation and roadmap must be present and current', t => {
   const { root, put } = fixture(t)
   assert.equal(docsAndRoadmapSync(root), false)
   for (const doc of ['AGENTS.md', 'docs/adding-a-cex.md', 'docs/execution-lifecycle.md', 'docs/incident-playbook.md', 'docs/deploy.md']) put(doc, 'guide')
-  put('docs/REVIEW_CHECKLIST.md', 'review')
-  put('config/roadmap.json', '{}')
-  put('README.md', 'current')
+  for (const [case0, case1] of [['docs/REVIEW_CHECKLIST.md', 'review'], ['config/roadmap.json', '{}'], ['README.md', 'current']] as const) put(case0, case1)
   assert.ok(docsAndRoadmapSync(root))
   for (const bad of ['old.MJS', 'Dry-run  Only']) {
     put('README.md', bad)
     assert.equal(docsAndRoadmapSync(root), false)
   }
-  put('README.md', 'current')
-  put('docs/execution-lifecycle.md', '  ')
+  for (const [case0, case1] of [['README.md', 'current'], ['docs/execution-lifecycle.md', '  ']] as const) put(case0, case1)
   assert.equal(docsAndRoadmapSync(root), false)
   put('docs/execution-lifecycle.md', 'guide')
   for (const bad of ['{', 'null', '[]']) {
@@ -149,8 +146,7 @@ test('source requires roadmap and deploy scripts accept deploy docs or roadmap',
 
 test('source plus related documentation still requires roadmap', t => {
   const { root, put } = syncedRepo(t)
-  put('src/cex/a.ts', 'changed')
-  put('docs/adding-a-cex.md', 'changed')
+  for (const caseValue of ['src/cex/a.ts', 'docs/adding-a-cex.md'] as const) put(caseValue, 'changed')
   assert.equal(docsGate(root), false)
   put('config/roadmap.json', '{"updated":true}')
   assert.equal(docsGate(root), true)

@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { executePath1, executePath2, loadRecords } from '../src/execution/corridor/index.ts'
@@ -25,20 +26,17 @@ test('receipt parsers reproduce the real TURBOS digests', () => {
 
 test('Path 2 looks up the failed digest when signed effects lack balance changes', async t => {
     const f = fixture(t)
-    const sign = f.adapter.signAndExecute
-    f.adapter.signAndExecute = async b => {
+    wrapMock(f.adapter, 'signAndExecute', sign => async b => {
         const e = await sign(b)
         return { ...e, success: false, digest: FAILED, gasEffects: { netRaw: -1_872_851n }, balanceChanges: [] }
-    }
+    })
     const readTx = async (d: string) => {
         assert.equal(d, FAILED)
         return { status: 'FAILURE', balanceChanges: [{ owner, coinType: sui, amount: 1_872_851n }] }
     }
     const result = await executePath2({ ...second, returnSuiToCex: true }, { ...f.deps, readTx })
     assert.equal(result.state, 'aborted', JSON.stringify(result))
-    assert.equal(result.reason, 'onchain_tx_failed_gas_only')
-    assert.equal(result.detail, 'invalid effects: tx_failed')
-    assert.equal(result.reference, FAILED)
+    assert.deepEqual({ reason: result.reason, detail: result.detail, reference: result.reference }, { reason: 'onchain_tx_failed_gas_only', detail: 'invalid effects: tx_failed', reference: FAILED })
     // Fixture SUI mid is 2 USDT: +0.001872851 SUI rebate = +0.003745702 USDT.
     assert.ok(Math.abs(result.realizedUsd! - 1_872_851 * 2 / 1e9) < 1e-12, String(result.realizedUsd))
     assert.ok(!loadRecords(f.ledgerPath).some(r => r.state === 'manual_reconcile_required'))
@@ -52,8 +50,7 @@ test('Path 2 re-simulation failure right before signing blocks the signature and
         const e = await simulate(b)
         return ++sims === 2 ? { ...e, success: false } : e
     }
-    const sign = f.adapter.signAndExecute
-    f.adapter.signAndExecute = async b => { signs++; return sign(b) }
+    wrapMock(f.adapter, 'signAndExecute', sign => async b => { signs++; return sign(b) })
     const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
     assert.equal(sims, 2)
     assert.equal(signs, 0)
@@ -72,12 +69,11 @@ test('Gate Path 1 unwind measures the swap from its own receipt after a wait tim
         return { ...e, digest: GATE_UNWIND, balanceChanges: [...e.balanceChanges,
             { owner: FEE_RECEIVER, coinType: sui, amount: e.balanceChanges.find(c => c.coinType === sui && c.amount > 0n)!.amount }] }
     }
-    const balance = f.deps.balance
-    f.deps.balance = async (a, coin) => {
+    wrapMock(f.deps, 'balance', balance => async (a, coin) => {
         const v = await balance(a, coin)
         // Concurrent trade drains the shared token balance view after the swap landed.
         return sold && coin !== sui ? 0n : v
-    }
+    })
     f.adapter.waitForTransaction = async d => { if (d === GATE_UNWIND) throw Error('wait_timeout') }
     const reads: string[] = []
     const deps = { ...f.deps, readTx: async (d: string) => {
@@ -149,12 +145,11 @@ test('Path 2 partial sells that never complete stop after the bounded resells an
 
 test('Path 1 confirmed gas-only swap failure records the cost and preserves the bought inventory', async t => {
     const f = fixture(t)
-    const sign = f.adapter.signAndExecute
-    f.adapter.signAndExecute = async b => {
+    wrapMock(f.adapter, 'signAndExecute', sign => async b => {
         const e = await sign(b)
         return { ...e, success: false, digest: FAILED, gasEffects: { netRaw: 1_000n },
             balanceChanges: [{ owner, coinType: sui, amount: -1_000n }] }
-    }
+    })
     const readTx = async () => ({ status: 'FAILURE', balanceChanges: [{ owner, coinType: sui, amount: -1_000n }] })
     const result = await executePath1(first, { ...f.deps, readTx })
     assert.equal(result.state, 'aborted', JSON.stringify(result))
@@ -169,11 +164,10 @@ test('Path 1 confirmed gas-only swap failure records the cost and preserves the 
 
 test('Path 1 gas-only deposit failure keeps the completed swap in manual reconciliation', async t => {
     const f = fixture(t, 3_056_950_444n, '3.05695044', 0.7)
-    const sign = f.adapter.signAndExecute
-    f.adapter.signAndExecute = async bytes => {
+    wrapMock(f.adapter, 'signAndExecute', sign => async bytes => {
         const e = await sign(bytes)
         return e.digest === 'transfer' ? { ...e, success: false, balanceChanges: [{ owner, coinType: sui, amount: -1n }] } : e
-    }
+    })
     const result = await executePath1({ ...first, returnSuiToCex: true }, f.deps)
     assert.equal(result.state, 'manual_reconcile_required')
     assert.equal(result.reference, 'transfer')

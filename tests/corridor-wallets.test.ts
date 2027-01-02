@@ -286,8 +286,7 @@ test('optional enabled MEXC adds its dedicated wallet without becoming required 
     }
     const read = () => exportDashboard(['--ledger-dir', root, '--out', join(root, 'status.json'), '--watch-snapshot'])
     sample('kucoin-sui', 4)
-    sample('gate-sui', 99, shared.publicAddress, now - 100)
-    sample('bybit-sui', 88, shared.publicAddress, now - 200)
+    for (const [case0, case1, case2] of [['gate-sui', 99, 100], ['bybit-sui', 88, 200]] as const) sample(case0, case1, shared.publicAddress, now - case2)
     const initial = await read()
     assert.equal(initial.watch?.complete, true)
     assert.deepEqual(initial.watch?.missing, [])

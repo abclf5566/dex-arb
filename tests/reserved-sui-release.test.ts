@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runClosedLoopTest } from '../src/cli/closedLoopTest.ts'
@@ -15,8 +16,7 @@ for (const returnSuiToCex of [true, false]) {
         let paused = false
         let releaseP2Credit!: () => void
         const p2InCredit = new Promise<void>(resolve => {
-            const origListDeposits = f.kucoin.listDeposits
-            f.kucoin.listDeposits = async (currency, start) => {
+            wrapMock(f.kucoin, 'listDeposits', origListDeposits => async (currency, start) => {
                 if (currency === 'DEEP' && !paused) {
                     paused = true
                     resolve()
@@ -27,14 +27,13 @@ for (const returnSuiToCex of [true, false]) {
                     return { items: res.items.map(item => ({ ...item, walletTxId: 'transfer' })) }
                 }
                 return res
-            }
+            })
         })
-        const origSign = f.adapter.signAndExecute
-        f.adapter.signAndExecute = async bytes => {
+        wrapMock(f.adapter, 'signAndExecute', origSign => async bytes => {
             const res = await origSign(bytes)
             if (res.digest === 'p2') p2Spent = true
             return res
-        }
+        })
         f.deps.balance = async (a, coin) => {
             const rawBal = await baseBalance(a, coin)
             if (coin !== sui) return rawBal
@@ -74,15 +73,13 @@ test('closed-loop Path 1 forces return_to_cex even when wallet SUI is below refi
     const lowBalance = 1_500_000_000n
 
     const fLive = fixture(t)
-    const liveBaseBalance = fLive.deps.balance
-    fLive.deps.balance = async (a, coin) => coin === sui ? lowBalance : liveBaseBalance(a, coin)
+    wrapMock(fLive.deps, 'balance', liveBaseBalance => async (a, coin) => coin === sui ? lowBalance : liveBaseBalance(a, coin))
     const liveResult = await executePath1({ ...first, returnSuiToCex: true }, fLive.deps)
     assert.equal(liveResult.state, 'settled', liveResult.detail)
     assert.equal(liveResult.disposition, 'retain_native')
 
     const fLoop = fixture(t)
-    const loopBaseBalance = fLoop.deps.balance
-    fLoop.deps.balance = async (a, coin) => coin === sui ? lowBalance : loopBaseBalance(a, coin)
+    wrapMock(fLoop.deps, 'balance', loopBaseBalance => async (a, coin) => coin === sui ? lowBalance : loopBaseBalance(a, coin))
     const loopRun = await runClosedLoopTest([
         ...fLoop.args, '--mode', 'path1', '--symbol', 'CETUS', '--usd', '2', '--execute'
     ], fLoop.deps)

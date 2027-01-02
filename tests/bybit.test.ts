@@ -199,8 +199,7 @@ test('missing BYBIT credentials gracefully degrades --venue=all and dashboard ex
 
     const dir = withTempDir('dex-arb-bybit-', t)
     const out = join(dir, 'status.json')
-    writeFileSync(join(dir, 'kucoin-sui-exec.jsonl'), '')
-    writeFileSync(join(dir, 'gate-sui-exec.jsonl'), '')
+    for (const caseValue of ['kucoin-sui-exec.jsonl', 'gate-sui-exec.jsonl'] as const) writeFileSync(join(dir, caseValue), '')
     const exported = await exportDashboard(['--out', out, '--ledger-dir', dir])
     assert.equal(exported.capital.venues.bybit, undefined)
     assert.ok(readFileSync(out, 'utf8').includes('"schemaVersion": 1'))
@@ -219,8 +218,7 @@ test('Bybit dry-run uses the API credentials and skips only when they are missin
     const select = (env: Record<string, string>, mode: 'live' | 'dry-run' | 'implicit') =>
         selectWatchCorridors('--venue=all', env, [profile], mode)
     assert.equal(select({}, 'dry-run').skipped[0].reason, 'bybit_credentials_missing')
-    assert.equal(select(trade, 'dry-run').profiles[0], profile)
-    assert.equal(select(trade, 'live').profiles[0], profile)
+    for (const caseValue of ['dry-run', 'live'] as const) assert.equal(select(trade, caseValue).profiles[0], profile)
     assert.equal(select(trade, 'implicit').skipped[0].reason, 'explicit_dry_run_required')
 })
 

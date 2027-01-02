@@ -34,9 +34,7 @@ function makeEffects(extra: Effects['balanceChanges'] = []): Effects {
 test('Path 1 reverse swap accepts Aftermath fee/dust in non-SUI coinIn without changing the fill', () => {
     // Exact Gate IKA Path 1 mainnet simulation balanceChanges
     const res = verifyEffects(reverseSwap, makeEffects([{ owner: feeReceiver, coinType: ika, amount: 418_714_955n }]))
-    assert.equal(res.output, suiOutRaw)
-    assert.equal(res.gas, gas)
-    assert.equal(res.spent, ikaAmountRaw)
+    assert.deepEqual({ output: res.output, gas: res.gas, spent: res.spent }, { output: suiOutRaw, gas: gas, spent: ikaAmountRaw })
 })
 
 test('swap accepts unusual signed gas and large fees while booking the exact input and output', () => {
@@ -50,9 +48,7 @@ test('swap accepts unusual signed gas and large fees while booking the exact inp
         effects.gasEffects.netRaw = netRaw
         effects.balanceChanges[1].amount = suiOutRaw - netRaw
         const result = verifyEffects(reverseSwap, effects)
-        assert.equal(result.output, suiOutRaw)
-        assert.equal(result.spent, ikaAmountRaw)
-        assert.equal(result.gas, netRaw)
+        assert.deepEqual({ output: result.output, spent: result.spent, gas: result.gas }, { output: suiOutRaw, spent: ikaAmountRaw, gas: netRaw })
     }
 })
 

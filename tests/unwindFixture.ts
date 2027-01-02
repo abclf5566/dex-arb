@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import type { TestContext } from 'node:test'
 import type { Swap } from '../src/execution/corridor/index.ts'
 import { fixture, sui } from './closedLoopFixture.ts'
@@ -41,9 +42,7 @@ export function makeUnwind(t: TestContext, { driftBps = 0, onQuote, onSwap }: {
         const out = BigInt(rt.tag.slice(6))
         return { ...e, balanceChanges: e.balanceChanges.map(c => c.coinType === sui && c.owner === i.recipient && c.amount > 0n ? { ...c, amount: out } : c) }
     }
-    const simulate = f.adapter.simulateTransaction
-    f.adapter.simulateTransaction = async b => driftOutput(await simulate(b))
-    const sign = f.adapter.signAndExecute
-    f.adapter.signAndExecute = async b => driftOutput(await sign(b))
+    wrapMock(f.adapter, 'simulateTransaction', simulate => async b => driftOutput(await simulate(b)))
+    wrapMock(f.adapter, 'signAndExecute', sign => async b => driftOutput(await sign(b)))
     return { ...f, intents, freshCalls: () => freshCalls, swaps: () => swaps }
 }

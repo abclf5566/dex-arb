@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -30,10 +31,9 @@ test('Path 2 SUI buy-back tolerates normal ask spikes and blocks only empty book
         let spiked = false
         const f = loopFixture(t, 1_100_000_000n, '1.1', 2)
         const api = f.deps.publicClients
-        const source = api.fetchKucoinOrderbook
-        api.fetchKucoinOrderbook = async (s?: string) => s === 'SUI-USDT' &&
+        wrapMock(api, 'fetchKucoinOrderbook', source => async (s?: string) => s === 'SUI-USDT' &&
             loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited')
-            ? (spiked = true, { bids: [[askAfter, 1e6]], asks: [[askAfter + 0.1, 1e6]] }) : source(s)
+            ? (spiked = true, { bids: [[askAfter, 1e6]], asks: [[askAfter + 0.1, 1e6]] }) : source(s))
         const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
         assert.ok(spiked)
         if (settles) assert.equal(result.state, 'settled', result.detail ?? result.reason)
@@ -134,14 +134,11 @@ test('HF14 Path 2 closes SUI -> TOKEN -> USDT -> SUI buy-back -> withdrawal to s
     const f = priced(t, 0.0099)
     Object.assign(f.api, withSuiReplenishMarket(f.api, { withdrawFee: '0.5' }))
     const withdrawals: Parameters<KucoinPrivateClient['submitWithdrawal']>[0][] = []
-    const submit = f.kucoin.submitWithdrawal
-    f.kucoin.submitWithdrawal = async x => { withdrawals.push(x); return submit(x) }
+    wrapMock(f.kucoin, 'submitWithdrawal', submit => async x => { withdrawals.push(x); return submit(x) })
     const transfers: Parameters<KucoinPrivateClient['innerTransfer']>[0][] = []
-    const move = f.kucoin.innerTransfer
-    f.kucoin.innerTransfer = async x => { transfers.push(x); return move(x) }
+    wrapMock(f.kucoin, 'innerTransfer', move => async x => { transfers.push(x); return move(x) })
     const placed: Placed[] = []
-    const place = f.kucoin.placeOrder
-    f.kucoin.placeOrder = async x => { placed.push(x); return place(x) }
+    wrapMock(f.kucoin, 'placeOrder', place => async x => { placed.push(x); return place(x) })
     const result = await executePath2(request, f.deps)
     assert.equal(result.state, 'settled', result.detail ?? result.reason)
     assert.deepEqual(placed.map(x => [x.symbol, x.side, x.type]), [
@@ -170,8 +167,7 @@ test('HF14 Path 2 closes SUI -> TOKEN -> USDT -> SUI buy-back -> withdrawal to s
 test('HF14 withdrawal failure after the SUI buy-back fails closed to manual reconciliation', async t => {
     const f = priced(t, 0.0099)
     Object.assign(f.api, withSuiReplenishMarket(f.api, { withdrawFee: '0.5' }))
-    const submit = f.kucoin.submitWithdrawal
-    f.kucoin.submitWithdrawal = async x => { if (x.currency === 'SUI') throw Error('withdrawal_failed'); return submit(x) }
+    wrapMock(f.kucoin, 'submitWithdrawal', submit => async x => { if (x.currency === 'SUI') throw Error('withdrawal_failed'); return submit(x) })
     const result = await executePath2(request, f.deps)
     assert.equal(result.state, 'manual_reconcile_required')
     assert.equal(result.reason, 'withdrawal_failed')
@@ -181,8 +177,7 @@ test('HF14 withdrawal failure after the SUI buy-back fails closed to manual reco
 test('HF14 SUI buy-back failure fails closed without any SUI withdrawal', async t => {
     const f = priced(t, 0.0099)
     Object.assign(f.api, withSuiReplenishMarket(f.api, { withdrawFee: '0.5' }))
-    const place = f.kucoin.placeOrder
-    f.kucoin.placeOrder = async x => { if (x.symbol === 'SUI-USDT' && x.side === 'buy') throw Error('buy_sui_failed'); return place(x) }
+    wrapMock(f.kucoin, 'placeOrder', place => async x => { if (x.symbol === 'SUI-USDT' && x.side === 'buy') throw Error('buy_sui_failed'); return place(x) })
     const result = await executePath2(request, f.deps)
     assert.equal(result.state, 'manual_reconcile_required')
     assert.ok(!f.events.includes('withdraw-sui'))

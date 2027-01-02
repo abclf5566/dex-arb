@@ -16,14 +16,12 @@ test('expired fees are discarded, parallel consumers share one refresh, failures
     assert.equal(await get('X'),'X1')
     now=5
     await assert.rejects(get('X'))
-    assert.equal(await get('X'),'X3')
-    assert.equal(await get('Y'),'Y4')
+    for (const [case0, case1] of [['X', 'X3'], ['Y', 'Y4']] as const) assert.equal(await get(case0),case1)
 })
 test('fixed fee requires explicit zero rate; preserve decimals and round bps up once',()=>{
     assert.equal(fixedFee('0.00010','0%'),'0.00010')
     for(const rate of ['0.01','1%',undefined,null,'',false]) assert.equal(fixedFee('1',rate),'')
-    assert.equal(tradeRate('0.0008','0.00030000001').takerFeeBps,4)
-    assert.equal(tradeRate('0','0.0003').takerFeeBps,3)
+    for (const [case0, case1, case2] of [['0.0008', '0.00030000001', 4], ['0', '0.0003', 3]] as const) assert.equal(tradeRate(case0,case1).takerFeeBps,case2)
     assert.throws(()=>tradeRate('0','bad'))
 })
 test('account read uses KuCoin trade-fees and verifies the requested symbol',async()=>{
@@ -76,8 +74,7 @@ test('Gate execution reads fresh account terms every time',async()=>{
         return {maker_fee:'0.001',taker_fee:calls===1?'0.001':'0.002'} as T
     }
     const api=gateMarkets(call,true)
-    assert.equal((await api.market('SUI-USDT')).takerFeeBps,10)
-    assert.equal((await api.market('SUI-USDT')).takerFeeBps,20)
+    for (const caseValue of [10, 20] as const) assert.equal((await api.market('SUI-USDT')).takerFeeBps,caseValue)
 })
 
 import {observeFees} from '../src/cex/feeManager.ts'

@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import type { KucoinPrivateClient } from '../src/cex/kucoinPrivateClient.ts'
 import { withSuiReplenishMarket } from './suiLoopFixture.ts'
 import { suiMarket, withSuiSell } from './suiSellFixture.ts'
@@ -424,18 +425,14 @@ test('P2 moves exact credit from main to trade and waits for availability', asyn
         kucoin.listDeposits = async () => ({ items: [{ currency, address, amount, status: 'SUCCESS', walletTxId: 'digest:2' }] });
         kucoin.innerTransfer = async x => { transfers.push(x); if (x.currency === 'SUI') events.push('xfer-sui'); return { orderId: 'move' }; };
         let checks = 0;
-        const get = kucoin.getAccounts;
-        kucoin.getAccounts = async asset => asset === currency
-            ? [{ currency, type: 'trade', available: transfers.length && ++checks >= 2 && credited ? '2201' : '1' }] : get(asset);
-        const place = kucoin.placeOrder;
-        kucoin.placeOrder = async x => {
+        wrapMock(kucoin, 'getAccounts', get => async asset => asset === currency
+            ? [{ currency, type: 'trade', available: transfers.length && ++checks >= 2 && credited ? '2201' : '1' }] : get(asset));
+        wrapMock(kucoin, 'placeOrder', place => async x => {
             if (x.side !== 'sell') return place(x);
             assert.equal(checks, 2);
-            assert.equal(x.size, '2200');
-            assert.equal(x.type, 'market');
-            assert.equal(x.timeInForce, undefined);
+            assert.deepEqual({ size: x.size, type: x.type, timeInForce: x.timeInForce }, { size: '2200', type: 'market', timeInForce: undefined })
             return place(x);
-        };
+        });
         const result = await exec.executePath2(request, deps);
         assert.deepEqual(transfers.filter(x => x.currency !== 'SUI'), [{ clientOid: 'boundary-p2-in-tok', currency, from: 'main', to: 'trade', amount: '2200' }]);
         if (credited) assert.equal(result.state, 'settled');
@@ -501,8 +498,7 @@ for (const source of ['prior', 'active poll']) {
             const polls = [terminal];
             if (source === 'prior') kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : ({ ...earlier, size: order.dealSize });
             else polls.unshift(earlier);
-            const loopOrder1 = kucoin.getOrder;
-            kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder1(id) : polls.shift()!;
+            wrapMock(kucoin, 'getOrder', loopOrder1 => async id => id.endsWith('-buy-sui') ? loopOrder1(id) : polls.shift()!);
             const result = await exec.executePath1(request, deps);
             assertManual(result);
             assert.equal(result.reason, 'ioc_metadata_mismatch');
@@ -551,8 +547,7 @@ for (const path of [1, 2] as const) {
             kucoin.getOrderByClientOid = async (_oid: string) => _oid.endsWith('-buy-sui') ? null : source === 'lookup' ? earlier : { ...earlier, dealSize: '1' };
             const polls: exec.Order[] = [{ ...order, size }];
             if (source === 'active') polls.unshift({ ...earlier, dealSize: '2' }, earlier);
-            const loopOrder2 = kucoin.getOrder;
-            kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder2(id) : polls.shift()!;
+            wrapMock(kucoin, 'getOrder', loopOrder2 => async id => id.endsWith('-buy-sui') ? loopOrder2(id) : polls.shift()!);
             const result = await run(request, deps);
             if (scenario === 'valid') assert.equal(result.state, 'settled');
             else {
@@ -570,8 +565,7 @@ for (const path of [1, 2] as const) {
             polls.unshift({ ...order, isActive: true, dealSize });
             return { orderId: order.id };
         };
-        const loopOrder3 = kucoin.getOrder;
-        kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder3(id) : polls.shift()!;
+        wrapMock(kucoin, 'getOrder', loopOrder3 => async id => id.endsWith('-buy-sui') ? loopOrder3(id) : polls.shift()!);
         const result = await run(request, deps);
         assertManual(result);
         assert.equal(result.reason, 'order_size_exceeded');
@@ -587,8 +581,7 @@ for (const path of [1, 2] as const) {
                 { ...active, size: order.dealSize },
                 { ...order, size: conflict ? order.dealSize : undefined }
             ];
-            const loopOrder4 = kucoin.getOrder;
-            kucoin.getOrder = async id => id.endsWith('-buy-sui') ? loopOrder4(id) : polls.shift()!;
+            wrapMock(kucoin, 'getOrder', loopOrder4 => async id => id.endsWith('-buy-sui') ? loopOrder4(id) : polls.shift()!);
             const result = await run(request, deps);
             assertManual(result);
             assert.equal(result.reason, conflict ? 'order_size_mismatch' : 'order_size_missing');
@@ -647,22 +640,19 @@ for (const path of [1, 2] as const) {
         }
     });
 
-    test('P' + path + ' requires decimal fee strings on filled orders', async t => {
-        for (const fee of [null, '', '   ', 0, false, '0x10']) {
+    for (const [field, values, reason] of [
+        ['fee', [null, '', '   ', 0, false, '0x10'], 'invalid_order_fee'],
+        ['dealFunds', ['0x10', '1e1', 10], null]
+    ] as const) test('P' + path + ' requires decimal ' + field + ' strings on filled orders', async t => {
+        for (const value of values) {
             const { deps, kucoin, order, events, assertManual } = fixture(t, path);
-            kucoin.getOrder = async () => ({ ...order, fee: fee as string });
+            kucoin.getOrder = async () => ({ ...order, [field]: value as string });
             const result = await run(request, deps);
             assertManual(result);
-            assert.equal(result.reason, 'invalid_order_fee');
-            if (path === 1) assert.deepEqual(events, ['buy']);
-        }
-    });
-
-    test('P' + path + ' requires decimal dealFunds strings on filled orders', async t => {
-        for (const dealFunds of ['0x10', '1e1', 10]) {
-            const { deps, kucoin, order, assertManual } = fixture(t, path);
-            kucoin.getOrder = async () => ({ ...order, dealFunds: dealFunds as string });
-            assertManual(await run(request, deps));
+            if (reason) {
+                assert.equal(result.reason, reason);
+                if (path === 1) assert.deepEqual(events, ['buy']);
+            }
         }
     });
 }

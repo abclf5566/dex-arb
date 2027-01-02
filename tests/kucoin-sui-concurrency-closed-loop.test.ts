@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
@@ -81,11 +82,10 @@ test('visibility barrier holds the signing mutex until the prior digest is visib
 
 test('manual reconciliation after planned blocks Path 2 even after simulation', async t => {
     const f = fixture(t)
-    const simulate = f.adapter.simulateTransaction
-    f.adapter.simulateTransaction = async bytes => {
+    wrapMock(f.adapter, 'simulateTransaction', simulate => async bytes => {
         f.reconcile()
         return simulate(bytes)
-    }
+    })
     const result = await executePath2(second, f.deps)
     assert.equal(result.state, 'aborted')
     assert.equal(result.reason, 'manual_reconcile_required')
@@ -97,12 +97,11 @@ for (const transfer of [true, false]) test('commit gate rechecks Path 1 before '
     const f = fixture(t)
     if (transfer) {
         let reads = 0
-        const accounts = f.kucoin.getAccounts
-        f.kucoin.getAccounts = async currency => {
+        wrapMock(f.kucoin, 'getAccounts', accounts => async currency => {
             if (currency !== 'USDT') return accounts(currency)
             if (++reads === 3) f.reconcile()
             return [{ currency, type: 'main', available: '10' }]
-        }
+        })
     } else f.kucoin.getOrderByClientOid = async () => { f.reconcile(); return null }
     const result = await executePath1(first, f.deps)
     assert.equal(result.state, 'aborted')
@@ -112,11 +111,10 @@ for (const transfer of [true, false]) test('commit gate rechecks Path 1 before '
 
 test('Path 2 reconciliation after USDT funding blocks a fresh Path 1 buy', async t => {
     const f = fixture(t)
-    const accounts = f.kucoin.getAccounts
-    f.kucoin.getAccounts = async currency => {
+    wrapMock(f.kucoin, 'getAccounts', accounts => async currency => {
         if (currency !== 'USDT' || f.events.includes('move-USDT')) return accounts(currency)
         return [{ currency, type: 'main', available: '10' }]
-    }
+    })
     f.kucoin.getOrderByClientOid = async () => {
         appendTransition({ ...second, path: 2, dryRun: false, at: Date.now(), state: 'manual_reconcile_required' }, f.ledgerPath)
         return null
@@ -131,8 +129,7 @@ test('Path 2 reconciliation after USDT funding blocks a fresh Path 1 buy', async
 
 test('Path 2 sale cannot satisfy the Path 1 USDT credit check', async t => {
     const f = fixture(t)
-    const accounts = f.kucoin.getAccounts
-    f.kucoin.getAccounts = async currency => {
+    wrapMock(f.kucoin, 'getAccounts', accounts => async currency => {
         if (currency !== 'USDT') return accounts(currency)
         if (f.events.includes('move-USDT')) {
             await setImmediate()
@@ -140,7 +137,7 @@ test('Path 2 sale cannot satisfy the Path 1 USDT credit check', async t => {
         }
         return [{ currency, type: 'main', available: '10' },
             { currency, type: 'trade', available: f.events.includes('sell') ? '2.2' : '0' }]
-    }
+    })
     const [a, b] = await Promise.all([executePath1(first, f.deps), executePath2(second, f.deps)])
     assert.equal(a.reason, 'inner_transfer_not_credited')
     assert.equal(a.state, 'manual_reconcile_required')
@@ -278,8 +275,7 @@ test('closed-loop Path 2 independently rejects a plan one MIST above the authori
 test('loss opt-in permits negative edge with independent results per leg', async t => {
     const f = fixture(t)
     const clients = f.deps.publicClients
-    const quote = clients.fetchAftermathQuote
-    clients.fetchAftermathQuote = async (coin, out) => out === sui ? { coinOutRaw: 950_000_000n, protocols: ['Cetus'] } : quote(coin, out)
+    wrapMock(clients, 'fetchAftermathQuote', quote => async (coin, out) => out === sui ? { coinOutRaw: 950_000_000n, protocols: ['Cetus'] } : quote(coin, out))
     const blocked = await runClosedLoopTest(f.args, f.deps)
     assert.equal(blocked.exitCode, 1)
     assert.deepEqual(blocked.results.map(r => r.state), ['rejected', 'planned'])
@@ -333,9 +329,7 @@ test('visibility timeout after signing stops the transfer and requires reconcili
     const f = fixture(t)
     f.adapter.waitForTransaction = async () => { throw Error('visibility_timeout') }
     const result = await executePath2(second, f.deps)
-    assert.equal(result.state, 'manual_reconcile_required')
-    assert.equal(result.reason, 'visibility_timeout')
-    assert.equal(result.reference, 'p2')
+    assert.deepEqual({ state: result.state, reason: result.reason, reference: result.reference }, { state: 'manual_reconcile_required', reason: 'visibility_timeout', reference: 'p2' })
     assert.equal(loadRecords(f.ledgerPath).at(-1)?.reference, 'p2')
     assert.deepEqual(f.events, ['build-p2', 'p2'])
 })
@@ -354,14 +348,12 @@ test('transfer visibility failure records the transfer digest separately from th
 test('loss opt-in lowers the swap minimum while preserving negative edge on the isolated ledger', async t => {
     const f = fixture(t)
     // The approved 1.98 tokens leave room for a 50 bps minimum inside the lot.
-    const symbolInfo = f.deps.publicClients.fetchKucoinSymbol
-    f.deps.publicClients.fetchKucoinSymbol = async s => s === 'SUI-USDT' ? symbolInfo(s) :
-        { ...await symbolInfo(s), enableTrading: true, feeCategory: 1, baseIncrement: '0.022' }
+    wrapMock(f.deps.publicClients, 'fetchKucoinSymbol', symbolInfo => async s => s === 'SUI-USDT' ? symbolInfo(s) :
+        { ...await symbolInfo(s), enableTrading: true, feeCategory: 1, baseIncrement: '0.022' })
     const coinOutRaw = 2_000_000n
     f.deps.publicClients.fetchAftermathQuote = async () => ({ coinOutRaw, protocols: ['Cetus'] })
     // DEEP bids near 1 USDT make the SUI -> DEEP -> USDT -> SUI loop edge negative after the 0.1 SUI lot floor.
-    const book = f.deps.publicClients.fetchKucoinOrderbook
-    f.deps.publicClients.fetchKucoinOrderbook = async s => s === 'DEEP-USDT' ? { asks: [[1, 100]], bids: [[1, 100]] } : book(s)
+    wrapMock(f.deps.publicClients, 'fetchKucoinOrderbook', book => async s => s === 'DEEP-USDT' ? { asks: [[1, 100]], bids: [[1, 100]] } : book(s))
     const build = t.mock.method(f.adapter, 'build')
     const args = [...f.args, '--mode', 'path2', '--execute']
     assert.equal((await runClosedLoopTest(args, f.deps)).results[0].state, 'rejected')

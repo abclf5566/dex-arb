@@ -191,16 +191,12 @@ test('Bitget adapter maps UTA precision, funding/unified accounts, transfers, ad
     const invoke = bitgetApi(true, pub, { ...noDelay, credentials: fake, transport })
     const ex = bitget(profile, { ...direct, ...spot.options }, invoke)
     const { rules, net } = await spot.checkMarket(ex)
-    assert.equal(rules.priceIncrement, '0.00001')
-    assert.equal(rules.minFunds, '1')
-    assert.equal(rules.enableTrading, true)
+    assert.deepEqual({ priceIncrement: rules.priceIncrement, minFunds: rules.minFunds, enableTrading: rules.enableTrading }, { priceIncrement: '0.00001', minFunds: '1', enableTrading: true })
     assert.equal(net?.contractAddress, cetus)
     assert.equal(net?.withdrawalMinSize, '380.5')
     assert.deepEqual(await ex.innerTransfer({ clientOid: 't1', currency: 'USDT', from: 'main', to: 'trade', amount: '10' }), { orderId: 'tr-1' })
     const transfer = JSON.parse(seen.find(c => c.path.includes('/transfer') && c.method === 'POST')!.body)
-    assert.equal(transfer.fromType, 'spot')
-    assert.equal(transfer.toType, 'uta')
-    assert.equal(transfer.allowBorrow, 'no')
+    assert.deepEqual({ fromType: transfer.fromType, toType: transfer.toType, allowBorrow: transfer.allowBorrow }, { fromType: 'spot', toType: 'uta', allowBorrow: 'no' })
     await spot.checkLookup(ex, owner, depositAddr)
     await assert.rejects(ex.placeOrder({ clientOid: 'o0', symbol: 'CETUS-USDT', side: 'buy', type: 'market', funds: '0.5' }),
         /bitget_below_minimum/)
@@ -294,8 +290,7 @@ test('Bitget loads spot markets once per client and never requests mix contracts
         await markets.network('CETUS')
         await markets.network('CETUS')
         const symbols = paths.filter(p => p.includes('/spot/public/symbols') || p.includes('/market/instruments')).length
-        assert.equal(paths.filter(p => p.includes('/mix/')).length, 0, paths.join(' '))
-        assert.equal(paths.filter(p => p.includes('/spot/public/symbols')).length, 1, paths.join(' '))
+        for (const [case0, case1] of [['/mix/', 0], ['/spot/public/symbols', 1]] as const) assert.equal(paths.filter(p => p.includes(case0)).length, case1, paths.join(' '))
         assert.ok(symbols >= 1)
     } finally {
         globalThis.fetch = original

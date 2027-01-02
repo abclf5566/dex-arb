@@ -35,13 +35,11 @@ function repo(t:TestContext, initializeGit=true) {
     const log=(file:string)=>existsSync(join(cwd,file))?readFileSync(join(cwd,file),'utf8'):''
     if(initializeGit){
         git('init','-q','-b','master')
-        git('config','user.email','test@example.invalid')
-        git('config','user.name','test')
+        for (const [case0, case1] of [['user.email', 'test@example.invalid'], ['user.name', 'test']] as const) git('config',case0,case1)
         git('remote','add','origin',cwd)
         put('tracked','v1')
         git('add','tracked')
-        git('commit','-qm','first')
-        git('update-ref','refs/remotes/origin/master','HEAD')
+        for (const [case0, case1, case2] of [['commit', '-qm', 'first'], ['update-ref', 'refs/remotes/origin/master', 'HEAD']] as const) git(case0,case1,case2)
     }
     put('git','#!/bin/sh\n[ "$1" != archive ] || echo archive >> calls\nexec /usr/bin/git "$@"')
     put('ssh','#!/bin/sh\nprintf "%s\\n" "$@" >> calls\ncat >/dev/null\n/bin/sh -n -c "$2"')
@@ -143,15 +141,13 @@ function remote(t:TestContext, initializeGit=true){
 test('status tolerates missing shared files and empty journal',t=>{
     const {shared,put,run}=remote(t)
     rmSync(join(shared,'.env'))
-    put('systemctl','#!/bin/sh\nexit 0')
-    put('journalctl','#!/bin/sh\nexit 1')
+    for (const [case0, case1] of [['systemctl', '#!/bin/sh\nexit 0'], ['journalctl', '#!/bin/sh\nexit 1']] as const) put(case0,case1)
     assert.equal(run('--status').status,0)
 })
 
 test('the shipped helper rolls back through the shell when no heartbeat arrives',t=>{
     const {root,put,log,run,old,current}=remote(t)
-    put('app/releases/bbbbbbb/config/corridors/x-sui.json','{}')
-    put('sudo','#!/bin/sh\n[ "$1" = systemctl ] || exit 1\nexec "$@"')
+    for (const [case0, case1] of [['app/releases/bbbbbbb/config/corridors/x-sui.json', '{}'], ['sudo', '#!/bin/sh\n[ "$1" = systemctl ] || exit 1\nexec "$@"']] as const) put(case0,case1)
     put('systemctl','#!/bin/sh\ncase "$1" in\n restart) readlink "$HOME/app/current" >> "$HOME/restarts" ;;\n show) echo InvocationID=inv; echo MainPID=0 ;;\nesac')
     put('journalctl','#!/bin/sh\necho "$*" >> "$HOME/queries"\ncase "$*" in *--since*) cat "$HOME/recent";; esac')
     put('recent',JSON.stringify({event:'watch_tick',corridor:'x-sui',timestamp:Date.now(),activeSlots:0}))
@@ -172,8 +168,7 @@ function host(t:TestContext){
     mkdirSync(bundle)
     for(const file of ['config/chains.json','config/roadmap.json','config/corridors/x-sui.json',executor,'package-lock.json']) put('src-tree/'+file,'{}')
     put('src-tree/config/retained-releases.json','["aaaaaaa","ccccccc"]')
-    put('src-tree/package.json',JSON.stringify({description:'new',dependencies:{a:'1'}}))
-    put('app/releases/aaaaaaa/package.json',JSON.stringify({description:'old',dependencies:{a:'1'}}))
+    for (const [case0, case1] of [['src-tree/package.json', 'new'], ['app/releases/aaaaaaa/package.json', 'old']] as const) put(case0,JSON.stringify({description:case1,dependencies:{a:'1'}}))
     put('app/releases/aaaaaaa/package-lock.json','{}')
     mkdirSync(join(old,'node_modules'))
     const tree=join(cwd,'src-tree')
@@ -420,8 +415,7 @@ test('inspection reports live state without changing anything',t=>{
 
 test('remote dry run streams the inspector over SSH and takes no lock',t=>{
     const {root,old,put,run}=remote(t)
-    put('systemctl','#!/bin/sh\n[ "$1" = show ] || exit 9\necho MainPID=0; echo Result=success')
-    put('journalctl','#!/bin/sh\nexit 0')
+    for (const [case0, case1] of [['systemctl', '#!/bin/sh\n[ "$1" = show ] || exit 9\necho MainPID=0; echo Result=success'], ['journalctl', '#!/bin/sh\nexit 0']] as const) put(case0,case1)
     put('curl','#!/bin/sh\necho \'{"commit":"aaaaaaa"}\'')
     const r=run('--dry-run')
     assert.equal(r.status,0,r.stderr)
@@ -536,8 +530,7 @@ test('reusing a release rejects every incorrect shared or dependency symlink',t=
     const modules=join(target,'node_modules'), original=readlinkSync(modules)
     const incompatible=join(root,'releases','ddddddd')
     mkdirSync(join(incompatible,'node_modules'),{recursive:true})
-    writeFileSync(join(incompatible,'package.json'),'{}')
-    writeFileSync(join(incompatible,'package-lock.json'),'{"different":true}')
+    for (const [case0, case1] of [['package.json', '{}'], ['package-lock.json', '{"different":true}']] as const) writeFileSync(join(incompatible,case0),case1)
     rmSync(modules);symlinkSync(join(incompatible,'node_modules'),modules)
     deploy()
     assert.equal(readlinkSync(modules),original)
@@ -584,8 +577,7 @@ test('a package under the hashed path resolves hoisted dependencies by realpath'
     deploy()
     const modules=join(target,'node_modules')
     for(const name of ['parent','child']) mkdirSync(join(modules,name))
-    writeFileSync(join(modules,'parent/index.js'),"module.exports=require('child')")
-    writeFileSync(join(modules,'child/index.js'),"module.exports=42")
+    for (const [case0, case1] of [['parent/index.js', "module.exports=require('child')"], ['child/index.js', "module.exports=42"]] as const) writeFileSync(join(modules,case0),case1)
     assert.equal(createRequire(join(target,'entry.cjs'))('parent'),42)
 })
 

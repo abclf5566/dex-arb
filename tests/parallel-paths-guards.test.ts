@@ -5,8 +5,7 @@ import { settlementPnl } from '../src/execution/corridor/engineHelpers.ts'
 
 test('reserveUsdtCapacity tracks per-account USDT reservations and blocks overspend', () => {
     const r1 = reserveUsdtCapacity('kucoin', 'main', 60n, 100n)
-    assert.equal(reservedUsdt('kucoin', 'main'), 60n)
-    assert.equal(reservedUsdt('gate', 'main'), 0n)
+    for (const [case0, case1] of [['kucoin', 60n], ['gate', 0n]] as const) assert.equal(reservedUsdt(case0, 'main'), case1)
     assert.throws(() => reserveUsdtCapacity('kucoin', 'main', 50n, 100n), /insufficient_kucoin_usdt/)
     const r2 = reserveUsdtCapacity('kucoin', 'main', 40n, 100n)
     assert.equal(reservedUsdt('kucoin', 'main'), 100n)

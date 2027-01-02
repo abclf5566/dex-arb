@@ -102,9 +102,7 @@ for (const returnSuiToCex of [false, true]) {
         assert.equal(swap!.recipient, owner)
         const firstBytes = [...x.built.values()].find(b => b.intent === swap)!.bytes
         assert.equal(Buffer.from(firstBytes).includes(Buffer.from(address.slice(2), 'hex')), false)
-        assert.equal(transfer!.kind, 'transfer')
-        assert.equal(transfer!.recipient, address)
-        assert.equal(transfer!.amountRaw, 2_200_000n)
+        assert.deepEqual({ kind: transfer!.kind, recipient: transfer!.recipient, amountRaw: transfer!.amountRaw }, { kind: 'transfer', recipient: address, amountRaw: 2_200_000n })
 
         const entries = [...x.chain.entries()]
         const [swapDigest, transferDigest] = [entries[0]![0], entries[1]![0]]
@@ -116,8 +114,7 @@ for (const returnSuiToCex of [false, true]) {
 
         const rows = x.rows()
         assert.equal(rows.find(r => r.state === 'sui_swap_settled')?.reference, swapDigest)
-        assert.equal(rows.find(r => r.state === 'deposit_transfer_pending')?.reference, transferDigest)
-        assert.equal(rows.find(r => r.state === 'sui_deposit_submitted')?.reference, transferDigest)
+        for (const caseValue of ['deposit_transfer_pending', 'sui_deposit_submitted'] as const) assert.equal(rows.find(r => r.state === caseValue)?.reference, transferDigest)
         assert.equal(rows.find(r => r.state === 'kucoin_deposit_credited')?.reference, transferDigest)
         assert.equal(result.reference, transferDigest)
         assert.equal(result.knownMovements?.gasPaidMist, '5')

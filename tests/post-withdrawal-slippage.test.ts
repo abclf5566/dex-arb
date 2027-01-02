@@ -1,3 +1,4 @@
+import { wrapMock } from './mockFixture.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { MAX_SELL_ORDERS } from '../src/cex/orders.ts'
@@ -17,18 +18,16 @@ function setup(t: TestContext, driftBps: number, sellBidAfterCredit?: number) {
         },
     })
     const api = f.deps.publicClients
-    const book = api.fetchKucoinOrderbook
-    api.fetchKucoinOrderbook = async (s?: string) => s === 'SUI-USDT' && sellBidAfterCredit !== undefined &&
+    wrapMock(api, 'fetchKucoinOrderbook', book => async (s?: string) => s === 'SUI-USDT' && sellBidAfterCredit !== undefined &&
         loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited')
-        ? { bids: [[sellBidAfterCredit, 100]], asks: [[sellBidAfterCredit + 0.01, 100]] } : book(s)
-    const deposits = f.kucoin.listDeposits
-    f.kucoin.listDeposits = async c => {
+        ? { bids: [[sellBidAfterCredit, 100]], asks: [[sellBidAfterCredit + 0.01, 100]] } : book(s))
+    wrapMock(f.kucoin, 'listDeposits', deposits => async c => {
         const list = await deposits(c)
         const last = f.intents.filter(i => i.kind === 'swap').at(-1)?.completeRoute as { tag?: string } | undefined
         if (c !== 'SUI' || !last?.tag) return list
         const credit = (BigInt(last.tag.slice(6)) / 10n * 10n)
         return { items: list.items.map(x => ({ ...x, amount: (Number(credit) / 1e9).toFixed(8) })) }
-    }
+    })
     const sells = () => [...f.orders.values()].filter(x => x.side === 'sell')
     return { ...f, sells }
 }
@@ -114,10 +113,9 @@ for (const mode of ['partial', 'unknown'] as const) {
     test('Path 2 thin book: ' + mode + ' sale stops before SUI buy-back and is never resubmitted', async t => {
         const f = fixture(t)
         const api = f.deps.publicClients
-        const book = api.fetchKucoinOrderbook
-        api.fetchKucoinOrderbook = async symbol => symbol === 'DEEP-USDT' &&
+        wrapMock(api, 'fetchKucoinOrderbook', book => async symbol => symbol === 'DEEP-USDT' &&
             loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited')
-            ? { bids: [[2, 0.25], [0.2, 0.5]], asks: [] } : book(symbol)
+            ? { bids: [[2, 0.25], [0.2, 0.5]], asks: [] } : book(symbol))
         const { placeOrder, getOrder } = f.kucoin
         let attempts = 0
         f.kucoin.placeOrder = async order => {
@@ -132,9 +130,7 @@ for (const mode of ['partial', 'unknown'] as const) {
         assert.equal(result.state, 'manual_reconcile_required')
         if (mode === 'partial') {
             assert.equal(result.reason, 'sell_incomplete', result.detail)
-            assert.equal(result.outcome, 'partial')
-            assert.equal(result.remainingSize, '0.7')
-            assert.equal(result.netUsdt, '2.988')
+            assert.deepEqual({ outcome: result.outcome, remainingSize: result.remainingSize, netUsdt: result.netUsdt }, { outcome: 'partial', remainingSize: '0.7', netUsdt: '2.988' })
             assert.ok(result.realizedUsd! > -request.usd, String(result.realizedUsd))
             assert.equal(attempts, MAX_SELL_ORDERS)
         } else {
@@ -149,16 +145,14 @@ for (const mode of ['partial', 'unknown'] as const) {
 test('Path 1 books actual proceeds after a 50% drop, not the entry or estimated bid', async t => {
     const f = fixture(t, entryOut, '3.05695044', 0.7)
     const api = f.deps.publicClients
-    const book = api.fetchKucoinOrderbook
-    api.fetchKucoinOrderbook = async symbol => symbol === 'SUI-USDT' &&
+    wrapMock(api, 'fetchKucoinOrderbook', book => async symbol => symbol === 'SUI-USDT' &&
         loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited')
-        ? { bids: [[0.36, 100]], asks: [[0.37, 100]] } : book(symbol)
+        ? { bids: [[0.36, 100]], asks: [[0.37, 100]] } : book(symbol))
     const deps: Dependencies = { ...f.deps, sharedWallet: true }
-    const get = f.kucoin.getOrder
-    f.kucoin.getOrder = async id => {
+    wrapMock(f.kucoin, 'getOrder', get => async id => {
         const fill = await get(id)
         return fill.side === 'sell' ? { ...fill, dealFunds: '1.05' } : fill
-    }
+    })
     const result = await executePath1(atomic, deps)
     assert.equal(result.state, 'settled', result.detail ?? result.reason)
     assert.equal(f.orders.get('first-sell')?.size, '3')
@@ -170,10 +164,9 @@ test('Path 1 books actual proceeds after a 50% drop, not the entry or estimated 
 test('Path 2 post-deposit token sell fills with a market sell on a moderate fresh bid drop', async t => {
     const f = fixture(t, 1_100_000_000n, '1.1', 2)
     const api = f.deps.publicClients
-    const book = api.fetchKucoinOrderbook
-    api.fetchKucoinOrderbook = async (s?: string) => s === second.symbol + '-USDT' &&
+    wrapMock(api, 'fetchKucoinOrderbook', book => async (s?: string) => s === second.symbol + '-USDT' &&
         loadRecords(f.ledgerPath).some(r => r.state === 'kucoin_deposit_credited') ? { bids: [[1.995, 100000]], asks: [[2.01, 100000]] }
-        : book(s)
+        : book(s))
     const result = await executePath2({ ...second, returnSuiToCex: true }, f.deps)
     assert.equal(result.state, 'settled', result.detail ?? result.reason)
     const sell = [...f.orders.values()].find(x => x.side === 'sell')!
@@ -189,8 +182,7 @@ test('unwind floor and fresh-route minimum follow the specified bounds', async (
     const ok = await unwindSwap(plan, 1000n, 200, fresh(990_000n))
     assert.equal(ok.minOutRaw, 988_020n)
     // An unchanged fresh quote keeps the entry DEX buffer (20 bps) below itself.
-    assert.equal((await unwindSwap(plan, 1000n, 200, fresh(1_000_000n))).minOutRaw, 998_000n)
-    assert.equal((await unwindSwap(plan, 1000n, 200, fresh(985_000n))).minOutRaw, 983_030n)
+    for (const [case0, case1] of [[1_000_000n, 998_000n], [985_000n, 983_030n]] as const) assert.equal((await unwindSwap(plan, 1000n, 200, fresh(case0))).minOutRaw, case1)
     await assert.rejects(unwindSwap(plan, 1000n, 200, fresh(979_999n)), /slippage_exceeded/)
 })
 

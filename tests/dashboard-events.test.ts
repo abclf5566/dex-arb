@@ -179,6 +179,5 @@ test('material comparison ignores system metrics and tiny price moves but preser
     assert.equal(save(2.01, 'active', 'v1', 3).capital.suiPriceUsd, 2.01)
     assert.equal(save(2, 'failed', 'v1', 4).service.active, 'failed')
     assert.equal(save(2, 'failed', 'v2', 5).commit, 'v2')
-    assert.equal(save(1.99, 'failed', 'v2', 6).capital.suiPriceUsd, 1.99)
-    assert.equal(save(null, 'active', 'v2', 7).capital.suiPriceUsd, null)
+    for (const [case0, case1, case2] of [[1.99, 'failed', 6], [null, 'active', 7]] as const) assert.equal(save(case0, case1, 'v2', case2).capital.suiPriceUsd, case0)
 })

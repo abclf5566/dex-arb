@@ -59,13 +59,11 @@ test('fillableDepthUsd sums only levels within depthBandBps for asks and bids', 
   assert.equal(fillableDepthUsd([[1.0, 30], [0.99, 20], [0.98, 500]], 'bids', 150), 30 + 19.8)
   // Malformed or unsorted books fail closed with 0 depth
   assert.equal(fillableDepthUsd([], 'asks', 150), 0)
-  assert.equal(fillableDepthUsd([[1.01, 100], [1.0, 100]], 'asks', 150), 0)
-  assert.equal(fillableDepthUsd([[0.99, 100], [1.0, 100]], 'bids', 150), 0)
+  for (const [case0, case1] of [[1.01, 'asks'], [0.99, 'bids']] as const) assert.equal(fillableDepthUsd([[case0, 100], [1.0, 100]], case1, 150), 0)
 })
 
 test('generateCandidateTiers produces clean deduplicated tiers respecting floor and cap', () => {
-  assert.deepEqual(generateCandidateTiers(100, 5), [25, 50, 75, 100])
-  assert.deepEqual(generateCandidateTiers(50, 5), [12.5, 25, 37.5, 50])
+  for (const [case0, case1, case2, case3] of [[100, 25, 50, 75], [50, 12.5, 25, 37.5]] as const) assert.deepEqual(generateCandidateTiers(case0, 5), [case1, case2, case3, case0])
   assert.deepEqual(generateCandidateTiers(100, 30), [50, 75, 100])
   assert.deepEqual(generateCandidateTiers(10, 8), [10])
   assert.deepEqual(generateCandidateTiers(4, 5), [])
@@ -85,8 +83,7 @@ test('filterTiersByDepth and validateSizingConfig enforce safety multiplier boun
   const blocked = filterTiersByDepth(tiers, [[1.0, 30], [1.05, 500]], 1, DEFAULT_SIZING_CONFIG)
   assert.deepEqual(blocked.passingTiers, [])
   assert.equal(blocked.blockReason, 'insufficient_depth_safety')
-  assert.equal(passesDepthSafety(37.5, 25, 1.5), true)
-  assert.equal(passesDepthSafety(37.4, 25, 1.5), false)
+  for (const [case0, case1] of [[37.5, true], [37.4, false]] as const) assert.equal(passesDepthSafety(case0, 25, 1.5), case1)
 
   assert.throws(() => validateSizingConfig({ depthSafetyMultiplier: 0.9 }), /invalid_depth_safety_multiplier/)
   assert.throws(() => validateSizingConfig({ depthBandBps: 0 }), /invalid_depth_band_bps/)
@@ -172,10 +169,8 @@ test('thick-book token (Path 1 & Path 2): selects $100 highest netUsd even when 
     },
   })
   const report = await scan([target], [1, 2], 100, 50, api, new AbortController().signal, new Map(), 1)
-  assert.equal(report.winnerByPath[1]?.usd, 100)
-  assert.equal(report.winnerByPath[2]?.usd, 100)
-  assert.ok((report.winnerByPath[1]?.profit ?? 0) > 0.8)
-  assert.ok((report.winnerByPath[2]?.profit ?? 0) > 0.8)
+  for (const caseValue of [1, 2] as const) assert.equal(report.winnerByPath[caseValue]?.usd, 100)
+  for (const caseValue of [1, 2] as const) assert.ok((report.winnerByPath[caseValue]?.profit ?? 0) > 0.8)
 })
 
 test('insufficient depth safety across all tiers rejects cleanly with 0 DEX calls (Path 1 & Path 2)', async () => {
@@ -193,8 +188,7 @@ test('insufficient depth safety across all tiers rejects cleanly with 0 DEX call
   const report = await scan([target], [1, 2], 100, 50, api, new AbortController().signal, new Map(), 1)
   assert.equal(dexCalls, 0)
   assert.equal(report.depthBlocked, 2)
-  assert.equal(report.winnerByPath[1], undefined)
-  assert.equal(report.winnerByPath[2], undefined)
+  for (const caseValue of [1, 2] as const) assert.equal(report.winnerByPath[caseValue], undefined)
 })
 
 test('Path 2 return-leg SUI withdrawal fee amortizes on larger tier without false short-circuit', async () => {
@@ -238,8 +232,7 @@ test('routine unprofitable scan short-circuits to 1 DEX call per (token, path)',
   })
   const report = await scan(fiveTargets, [1, 2], 100, 50, api, new AbortController().signal, new Map(), 2)
   assert.equal(dexCalls, fiveTargets.length * 2)
-  assert.equal(report.winnerByPath[1], undefined)
-  assert.equal(report.winnerByPath[2], undefined)
+  for (const caseValue of [1, 2] as const) assert.equal(report.winnerByPath[caseValue], undefined)
 })
 
 test('runWatchLoop dispatches stepped-down optimal size and logs bestUsd + depthBlocked', async () => {

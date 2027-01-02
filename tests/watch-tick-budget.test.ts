@@ -4,8 +4,7 @@ import { tickTimeoutMs } from '../scripts/exec-kucoin-sui.ts'
 import { startupDelayMs } from '../scripts/watch.ts'
 
 test('watch tick budget respects explicit seconds and routing defaults', () => {
-    assert.equal(tickTimeoutMs(undefined, true), 60000)
-    assert.equal(tickTimeoutMs(undefined, false), 30000)
+    for (const [case0, case1] of [[true, 60000], [false, 30000]] as const) assert.equal(tickTimeoutMs(undefined, case0), case1)
     for (const routed of [true, false]) assert.equal(tickTimeoutMs('20', routed), 20000)
 })
 

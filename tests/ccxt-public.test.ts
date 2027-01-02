@@ -22,9 +22,7 @@ test('CCXT market discovery and L2 use public endpoints without private headers'
     await fetchKucoinSymbol('NAVX-USDT')
     await fetchKucoinOrderbook('NAVX-USDT')
     const gate=gateApi(false,request)
-    await gate('/spot/currencies')
-    await gate('/spot/currency_pairs')
-    await gate('/spot/currency_pairs/NAVX_USDT')
+    for (const caseValue of ['/spot/currencies', '/spot/currency_pairs', '/spot/currency_pairs/NAVX_USDT'] as const) await gate(caseValue)
     await gate('/wallet/currency_chains',{currency:'NAVX'})
     assert.deepEqual(await gate('/spot/order_book',{currency_pair:'NAVX_USDT',limit:'100'}),{bids:[[1,2]],asks:[]})
     assert.deepEqual(seen,[
