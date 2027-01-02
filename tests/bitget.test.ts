@@ -1,3 +1,4 @@
+import { moveFunds } from '../src/execution/corridor/engineHelpers.ts'
 import { makeBitgetDefaults, ok } from './bitgetFixture.ts'
 import { makeSpotCase } from './spotFixture.ts'
 import test from 'node:test'
@@ -22,10 +23,17 @@ const instrument = (over: Record<string, string> = {}) => ({
     pricePrecision: '5', quantityPrecision: '2', quotePrecision: '7', minOrderAmount: '1', ...over,
 })
 
+const publicPair = (baseCoin: string, status = 'online') => ({
+    symbol: baseCoin + 'USDT', baseCoin, quoteCoin: 'USDT', status, pricePrecision: '5', quantityPrecision: '2', quotePrecision: '7', minTradeUSDT: '1',
+})
+const publicMarkets = (coins: unknown[], pair: unknown = instrument()): typeof fetch =>
+    async url => Response.json({ code: '00000', data: String(url).includes('/coins') ? coins : [pair] })
+
 test('Bitget spot account, revision and loop caps', () => {
     assert.equal(profile.account, 'spot')
-    assert.equal(profile.adapterRevision, 11)
-    assert.deepEqual(loopPolicy('bitget-sui'), { legUsd: 6, totalUsd: 12, sequential: false, ledger: new URL('../ledger/closed-loop/bitget.jsonl', import.meta.url).pathname })
+    assert.equal(profile.adapterRevision, 12)
+    assert.deepEqual(loopPolicy('bitget-sui'), { legUsd: 6, totalUsd: 12, sequential: false,
+        ledger: new URL('../ledger/closed-loop/bitget.jsonl', import.meta.url).pathname })
 })
 
 test('Bitget pair format, decimal increments and account validation', () => {
@@ -75,9 +83,7 @@ test('Bitget discovery keeps online USDT pairs on the SUI chain and resolves on-
             { coin: 'ETH', chains: [{ ...chain(), chain: 'ERC20' }] },
         ] }))
         return new Response(JSON.stringify({ code: '00000', data: [
-            { symbol: 'CETUSUSDT', baseCoin: 'CETUS', quoteCoin: 'USDT', status: 'online', pricePrecision: '5', quantityPrecision: '2', quotePrecision: '7', minTradeUSDT: '1' },
-            { symbol: 'IKAUSDT', baseCoin: 'IKA', quoteCoin: 'USDT', status: 'online', pricePrecision: '5', quantityPrecision: '2', quotePrecision: '7', minTradeUSDT: '1' },
-            { symbol: 'OFFUSDT', baseCoin: 'OFF', quoteCoin: 'USDT', status: 'halt', pricePrecision: '5', quantityPrecision: '2', quotePrecision: '7', minTradeUSDT: '1' },
+            publicPair('CETUS'), publicPair('IKA'), publicPair('OFF', 'halt'),
         ] }))
     }) as typeof fetch
     const all = await discoverBitget({ fetch: request, includeSuspended: true })
@@ -91,6 +97,7 @@ test('Bitget adapter maps UTA precision, funding/unified accounts, transfers, ad
     let depositReads = 0
     let placed: Record<string, unknown> = {}
     const spot = makeSpotCase('bitget')
+    const coins = [{ coin: 'CETUS', chains: [chain()] }, { coin: 'SUI', chains: [chain({ contractAddress: '0x2::sui::SUI' })] }, { coin: 'USDT', chains: [] }]
     const transport = async (method: string, path: string, _h: Record<string, string>, body: string) => {
         seen.push({ method, path, body })
         if (path.includes('/api/v3/account/settings')) return ok(settings)
@@ -99,9 +106,10 @@ test('Bitget adapter maps UTA precision, funding/unified accounts, transfers, ad
         if (path.includes('/api/v3/account/fee-rate') || path.includes('/api/v2/common/trade-rate'))
             return ok({ makerFeeRate: '0.001', takerFeeRate: '0.001' })
         if (path.includes('/margin/currencies')) return ok([])
-        if (path.includes('/api/v2/spot/public/coins')) return ok([{ coin: 'CETUS', chains: [chain()] }, { coin: 'SUI', chains: [chain({ contractAddress: '0x2::sui::SUI' })] }, { coin: 'USDT', chains: [] }])
+        if (path.includes('/api/v2/spot/public/coins')) return ok(coins)
         if (path.includes('/api/v3/account/funding-assets')) return ok([{ coin: 'USDT', available: '12.5', frozen: '0', balance: '12.5' }])
-        if (path.includes('/api/v3/account/assets')) return ok({ assets: [{ coin: 'USDT', available: '50.25', locked: '1', balance: '51.25', equity: '51.25' }] })
+        if (path.includes('/api/v3/account/assets'))
+            return ok({ assets: [{ coin: 'USDT', available: '50.25', locked: '1', balance: '51.25', equity: '51.25' }] })
         if (path.includes('/api/v3/account/transfer')) return ok({ transferId: 'tr-1', clientOid: 't1' })
         if (path.includes('/api/v3/account/deposit-address')) {
             depositReads++
@@ -122,8 +130,10 @@ test('Bitget adapter maps UTA precision, funding/unified accounts, transfers, ad
         }
         if (path.includes('/api/v3/account/withdrawal') && method === 'POST') return ok({ orderId: 'wd-9', clientOid: 'r1' })
         if (path.includes('/api/v3/account/deposit-records')) return ok([
-            { orderId: 'd1', recordId: 'tx-dep', coin: 'SUI', chain: 'SUI', dest: 'on_chain', size: '5', status: 'success', toAddress: depositAddr, createdTime: String(Date.now()) },
-            { orderId: 'd2', recordId: 'inner', coin: 'SUI', chain: '', dest: 'internal_transfer', size: '5', status: 'success', toAddress: '1', createdTime: String(Date.now()) },
+            { orderId: 'd1', recordId: 'tx-dep', coin: 'SUI', chain: 'SUI', dest: 'on_chain', size: '5', status: 'success',
+                toAddress: depositAddr, createdTime: String(Date.now()) },
+            { orderId: 'd2', recordId: 'inner', coin: 'SUI', chain: '', dest: 'internal_transfer', size: '5', status: 'success',
+                toAddress: '1', createdTime: String(Date.now()) },
         ])
         if (path.includes('/api/v3/account/withdrawal-records')) return ok([{
             orderId: 'wd-9', recordId: 'tx-wd', coin: 'SUI', chain: 'SUI', dest: 'on_chain', size: '5', status: 'pending',
@@ -131,22 +141,18 @@ test('Bitget adapter maps UTA precision, funding/unified accounts, transfers, ad
         }])
         throw Error('unexpected:' + method + ' ' + path)
     }
-    const pub = (async (url: string) => {
-        const href = String(url)
-        const data = href.includes('/coins')
-            ? [{ coin: 'CETUS', chains: [chain()] }, { coin: 'SUI', chains: [chain({ contractAddress: '0x2::sui::SUI' })] }, { coin: 'USDT', chains: [] }]
-            : [instrument()]
-        return new Response(JSON.stringify({ code: '00000', data }))
-    }) as typeof fetch
-    const invoke = bitgetApi(true, pub, { ...noDelay, credentials: fake, transport })
+    const invoke = bitgetApi(true, publicMarkets(coins), { ...noDelay, credentials: fake, transport })
     const ex = bitget(profile, { ...direct, ...spot.options }, invoke)
     const { rules, net } = await spot.checkMarket(ex)
-    assert.deepEqual({ priceIncrement: rules.priceIncrement, minFunds: rules.minFunds, enableTrading: rules.enableTrading }, { priceIncrement: '0.00001', minFunds: '1', enableTrading: true })
+    assert.deepEqual({ priceIncrement: rules.priceIncrement, minFunds: rules.minFunds, enableTrading: rules.enableTrading },
+        { priceIncrement: '0.00001', minFunds: '1', enableTrading: true })
     assert.equal(net?.contractAddress, cetus)
     assert.equal(net?.withdrawalMinSize, '380.5')
-    assert.deepEqual(await ex.innerTransfer({ clientOid: 't1', currency: 'USDT', from: 'main', to: 'trade', amount: '10' }), { orderId: 'tr-1' })
+    const moved = await ex.innerTransfer({ clientOid: 't1', currency: 'USDT', from: 'main', to: 'trade', amount: '10' })
+    assert.deepEqual(moved, { orderId: 'tr-1', transferredAmount: '10' })
     const transfer = JSON.parse(seen.find(c => c.path.includes('/transfer') && c.method === 'POST')!.body)
-    assert.deepEqual({ fromType: transfer.fromType, toType: transfer.toType, allowBorrow: transfer.allowBorrow }, { fromType: 'spot', toType: 'uta', allowBorrow: 'no' })
+    assert.deepEqual({ fromType: transfer.fromType, toType: transfer.toType, allowBorrow: transfer.allowBorrow },
+        { fromType: 'spot', toType: 'uta', allowBorrow: 'no' })
     await spot.checkLookup(ex, owner, depositAddr)
     await assert.rejects(ex.placeOrder({ clientOid: 'o0', symbol: 'CETUS-USDT', side: 'buy', type: 'market', funds: '0.5' }),
         /bitget_below_minimum/)
@@ -157,10 +163,8 @@ test('Bitget adapter maps UTA precision, funding/unified accounts, transfers, ad
     assert.equal(filled.funds, '10.1234')
 
     const withdrawal = { currency: 'SUI', amount: '5', chain: 'sui', remark: 'r1' }
-    await assert.rejects(ex.submitWithdrawal({ ...withdrawal, address: depositAddr }),
-        /invalid_destination/)
-    assert.deepEqual(await ex.submitWithdrawal({ ...withdrawal, address: owner }),
-        { withdrawalId: 'wd-9' })
+    await assert.rejects(ex.submitWithdrawal({ ...withdrawal, address: depositAddr }), /invalid_destination/)
+    assert.deepEqual(await ex.submitWithdrawal({ ...withdrawal, address: owner }), { withdrawalId: 'wd-9' })
     const wd = JSON.parse(seen.find(c => c.method === 'POST' && c.path.includes('/withdrawal'))!.body)
     assert.equal(wd.accountType, 'funding')
     assert.equal(wd.chain, 'SUI')
@@ -172,14 +176,8 @@ test('Bitget adapter maps UTA precision, funding/unified accounts, transfers, ad
 })
 
 test('Bitget public market rules use the symbol fee and reject withdrawal burn fees', async () => {
-    const request = (async (url: string) => {
-        const href = String(url)
-        if (href.includes('/coins')) return new Response(JSON.stringify({ code: '00000', data: [{ coin: 'DEEP', chains: [chain({ extraWithdrawFee: '0.1' })] }] }))
-        return new Response(JSON.stringify({ code: '00000', data: [{
-            symbol: 'DEEPUSDT', baseCoin: 'DEEP', quoteCoin: 'USDT', status: 'online', pricePrecision: '5', quantityPrecision: '2',
-            quotePrecision: '7', minTradeUSDT: '1', takerFeeRate: '0.001', makerFeeRate: '0.001',
-        }] }))
-    }) as typeof fetch
+    const pair = { ...publicPair('DEEP'), takerFeeRate: '0.001', makerFeeRate: '0.001' }
+    const request = publicMarkets([{ coin: 'DEEP', chains: [chain({ extraWithdrawFee: '0.1' })] }], pair)
     const m = bitgetMarkets(bitgetApi(false, request), false)
     assert.equal((await m.market('DEEP-USDT')).tradeSource, 'public')
     await assert.rejects(m.network('DEEP'), /bitget_extra_withdraw_fee/)
@@ -240,9 +238,60 @@ test('Bitget loads spot markets once per client and never requests mix contracts
         await markets.network('CETUS')
         await markets.network('CETUS')
         const symbols = paths.filter(p => p.includes('/spot/public/symbols') || p.includes('/market/instruments')).length
-        for (const [case0, case1] of [['/mix/', 0], ['/spot/public/symbols', 1]] as const) assert.equal(paths.filter(p => p.includes(case0)).length, case1, 'case: ' + [case0, case1].map(String).join(', ') + ': ' + paths.join(' '))
+        assert.equal(paths.filter(p => p.includes('/mix/')).length, 0, paths.join(' '))
+        assert.equal(paths.filter(p => p.includes('/spot/public/symbols')).length, 1, paths.join(' '))
         assert.ok(symbols >= 1)
     } finally {
         globalThis.fetch = original
     }
+})
+
+const magma = { currency: 'MAGMA', amount: '1.756998226', from: 'main', to: 'trade', clientOid: 'magma-1' } as const
+function magmaCase(main: string, trade: string, failures = 0) {
+    const coin = magma.currency, coins = [{ coin, chains: [chain({ withdrawMinScale: '8' })] }]
+    const pair = instrument({ symbol: 'MAGMAUSDT', baseCoin: coin })
+    const amounts: string[] = [], waits: number[] = []
+    const invoke = bitgetApi(true, publicMarkets(coins, pair), { ...noDelay, credentials: fake, transport: async (method, path, _, body) => {
+        if (path.includes('/settings')) return ok(settings)
+        if (path.includes('/margin/currencies')) return ok([])
+        if (path.includes('/coins')) return ok(coins)
+        if (path.includes('/symbols') || path.includes('/instruments')) return ok([pair])
+        if (path.includes('/api/v3/account/funding-assets')) return ok([{ coin, available: main, balance: main }])
+        if (path.includes('/api/v3/account/assets')) return ok({ assets: [{ coin, available: trade, balance: trade }] })
+        if (method !== 'POST' || !path.includes('/api/v3/account/transfer')) throw Error('unexpected:' + path)
+        amounts.push(String(JSON.parse(body).amount))
+        if (amounts.length <= failures) {
+            main = '1.712345679'
+            const error = { code: '43117', msg: 'Exceeded max transferable quantity', data: null }
+            return { status: 400, headers: {}, body: JSON.stringify(error) }
+        }
+        trade = amounts.at(-1)!
+        return ok({ transferId: 'tr-magma' })
+    } })
+    const ex = bitget(profile, { ...direct, sleep: async ms => { waits.push(ms) } }, invoke)
+    return { ex, amounts, waits }
+}
+
+for (const [main, trade, orderId] of [['2', '0', 'tr-magma'], ['0', '1.75699822', 'bitget-transfer-noop']]) {
+    test('Bitget moveFunds accepts 8-decimal MAGMA credit for ' + orderId, async t => {
+        const { ex, amounts } = magmaCase(main, trade)
+        const transfer = t.mock.method(ex, 'innerTransfer')
+        await moveFunds(ex, () => {}, 0, magma)
+        assert.deepEqual(await transfer.mock.calls[0].result, { orderId, transferredAmount: '1.75699822' })
+        assert.deepEqual(amounts, main === '0' ? [] : ['1.75699822'])
+    })
+}
+
+test('Bitget 43117 backs off and clamps MAGMA to the refreshed funding balance', async () => {
+    const { ex, amounts, waits } = magmaCase(magma.amount, '0', 1)
+    assert.deepEqual(await ex.innerTransfer(magma), { orderId: 'tr-magma', transferredAmount: '1.71234567' })
+    assert.deepEqual(amounts, ['1.75699822', '1.71234567'])
+    assert.ok(waits.length === 1 && waits[0] > 0)
+})
+
+test('Bitget preserves the fourth 43117 rejection', async () => {
+    const { ex, amounts, waits } = magmaCase(magma.amount, '0', 4)
+    await assert.rejects(ex.innerTransfer(magma), /bitget_43117/)
+    assert.equal(amounts.length, 4)
+    assert.equal(waits.length, 3)
 })

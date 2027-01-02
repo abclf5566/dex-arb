@@ -40,7 +40,7 @@ export interface ExchangePort {
     getAccounts(currency?: string, type?: 'main' | 'trade'): Promise<Account[]>
     getOrderByClientOid(clientId: string, symbol?: string): Promise<Order | null>
     getOrder(id: string, symbol?: string): Promise<Order>
-    innerTransfer(input: Transfer): Promise<{ orderId: string }>
+    innerTransfer(input: Transfer): Promise<{ orderId: string; transferredAmount?: string }>
     submitWithdrawal(input: Withdrawal): Promise<{ withdrawalId: string }>
     depositAddress(currency: string, owner: string): Promise<string>
     placeOrder(input: OrderRequest): Promise<{ orderId: string }>

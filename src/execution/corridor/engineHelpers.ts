@@ -2,21 +2,19 @@ import { outcomeRecord } from '../../core/outcome.ts'
 import { accountTotal } from '../../cex/baseExchange.ts'
 import type { ExchangePort } from '../../core/ports.ts'
 import { normalizeSuiHexAddress } from '../../core/walletAddress.ts'
-import { normalizeSuiTxDigest, receivedFromTxReceipt, type TxReceipt } from './suiSwapAdapter.ts'
+import { normalizeSuiTxDigest, receivedFromTxReceipt, type readBalance, type TxReceipt } from './suiSwapAdapter.ts'
 import { decimal, raw } from './amounts.ts'
 import { ExchangeError, redactErrorMessage } from '../../cex/errors.ts'
 import { isRateLimitError, rateLimitBackoffMs, defaultSleep } from '../../cex/rateLimiter.ts';
 import { clientOid, ledgerFailureInfo } from '../../core/ledger.ts'
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
-import type { readBalance } from './suiSwapAdapter.ts'
 export function executionFailureInfo(error: unknown) {
     const message = redactErrorMessage(error) || 'unknown_error'
     const known = ['token_transfer_disabled','sui_withdraw_disabled','sui_deposit_disabled','withdrawal_terms_changed',
         'manual_reconcile_required', 'invalid_deposit_address', 'deposit_address_missing',
         'insufficient_sui_gas_reserve', 'inner_transfer_not_credited', 'swap_output_below_minimum']
-    if (message.startsWith('deposit_address_missing code='))
-        return { reason: 'deposit_address_missing', detail: message.slice(0, 480) }
+    if (message.startsWith('deposit_address_missing code=')) return { reason: 'deposit_address_missing', detail: message.slice(0, 480) }
     return known.includes(message) ? { reason: message } : ledgerFailureInfo(message)
 }
 // A CCXT read already consumed its retry budget. Only back off here for an unhandled limiter response.
@@ -30,8 +28,7 @@ export async function pollUntil<T>(read: () => Promise<T | undefined>, timeout: 
         let wait = interval;
         try {
             const value = await read();
-            if (value !== undefined)
-                return value;
+            if (value !== undefined) return value;
             limited = 0;
         } catch (error) {
             if (error instanceof ExchangeError || !isRateLimitError(error)) throw error;
@@ -47,10 +44,8 @@ export async function takeSnapshot(k: ExchangePort, balance: typeof readBalance,
     currency: string, coinType: string, includeSui: boolean) {
     return {
         ...(includeSui ? {kucoinSui: await accountTotal(k, 'SUI')} : {}),
-        usdt: await accountTotal(k, 'USDT'),
-        token: await accountTotal(k, currency),
-        sui: await balance(owner, SUI_TOKEN.coinType),
-        target: await balance(owner, coinType)
+        usdt: await accountTotal(k, 'USDT'), token: await accountTotal(k, currency),
+        sui: await balance(owner, SUI_TOKEN.coinType), target: await balance(owner, coinType)
     }
 }
 type Snapshot = Awaited<ReturnType<typeof takeSnapshot>>
@@ -79,18 +74,18 @@ export async function moveFunds(k: ExchangePort, assertLock: () => void, interva
             throw error
         }
     }
-    const available=async()=>raw((await k.getAccounts(x.currency)).find(a=>a.currency===x.currency&&a.type===x.to)?.available??'0',18)
-    const required=await available()+raw(x.amount,18)
+    const available = async () => raw((await k.getAccounts(x.currency)).find(a => a.currency === x.currency && a.type === x.to)?.available ?? '0', 18)
+    const before = await available()
     assertLock()
     const moved = await k.innerTransfer(x)
-    // Bitget reports a no-op when the destination already holds the amount and the source does not.
+    const amount = raw(moved.transferredAmount ?? x.amount, 18)
     if (moved.orderId === 'bitget-transfer-noop') {
-        if (await available() >= raw(x.amount, 18)) return
+        if (await available() >= amount) return
         throw Error('inner_transfer_not_credited')
     }
-    for(let i=0;i<4;i++){
-        if(await available()>=required)return
-        await delay(Math.min(interval,500))
+    for (let i = 0; i < 4; i++) {
+        if (await available() >= before + amount) return
+        await delay(Math.min(interval, 500))
     }
     throw Error('inner_transfer_not_credited')
 }

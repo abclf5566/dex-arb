@@ -4,7 +4,9 @@ import { suiTransfers, type AddressOptions } from '../adapters/sui.ts'
 import type { Corridor } from '../core/corridors.ts'
 import { contextualOrders, type SpotExchange } from './baseExchange.ts'
 import { hasCredentials } from './ccxtFactory.ts'
-import { decimal, raw } from '../core/amounts.ts'
+import { ExchangeError } from './errors.ts'
+import { defaultSleep } from './rateLimiter.ts'
+import { decimal, floorToLot, raw } from '../core/amounts.ts'
 import { spotDiscovery } from '../execution/corridor/discovery.ts'
 import { spotSymbol } from './unified.ts'
 
@@ -22,9 +24,11 @@ type History = {
 const OPEN_STATUSES = new Set(['live', 'partially_filled'])
 const CLOSED_STATUSES = new Set(['filled', 'cancelled', 'canceled'])
 
-// Coin info is public on Bitget, so discovery never needs credentials.
-export const discoverBitget = spotDiscovery((request, proxyUrl) => bitgetApi(false, request, { proxyUrl }),
-    bitgetCurrencies, bitgetSpotPairs)
+export const discoverBitget = spotDiscovery((request, proxyUrl) => bitgetApi(false, request, { proxyUrl }), bitgetCurrencies, bitgetSpotPairs)
+
+function floorTransfer(amount: bigint, places: number) {
+    return floorToLot(amount, 10n ** BigInt(18 - Math.max(0, Math.min(18, places))))
+}
 
 function parseFee(detail: UtaOrder['feeDetail'], received: string) {
     if (!detail) return { fee: '0', feeCurrency: '' }
@@ -32,8 +36,7 @@ function parseFee(detail: UtaOrder['feeDetail'], received: string) {
     const entries = detail.filter(x => Math.abs(Number(x.fee ?? 0)) > 0)
     if (entries.length > 1) throw Error('bitget_multi_fee_currency')
     if (!entries.length) return { fee: '0', feeCurrency: '' }
-    const coin = entries[0].feeCoin || received
-    return { fee: String(Math.abs(Number(entries[0].fee))), feeCurrency: coin }
+    return { fee: String(Math.abs(Number(entries[0].fee))), feeCurrency: entries[0].feeCoin || received }
 }
 
 function assetRow(rows: Asset[], currency: string, kind: 'main' | 'trade') {
@@ -54,9 +57,7 @@ export function bitget(profile: Corridor, options: AddressOptions, injected?: Bi
         if (!coin) throw Error('missing_currency')
         const since = Math.max(0, start - 60000)
         const rows = await invoke('read', async client => {
-            const list = kind === 'deposit'
-                ? await client.fetchDeposits(coin, since, 100)
-                : await client.fetchWithdrawals(coin, since, 100)
+            const list = kind === 'deposit' ? await client.fetchDeposits(coin, since, 100) : await client.fetchWithdrawals(coin, since, 100)
             return list.map(x => x.info as History)
         })
         if (!Array.isArray(rows)) throw Error('bitget_invalid_history')
@@ -77,8 +78,7 @@ export function bitget(profile: Corridor, options: AddressOptions, injected?: Bi
         const { fee, feeCurrency } = parseFee(x.feeDetail, side === 'buy' ? symbol.split('-')[0] : 'USDT')
         return {
             id: x.orderId, symbol, clientOid: oid, side, type, isActive: OPEN_STATUSES.has(state),
-            ...(byFunds ? { funds } : { size: x.qty }),
-            dealSize: x.cumExecQty, dealFunds: x.cumExecValue, fee, feeCurrency,
+            ...(byFunds ? { funds } : { size: x.qty }), dealSize: x.cumExecQty, dealFunds: x.cumExecValue, fee, feeCurrency,
         }
     }
 
@@ -93,9 +93,8 @@ export function bitget(profile: Corridor, options: AddressOptions, injected?: Bi
     }
 
     async function fundingLedger(currency: string, start: number) {
-        const since = Math.max(0, start - 60_000)
         return invoke('read', async client => {
-            const rows = await client.fetchLedger(currency, since, 100, { type: 'funding' })
+            const rows = await client.fetchLedger(currency, Math.max(0, start - 60_000), 100, { type: 'funding' })
             return rows.map(row => row.info as { coin?: string; type?: string; groupType?: string; amount?: string; ts?: string })
         })
     }
@@ -105,8 +104,7 @@ export function bitget(profile: Corridor, options: AddressOptions, injected?: Bi
         const lists = await Promise.all(kinds.map(async kind => {
             const rows = await invoke('read', async client => {
                 const bal = kind === 'main' ? await client.fetchBalance({ type: 'funding' }) : await client.fetchBalance()
-                const info = bal.info as { data?: Asset[] | { assets?: Asset[] } }
-                const data = info?.data
+                const data = (bal.info as { data?: Asset[] | { assets?: Asset[] } })?.data
                 return Array.isArray(data) ? data : data?.assets ?? []
             })
             return assetRow(rows, currency, kind)
@@ -125,18 +123,29 @@ export function bitget(profile: Corridor, options: AddressOptions, injected?: Bi
         },
         async innerTransfer(x) {
             if (!x.currency || !x.amount || x.from === x.to) throw Error('invalid_transfer')
-            // Bitget may auto-move a funding deposit into the unified account. Skip a transfer whose destination already holds it
-            // and whose source does not, so the same funds are never moved twice or moved when they are absent.
-            const accounts = await thisAccounts(x.currency)
-            const available = (kind: 'main' | 'trade') => raw(accounts.find(a => a.type === kind)?.available ?? '0', 18)
-            const source = available(x.from), dest = available(x.to), amount = raw(x.amount, 18)
-            if (source < amount && dest >= amount) return { orderId: 'bitget-transfer-noop' }
-            // Funding account is "spot" and the unified account is "uta" on the v3 transfer API.
-            const res = await invoke('write', client => client.transfer(
-                x.currency, Number(x.amount), x.from === 'main' ? 'funding' : 'uta', x.to === 'main' ? 'funding' : 'uta',
-                { clientOid: x.clientOid, allowBorrow: 'no' }))
-            if (!res.id) throw Error('bitget_transfer_failed')
-            return { orderId: res.id }
+            const precision = (await api.network(x.currency))?.withdrawPrecision ?? 8
+            const requested = floorTransfer(raw(x.amount, 18), precision)
+            if (requested <= 0n) throw Error('invalid_transfer')
+            for (let attempt = 0; attempt < 4; attempt++) {
+                if (attempt) await (options.sleep ?? defaultSleep)(500 * attempt)
+                const accounts = await thisAccounts(x.currency)
+                const available = (kind: 'main' | 'trade') => raw(accounts.find(a => a.type === kind)?.available ?? '0', 18)
+                const source = available(x.from), dest = available(x.to)
+                if (source < requested && dest >= requested) return { orderId: 'bitget-transfer-noop', transferredAmount: decimal(requested, 18) }
+                const maxTransferable = floorTransfer(source, precision)
+                const amount = requested < maxTransferable ? requested : maxTransferable
+                if (amount <= 0n) continue
+                const transferredAmount = decimal(amount, 18)
+                try {
+                    const res = await invoke('write', client => client.transfer(x.currency, Number(transferredAmount),
+                        x.from === 'main' ? 'funding' : 'uta', x.to === 'main' ? 'funding' : 'uta', { clientOid: x.clientOid, allowBorrow: 'no' }))
+                    if (!res.id) throw Error('bitget_transfer_failed')
+                    return { orderId: res.id, transferredAmount }
+                } catch (error) {
+                    if (!(error instanceof ExchangeError) || error.code !== '43117' || attempt === 3) throw error
+                }
+            }
+            throw Error('bitget_transfer_unavailable')
         },
         ...suiTransfers(options, 3, async currency => {
             const res = await invoke('read', client => client.fetchDepositAddress(currency, { network: 'SUI' }))
@@ -156,11 +165,8 @@ export function bitget(profile: Corridor, options: AddressOptions, injected?: Bi
             const available = (kind: 'main' | 'trade') => raw(accounts.find(a => a.type === kind)?.available ?? '0', 18)
             const ledger = pendingRows.length ? await fundingLedger(currency!, start ?? Date.now() - 3600000) : []
             return { items: rows.map(x => {
-                const pending = status(x.status) === 'PENDING'
-                const size = raw(x.size, 18)
-                const created = Number(x.createdTime ?? 0)
-                // Pending counts as credited only when this record's own size appears as a funding deposit
-                // at or after its createdTime, and that size is already available in trade or main.
+                const pending = status(x.status) === 'PENDING', size = raw(x.size, 18), created = Number(x.createdTime ?? 0)
+                // Require a matching funding deposit and available funds before crediting a pending record.
                 const booked = ledger.some(row => row.coin === x.coin && /deposit/i.test(row.type ?? row.groupType ?? '') &&
                     raw(String(row.amount ?? '0').replace(/^-/, ''), 18) === size && Number(row.ts ?? 0) + 60_000 >= created)
                 const credited = pending && size > 0n && booked && (available('trade') >= size || available('main') >= size)
@@ -174,8 +180,7 @@ export function bitget(profile: Corridor, options: AddressOptions, injected?: Bi
             const rows = await history('withdrawal', currency, start)
             return { items: rows.map(x => ({
                 id: x.orderId, currency: x.coin, address: x.toAddress, amount: x.size, walletTxId: txId(x) ?? '', chain: 'sui',
-                ...(x.clientOid ? { clientOid: x.clientOid } : {}),
-                status: status(x.status),
+                ...(x.clientOid ? { clientOid: x.clientOid } : {}), status: status(x.status),
             })) }
         },
     }
