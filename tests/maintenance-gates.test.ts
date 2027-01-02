@@ -6,7 +6,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { docPaths, docSizeLimits, fullLossWrites, productionDependencies, lintLedgerDir, scatteredCaps, staleDocs, venueImports , suiSignerSerialization } from '../scripts/maintenance-gates.ts'
 import { lintLedger } from '../src/core/ledger.ts'
-import { corridorsRetained, failureOutcomes } from '../scripts/maintenance-gates.ts'
+import { corridorsRetained, failureOutcomes, srcNetLines } from '../scripts/maintenance-gates.ts'
 
 test('failure outcomes belong in outcome.ts and comparisons and CLI output are allowed', () => {
   const source = [
@@ -22,6 +22,82 @@ test('failure outcomes belong in outcome.ts and comparisons and CLI output are a
     [2, 3, 5, 8].map(line => 'direct failure outcome: src/sub/example.ts:' + line))
 })
 
+function fixtureGit(root: string, t: import('node:test').TestContext) {
+  for (const key of Object.keys(process.env)) {
+    if (!key.startsWith('GIT_') && key !== 'ARB_CHECK_STAGED') continue
+    const saved = process.env[key]
+    delete process.env[key]
+    t.after(() => { process.env[key] = saved })
+  }
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+  return git
+}
+
+function srcRepo(t: import('node:test').TestContext) {
+  const root = withTempDir('src-lines-', t)
+  const git = fixtureGit(root, t)
+  git('init', '-q')
+  mkdirSync(join(root, 'src/nested'), { recursive: true })
+  const put = (file: string, lines: number) => writeFileSync(join(root, 'src', file), 'x\n'.repeat(lines))
+  put('base.ts', 10)
+  git('add', '.')
+  git('commit', '-qm', 'base')
+  git('update-ref', 'refs/remotes/origin/master', 'HEAD')
+  return { root, git, put }
+}
+
+test('src net lines compares clean HEAD and committed growth against the merge-base', t => {
+  const { root, git, put } = srcRepo(t)
+  assert.deepEqual(srcNetLines(root), [])
+  put('base.ts', 11)
+  git('commit', '-qam', 'growth')
+  assert.match(srcNetLines(root)[0], /\+1 since merge-base \w+ \(base 10, candidate 11\)/)
+})
+
+test('src net lines allows offsets across files and net deletions', t => {
+  const { root, put } = srcRepo(t)
+  put('base.ts', 8)
+  put('nested/new.ts', 2)
+  put('ignored.js', 20)
+  assert.deepEqual(srcNetLines(root), [])
+  put('base.ts', 3)
+  assert.deepEqual(srcNetLines(root), [])
+})
+
+test('src net lines includes untracked files until the index is selected', t => {
+  const { root, git } = srcRepo(t)
+  const file = join(root, 'src/nested/new file.ts')
+  writeFileSync(file, 'unterminated')
+  assert.match(srcNetLines(root)[0], /\+1 /)
+  assert.deepEqual(srcNetLines(root, { ARB_CHECK_STAGED: '1' }), [])
+  git('add', '.')
+  writeFileSync(file, '')
+  assert.match(srcNetLines(root)[0], /\+1 /)
+  assert.match(srcNetLines(root, { ARB_CHECK_STAGED: '1' })[0], /\+1 /)
+  git('rm', '--cached', 'src/base.ts')
+  assert.deepEqual(srcNetLines(root), [])
+})
+
+test('src net lines requires origin/master even with a supplied fallback', t => {
+  const { root, git } = srcRepo(t)
+  git('update-ref', '-d', 'refs/remotes/origin/master')
+  assert.match(srcNetLines(root, { ARB_SRC_BASE_LINES: '10' })[0], /origin\/master.*git fetch origin master/)
+  writeFileSync(join(root, '.git/arb-sanitized-copy'), '')
+  assert.deepEqual(srcNetLines(root, { ARB_SRC_BASE_LINES: '10' }), [])
+  assert.match(srcNetLines(root, {})[0], /ARB_SRC_BASE_LINES/)
+})
+
+test('src net lines requires a valid host baseline without Git metadata', t => {
+  const root = withTempDir('src-copy-', t)
+  mkdirSync(join(root, 'src'))
+  writeFileSync(join(root, 'src/a.ts'), 'a\nb')
+  assert.match(srcNetLines(root, {})[0], /ARB_SRC_BASE_LINES/)
+  assert.match(srcNetLines(root, { ARB_SRC_BASE_LINES: '2.5' })[0], /ARB_SRC_BASE_LINES/)
+  assert.deepEqual(srcNetLines(root, { ARB_SRC_BASE_LINES: '2' }), [])
+  assert.match(srcNetLines(root, { ARB_SRC_BASE_LINES: '1' })[0], /\+1 /)
+})
+
 test('corridors retained requires all five files without Git and protects later additions against deletion', t => {
   const root = withTempDir('corridors-retained-', t)
   const dir = 'config/corridors/'
@@ -35,14 +111,7 @@ test('corridors retained requires all five files without Git and protects later 
     assert.deepEqual(corridorsRetained(root), ['missing corridor: ' + file])
     put(file)
   }
-  for (const key of Object.keys(process.env)) {
-    if (!key.startsWith('GIT_') && key !== 'ARB_CHECK_STAGED') continue
-    const saved = process.env[key]
-    delete process.env[key]
-    t.after(() => { process.env[key] = saved })
-  }
-  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
-    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+  const git = fixtureGit(root, t)
   const future = dir + 'future-sui.json'
   const missing = ['missing corridor: ' + future]
   put(future)

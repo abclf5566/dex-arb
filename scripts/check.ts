@@ -1,4 +1,4 @@
-import { docsSyncChangedFiles } from './maintenance-gates.ts'
+import { docsSyncChangedFiles, srcBaseLines } from './maintenance-gates.ts'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,11 +27,17 @@ function linuxCheck() {
         const changed = JSON.stringify(docsSyncChangedFiles())
         const protectedFiles = ['config/rules.json', 'src/bots/executor/bot.config.json']
         if (git('diff', '--name-only', 'HEAD', tree, '--', ...protectedFiles).length) throw Error('protected_config_changed')
+        const baseEnv: string[] = []
+        try {
+            baseEnv.push('-e', 'ARB_SRC_BASE_LINES=' + srcBaseLines().lines)
+        } catch {
+            // The inner gate reports a missing host baseline.
+        }
         const tar = git('-c', 'core.autocrlf=false', 'archive', '--format=tar', tree, '--', '.',
             ':(exclude)ledger', ':(exclude).env*', ':(exclude)config/wallets.json')
         // Git-dependent tests need a HEAD and check-ignore. Build both from the sanitized archive only.
-        run('docker', ['run', '--rm', '-i', '-e', 'ARB_CHECK_CHANGED_FILES=' + changed, '-w', '/repo/' + tree, 'node:24-bookworm', 'bash', '-ec',
-            'tar xf - && git init -qb master && git add -f -- . && git -c user.name=test -c user.email=test@localhost commit -qm fixture' +
+        run('docker', ['run', '--rm', '-i', '-e', 'ARB_CHECK_CHANGED_FILES=' + changed, ...baseEnv, '-w', '/repo/' + tree, 'node:24-bookworm', 'bash', '-ec',
+            'tar xf - && git init -qb master && touch .git/arb-sanitized-copy && git add -f -- . && git -c user.name=test -c user.email=test@localhost commit -qm fixture' +
             ' && npm ci --no-audit --no-fund && npm run check'], tar)
     } finally {
         rmSync(tmp, { recursive: true, force: true })

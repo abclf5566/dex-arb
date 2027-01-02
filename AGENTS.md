@@ -39,4 +39,4 @@ scripts/watch.ts → scripts/exec-kucoin-sui.ts → src/execution/corridor/watch
 - 僅改驗證可用 `rollout replay` 重驗七天內兩路閉環收據（`tests/receipt-replay.test.ts`）。
 - 協定或資金語意改變時提升 `adapterRevision` 並重跑三關。禁止手填、複製驗收紀錄或用 mock 解鎖。
   豁免須經 PM／老闆確認，並在 `config/roadmap.json` 寫明理由、適用的 commit、上線後驗證方式與異常處置。`c437008`：PM 2026-12-30 核准豁免，只適用該 commit。
-- `config/roadmap.json` 的 `srcLineCeiling` 只能下調，新增功能須在同一 commit 刪除至少等量的 src 行數。
+- 每批 `src/` 行數相較於 `HEAD` 與 `origin/master` 的共同祖先（merge-base）淨增量須 ≤ 0，可刪除 `src/` 其他行抵銷新增行數；缺少 `origin/master` 或淺層複製導致找不到共同祖先時，檢查失敗。

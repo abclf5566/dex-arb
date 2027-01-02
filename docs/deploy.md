@@ -56,6 +56,8 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 ## 上線
 
+部署檢查的提交與 `origin/master` 相同，故 `src/` 淨增量為 0；Windows 的 Docker 檢查透過 `ARB_SRC_BASE_LINES` 接收基準行數，缺少時檢查失敗。
+
 部署時驗證封存檔、重用版本、依賴快取與共用設定連結（`tests/deploy-vps.test.ts`）。
 
 根目錄 `/opt/dex-arb/`。清理後只在保留數量超過清單長度時警告，額外保留的 current、previous 和依賴版本不計入。

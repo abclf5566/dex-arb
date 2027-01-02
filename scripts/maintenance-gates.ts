@@ -196,14 +196,52 @@ export function ledgerWritePaths(sources = loadSources()) {
     })
   }, 'unsafe ledger path')
 }
-function srcLineCeiling(sources: Sources, root: string) {
-  const ceiling = JSON.parse(readFileSync(join(root, 'config/roadmap.json'), 'utf8')).srcLineCeiling
-  const total = Object.keys(sources).filter(f => f.startsWith('src/') && f.endsWith('.ts')).reduce((sum, f) => {
-    const s = sources[f]
+function srcGit(root: string, ...args: string[]) {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'ignore'] })
+}
+
+function countSrcLines(files: string[], read: (file: string) => string) {
+  return files.filter(file => file.endsWith('.ts')).reduce((sum, file) => {
+    const s = read(file)
     return sum + (s.match(/\n/g)?.length ?? 0) + (s && !s.endsWith('\n') ? 1 : 0)
   }, 0)
-  return !Number.isSafeInteger(ceiling) || total > ceiling ? [`src lines: ${total}, ceiling: ${ceiling}`] : []
 }
+
+export function srcBaseLines(root = '.') {
+  const base = srcGit(root, 'merge-base', 'HEAD', 'origin/master').trim()
+  const files = srcGit(root, 'ls-tree', '-r', '-z', '--name-only', base, '--', 'src').split('\0')
+  return { base, lines: countSrcLines(files, file => srcGit(root, 'show', base + ':' + file)) }
+}
+
+export function srcNetLines(root = '.', env: NodeJS.ProcessEnv = process.env): string[] {
+  const diskLines = () => countSrcLines(globSync('src/**/*.ts', { cwd: root }).filter(file => statSync(join(root, file)).isFile()),
+    file => readFileSync(join(root, file), 'utf8'))
+  const compare = (base: number, candidate: number, ref: string) => {
+    const net = candidate - base
+    return net <= 0 ? [] : [`src net lines: +${net} since ${ref} (base ${base}, candidate ${candidate}); delete at least ${net} src lines in this batch`]
+  }
+  if (!existsSync(join(root, '.git')) || existsSync(join(root, '.git/arb-sanitized-copy'))) {
+    const value = env.ARB_SRC_BASE_LINES
+    if (!value || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+      return ['src net lines: no git metadata and ARB_SRC_BASE_LINES not provided']
+    return compare(Number(value), diskLines(), 'host merge-base')
+  }
+  try {
+    const { base, lines } = srcBaseLines(root)
+    const staged = env.ARB_CHECK_STAGED || srcGit(root, 'diff', '--cached', '--name-only', '-z')
+    const candidate = staged
+      ? countSrcLines(srcGit(root, 'ls-files', '-z', '--', 'src').split('\0'), file => srcGit(root, 'show', ':' + file))
+      : diskLines()
+    return compare(lines, candidate, 'merge-base ' + base.slice(0, 8))
+  } catch {
+    const shallow = spawnSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: root, encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'] }).stdout?.trim() === 'true'
+    return ['src net lines: cannot compare against merge-base HEAD origin/master; run git fetch origin master' +
+      (shallow ? ' --unshallow (shallow clone)' : '')]
+  }
+}
+
 const signAllowed = new Set([
   'src/execution/corridor/suiSwapAdapter.ts', 'src/execution/corridor/engine.ts', 'src/cli/exitPath1Production.ts',
 ])
@@ -231,7 +269,7 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
     ['COMPAT markers', () => compatMarkers(production, JSON.parse(readFileSync(join(root, 'config/retained-releases.json'), 'utf8')))],
     ['Config keys', () => configKeys(production.names, root)],
     ['Sui signer serialization', () => suiSignerSerialization(sources)],
-    ['Src line ceiling', () => srcLineCeiling(sources, root)],
+    ['Src net lines', () => srcNetLines(root)],
     ['Production dependencies', () => productionDependencies(sources, root)],
     ['Shared engine venue isolation', () => venueImports(sources)],
     ['Single caps module', () => scatteredCaps(sources)],
