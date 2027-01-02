@@ -56,7 +56,7 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
         const item: StreamAssetSubmission = {
             venue, tickId, asset, symbol, quotedAt, routes, trials, usd, threshold, signal, latency, log,
             remaining: ctx.remaining / 100,
-            eligible: path => slots[path - 1].cooldownUntil <= now(),
+            eligible: path => !slots[path - 1].active && !streamRouter.busy(venue, path) && slots[path - 1].cooldownUntil <= now(),
             tryReserve(choice, leg) {
                 if (signal.aborted) return { ok: false, reason: 'stopped' }
                 if (ctx.blocked.has(choice.asset)) return { ok: false, reason: 'asset_paused' }
@@ -65,7 +65,7 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
                 if (signal.aborted) return { ok: false, reason: 'stopped' }
                 if (ctx.blocked.has(choice.asset)) return { ok: false, reason: 'asset_paused' }
                 const slot = slots[choice.path - 1]
-                if (slot.active) return { ok: false, reason: 'venue_busy' }
+                if (slot.active || streamRouter.busy(venue, choice.path)) return { ok: false, reason: 'venue_busy' }
                 if (slot.cooldownUntil > now()) return { ok: false, reason: 'cooldown' }
                 const target = targetFor(choice.path)
                 if (!target || target.coinType !== choice.asset) return { ok: false, reason: 'missing_target' }

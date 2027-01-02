@@ -112,7 +112,9 @@ test('a busy venue loses its waiting quote and stop releases waiting and compari
         return true
     }
     await router.submitAsset(fast)
-    assert.equal(router.busy('A'), true)
+    assert.equal(router.busy('A', 1), true)
+    assert.equal(router.busy('A', 2), false)
+    assert.equal(router.busy('A'), false)
     t.mock.timers.tick(399)
     assert.deepEqual(blocked, [])
     t.mock.timers.tick(1)
@@ -264,4 +266,33 @@ test('48 submissions contend for shared asset locks and $50 without double spend
     assert.equal(running.size, 0)
     for (const venue of venues) assert.equal(router.busy(venue), false)
     for (const asset of assets) acquireResource(pool + asset)()
+})
+
+test('same venue executes Path 1 and Path 2 concurrently on distinct assets while serializing same path', async t => {
+    const { item, executed, blocked } = fixture(t)
+    const router = streamCoordinator(1)
+    const g1 = gate(), g2 = gate()
+    let activeCount = 0, maxActive = 0
+    const make = (asset: string, path: 1 | 2, g: ReturnType<typeof gate>) => ({
+        ...item('A', asset, path),
+        async execute(choice: { asset: string; path: 1 | 2; usd: number; legs: { venue: string; usd: number }[] }) {
+            activeCount++; maxActive = Math.max(maxActive, activeCount)
+            executed.push(choice as never)
+            await g.pending
+            activeCount--
+            return true
+        }
+    })
+    router.registerTick('A', 't1', ['X', 'Y', 'Z'])
+    await router.submitAsset(make('X', 1, g1))
+    await router.submitAsset(make('Y', 2, g2))
+    assert.equal(router.busy('A', 1), true)
+    assert.equal(router.busy('A', 2), true)
+    assert.equal(router.busy('A'), true)
+    assert.equal(maxActive, 2)
+    await router.submitAsset(item('A', 'Z', 1))
+    assert.deepEqual(blocked, [block('A', 'Z', 'venue_busy', 1)])
+    g1.open(); g2.open()
+    await router.drain('A')
+    assert.equal(router.busy('A'), false)
 })

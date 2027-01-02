@@ -84,7 +84,8 @@ export const pollReceipt = withRedactedErrors(async function pollReceipt(read: (
             checkWithdrawal?: () => Promise<unknown>) {
     const end = Date.now() + timeout;
     do {
-        const [balance] = await Promise.all([read(), checkWithdrawal?.()])
+        const [balance, receipt] = await Promise.all([read(), checkWithdrawal?.()])
+        if (typeof receipt === 'bigint' && receipt >= minExpectedRaw) return receipt;
         const delta = balance - baseline;
         if (delta >= minExpectedRaw)
             return delta;

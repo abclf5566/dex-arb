@@ -9,7 +9,8 @@ import { primary, bindWithMocks, validateAdapters, type MockExchange } from '../
 import { ledgerFor, exposure, inventory, type Corridor } from '../../core/corridors.ts'
 import { tradeId, loadRecords, type LedgerRecord, type Path1State, type Path2State } from '../../core/ledger.ts'
 import { proxyFor } from '../../cex/ccxtFactory.ts'
-import { consumeClosedLoopCapability, type ClosedLoopCapability } from './closedLoopCapability.ts'
+import { assertClosedLoopPlan, consumeClosedLoopCapability, type ClosedLoopCapability } from './closedLoopCapability.ts'
+import { assertStage } from '../../core/rollout.ts'
 import type { SpotCreditWait } from './engineHelpers.ts'
 import { loadPolicy, corridorConfig, liveLimits, type verify } from './riskGuard.ts'
 import type { readBalance, readTxReceipt } from './suiSwapAdapter.ts'
@@ -68,7 +69,9 @@ export function engineSetup(path: 1 | 2, r: Path1Request, deps: Dependencies) {
     const id = cap?.tradeId ?? r.tradeId ?? tradeId(path, bucketKey, r.usd, Math.floor(start/60000))
     const context = retryContext.getStore()
     if (context) context.trade = { tradeId:id, path, corridor:profileId, venue:profile.exchange }
-    return { c, execQuoteTimeoutMs, returnSuiToCex, dryRun, start, file, cap, policy, id }
+    const assertPlan = cap ? (plan: { amount: bigint; mid: number }) => assertClosedLoopPlan(cap, plan) : undefined
+    const allowLossTest = cap?.allowLossTest === true
+    return { c, execQuoteTimeoutMs, returnSuiToCex, dryRun, start, file, allowLossTest, assertPlan, policy, id }
 }
 
 export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2, r: Path1Request,
@@ -78,7 +81,13 @@ export function session(c: KucoinSuiExecConfig, deps: Dependencies, path: 1 | 2,
     validateAdapters(profile)
     const live = !dry && !deps.testPolicy
     const requested = deps.closedLoop?.totalUsd ?? c.watchUsd ?? r.usd
-    const limit = live ? liveLimits(profile, policy!, requested, !!deps.closedLoop).limit : deps.testCapitalCents ?? Infinity
+    let limit = deps.testCapitalCents ?? Infinity
+    if (live) {
+        if (deps.closedLoop) {
+            assertStage(profile, 'contract', policy!.owner)
+            limit = Math.round(requested * 100)
+        } else limit = liveLimits(profile, policy!, requested).limit
+    }
     if (live && deps.closedLoop) {
         if (r.usd < MIN_LIVE_LOOP_USD || deps.closedLoop.totalUsd > loopPolicy(profile.id).totalUsd) throw Error('invalid_live_loop')
         if (exposure(loadRecords(ledgerFor(profile)), profile.id).used) throw Error('unresolved_production_trade')

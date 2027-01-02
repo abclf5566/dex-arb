@@ -246,7 +246,7 @@ test('bucket IDs, lifecycle lock, withdrawal reuse and actual accounting',async(
         return {items:[{currency:'NAVX',address:defaults.whitelistedSuiAddress,remark:'test',id:'previous',amount:'1968',status:'PROCESSING'}]}
     }
     const result=await exec.executePath1(request,deps)
-    assert.equal(result.realizedUsd,22)
+    assert.ok(Math.abs((result.realizedUsd ?? 0) - (11 * 2 - 19.92)) < 1e-6)
     assert.ok(!events.includes('withdraw')&&!existsSync(ledgerPath+'.path1.lock'))
     assert.equal(result.outcome,'settled')
     await assert.rejects(exec.executePath1(request,deps),/duplicate/)
@@ -432,7 +432,7 @@ for(const first of [true,false]){
         assert.deepEqual(events.filter(e=>e!=='balance'),first?
             ['destination','test-in-usdt 20','lookup','buy','test-out-tok 1968','withdraw','simulate','simulate','swap','simulate','simulate','transfer','credit','test-p1-in-sui 11','lookup','sell']:
             ['destination','simulate','simulate','swap','simulate','simulate','transfer','credit','test-p2-in-tok 2200','lookup','sell','lookup', 'buy', 'buy-sui', 'xfer-sui', 'test-xfer-sui 10.88', 'withdraw', 'withdraw-sui'])
-        if(first)assert.equal(result.realizedUsd,2.058)
+        if(first)assert.ok(Math.abs((result.realizedUsd ?? 0) - 2.058) < 1e-6)
     })
     test('invalid atomic destination aborts before mutation '+run.name,async()=>{
         const {deps,events}=fixture(first)

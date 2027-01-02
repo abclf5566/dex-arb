@@ -33,7 +33,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
         profile,adapter,funding,limits,limit,proxyUrl,sizing,config}=watchSetup(o,d)
     const now=d.now??Date.now, fullLimit=limits?.normalLimit??limit
-    let inCanary=limits?.rollout==='canary', activeLimit=limit
+    let inCanary=limits?.rollout==='canary', activeLimit=limit, activeTradeCap=limits?.perTradeLimit??limit
     const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),corridor:profile.id,event,...data}))
     const controller=new AbortController(), {signal}=controller
     const stop=()=>controller.abort(), sleep=watchSleep(d,signal)
@@ -92,6 +92,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             recordCanarySettlement(profile, path, result.tradeId, funding.owner, undefined, ledgerPath)) {
             inCanary = false
             activeLimit = fullLimit
+            activeTradeCap = fullLimit
             check()
             log('canary_promoted', { corridor: profile.id, limitCents: fullLimit })
         }
@@ -136,9 +137,9 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
             try {
                 // While a live trade is in flight and no slot can dispatch, skip CEX scanning to leave rate-limit headroom.
                 const activeSlots=slots.filter(s=>s.active).length
-                const dispatchable=paths.some(p=>!slots[p-1].active&&slots[p-1].cooldownUntil<=now())
-                const venueBusy = streamRouter.busy(profile.exchange)
-                deferredByTrade = !!(venueBusy || targets && activeSlots > 0 && !dispatchable)
+                const freePaths=paths.filter(p=>!slots[p-1].active&&!streamRouter.busy(profile.exchange,p))
+                const venueBusy = freePaths.length === 0 && paths.every(p => streamRouter.busy(profile.exchange, p))
+                deferredByTrade = freePaths.length === 0
                 if (deferredByTrade) {
                     log('scan_deferred_active_trade', { tick:ticks, activeSlots,
                         busyReason:venueBusy ? 'coordinator_venue_busy' : 'active_slots',
@@ -161,9 +162,9 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     funds = await bounded(latency.run(levels))
                     const candidates = targets.filter(t => !blocked.has(t.coinType))
                     scanned = candidates.length
-                    const size = Math.min(usd, remaining / 100)
-                    if (size >= Math.min(5, usd, activeLimit / 100) && scanned) {
-                        const args:Parameters<typeof scan>=[candidates,paths,size,minEdgeBps,publicApi,abort,cache,workers,
+                    const size = Math.min(usd, activeTradeCap / 100, remaining / 100)
+                    if (size >= Math.min(5, usd, activeTradeCap / 100) && scanned) {
+                        const args:Parameters<typeof scan>=[candidates,freePaths,size,minEdgeBps,publicApi,abort,cache,workers,
                             config.returnSuiToCex && !funds?.native.retain,
                             {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,now,...sizing,
                                 wallet: funds && funding ? { balanceMist: funds.native.free, reserveMist: funding.reserve,
@@ -203,7 +204,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     deferred: !errors && (deferredByTrade || !report),
                     blocks: report ? [...transferBlocks, ...report.nativeBlocked] : undefined,
                     funds:beforeTrades===trades ? funds : undefined, price:report?.suiPriceUsd || undefined,
-                    idle: !tick.activeSlots && !streamRouter.busy(profile.exchange), trades })
+                    idle: !tick.activeSlots && !paths.some(p => streamRouter.busy(profile.exchange, p)), trades })
             }
             if(ticks<(maxTicks??Infinity))await sleep(Math.max(0,period*1000-(now()-tickStart))/1000)
         }

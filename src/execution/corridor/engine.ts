@@ -14,12 +14,11 @@ import { retryContext, withPreSignRetry } from './preSignRetry.ts'
 import { belowSellMinimum, executeIocBuy, MAX_SELL_ORDERS, sellProceeds } from '../../cex/orders.ts'
 import { belowWithdrawMinimum, expectedBuyBaseRaw, partialFillPnl, path1Withdrawal, sellBackPartialFill } from './path1PartialFill.ts'
 import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
-import { acquireAssetLock, requiredSuiMist, reserveSuiCapacity } from './concurrencyGuards.ts'
-import { assertClosedLoopPlan } from './closedLoopCapability.ts'
+import { acquireAssetLock, requiredSuiMist, reserveSuiCapacity, reserveUsdtCapacity } from './concurrencyGuards.ts'
 import { withRedactedErrors } from '../../cex/errors.ts'
-import { fundUsdtTrade, matchesWithdrawal, readWithdrawal, pollUntil, takeSnapshot, settledRecord, settlementPnl,
+import { availableUsdtRaw, fundUsdtTrade, matchesWithdrawal, pollUntil, takeSnapshot, settledRecord, settlementPnl, withdrawalReceipt,
     executionFailureInfo, moveFunds, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
-import { SUI_TOKEN } from "../../strategies/kucoin-sui-arb/tokens.ts";
+import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST, swapMinOut, assertGasReserve, guard, verify } from './riskGuard.ts';
 import { loadRecords, clientOid, inFlight } from '../../core/ledger.ts';
 import { executeSui, pollReceipt, readTxReceipt } from './suiSwapAdapter.ts';
@@ -30,7 +29,7 @@ import type { LedgerRecord } from '../../core/ledger.ts'
 export type { Dependencies }
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
     const setup = engineSetup(path, r, deps)
-    const { c, execQuoteTimeoutMs: execMs, dryRun, start, file, cap, policy, id } = setup
+    const { c, execQuoteTimeoutMs: execMs, dryRun, start, file, allowLossTest, assertPlan, policy, id } = setup
     let { returnSuiToCex } = setup
     const ctx = session(c, deps, path, r, dryRun, policy)
     const { profile, exchange: k, backend, chain, floor } = ctx, { balance } = chain
@@ -44,9 +43,9 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         quote: async (rows): ReturnType<typeof verify> => {
             if (!dryRun && path === 1 && returnSuiToCex && await retain()) returnSuiToCex = false
             const plan = await withPreSignRetry(() => verify(path, { ...r, returnSuiToCex }, c, rows, ctx.marketData,
-                cap?.allowLossTest === true, deps.resumeDeposit === true), { ...retry, stage: 'planning',
+                allowLossTest, deps.resumeDeposit === true), { ...retry, stage: 'planning',
                 shouldRetry: e => !deps.resumeDeposit && isExecQuoteTimeout(e) })
-            if (cap) assertClosedLoopPlan(cap, plan)
+            assertPlan?.(plan)
             return plan
         }
     })
@@ -129,8 +128,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         async function settle(reference:string,gasPaid:bigint,usdtDelta:number,suiDelta:bigint,loopSuiDelta?:bigint){
             // Path 1 now reads the remaining wallet balance only at settlement. Retry reads without replaying the swap.
             const after = path === 1 ? await withPreSignRetry(snapshot, retry) : await snapshot()
-            // Shared balances include the other path during overlapping trades.
-            const pnl=settlementPnl(overlapping(),before,after,mid,gasPaid,usdtDelta,suiDelta,loopSuiDelta)
+            const pnl=settlementPnl(mid,gasPaid,usdtDelta,suiDelta,loopSuiDelta)
             if(Number.isFinite(pnl))known.unsettledPnlUsd=String(pnl)
             return record(...settledRecord(path, r.usd, returnSuiToCex, before, after, pnl, reference, gasPaid, known, loopSuiDelta))
         }
@@ -144,13 +142,15 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 if (belowWithdrawMinimum(expected, plan.withdrawUnit, fee, min, d))
                     return record('aborted', { reason: 'below_withdraw_after_fee', outcome: 'aborted' })
                 const buy = await serializeFunds(async () => {
-                    await checkTransfers()
-                    const funded = await fundUsdtTrade(k, r.usd, id, interval, () => {
-                        assertCanCommit()
-                        markPending()
-                        record('kucoin_transfer_pending')
-                    })
-                    return funded ? executeIocBuy(orders, tokenMarket) : undefined
+                    const avail = await availableUsdtRaw(k)
+                    let releaseUsdt: () => void
+                    try { releaseUsdt = reserveUsdtCapacity(profile.exchange, profile.account, toRawUnits(r.usd, 18), avail) }
+                    catch (e) { if (e instanceof Error && e.message === 'insufficient_kucoin_usdt') return undefined; throw e }
+                    try {
+                        await checkTransfers()
+                        const mark = () => { assertCanCommit(); markPending(); record('kucoin_transfer_pending') }
+                        return await fundUsdtTrade(k, r.usd, id, interval, mark) ? executeIocBuy(orders, tokenMarket) : undefined
+                    } finally { releaseUsdt() }
                 })
                 if (!buy) return record('aborted', { reason: 'insufficient_kucoin_usdt' })
                 const { orderId, fill } = buy
@@ -183,8 +183,9 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 })
                 if (typeof withdrawal.withdrawalId !== 'string' || !withdrawal.withdrawalId.trim()) throw Error('withdrawal_mismatch')
                 record('withdrawal_submitted', { reference: withdrawal.withdrawalId });
-                const delta = await pollReceipt(read, baseline, net * 999n / 1000n || 1n, timeout, interval,
-                    () => readWithdrawal(k, currency, start, withdrawal.withdrawalId))
+                const minRecv = net * 999n / 1000n || 1n
+                const delta = await pollReceipt(read, baseline, minRecv, timeout, interval,
+                    () => withdrawalReceipt(k, currency, start, withdrawal.withdrawalId, owner, t.coinType, minRecv, txReader))
                 record('withdrawal_confirmed_onchain');
                 known.receivedRaw=String(inventoryRaw=delta>bought?bought:delta)
                 if (returnSuiToCex && await retain()) returnSuiToCex = false
@@ -265,7 +266,9 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                     })
                 }
                 known.proceedsUsdt=decimal(netUsdtRaw,18)
-                return submitSuiReplenishment(replenish, netUsdtRaw)
+                const avail = await availableUsdtRaw(k)
+                const releaseUsdt = reserveUsdtCapacity(profile.exchange, profile.account, netUsdtRaw, avail > netUsdtRaw ? avail : netUsdtRaw)
+                try { return await submitSuiReplenishment(replenish, netUsdtRaw) } finally { releaseUsdt() }
             })
             const received = await confirmSuiReturn(replenish, sent)
             return await settle(transfer.digest!, gasPaid, 0, 0n, received - spent - gasPaid)

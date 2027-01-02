@@ -2,18 +2,15 @@ import type { latencyTick } from '../../core/latencyLog.ts'
 import type { PriorityLimiter } from '../../core/priorityLimiter.ts'
 import { rank, splitTrials, summary, type Choice, type Leg } from '../../core/routing.ts'
 import type { Route } from './watchScanner.ts'
-
 const DEFAULT_COORDINATOR_WAIT_MS = 400
 const MIN_COORDINATOR_WAIT_MS = 300
 const MAX_COORDINATOR_WAIT_MS = 500
 const MAX_QUOTE_AGE_MS = 1500
-
 export function coordinatorWait(waitMs = DEFAULT_COORDINATOR_WAIT_MS) {
     if (!Number.isFinite(waitMs) || waitMs < MIN_COORDINATOR_WAIT_MS || waitMs > MAX_COORDINATOR_WAIT_MS)
         throw Error('invalid_coordinator_wait')
     return waitMs
 }
-
 type Reservation = { ok: true; tradeId: string; release: () => void }
 export type StreamAssetSubmission = {
     venue: string; tickId: string; asset: string; symbol: string; quotedAt: number
@@ -30,7 +27,6 @@ type Bucket = { items: Map<string, Entry>; resolve: () => void; pending: Promise
 type Options = {
     waitMs?: number; maxQuoteAgeMs?: number; now?: () => number; limiter?: PriorityLimiter; splitTrialsFn?: typeof splitTrials
 }
-
 function merge(previous: Entry | undefined, item: StreamAssetSubmission, submittedAt: number): Entry {
     const timestamps = previous?.timestamps ?? new Map<1 | 2, number>()
     const paths = new Set([...item.routes, ...item.trials].map(x => x.path))
@@ -44,45 +40,42 @@ function merge(previous: Entry | undefined, item: StreamAssetSubmission, submitt
     }
     return { ...updated, timestamps, routes: combine(previous?.routes, item.routes), trials: combine(previous?.trials, item.trials) }
 }
-
 export function streamCoordinator(count: number, options: Options = {}) {
     const waitMs = coordinatorWait(options.waitMs)
     const { maxQuoteAgeMs = MAX_QUOTE_AGE_MS, now = Date.now, splitTrialsFn = splitTrials } = options
     const active = new Map<string, Promise<void>>()
+    const slotKey = (venue: string, path: 1 | 2) => venue + ':' + path
+    const venueBusy = (venue: string) => active.has(venue + ':1') && active.has(venue + ':2')
     const assets = new Set<string>()
     const knownVenues = new Set<string>()
     const venueTicks = new Map<string, { tickId: string; remainingAssets: Set<string> }>()
     const buckets = new Map<string, Bucket>()
     const comparing = new Set<Bucket>()
     let stopping = false
-
     function canReport(asset: string, bucket: Bucket) {
         if (count <= 1) return false
         if (knownVenues.size < count) return true
         for (const venue of knownVenues) {
-            if (bucket.items.has(venue) || active.has(venue)) continue
+            if (bucket.items.has(venue) || venueBusy(venue)) continue
             const tick = venueTicks.get(venue)
             if (!tick || tick.remainingAssets.has(asset)) return true
         }
         return false
     }
-
     function hasCandidate(bucket: Bucket) {
         for (const { trials, threshold, usd } of bucket.items.values()) {
             if (trials.some(t => t.profit > 0 && t.edge >= threshold && t.usd <= usd)) return true
         }
         return false
     }
-
     function available(item: StreamAssetSubmission) {
         if (stopping || item.signal.aborted) return false
-        const reason = active.has(item.venue) ? 'venue_busy' : now() - item.quotedAt > maxQuoteAgeMs ? 'stale_quote' : undefined
+        const reason = venueBusy(item.venue) ? 'venue_busy' : now() - item.quotedAt > maxQuoteAgeMs ? 'stale_quote' : undefined
         if (!reason) return true
         const trial = item.trials.find(t => t.edge >= item.threshold && t.usd <= item.usd)
         if (trial) item.latency?.selectedBlocked(item.asset, trial.path, reason)
         return false
     }
-
     async function compareAsset(asset: string, entries: Entry[]) {
         const current = entries.filter(available)
         if (!current.length) return
@@ -98,7 +91,6 @@ export function streamCoordinator(count: number, options: Options = {}) {
         const splits = qualified.length < 2 ? [] : await splitTrialsFn(current.flatMap(r => r.routes), usd,
             AbortSignal.any(current.map(r => r.signal)))
         const sorted = rank([...current.flatMap(r => r.trials), ...splits], threshold)
-
         // From the first claim check through publication of all busy venues, never yield to another comparison.
         if (stopping || !sorted.length) return
         if (assets.has(asset)) {
@@ -109,7 +101,7 @@ export function streamCoordinator(count: number, options: Options = {}) {
             const { path, legs } = choice
             for (const leg of legs) {
                 const peer = peers.get(leg.venue)!
-                const reason = peer.signal.aborted ? 'stopped' : active.has(leg.venue) ? 'venue_busy'
+                const reason = peer.signal.aborted ? 'stopped' : active.has(slotKey(leg.venue, path)) ? 'venue_busy'
                     : now() - (peer.timestamps.get(path) ?? peer.quotedAt) > maxQuoteAgeMs ? 'stale_quote'
                     : choice.usd > usd || leg.usd > peer.remaining ? 'insufficient_budget'
                     : !peer.eligible(path, choice.usd) ? 'cooldown' : undefined
@@ -161,16 +153,15 @@ export function streamCoordinator(count: number, options: Options = {}) {
                     releaseLimiter?.()
                 } finally {
                     assets.delete(choice.asset)
-                    for (const leg of legs) active.delete(leg.venue)
+                    for (const leg of legs) active.delete(slotKey(leg.venue, path))
                 }
             })
-            for (const leg of legs) active.set(leg.venue, task)
+            for (const leg of legs) active.set(slotKey(leg.venue, path), task)
             log('route_comparison', { asset, venues: batchVenues, splitCount: splits.length, selected: summary(choice) })
             flushReady()
             return
         }
     }
-
     function flush(asset: string, bucket: Bucket) {
         clearTimeout(bucket.timer)
         buckets.delete(asset)
@@ -181,11 +172,9 @@ export function streamCoordinator(count: number, options: Options = {}) {
             bucket.resolve()
         })
     }
-
     function flushReady() {
         for (const [asset, bucket] of buckets) if (!canReport(asset, bucket)) flush(asset, bucket)
     }
-
     function submitAsset(item: StreamAssetSubmission): Promise<void> {
         const { asset, venue } = item
         venueTicks.get(venue)?.remainingAssets.delete(asset)
@@ -208,7 +197,6 @@ export function streamCoordinator(count: number, options: Options = {}) {
         else bucket.timer ??= setTimeout(() => flush(asset, bucket), waitMs)
         return bucket.pending
     }
-
     return {
         registerTick(venue: string, tickId: string, expectedAssets: readonly string[]) {
             knownVenues.add(venue)
@@ -222,7 +210,7 @@ export function streamCoordinator(count: number, options: Options = {}) {
             flushReady()
         },
         submitAsset,
-        busy: (venue: string) => active.has(venue),
+        busy: (venue: string, path?: 1 | 2) => path !== undefined ? active.has(slotKey(venue, path)) : venueBusy(venue),
         stop() {
             stopping = true
             for (const bucket of buckets.values()) {
@@ -233,7 +221,7 @@ export function streamCoordinator(count: number, options: Options = {}) {
             buckets.clear()
         },
         async drain(venue?: string) {
-            if (venue !== undefined) await active.get(venue)
+            if (venue !== undefined) await Promise.all([active.get(venue + ':1'), active.get(venue + ':2')])
             else await Promise.all(active.values())
         }
     }

@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { docPaths, docSizeLimits, fullLossWrites, productionDependencies, lintLedgerDir, scatteredCaps, staleDocs, venueImports } from '../scripts/maintenance-gates.ts'
+import { docPaths, docSizeLimits, fullLossWrites, productionDependencies, lintLedgerDir, scatteredCaps, staleDocs, venueImports , suiSignerSerialization } from '../scripts/maintenance-gates.ts'
 import { lintLedger } from '../src/core/ledger.ts'
 
 test('production scripts cannot reach devDependencies through runtime imports', () => {
@@ -107,4 +107,9 @@ test('doc size limits count bytes for AGENTS and direct Markdown children', t =>
     assert.deepEqual(docSizeLimits(root), [file + ' is ' + (limit + 1) + ' bytes (limit ' + limit + ' bytes)'])
     writeFileSync(join(root, file), content)
   }
+})
+
+test('suiSignerSerialization rejects unserialized signer calls outside allowed modules', () => {
+  assert.deepEqual(suiSignerSerialization({ 'src/execution/corridor/suiSwapAdapter.ts': 'signer.signTransaction(tx)' }), [])
+  assert.equal(suiSignerSerialization({ 'src/ops/bad.ts': 'await signer.signAndExecute(tx)' }).length, 1)
 })

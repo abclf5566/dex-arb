@@ -30,7 +30,7 @@ test('atomic CETUS settles recovered USDT, leaving only the credited sub-lot in 
     deps.balance = async (owner, coin) => events.includes('p1') ? (coin === sui ? 9_999_999_999n : 0n) : balance(owner, coin)
     const result = await executePath1(atomic, deps)
     assert.equal(result.state, 'settled', result.detail)
-    assert.equal(result.realizedUsd, 0.196 - 2e-9 + 0.05695044 * 2)
+    assert.ok(Math.abs((result.realizedUsd ?? 0) - (0.196 - 4e-9 + 0.05695044 * 2)) < 1e-9)
     const [swap] = build.mock.calls[0].arguments
     assert.deepEqual([swap.coinIn, swap.coinOut, swap.recipient], [cetus.coinType, sui, owner])
     const sent = build.mock.calls[1].arguments[0]

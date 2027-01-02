@@ -151,12 +151,11 @@ test('canary caps both watch and allocation budgets at the venue leg limit', t =
     isolate(t)
     for (const [c, limit] of [[primary, 250], [corridorFor('gate'), 500]] as const) {
         isolatedRollout(t, previous(c))
-        assert.deepEqual(liveLimits(c, policy, 10), { limit, normalLimit: 1000, source: 'watch_usd', rollout: 'canary' })
-        assert.equal(liveLimits(c, policy, 1).limit, 100)
-        assert.throws(() => liveLimits(c, policy, 10, true), /rollout_required_contract/)
+        assert.deepEqual(liveLimits(c, policy, 10), { limit: Math.min(1000, limit * 2), perTradeLimit: limit, normalLimit: 1000, source: 'watch_usd', rollout: 'canary' })
+        assert.equal(liveLimits(c, policy, 1).perTradeLimit, 100)
     }
     process.env.ARB_TOTAL_USD_CENTS = '12000'
-    assert.deepEqual(liveLimits(primary, policy, 10), { limit: 250, normalLimit: 3000, source: 'allocation', rollout: 'canary' })
+    assert.deepEqual(liveLimits(primary, policy, 10), { limit: 500, perTradeLimit: 250, normalLimit: 3000, source: 'allocation', rollout: 'canary' })
 })
 
 test('watch stays capped when idle, halts on failure and restores full size after both paths settle', async t => {

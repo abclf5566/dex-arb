@@ -154,6 +154,14 @@ function srcLineCeiling(sources: Sources, root: string) {
   }, 0)
   return !Number.isSafeInteger(ceiling) || total > ceiling ? [`src lines: ${total}, ceiling: ${ceiling}`] : []
 }
+const signAllowed = new Set([
+  'src/execution/corridor/suiSwapAdapter.ts', 'src/execution/corridor/engine.ts', 'src/cli/exitPath1Production.ts',
+])
+export function suiSignerSerialization(sources = loadSources()) {
+  return Object.entries(sources).flatMap(([f, s]) => !f.startsWith('src/') || signAllowed.has(f) ? []
+    : s.split('\n').flatMap((line, i) =>
+      /\.(?:signTransaction|signAndExecute)\s*\(/.test(line) ? ['unserialized signer: ' + f + ':' + (i + 1)] : []))
+}
 export function maintenanceGates(root = '.'): [string, () => string[]][] {
   const sources = loadSources(root)
   const production = scanProduction(Object.fromEntries(Object.entries(sources).filter(([f]) => /\.(ts|sh)$/.test(f))))
@@ -171,6 +179,7 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
     }],
     ['COMPAT markers', () => compatMarkers(production, JSON.parse(readFileSync(join(root, 'config/retained-releases.json'), 'utf8')))],
     ['Config keys', () => configKeys(production.names, root)],
+    ['Sui signer serialization', () => suiSignerSerialization(sources)],
     ['Src line ceiling', () => srcLineCeiling(sources, root)],
     ['Production dependencies', () => productionDependencies(sources, root)],
     ['Shared engine venue isolation', () => venueImports(sources)],

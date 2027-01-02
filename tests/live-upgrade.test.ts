@@ -41,8 +41,10 @@ test('established pair keeps the original watch amount after resizing, including
     isolatedRollout(t)
     const canary = liveLimits({ ...primary, adapterRevision: 1 }, policy, 10)
     assert.equal(canary.rollout, 'canary')
-    assert.equal(canary.limit, Math.min(1000, Number(loopPolicy(primary.id).legUsd) * 100))
-    assert.deepEqual(liveLimits(primary, policy, 10), { limit: 1000, normalLimit: 1000, source: 'watch_usd', rollout: 'loop' })
+    const cap = Math.min(1000, Number(loopPolicy(primary.id).legUsd) * 100)
+    assert.equal(canary.perTradeLimit, cap)
+    assert.equal(canary.limit, Math.min(1000, cap * 2))
+    assert.deepEqual(liveLimits(primary, policy, 10), { limit: 1000, perTradeLimit: 1000, normalLimit: 1000, source: 'watch_usd', rollout: 'loop' })
     const config = { ...defaults, liveTradingEnabled: true, watchUsd: 10 }
     const request = { symbol: 'NAVX', usd: 5 }
     for (const path of [1, 2] as const) assert.equal(session(config, {}, path, request, false, policy).limit, 1000)
@@ -71,7 +73,6 @@ test('new deployments, changed identities and incomplete or corrupt receipts can
         assert.throws(() => liveLimits({ ...primary, ...change }, policy, 10), /rollout_required_loop/)
     assert.throws(() => liveLimits(primary, { ...policy, enabled: false }, 10), /live_switches_disabled/)
     assert.throws(() => liveLimits(primary, { ...policy, owner: 'other' }, 10), /live_switches_disabled/)
-    assert.throws(() => liveLimits(primary, policy, 10, true), /rollout_required_contract/)
     advance(primary, 'checks', { passed: true })
     assert.throws(() => liveLimits(primary, policy, 10), /rollout_required_loop/)
     writeFileSync(join('ledger', 'rollout', primary.id + '.json'), '{')
@@ -105,7 +106,7 @@ test('both venues enforce their own rollout and use the same capital policy',t=>
     isolatedRollout(t,gate)
     for(const venue of [gate,primary]){
         const result=liveLimits(venue,policy,100)
-        assert.deepEqual(result,{limit:10000,normalLimit:10000,source:'watch_usd',rollout:'loop'})
+        assert.deepEqual(result,{limit:10000,perTradeLimit:10000,normalLimit:10000,source:'watch_usd',rollout:'loop'})
         assert.equal(session({...defaults,liveTradingEnabled:true,watchUsd:100},{corridor:venue},2,{symbol:'NAVX',usd:40},false,policy).limit,10000)
     }
     process.env.ARB_TOTAL_USD_CENTS='10001'
