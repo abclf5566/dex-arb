@@ -83,17 +83,12 @@ Path 2 首筆異常報 PM／老闆，停 `dex-arb-watch.service`，將 `shared/w
 |`unwind_exit_exhausted`,`unwind_zero_output`|`unwind_slice`|
 |`unwind_balance_mismatch`|鏈上成交|
 |`invalid effects: <reason>`|原因|
-|`tx_failed_or_gas`|失敗或 gas 超出 ±0.1 SUI|
-|`owner_sui_gas_mismatch`|SUI 與 gas 不符|
 |`spent_input_mismatch`|支出不符|
 |`transfer_mismatch`,`output_below_min`|轉帳不符|
-|`owner_output_mismatch`|輸出留錢包|
-|`unexpected_owner_debit`|多扣他幣|
-|`unexpected_recipient_coin`|多收他幣|
 |`unexpected_credit`|收款方、幣別或費用違規|
-|`unexpected_owner_credit`|中轉幣或殘塵違規|
+|舊日誌 `tx_failed_or_gas` 等已移除的換幣檢查碼|舊版換幣檢查|
 
-末兩項只用 `createSuiAdapter(false)` 和公開地址模擬，以原路由跑 `verifyEffects`，核對 `balanceChanges`。未授權勿出清。
+unexpected_credit 只用 `createSuiAdapter(false)` 和公開地址模擬，以原路由跑 `verifyEffects`，核對 `balanceChanges`。未授權勿出清。
 
 ## 驗收
 

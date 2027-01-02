@@ -8,8 +8,7 @@ import { dashboardOutput, followDashboard, materialWatch, writeDashboardFile } f
 import { readDashboardLedger } from '../src/dashboard/ledgerCache.ts'
 import { policyFor, supportedVenue } from '../src/cex/registry.ts'
 import { corridors } from '../src/core/corridors.ts'
-import { loadRecords } from '../src/core/ledger.ts'
-import { closedLoopDir } from '../src/core/ledger.ts'
+import { closedLoopDir, loadRecords } from '../src/core/ledger.ts'
 import { assertNoSecrets, buildDashboardStatus, dashboardWalletAddresses, type ServiceStatus } from '../src/dashboard/exportStatus.ts'
 import { hasCredentials } from '../src/cex/ccxtFactory.ts'
 import { corridorRunState, corridorStages } from '../src/ops/deployStage.ts'
@@ -70,9 +69,6 @@ function uptime() {
 }
 
 // Boolean only: the credential values never leave hasCredentials.
-function policyMissing(exchange: string) {
-    return supportedVenue(exchange) && policyFor(exchange).requiresCredentials && !hasCredentials(exchange)
-}
 
 function directFiles(dir: string, pattern: RegExp) {
     try {
@@ -108,7 +104,7 @@ function exportOnce(args: Args, commit: string | null) {
     const states = Object.fromEntries(stages.map(s => {
         const exchange = corridors.find(c => c.id === s.id)!.exchange
         // A local reader may lack the watch service's credentials. A recent heartbeat proves the watcher is running.
-        const missing = !snapshot?.watch.scans[s.id] && policyMissing(exchange)
+        const missing = !snapshot?.watch.scans[s.id] && supportedVenue(exchange) && policyFor(exchange).requiresCredentials && !hasCredentials(exchange)
         return [s.id, corridorRunState(exchange, s.required, missing)]
     }))
     const service = readService(args.service)

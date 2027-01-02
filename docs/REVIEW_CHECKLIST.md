@@ -14,7 +14,7 @@
 - [ ] 寫入前先記帳；結果不明不重送。只有確定未動用資金才記 `aborted`。
 - [ ] 鎖與 SUI 預留在所有路徑都會釋放，且不重複扣減。
 - [ ] 既有帳本仍可讀。協定或資金語意改變時已提升 `adapterRevision`。
-  - 豁免條件與上線後驗證：不升級時，`config/roadmap.json` 對應項目已寫明豁免理由、適用的 commit、上線後驗證方式與異常處置，並經 PM／老闆確認。`c437008`：PM 2026-12-30 核准豁免，只適用該 commit。
+  - 不升級 `adapterRevision` 的豁免條件與前例見 `AGENTS.md` 和 `config/roadmap.json` 的 `adapterRevisionExemptions`。
 - [ ] 沒有明顯增加每輪的外部請求數。
 
 ## 新交易所或重驗
