@@ -13,6 +13,8 @@ export const DEFAULT_SIZING_CONFIG: Required<SizingConfig> = {
   tierFractions: [0.25, 0.5, 0.75, 1],
 }
 
+const AMORTIZATION_MARGIN_BPS = 25
+
 const positive = (n: number) => Number.isFinite(n) && n > 0
 export const floorCents = (n: number) => Math.floor(n * 100 + 1e-9) / 100
 
@@ -108,13 +110,16 @@ export function filterTiersByDepth(
   }
 }
 
-// Choice.edge is already net of fixed costs. Undo them at the probe size, then
-// charge them once at the largest size, where their per-dollar cost is lowest.
+/**
+ * Airtight upper bound on edgeBps achievable at `maxTierUsd` given a probe at `probeUsd <= maxTierUsd`.
+ * CEX and DEX slippage only worsen with size, while proportional fees stay constant in bps;
+ * only fixed USD fees (withdrawal + gas) amortize across larger trade sizes.
+ */
 export function upperBoundEdgeBps(probeEdgeBps: number, probeUsd: number, maxTierUsd: number, fixedCostUsd: number): number {
-  if (!Number.isFinite(probeEdgeBps) || !positive(probeUsd) || !positive(maxTierUsd) ||
-      !Number.isFinite(fixedCostUsd) || fixedCostUsd < 0) return Infinity
-  const beforeFixedBps = probeEdgeBps + fixedCostUsd * 10000 / probeUsd
-  return beforeFixedBps - fixedCostUsd * 10000 / maxTierUsd
+  if (!Number.isFinite(probeEdgeBps) || !positive(probeUsd) || !positive(maxTierUsd)) return -Infinity
+  const fixed = Number.isFinite(fixedCostUsd) && fixedCostUsd > 0 ? fixedCostUsd : 0
+  const gainBps = maxTierUsd > probeUsd ? fixed * (1 / probeUsd - 1 / maxTierUsd) * 10000 : 0
+  return probeEdgeBps + gainBps + AMORTIZATION_MARGIN_BPS
 }
 
 export async function selectOptimalTier(params: {
@@ -127,23 +132,18 @@ export async function selectOptimalTier(params: {
   const evaluated: Choice[] = []
   let shortCircuited = false
   let best: Choice | undefined, winner: Choice | undefined
-  const tiers = passingTiers.some((usd, i) => i > 0 && usd < passingTiers[i - 1])
-    ? [...passingTiers].sort((a, b) => a - b) : passingTiers
-  const maxUsd = tiers.at(-1)
-  for (const usd of tiers) {
+  const maxUsd = passingTiers.at(-1)
+  for (const usd of passingTiers) {
     const { choice, stop } = await evaluate(usd)
     if (choice) {
       evaluated.push(choice)
       if (!best || choice.profit > best.profit) best = choice
       if (choice.profit > 0 && choice.edge >= minEdgeBps && betterProfit(choice, winner)) winner = choice
-      if (usd === tiers[0] && maxUsd !== undefined && usd < maxUsd) {
-        const bound = upperBoundEdgeBps(choice.edge, choice.usd, maxUsd, fixedCostUsd)
-        // Profit must be strictly positive, but equality at a positive edge threshold wins.
-        const roundoff = 4 * Number.EPSILON * (Math.abs(choice.edge) + fixedCostUsd * 10000 / choice.usd)
-        if (bound <= 0 || bound + roundoff < minEdgeBps) {
-          shortCircuited = true
-          break
-        }
+      // Only the first usable probe bounds the gain from amortizing fixed costs.
+      if (evaluated.length === 1 && maxUsd !== undefined && usd < maxUsd &&
+          upperBoundEdgeBps(choice.edge, choice.usd, maxUsd, fixedCostUsd) < minEdgeBps) {
+        shortCircuited = true
+        break
       }
     }
     if (stop) break

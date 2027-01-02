@@ -72,7 +72,7 @@ export function createPathEvaluator(ctx: PathContext, publish?: Publisher) {
             if (depth.blockReason === 'insufficient_depth_safety') result.depthBlocked++
             return result
         }
-        let scanning=true
+        let lastNoRoute=false, scanning=true
         // Reuse only unadjusted estimates for this route and this scan, never an execution quote.
         const estimates = new Map<number, Promise<Estimate | undefined>>()
         const route:Route = {
@@ -118,7 +118,7 @@ export function createPathEvaluator(ctx: PathContext, publish?: Publisher) {
             if(ctx.limited && signal.aborted) return
             if(output<=0n){
                 // Split comparisons may price this curve while other workers are still scanning.
-                if(scanning) result.skippedNoRoute=1
+                if(scanning){lastNoRoute=true;result.skippedNoRoute++}
                 return
             }
             try {
@@ -138,8 +138,9 @@ export function createPathEvaluator(ctx: PathContext, publish?: Publisher) {
         const selection = await selectOptimalTier({
             passingTiers: depth.passingTiers, minEdgeBps: threshold, fixedCostUsd,
             evaluate: async amount => {
+                lastNoRoute = false
                 const choice = await single(route, amount)
-                return { choice, stop: signal.aborted }
+                return { choice, stop: lastNoRoute || signal.aborted }
             },
         })
         result.trials = selection.evaluated

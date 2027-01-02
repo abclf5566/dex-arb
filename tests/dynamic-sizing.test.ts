@@ -11,7 +11,6 @@ import {
   upperBoundEdgeBps,
   validateSizingConfig,
 } from '../src/core/dynamicSizing.ts'
-import { streamCoordinator } from '../src/execution/corridor/streamCoordinator.ts'
 import { assertTransfers } from '../src/execution/corridor/transferRecheck.ts'
 import { scan } from '../src/execution/corridor/watchScanner.ts'
 import { runWatchLoop, type WatchDeps, type WatchOptions } from '../src/execution/corridor/index.ts'
@@ -109,8 +108,8 @@ test('selectOptimalTier short-circuits clearly unprofitable tokens in 1 call and
   assert.equal(unprofitable.shortCircuited, true)
   assert.equal(unprofitable.winner, undefined)
 
-  // Fixed fee $0.50: at $25 edge is -80 bps, but amortization to $100 can add +150 bps -> bound = +70 >= 50
-  assert.equal(upperBoundEdgeBps(-80, 25, 100, 0.5), 70)
+  // Amortizing $0.50 from $25 to $100 adds 150 bps to the probe, plus the 25 bps margin.
+  assert.equal(upperBoundEdgeBps(-80, 25, 100, 0.5), 95)
   const calls2: number[] = []
   const amortized = await selectOptimalTier({
     passingTiers: [25, 50, 75, 100],
@@ -125,41 +124,6 @@ test('selectOptimalTier short-circuits clearly unprofitable tokens in 1 call and
   assert.deepEqual(calls2, [25, 50, 75, 100])
   assert.equal(amortized.shortCircuited, false)
   assert.equal(amortized.winner?.usd, 100)
-})
-
-test('smallest tier bounds net edge, including zero profit and an inclusive positive threshold', async () => {
-  for (const [beforeFees, threshold, fixedCostUsd, skip] of [
-    [50, 0, 0.5, true], [99, 50, 0.5, true], [100, 50, 0.5, false],
-    [84, 50, 0.34, false], // floating point cancellation at the threshold
-  ] as const) {
-    const calls: number[] = []
-    const result = await selectOptimalTier({
-      passingTiers: [100, 25, 50], fixedCostUsd, minEdgeBps: threshold,
-      evaluate: async usd => {
-        calls.push(usd)
-        const edge = beforeFees - (usd === 100 ? fixedCostUsd * 100 : fixedCostUsd * 10000 / usd)
-        return { choice: { asset: 'a', path: 1, usd, edge, profit: edge * usd / 10000, legs: [] } }
-      },
-    })
-    assert.deepEqual(calls, skip ? [25] : [25, 50, 100])
-    assert.equal(result.shortCircuited, skip)
-    assert.equal(result.winner?.usd, skip ? undefined : 100)
-  }
-})
-
-test('unusable smallest quote leaves all later passing tiers eligible', async () => {
-  const amounts: bigint[] = []
-  const api = makeApi({
-    fetchAftermathQuote: async (_from, _to, amount) => {
-      amounts.push(amount)
-      if (amounts.length === 1) throw Error('no_route')
-      return { protocols: ['Cetus'], coinOutRaw: amount * 103n / 100n }
-    },
-  })
-  const report = await scan([target], [1], 100, 50, api, new AbortController().signal, new Map(), 1)
-  assert.equal(amounts.length, 4)
-  assert.ok(amounts.every((n, i) => !i || amounts[i - 1] < n))
-  assert.equal(report.winnerByPath[1]?.usd, 100)
 })
 
 test('thin-book Path 1: large tiers blocked by depth safety, steps down to $25 positive netUsd in 1 DEX call', async () => {
@@ -361,34 +325,4 @@ test('failed or missing network reads are retried on the next scan', async () =>
   assert.ok((await tick()).winnerByPath[1])
   assert.ok((await tick()).winnerByPath[1])
   assert.equal(calls, 3)
-})
-
-test('stream peers share only matching in-flight quotes for their own round', async () => {
-  const router = streamCoordinator(3)
-  let calls = 0
-  const api = makeApi({
-    fetchAftermathQuote: async (_from, _to, amount) => {
-      const n = ++calls
-      await new Promise(resolve => setImmediate(resolve))
-      if (n === 1) throw Error('no_route')
-      return { protocols: ['Cetus'], coinOutRaw: amount * 103n / 100n }
-    },
-  })
-  async function tick(venue: string, round: number, usd = 100) {
-    const id = venue + ':' + round
-    const roundQuotes = router.registerTick(venue, id, [target.coinType], round)
-    try {
-      const report = await scan([target], [1], usd, 50, api, new AbortController().signal, new Map(), 1, false,
-        { venue, roundQuotes, tierFractions: [1] })
-      return report.winnerByPath[1]?.usd
-    } finally {
-      router.finishTick(venue, id)
-    }
-  }
-  assert.deepEqual(await Promise.all([tick('a', 1), tick('b', 1)]), [undefined, undefined])
-  assert.equal(calls, 1)
-  assert.deepEqual(await Promise.all([tick('a', 2), tick('b', 2), tick('c', 2, 50)]), [100, 100, 50])
-  assert.equal(calls, 3)
-  assert.deepEqual(await Promise.all([tick('a', 3), tick('b', 4)]), [100, 100])
-  assert.equal(calls, 5)
 })

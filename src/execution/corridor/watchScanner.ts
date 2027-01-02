@@ -24,7 +24,6 @@ export type ScanWallet = { balanceMist: bigint; reserveMist: bigint; path2FloorM
 type ScanOptions = Partial<SizingConfig> & {
     venue?:string; cash?:number; nativeMist?:bigint; compare?:boolean; limiter?:PriorityLimiter; now?:()=>number
     wallet?: ScanWallet
-    roundQuotes?: ScanQuotes
     parallelPaths?:boolean; scanQuoteTimeoutMs?:number
 }
 export type ScanAssetEvent = {
@@ -64,31 +63,6 @@ function interruptible<T>(signal:AbortSignal,read:()=>Promise<T>){
     })
 }
 
-export type ScanQuotes = Map<string, { pending: Promise<bigint>; controller: AbortController; readers: number }>
-
-// Each corridor can time out independently. Cancel the shared limiter job only
-// when its last reader leaves, and never serve a settled quote to a new peer.
-async function sharedQuote(pool: ScanQuotes, key: string, signal: AbortSignal, load: (signal: AbortSignal) => Promise<bigint>) {
-    let entry = pool.get(key)
-    if (!entry) {
-        const controller = new AbortController()
-        const pending = load(controller.signal).finally(() => {
-            if (pool.get(key)?.pending === pending) pool.delete(key)
-        })
-        entry = { pending, controller, readers: 0 }
-        pool.set(key, entry)
-    }
-    entry.readers++
-    try {
-        return await interruptible(signal, () => entry.pending)
-    } finally {
-        if (--entry.readers === 0 && pool.get(key) === entry) {
-            pool.delete(key)
-            entry.controller.abort(signal.reason)
-        }
-    }
-}
-
 async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:number,api:typeof clients,
     signal:AbortSignal,cache:MetadataCache,concurrency:number,returnSuiToCex:boolean,options:ScanOptions,emit?:(event:ScanAssetEvent)=>void){
     const latency=observation()
@@ -99,10 +73,10 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
         if(pausedForExecution(error)) throw error
         return undefined
     }
-    function request<T>(kind:string,asset:string,read:(sig:AbortSignal)=>Promise<T>,parent=signal){
+    function request<T>(kind:string,asset:string,read:(sig:AbortSignal)=>Promise<T>){
         const service=kind==='scan_aftermath'?'aftermath':venue
-        if (!options.limiter) return read(parent)
-        return options.limiter.run({tier:'scan',kind,asset,service,signal:parent},sig=>interruptible(sig,()=>read(sig)))
+        if (!options.limiter) return read(signal)
+        return options.limiter.run({tier:'scan',kind,asset,service,signal},sig=>interruptible(sig,()=>read(sig)))
     }
     const sizing=validateSizingConfig(options)
     // Bound simultaneous CEX reads per tick to `concurrency`, including metadata pairs fetched together.
@@ -160,7 +134,7 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
         const key=[from,to,amount].join('/')
         let read=quotes.get(key)
         if (!read) {
-            const requestQuote=(parent:AbortSignal)=>request('scan_aftermath',asset,sig=>{
+            const requestQuote=()=>request('scan_aftermath',asset,sig=>{
                 const pending = !options.limiter && options.scanQuoteTimeoutMs === undefined
                     ? api.fetchAftermathQuote(from,to,amount) : api.fetchAftermathQuote(from,to,amount,{
                     timeoutMs: options.scanQuoteTimeoutMs, signal: sig,
@@ -176,13 +150,11 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
                     } catch {}
                 })
                 return pending
-            },parent)
-            const load=async (parent:AbortSignal)=>{
-                const q=await (latency?latency.run(()=>requestQuote(parent)):requestQuote(parent))
+            })
+            read=(latency?latency.run(requestQuote):requestQuote()).then(q=>{
                 if (!q || q.coinOutRaw<=0n || !q.protocols.length) throw Error('no_route')
                 return q.coinOutRaw
-            }
-            read=options.roundQuotes ? sharedQuote(options.roundQuotes,key,signal,load) : load(signal)
+            })
             quotes.set(key,read)
         }
         return read

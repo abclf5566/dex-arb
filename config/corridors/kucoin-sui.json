@@ -1,5 +1,5 @@
 {
-  "adapterRevision": 7,
+  "adapterRevision": 8,
   "id": "kucoin-sui",
   "exchange": "kucoin",
   "chain": "sui",

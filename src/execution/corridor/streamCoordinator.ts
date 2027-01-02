@@ -1,7 +1,7 @@
 import type { latencyTick } from '../../core/latencyLog.ts'
 import type { PriorityLimiter } from '../../core/priorityLimiter.ts'
 import { rank, splitTrials, summary, type Choice, type Leg } from '../../core/routing.ts'
-import type { Route, ScanQuotes } from './watchScanner.ts'
+import type { Route } from './watchScanner.ts'
 
 const DEFAULT_COORDINATOR_WAIT_MS = 400
 const MIN_COORDINATOR_WAIT_MS = 300
@@ -51,7 +51,7 @@ export function streamCoordinator(count: number, options: Options = {}) {
     const active = new Map<string, Promise<void>>()
     const assets = new Set<string>()
     const knownVenues = new Set<string>()
-    const venueTicks = new Map<string, { tickId: string; remainingAssets: Set<string>; round?: number; quotes?: ScanQuotes }>()
+    const venueTicks = new Map<string, { tickId: string; remainingAssets: Set<string> }>()
     const buckets = new Map<string, Bucket>()
     const comparing = new Set<Bucket>()
     let stopping = false
@@ -210,19 +210,14 @@ export function streamCoordinator(count: number, options: Options = {}) {
     }
 
     return {
-        registerTick(venue: string, tickId: string, expectedAssets: readonly string[], round?: number) {
+        registerTick(venue: string, tickId: string, expectedAssets: readonly string[]) {
             knownVenues.add(venue)
-            // Staggered corridors can overlap adjacent rounds. Join only an active peer in this round.
-            const peer = [...venueTicks.values()].find(t => t.round === round && t.quotes)
-            const quotes: ScanQuotes = peer?.quotes ?? new Map()
-            venueTicks.set(venue, { tickId, remainingAssets: new Set(expectedAssets), round, quotes })
+            venueTicks.set(venue, { tickId, remainingAssets: new Set(expectedAssets) })
             flushReady()
-            return quotes
         },
         finishTick(venue: string, tickId: string) {
             const tick = venueTicks.get(venue)
             if (tick?.tickId !== tickId) return
-            delete tick.quotes
             tick.remainingAssets.clear()
             flushReady()
         },
