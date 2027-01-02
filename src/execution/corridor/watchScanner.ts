@@ -3,7 +3,7 @@ import { observation } from '../../core/latencyLog.ts'
 import { feeTTL } from '../../cex/feeManager.ts'
 import { primary } from '../../adapters/index.ts'
 import { betterProfit, validateSizingConfig, type SizingConfig } from '../../core/dynamicSizing.ts'
-import { summary, type Choice, type Curve } from '../../core/routing.ts'
+import type { Choice, Curve } from '../../core/routing.ts'
 import { fetchSuiMarket } from './marketPlan.ts'
 import { createPathEvaluator } from './watchScannerPath.ts'
 import { fetchSuiReplenishMarket } from './suiReplenishPlan.ts'
@@ -20,8 +20,10 @@ type MetadataCache = Map<string, {
 }>
 type Candidate={target:Target;path:Path;edge:number;usd:number;profit:number}
 export type Route = Curve & {target:Target}
+export type ScanWallet = { balanceMist: bigint; reserveMist: bigint; path2FloorMist?: bigint; readAt: number }
 type ScanOptions = Partial<SizingConfig> & {
     venue?:string; cash?:number; nativeMist?:bigint; compare?:boolean; limiter?:PriorityLimiter; now?:()=>number
+    wallet?: ScanWallet
     roundQuotes?: ScanQuotes
     parallelPaths?:boolean; scanQuoteTimeoutMs?:number
 }
@@ -149,6 +151,7 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
         paths.includes(2) ? fetchSuiReplenishMarket(native).catch(() => undefined) : undefined
     ])
     const suspended:string[]=[], reopened:string[]=[], missingFees:string[]=[], routes:Route[]=[], trials:Choice[]=[]
+    const preSkipped = { gas_reserve: 0, min_withdraw: 0 }
     const transferBlocks: string[] = []
     const quotes=new Map<string,Promise<bigint>>()
     async function swap(asset:string,path:Path,amount:bigint){
@@ -232,6 +235,7 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
             }
             const evaluatePath = createPathEvaluator({
                 chain, info, sui, replenish, input, target, venue, returnSuiToCex, threshold, sizing, signal, unavailable,
+                wallet: () => options.wallet && now() - options.wallet.readAt < 30_000 ? options.wallet : undefined,
                 cash: options.cash, nativeMist: options.nativeMist, compare: options.compare, limited: !!options.limiter,
                 cacheInfo: () => { if (!cached) cache.set(key, {...cache.get(key), info}) },
                 swap: (path, amount) => swap(asset, path, amount)
@@ -242,6 +246,8 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
                         publish.route(result.route)
                         publish.trials(result.trials)
                     }
+                    preSkipped.gas_reserve += result.preSkipped.gas_reserve
+                    preSkipped.min_withdraw += result.preSkipped.min_withdraw
                     depthBlocked += result.depthBlocked
                     skippedNoRoute += result.skippedNoRoute
                 }
@@ -280,19 +286,7 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
     }
     await Promise.all(Array.from({length:Math.min(targets.length,concurrency)},worker))
     return {routes,trials,suspended,reopened,missingFees,nativeBlocked,transferBlocks,bestByPath,winnerByPath,best,
-        failedAssets,skippedNoRoute,depthBlocked,suiPriceUsd,cacheHits,cacheMisses}
+        failedAssets,skippedNoRoute,depthBlocked,preSkipped,suiPriceUsd,cacheHits,cacheMisses}
 }
 
-export function reportStatus(report:ScanReport, suspended:Set<string>, log:(name:string,data:object)=>void, usd:number) {
-    for (const symbol of report.suspended) {
-        if (!suspended.has(symbol)) log('transfer_paused',{symbol})
-        suspended.add(symbol)
-    }
-    for (const symbol of report.reopened) if (suspended.delete(symbol)) log('transfer_resumed',{symbol})
-    if (report.nativeBlocked.length) log('native_route_unavailable',{checks:report.nativeBlocked})
-    if (report.missingFees.length) log('withdrawal_fee_unavailable',{symbols:report.missingFees})
-    if (usd===100 && report.trials.some(x=>x.usd>100)) {
-        const trials=report.trials.map(summary)
-        log('size_comparison',{trials,best:trials.reduce((a,b)=>a.netUsd>=b.netUsd?a:b)})
-    }
-}
+export { reportStatus } from './watchReport.ts'

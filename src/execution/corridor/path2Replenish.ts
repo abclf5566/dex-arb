@@ -1,9 +1,9 @@
 import type { ExchangePort, Order } from '../../core/ports.ts'
-import { decimal, raw } from './amounts.ts'
+import { decimal, floorToLot, raw } from './amounts.ts'
 import { matchesWithdrawal, moveFunds, readWithdrawal } from './engineHelpers.ts'
 import { buyWithFunds, type OrderContext } from '../../cex/orders.ts'
 import { clientOid } from '../../core/ledger.ts'
-import type { ReplenishMarket } from './suiReplenishPlan.ts'
+import { assertSuiWithdrawal, type ReplenishMarket } from './suiReplenishPlan.ts'
 import { guardMarketBuy } from './unwindSlippage.ts'
 import { SUI_TOKEN, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import { normalizeSuiTxDigest, receivedFromTxReceipt, type TxReceipt, type readBalance } from './suiSwapAdapter.ts'
@@ -72,8 +72,8 @@ export async function submitSuiReplenishment(ctx: ReplenishContext, netUsdtRaw: 
     record('kucoin_sui_buy_submitted', { reference: clientOid(id, 'buy-sui') })
     const fill = await buyWithFunds(orders, 'SUI-USDT', 'buy-sui', funds)
     const bought = marketBuyReceived(fill, funds)
-    const withdrawRaw = bought / market.withdrawUnit * market.withdrawUnit
-    if (withdrawRaw < live.liveMinMist || withdrawRaw <= live.liveFeeMist) throw Error('sui_withdraw_below_min_size')
+    const withdrawRaw = floorToLot(bought, market.withdrawUnit)
+    assertSuiWithdrawal(withdrawRaw, live.liveMinMist, live.liveFeeMist)
     record('kucoin_sui_bought', { reference: decimal(bought, 9) })
     record('kucoin_sui_transfer_pending')
     await ctx.move({ clientOid: clientOid(id, 'xfer-sui'), currency: 'SUI', from: 'trade', to: 'main', amount: decimal(bought, 9) })
@@ -82,7 +82,7 @@ export async function submitSuiReplenishment(ctx: ReplenishContext, netUsdtRaw: 
     const prior = (await k.listWithdrawals('SUI', ctx.start)).items.find(x => x.remark === id || x.clientOid === id)
     if (prior && !matchesWithdrawal(prior, 'SUI', owner, withdrawRaw, 9)) throw Error('withdrawal_mismatch')
     if (!prior) live = await checkNative(withdrawRaw)
-    if (withdrawRaw < live.liveMinMist || withdrawRaw <= live.liveFeeMist) throw Error('sui_withdraw_below_min_size')
+    assertSuiWithdrawal(withdrawRaw, live.liveMinMist, live.liveFeeMist)
     ctx.assertLock()
     const withdrawal = prior ? { withdrawalId: prior.id } : await k.submitWithdrawal({
         currency: 'SUI', address: owner, chain: 'sui', amount: decimal(withdrawRaw, 9), remark: id

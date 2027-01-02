@@ -145,9 +145,14 @@ export function prepareQuote(input: Context, target: Target, path: 1 | 2) {
   if (path === 2) {
     return { coinIn: SUI_TOKEN.coinType, coinOut: target.coinType, amount: toRawUnits(input.tradeSizeUsd / input.suiPriceUsd, 9) }
   }
+  return prepareBuyQuote(input, target).request
+}
+
+export function prepareBuyQuote(input: BuyInput, target: Target) {
   const buy = prepareBuy(input)
-  if (buy.status !== 'ok' || buy.netTokenToDex < input.withdrawalMinSize) return null
-  return { coinIn: target.coinType, coinOut: SUI_TOKEN.coinType, amount: toRawUnits(buy.netTokenToDex, target.decimals) }
+  const request = buy.status !== 'ok' || buy.netTokenToDex < input.withdrawalMinSize ? null
+    : { coinIn: target.coinType, coinOut: SUI_TOKEN.coinType, amount: toRawUnits(buy.netTokenToDex, target.decimals) }
+  return { buy, request }
 }
 
 export function evaluateQuote(input: Context, target: Target, path: 1 | 2, raw: bigint) {

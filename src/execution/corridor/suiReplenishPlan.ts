@@ -3,7 +3,7 @@ import { walkOrderbookBuyQuote } from '../../core/orderbook.ts'
 import { takerBps } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import { SUI_GAS_SUI, SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type { Levels } from '../../strategies/kucoin-sui-arb/types.ts'
-import { baseLot } from './amounts.ts'
+import { baseLot, floorToLot } from './amounts.ts'
 
 export interface ReplenishMarket {
     asks: Levels
@@ -48,14 +48,19 @@ export async function fetchSuiReplenishMarket(api: typeof clients): Promise<Repl
     }
 }
 
+export function assertSuiWithdrawal(withdrawRaw: bigint, minMist: bigint, feeMist: bigint) {
+    if (withdrawRaw < minMist || withdrawRaw <= feeMist) throw Error('sui_withdraw_below_min_size')
+}
+
 // Net USDT proceeds buy SUI on the ask book; taker fee, withdrawal fee and 8-decimal truncation reduce the SUI returned.
-export function estimateReplenishEdge(market: ReplenishMarket, netProceedsUsd: number, spentSui: number) {
+export function estimateReplenishEdge(market: ReplenishMarket, netProceedsUsd: number, spentSui: number, scanOnly = false) {
     if (!(netProceedsUsd >= market.minFunds) || !(netProceedsUsd > 0)) throw Error('sui_buyback_below_min_funds')
     const buy = walkOrderbookBuyQuote(market.asks, netProceedsUsd)
     if (!buy.ok) throw Error('quote')
     const gross = BigInt(Math.floor(buy.baseGross * 1e9))
     const boughtSuiMist = gross * BigInt(10000 - market.takerFeeBps) / 10000n / market.lot * market.lot
-    if (boughtSuiMist < market.withdrawMinMist || boughtSuiMist < market.withdrawUnit) throw Error('sui_withdraw_below_min_size')
+    if (scanOnly) assertSuiWithdrawal(floorToLot(boughtSuiMist, market.withdrawUnit), market.withdrawMinMist, market.withdrawFeeMist)
+    else if (boughtSuiMist < market.withdrawMinMist || boughtSuiMist < market.withdrawUnit) throw Error('sui_withdraw_below_min_size')
     const receivedSuiMist = (boughtSuiMist - market.withdrawFeeMist) / market.withdrawUnit * market.withdrawUnit
     if (receivedSuiMist <= 0n) throw Error('sui_withdraw_fee_exceeds_balance')
     const receivedSui = Number(receivedSuiMist) / 1e9

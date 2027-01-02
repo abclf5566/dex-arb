@@ -52,6 +52,12 @@ export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecor
     return { target, owner };
 }
 
+export function withdrawalUnit(decimals: number, withdrawPrecision?: number) {
+    const precision = withdrawPrecision ?? decimals
+    if (!Number.isInteger(precision) || precision < 0 || precision > 18) throw Error('invalid_withdraw_precision')
+    return 10n ** BigInt(Math.max(decimals - precision, 0))
+}
+
 export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: Path1Request, c: KucoinSuiExecConfig,
             rows: LedgerRecord[], overrides: Partial<typeof clients> = {}, allowNegativeEdge = false, skipEntryEdge = false) {
     const { target: t, owner } = guard(r, c, rows,path);
@@ -70,9 +76,7 @@ export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: P
     if (path===1 && (![chain.withdrawalMinSize, chain.withdrawalMinFee].every(x => typeof x === 'number' || typeof x === 'string' && x.trim().length)
         || ![min, fee].every(x => Number.isFinite(x) && x >= 0)))
         throw Error('invalid_metadata');
-    const precision = chain.withdrawPrecision ?? t.decimals
-    if(!Number.isInteger(precision) || precision<0 || precision>18)throw Error('invalid_withdraw_precision')
-    const withdrawUnit = 10n ** BigInt(Math.max(t.decimals-precision,0))
+    const withdrawUnit = withdrawalUnit(t.decimals, chain.withdrawPrecision)
     const rules = marketRules(info, t.decimals, path === 2)
     if (path===1 && r.usd < Math.max(Number(info.minFunds??0),Number(info.quoteMinSize??0))) throw Error('buy_below_minimum')
     const input = {

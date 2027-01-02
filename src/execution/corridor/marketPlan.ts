@@ -73,7 +73,7 @@ export function planMarketQuote(quote: MarketQuote) {
         if (!replenish) return evaluated.edge
         const proceeds = 'netProceedsUsd' in evaluated ? evaluated.netProceedsUsd : undefined
         if (proceeds === undefined) throw Error('quote')
-        return estimateReplenishEdge(replenish, proceeds, input.tradeSizeUsd / input.suiPriceUsd)
+        return estimateReplenishEdge(replenish, proceeds, input.tradeSizeUsd / input.suiPriceUsd, quote.scanOnly)
     }
     const edge = loopEdge(quoted)
     const { price, slippageBps, suiSellPrice, suiSellSlippageBps } = quoted

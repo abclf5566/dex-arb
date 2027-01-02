@@ -8,21 +8,21 @@ import { session } from './session.ts'
 import { lifecycle } from '../../core/engine.ts'
 import { outcomeRecord } from '../../core/outcome.ts'
 import { failureOutcome } from './failureOutcome.ts'
-import { decimal, raw, floorToLot } from './amounts.ts'
+import { decimal, raw } from './amounts.ts'
 import { PATH2_SUI_BUYBACK_SPIKE_CAP_BPS, unwindSlippageBps } from './unwindSlippage.ts'
 import { exitPath1Unwind } from './unwindExit.ts'
 import { isExecQuoteTimeout, simulateSwap } from './execTimeout.ts'
 import { retryContext, withPreSignRetry } from './preSignRetry.ts'
 import { executeIocBuy } from '../../cex/orders.ts'
-import { belowWithdrawMinimum, expectedBuyBaseRaw, partialFillPnl, sellBackPartialFill } from './path1PartialFill.ts'
+import { belowWithdrawMinimum, expectedBuyBaseRaw, partialFillPnl, path1Withdrawal, sellBackPartialFill } from './path1PartialFill.ts'
 import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
-import { acquireAssetLock, reserveSuiCapacity } from './concurrencyGuards.ts'
+import { acquireAssetLock, requiredSuiMist, reserveSuiCapacity } from './concurrencyGuards.ts'
 import { assertClosedLoopPlan } from './closedLoopCapability.ts'
 import { withRedactedErrors } from '../../cex/errors.ts'
 import { fundUsdtTrade, matchesWithdrawal, readWithdrawal, pollUntil, takeSnapshot,
     executionFailureInfo, moveFunds, matchesDepositDigest, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
-import { SUI_TOKEN, toRawUnits } from "../../strategies/kucoin-sui-arb/tokens.ts";
-import { SUI_GAS_BUFFER_MIST, swapMinOut, path2GasBuffer, assertGasReserve, guard, verify } from './riskGuard.ts';
+import { SUI_TOKEN } from "../../strategies/kucoin-sui-arb/tokens.ts";
+import { SUI_GAS_BUFFER_MIST, swapMinOut, assertGasReserve, guard, verify } from './riskGuard.ts';
 import { loadRecords, clientOid, inFlight } from '../../core/ledger.ts';
 import { executeSui, pollReceipt, readTxReceipt } from './suiSwapAdapter.ts';
 import { legacyPath2Resume } from './resumeSpend.ts'
@@ -113,8 +113,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 funding: 'addressBalance', protocols: quote.protocols, poolId: quote.poolId
             }, adapter, true)
         }, { ...retry, stage: 'entry_swap', isSigned: () => signed, shouldRetry: () => !signed })
-        // Path 1 returning to the CEX sends a swap and a separate SUI deposit transfer.
-        const required = path === 1 ? (returnSuiToCex ? 2n : 1n) * SUI_GAS_BUFFER_MIST : amount + path2GasBuffer()
+        const required = requiredSuiMist(path, returnSuiToCex, amount)
         const gas = async () => assertGasReserve(await balance(owner, SUI_TOKEN.coinType), transferredInput ? SUI_GAS_BUFFER_MIST : required, floor)
         const move = (x: Parameters<typeof moveFunds>[3]) => moveFunds(k, assertLock, interval, x, deps.spotCredit)
         const submittedAt = (path === 2
@@ -161,10 +160,9 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 const spent = Number(fill.dealFunds) + (fill.feeCurrency === 'USDT' ? Number(fill.fee) : 0)
                 known.spentUsdt = String(spent)
                 known.boughtRaw=String(inventoryRaw=filled)
-                const bought = floorToLot(filled,plan.withdrawUnit)
-                const net = bought - toRawUnits(fee, d);
+                const { bought, net, belowMinimum } = path1Withdrawal(filled, plan.withdrawUnit, fee, min, d)
                 record('kucoin_order_filled', { reference: fill.id });
-                if (net <= 0n || net < toRawUnits(min, d)) {
+                if (belowMinimum) {
                     const sold = await sellBackPartialFill(orders, tokenMarket, filled)
                     return record('aborted', {
                         reason: 'partial_fill_below_withdraw_min', outcome: 'aborted',

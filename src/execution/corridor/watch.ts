@@ -162,6 +162,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     }
                     if(tickStart>=marketRefresh){ cache.clear();marketRefresh=tickStart+feeTTL.status }
                     const workers=activeSlots>0?Math.min(concurrency,2):concurrency
+                    const readAt = now()
                     funds = await bounded(latency.run(levels))
                     const candidates = targets.filter(t => !blocked.has(t.coinType))
                     scanned = candidates.length
@@ -169,7 +170,9 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     if (size >= Math.min(5, usd) && scanned) {
                         const args:Parameters<typeof scan>=[candidates,paths,size,minEdgeBps,publicApi,abort,cache,workers,
                             config.returnSuiToCex && !funds?.native.retain,
-                            {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,now,...sizing}]
+                            {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,now,...sizing,
+                                wallet: funds && funding ? { balanceMist: funds.native.free, reserveMist: funding.reserve,
+                                    path2FloorMist: funds.native.floor, readAt } : undefined}]
                         if (streamRouter && limiter && execGql) {
                             report=await latency.run(()=>runStreamTick({
                                 args,d,profile,config,streamRouter,limiter,execGql,signal,bounded,round:ticks,tickId:profile.id+':'+ticks,latency,log,now,slots,

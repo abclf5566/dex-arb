@@ -21,10 +21,14 @@ export function expectedBuyBaseRaw(book: { asks: readonly Level[] }, usd: number
     return base > 0 ? toRawUnits(base, decimals) : 0n
 }
 
-export function belowWithdrawMinimum(filledRaw: bigint, lot: bigint, fee: number, min: number, decimals: number) {
+export function path1Withdrawal(filledRaw: bigint, lot: bigint, fee: number, min: number, decimals: number) {
     const bought = floorToLot(filledRaw, lot)
     const net = bought - toRawUnits(fee, decimals)
-    return net <= 0n || net < toRawUnits(min, decimals)
+    return { bought, net, belowMinimum: net <= 0n || net < toRawUnits(min, decimals) }
+}
+
+export function belowWithdrawMinimum(filledRaw: bigint, lot: bigint, fee: number, min: number, decimals: number) {
+    return path1Withdrawal(filledRaw, lot, fee, min, decimals).belowMinimum
 }
 
 export async function sellBackPartialFill(
