@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { AFTERMATH_FEE_CAP_BPS, verifyEffects } from '../src/execution/corridor/suiChecks.ts'
+import { verifyEffects } from '../src/execution/corridor/suiChecks.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 import type { Effects, Swap } from '../src/execution/corridor/types.ts'
 
@@ -31,30 +31,29 @@ function makeEffects(extra: Effects['balanceChanges'] = []): Effects {
     }
 }
 
-test('Path 1 reverse swap accepts Aftermath fee/dust in non-SUI coinIn within the 100 bps default cap of amountRaw', () => {
+test('Path 1 reverse swap accepts Aftermath fee/dust in non-SUI coinIn without changing the fill', () => {
     // Exact Gate IKA Path 1 mainnet simulation balanceChanges
     const res = verifyEffects(reverseSwap, makeEffects([{ owner: feeReceiver, coinType: ika, amount: 418_714_955n }]))
     assert.equal(res.output, suiOutRaw)
     assert.equal(res.gas, gas)
-
-    // Exact 100 bps boundary (amount * 100n === amountRaw) passes; +1 raw unit fails
-    const maxAllowed = ikaAmountRaw / 100n
-    assert.equal(verifyEffects(reverseSwap, makeEffects([{ owner: feeReceiver, coinType: ika, amount: maxAllowed }])).output, suiOutRaw)
-    assert.throws(
-        () => verifyEffects(reverseSwap, makeEffects([{ owner: feeReceiver, coinType: ika, amount: maxAllowed + 1n }])),
-        /invalid effects: unexpected_credit/
-    )
+    assert.equal(res.spent, ikaAmountRaw)
 })
 
-test('Path 1 reverse swap still rejects coinIn credits to non-Aftermath addresses or unrelated coins', () => {
-    assert.throws(
-        () => verifyEffects(reverseSwap, makeEffects([{ owner: attacker, coinType: ika, amount: 1n }])),
-        /invalid effects: unexpected_credit/
-    )
-    assert.throws(
-        () => verifyEffects(reverseSwap, makeEffects([{ owner: feeReceiver, coinType: usdc, amount: 1n }])),
-        /invalid effects: unexpected_credit/
-    )
+test('swap accepts unusual signed gas and large fees while booking the exact input and output', () => {
+    for (const netRaw of [-200_000_000n, 200_000_000n]) {
+        const effects = makeEffects([
+            { owner: feeReceiver, coinType: ika, amount: ikaAmountRaw / 100n + 1n },
+            { owner: feeReceiver, coinType: usdc, amount: 1n },
+            { owner: attacker, coinType: ika, amount: 1n },
+            { owner: feeReceiver, coinType: SUI_TOKEN.coinType, amount: suiOutRaw },
+        ])
+        effects.gasEffects.netRaw = netRaw
+        effects.balanceChanges[1].amount = suiOutRaw - netRaw
+        const result = verifyEffects(reverseSwap, effects)
+        assert.equal(result.output, suiOutRaw)
+        assert.equal(result.spent, ikaAmountRaw)
+        assert.equal(result.gas, netRaw)
+    }
 })
 
 test('transfer never allows credits to Aftermath fee receiver', () => {
@@ -71,13 +70,4 @@ test('transfer never allows credits to Aftermath fee receiver', () => {
         ]
     }
     assert.throws(() => verifyEffects(transfer, effects), /invalid effects: unexpected_credit/)
-})
-
-test('swap fee cap is configurable and accepts the 66.7 bps Gate TURBOS Aftermath fee by default', () => {
-    const fee = suiOutRaw * 667n / 100_000n
-    const withFee = makeEffects([{ owner: feeReceiver, coinType: SUI_TOKEN.coinType, amount: fee }])
-    assert.equal(verifyEffects(reverseSwap, withFee).output, suiOutRaw)
-    assert.equal(AFTERMATH_FEE_CAP_BPS, 100)
-    assert.throws(() => verifyEffects(reverseSwap, withFee, 20), /invalid effects: unexpected_credit/)
-    assert.throws(() => verifyEffects(reverseSwap, withFee, 10_001), /invalid fee cap bps/)
 })

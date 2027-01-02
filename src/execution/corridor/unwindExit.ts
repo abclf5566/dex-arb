@@ -6,8 +6,7 @@ import type { Swap } from './types.ts'
 import { swapFillFromTxReceipt, type TxReceipt } from './suiChecks.ts'
 
 type UnwindPlan = Parameters<typeof unwindSwap>[0] & { quote: { protocols: string[]; poolId?: string } }
-type Fill = { output: bigint; gas: bigint; digest?: string }
-type Measured = { soldRaw: bigint; suiReceivedRaw: bigint; gasMist: bigint }
+type Fill = { spent: bigint; output: bigint; gas: bigint; digest?: string }
 interface UnwindExit {
     plan: UnwindPlan
     input: bigint
@@ -50,7 +49,6 @@ export async function exitPath1Unwind(x: UnwindExit) {
     const submitted = () => x.isSigned?.() || x.lastDigest?.()
     let soldRaw = 0n, totalSuiOutRaw = 0n, totalGasMist = 0n, attempts = 0, sliceIndex = 0
     const digests: string[] = []
-    let measuredDigests = 0
     const measure = async (digest: string) => {
         if (!x.readTx) return undefined
         try {
@@ -68,7 +66,7 @@ export async function exitPath1Unwind(x: UnwindExit) {
     const remaining = async () => {
         const unsold = input - soldRaw
         // Every counted fill was measured from its own receipt: the shared wallet balance may include concurrent trades.
-        if (soldRaw > 0n && measuredDigests === digests.length) return unsold > 0n ? unsold : 0n
+        if (soldRaw > 0n) return unsold > 0n ? unsold : 0n
         const held = await withPreSignRetry(() => x.readToken(), { ...retry, stage: 'unwind_balance' }) - x.baseline
         if (held < unsold - dust) throw Error('unwind_balance_mismatch')
         return held < unsold ? (held > 0n ? held : 0n) : unsold
@@ -78,38 +76,40 @@ export async function exitPath1Unwind(x: UnwindExit) {
     async function attempt(amount: bigint, dexSlippageBps: number) {
         attempts++
         sliceIndex++
-        let fill: Fill, measured: Measured | undefined
+        let fill: Fill, minOut: bigint | undefined
         try {
             fill = await withPreSignRetry(async () => {
                 x.assertLock()
                 await x.ensureGas()
                 const unwind = await unwindSwap({ ...plan, dexSlippageBps }, amount, x.unwindBps, x.marketData)
                 x.assertLock()
+                minOut = unwind.minOutRaw
                 return x.execute({
                     kind: 'swap', owner: x.owner, recipient: x.owner, completeRoute: unwind.completeRoute, coinIn: plan.coinIn,
                     coinOut: plan.coinOut, amountRaw: amount, minOutRaw: unwind.minOutRaw,
                     funding: 'addressBalance', protocols: plan.quote.protocols, poolId: plan.quote.poolId
                 })
             }, { ...retry, stage: 'unwind_swap', isSigned: () => !!submitted(), shouldRetry: () => !submitted() })
-            measured = fill.digest ? await measure(fill.digest) : undefined
         } catch (error) {
-            // The swap may have landed even though verification rejected it (e.g. Aftermath fee credit above 20 bps).
+            // A wait timeout can still be resolved by the digest. Never override rejected effects.
             const digest = x.lastDigest?.()
-            measured = digest && !digests.includes(digest) ? await measure(digest) : undefined
-            if (!measured || !digest) throw error
-            fill = { output: measured.suiReceivedRaw, gas: measured.gasMist, digest }
+            if (!digest || digests.includes(digest) || minOut === undefined ||
+                /invalid effects|swap_output_below_minimum/.test(message(error))) throw error
+            const measured = await measure(digest)
+            if (!measured) throw error
+            const output = measured.suiReceivedRaw + measured.gasMist
+            if (measured.soldRaw > amount || output < minOut) throw error
+            fill = { spent: measured.soldRaw, output, gas: measured.gasMist, digest }
         }
-        if (!(fill.output > 0n)) throw Error('unwind_zero_output')
-        soldRaw += measured ? (measured.soldRaw < amount ? measured.soldRaw : amount) : amount
-        totalSuiOutRaw += measured ? measured.suiReceivedRaw : fill.output
+        soldRaw += fill.spent
+        totalSuiOutRaw += fill.output
         totalGasMist += fill.gas
         if (fill.digest) digests.push(fill.digest)
-        if (measured) measuredDigests++
-        return { fill: measured ? { ...fill, output: measured.suiReceivedRaw } : fill, dexSlippageBps }
+        return { fill, dexSlippageBps }
     }
     const log = (amount: bigint, outcome: string, left: bigint, extra: { fill?: Fill; dexSlippageBps: number; reason?: string }) =>
         logSlice({
-            sliceIndex, inputRaw: String(amount), outRaw: extra.fill ? String(extra.fill.output) : null,
+            sliceIndex, inputRaw: String(extra.fill?.spent ?? amount), outRaw: extra.fill ? String(extra.fill.output) : null,
             gasMist: extra.fill ? String(extra.fill.gas) : null, dexSlippageBps: extra.dexSlippageBps,
             txDigest: extra.fill?.digest ?? null, remainingRaw: String(left), outcome, reason: extra.reason ?? null
         })

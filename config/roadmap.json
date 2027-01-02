@@ -38,7 +38,9 @@
         "各走廊依 wallet 選用 Sui 錢包及 gas 預留額。每個錢包的啟用走廊 allocationBps 合計上限為 10000。mexc-sui 已啟用，專用錢包為 sui-mexc-01，allocationBps 為 10000",
         "帳本逐筆記錄 walletId，對帳與 Path 1 退出沿用原錢包。舊紀錄依走廊設定補足，未結交易的錢包不符時停止處理",
         "看板資金納入所有啟用走廊已註冊的專用錢包，包含尚未列為必查的 mexc-sui，按地址去重並列出各錢包餘額",
-        "Path 1 與 Path 2 回補遇提幣取消或失敗時立即停止等待，記錄提幣 ID"
+        "Path 1 與 Path 2 回補遇提幣取消或失敗時立即停止等待，記錄提幣 ID",
+        "KuCoin LOFI 4z7G99…：串流派單直接保留簽送回傳的 effects。換幣確認 FAILURE 且只有本錢包 SUI 變動時，以 gas_only 結案，按實際 MIST 淨額與 SUI 中價計算損益，包含儲存費退回。Path 1 保留已買入的庫存明細，充值轉帳失敗不適用",
+        "換幣成功以 balanceChanges 核對收款人實收達 minOut、實際投入為正且不超過計畫，按成交量入帳。移除換幣 gas 範圍、手續費與中間幣粉塵限制。轉帳仍核對目的地與精確金額，五條 Sui 走廊已提升 adapterRevision，待重跑三關"
       ],
       "title": "R1 --stream-dispatch 串流派發、依 asset 分組的 coordinator、實盤優先限流器與獨立 GraphQL 用戶端，老闆取消 24 小時等待，與 R2 合併部署，待東京驗證",
       "status": "in_progress"

@@ -206,7 +206,7 @@ async function exit(o: {
                 lastDigest: () => submitted, isSigned: () => signed, retryDelayMs: deps.preSignRetryDelayMs
             })
             swapRow = record('sui_swap_confirmed', { reference: result.digest, knownMovements: {
-                soldRaw: String(inputRaw), suiReceivedRaw: String(result.output), swapGasMist: String(result.gas)
+                soldRaw: String(result.soldRaw), suiReceivedRaw: String(result.output), swapGasMist: String(result.gas)
             } })
         }
         if (!depositRow) {

@@ -53,7 +53,7 @@ function assertTransfer(intent: Swap, e: Effects) {
 }
 
 interface Context {
-    owner: string; coin: string; recipient: string; decimals: number; spent: bigint
+    owner: string; coin: string; recipient: string; decimals: number
     adapter: SuiAdapter
     build: SuiAdapter['build']
     record: RecordFn
@@ -94,8 +94,8 @@ export function path2Deposit(c: Context, prior: LedgerRecord[], resume: boolean)
                 assertTransfer(intent(amount), e)
                 return e
             },
-            onSubmitted: digest => {
-                base.onSubmitted?.(digest)
+            onSubmitted: (digest, effects) => {
+                base.onSubmitted?.(digest, effects)
                 if (digest !== latestTransfer) {
                     latestTransfer = digest
                     unknownSubmission = false
@@ -148,16 +148,16 @@ export function path2Deposit(c: Context, prior: LedgerRecord[], resume: boolean)
         beforeSign: () => beforeSign?.(),
         beforeSignCheck: (e: Effects) => beforeSignCheck?.(e),
         async initial(swap: SwapResult, startTransfer: () => void) {
-            const amount = tokenAmount(swap.balanceChanges, c.owner, c.coin)
+            const amount = swap.output
             open = true
             startTransfer()
-            c.known.spentSuiMist = String(c.spent)
+            c.known.spentSuiMist = String(swap.spent)
             c.known.receivedRaw = String(amount)
             c.known.swapGasMist = String(swap.gas)
             c.known.swapDigest = swap.digest ?? ''
             c.setInventory(amount)
             const info = { path2Flow: 'split', swapDigest: swap.digest ?? '', receivedRaw: String(amount),
-                depositAddress: normalizeSuiId(recipient), swapGasMist: String(swap.gas), spentSuiMist: String(c.spent) }
+                depositAddress: normalizeSuiId(recipient), swapGasMist: String(swap.gas), spentSuiMist: String(swap.spent) }
             if (!swap.digest || amount <= 0n) throw Error('path2_swap_receipt_invalid')
             if (swap.balanceChanges.some(x => normalizeSuiId(x.owner) === normalizeSuiId(recipient) && x.amount !== 0n))
                 throw Error('path2_swap_contains_deposit_address')
@@ -166,7 +166,7 @@ export function path2Deposit(c: Context, prior: LedgerRecord[], resume: boolean)
             c.markPending()
             const transfer = await send(amount)
             finish(transfer.digest)
-            return { result: { ...swap, output: amount }, transfer: { digest: transfer.digest, gas: transfer.gas }, spent: c.spent }
+            return { result: swap, transfer: { digest: transfer.digest, gas: transfer.gas }, spent: swap.spent }
         },
         async resume(startTransfer: () => void) {
             c.markPending()

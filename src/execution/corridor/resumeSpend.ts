@@ -14,7 +14,6 @@ export async function resumeChainSpend(
     const sui = receipt.balanceChanges
         .filter(change => normalizeSuiId(change.owner) === normalizeSuiId(owner) && change.coinType === SUI_TOKEN.coinType)
         .reduce((sum, change) => sum + change.amount, 0n)
-    if (sui >= 0n) throw Error('resume_spend_missing')
     const gas = receipt.gasMist
     const spent = -sui - gas
     if (spent <= 0n) throw Error('resume_spend_missing')

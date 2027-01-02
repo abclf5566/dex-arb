@@ -66,12 +66,11 @@ export interface SuiAdapter {
     build: (intent: Swap, quote?: typeof fetchAftermathQuote) => Promise<{
         bytes: Uint8Array;
         onChainMinOutRaw: bigint;
-        completeRoute?: unknown;
         digest?: string;
         funding: 'addressBalance';
     }>;
     simulateTransaction: (bytes: Uint8Array, signal?: AbortSignal) => Promise<Effects>;
-    onSubmitted?: (digest: string) => void;
+    onSubmitted?: (digest: string, effects: Effects) => void;
     waitForTransaction?: (digest: string) => Promise<void>;
     signAndExecute: (bytes: Uint8Array) => Promise<Effects>;
 }

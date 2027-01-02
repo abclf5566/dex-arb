@@ -59,6 +59,6 @@ export interface DexPort {
         timeoutMs?: number; signal?: AbortSignal; onStatus?: (status: number) => void
     }): Promise<{ coinOutRaw: bigint }>
     canonical(assetId: string): string
-    buildAtomic(intent: AtomicIntent): Promise<{ bytes: Uint8Array; onChainMinOutRaw: bigint; completeRoute?: unknown; digest?: string }>
+    buildAtomic(intent: AtomicIntent): Promise<{ bytes: Uint8Array; onChainMinOutRaw: bigint; digest?: string }>
 }
 export type Factory<T, Options> = (profile: Corridor, options: Options) => T

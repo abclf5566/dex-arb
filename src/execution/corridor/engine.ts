@@ -27,7 +27,7 @@ import { loadRecords, clientOid, inFlight } from '../../core/ledger.ts';
 import { executeSui, pollReceipt, readTxReceipt } from './suiSwapAdapter.ts';
 import { legacyPath2Resume } from './resumeSpend.ts'
 import { assertSwapExcludesDeposit, path2Deposit, splitMetadata } from './path2Deposit.ts'
-import type { Path1Request, Path1Result, Path2Result, LedgerRecord, SuiAdapter } from './types.ts';
+import type { Effects, Path1Request, Path1Result, Path2Result, LedgerRecord, SuiAdapter } from './types.ts';
 export type { Dependencies }
 async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<LedgerRecord> {
     const setup = engineSetup(path, r, deps)
@@ -62,7 +62,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
         if (resumeDeposit && splitMetadata(history.filter(row => row.tradeId === id))) markPending()
         const checkTransfers = transferRecheck(path, plan, ctx.marketData, () => returnSuiToCex)
         let transferredInput = false, signed = false
-        let submittedDigest: string | undefined, depositDigest: string | undefined
+        let submitted: Effects | undefined, depositDigest: string | undefined
         let path2: ReturnType<typeof path2Deposit> | undefined
         const adapter:SuiAdapter={
             build:async intent=>{
@@ -71,7 +71,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 if(path===2&&intent.kind==='swap'&&path2)assertSwapExcludesDeposit(built.bytes,path2.recipient())
                 return built
             },
-            onSubmitted: digest => { submittedDigest = digest },
+            onSubmitted: (_, effects) => { submitted = effects },
             waitForTransaction: backend.waitForTransaction?.bind(backend),
             simulateTransaction: bytes => transferredInput || resumeDeposit ? backend.simulateTransaction(bytes) : simulateSwap(backend, bytes, execMs),
             signAndExecute:async bytes=>{
@@ -129,15 +129,12 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             loadRecords(file).slice(history.length).some(r => !r.dryRun && r.path !== path)
         const known: Record<string, string> = {}; let inventoryRaw: bigint | undefined
         async function settle(reference:string,gasPaid:bigint,usdtDelta:number,suiDelta:bigint,loopSuiDelta?:bigint){
-            const after=await snapshot()
+            // Path 1 now reads the remaining wallet balance only at settlement. Retry reads without replaying the swap.
+            const after = path === 1 ? await withPreSignRetry(snapshot, retry) : await snapshot()
             // Shared balances include the other path during overlapping trades.
-            const overlap = overlapping()
-            const pnl=settlementPnl(overlap,before,after,mid,gasPaid,usdtDelta,suiDelta,loopSuiDelta)
+            const pnl=settlementPnl(overlapping(),before,after,mid,gasPaid,usdtDelta,suiDelta,loopSuiDelta)
             if(Number.isFinite(pnl))known.unsettledPnlUsd=String(pnl)
-            const settled = settledRecord(path,r.usd,returnSuiToCex,before,after,pnl,reference,loopSuiDelta)
-            if (path === 2 && path2?.isSplit) settled[1].knownMovements = {
-                swapDigest: known.swapDigest!, depositTransferDigest: known.depositTransferDigest!, gasPaidMist: String(gasPaid) }
-            return record(...settled)
+            return record(...settledRecord(path, r.usd, returnSuiToCex, before, after, pnl, reference, gasPaid, known, loopSuiDelta))
         }
         try {
             before=await snapshot()
@@ -196,14 +193,16 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 if (returnSuiToCex && await retain()) returnSuiToCex = false
                 const result=await exitPath1Unwind({ plan, input: inventoryRaw, unwindBps, owner, marketData: ctx.marketData,
                     execute: intent => executeSui(intent, adapter, true), assertLock, readToken: read, baseline,
-                    ensureGas: () => { signed = false; submittedDigest = undefined; return gas() },
+                    ensureGas: () => { signed = false; submitted = undefined; return gas() },
                     isSigned: () => signed, retryDelayMs: deps.preSignRetryDelayMs,
-                    readTx: txReader, lastDigest: () => submittedDigest })
-                inventoryRaw=0n; known.suiReceivedRaw=String(result.output)
+                    readTx: txReader, lastDigest: () => submitted?.digest })
+                inventoryRaw = result.remainingRaw
+                known.soldRaw = String(result.soldRaw)
+                known.suiReceivedRaw = String(result.output)
                 if (!returnSuiToCex) return await settle(result.digest!, result.gas, -spent, result.output)
-                record('sui_swap_confirmed', { reference: result.digest, knownMovements: { suiReceivedRaw: String(result.output) } })
+                record('sui_swap_confirmed', { reference: result.digest, knownMovements: { soldRaw: known.soldRaw, suiReceivedRaw: known.suiReceivedRaw } })
                 transferredInput = true
-                submittedDigest = undefined // A later transfer failure must not inherit the confirmed swap digest.
+                submitted = undefined // A later transfer failure must not inherit the confirmed swap digest.
                 await gas()
                 const transfer = await executeSui({
                     kind: 'transfer', owner, recipient: suiRecipient, coinIn: SUI_TOKEN.coinType, coinOut: SUI_TOKEN.coinType,
@@ -224,12 +223,12 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
             const recipient = await k.depositAddress(currency, owner)
             const prior = history.filter(row => row.tradeId === id)
             path2 = path2Deposit({
-                owner, coin: coinOut, recipient, decimals: d, spent: amount,
+                owner, coin: coinOut, recipient, decimals: d,
                 adapter, build: chain.buildAtomic, record, readTx: deps.readTx ?? (txReader && ((d: string) => readTxReceipt(d, true))), known,
                 setInventory: n => { inventoryRaw = n }, markPending,
             }, prior, resumeDeposit)
-            const startTransfer = () => { transferredInput = true; submittedDigest = undefined }
-            const { result, transfer, spent: resumeSpent } = resumeDeposit && !path2.isSplit
+            const startTransfer = () => { transferredInput = true; submitted = undefined }
+            const { result, transfer, spent } = resumeDeposit && !path2.isSplit
                 ? await legacyPath2Resume(prior, txReader, owner)
                 : resumeDeposit ? await path2.resume(startTransfer)
                     : await path2.initial(await entrySwap(), startTransfer)
@@ -281,14 +280,14 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
                 return submitSuiReplenishment(replenish, netUsdtRaw)
             })
             const received = await confirmSuiReturn(replenish, sent)
-            return await settle(transfer.digest!, gasPaid, 0, 0n, received - (resumeDeposit ? resumeSpent : amount) - gasPaid)
+            return await settle(transfer.digest!, gasPaid, 0, 0n, received - spent - gasPaid)
         } catch(error) {
             const depositFailure = path2?.failure(error)
             if (depositFailure) return record(...depositFailure)
             const info = executionFailureInfo(error)
             const outcome = action.isPending()
-                ? await failureOutcome(error, { path, usd: r.usd, mid, owner, decimals: d, info, digest: submittedDigest,
-                    readTx: txReader, known, inventoryRaw })
+                ? await failureOutcome(error, { path, usd: r.usd, mid, owner, decimals: d, info, submitted,
+                    isSwap: !transferredInput, readTx: txReader, known, inventoryRaw })
                 : { kind: 'aborted' as const, info }
             return record(...outcomeRecord(outcome, r.usd))
         }

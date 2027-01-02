@@ -23,13 +23,12 @@ test('receipt parsers reproduce the real TURBOS digests', () => {
         { soldRaw: 922_493_818_000_000n, suiReceivedRaw: 26_462_254_817n, gasMist: 1_091_152n })
 })
 
-test('Path 2 on-chain FAILURE that moved only gas is aborted with the gas delta, not a full -usd loss', async t => {
+test('Path 2 looks up the failed digest when signed effects lack balance changes', async t => {
     const f = fixture(t)
     const sign = f.adapter.signAndExecute
     f.adapter.signAndExecute = async b => {
         const e = await sign(b)
-        return { ...e, success: false, digest: FAILED, gasEffects: { netRaw: -1_872_851n },
-            balanceChanges: [{ owner, coinType: sui, amount: 1_872_851n }] }
+        return { ...e, success: false, digest: FAILED, gasEffects: { netRaw: -1_872_851n }, balanceChanges: [] }
     }
     const readTx = async (d: string) => {
         assert.equal(d, FAILED)
@@ -61,7 +60,7 @@ test('Path 2 re-simulation failure right before signing blocks the signature and
     assert.match(String(result.detail ?? result.reason), /simulation_failed_before_sign/)
 })
 
-test('Gate Path 1 unwind measures the swap from its own receipt despite fee rejection and concurrent balance pollution', async t => {
+test('Gate Path 1 unwind measures the swap from its own receipt after a wait timeout despite concurrent balance pollution', async t => {
     const f = fixture(t, 3_056_950_444n, '3.05695044', 0.7)
     const sign = f.adapter.signAndExecute
     let sold = 0n
@@ -69,7 +68,6 @@ test('Gate Path 1 unwind measures the swap from its own receipt despite fee reje
         const e = await sign(b)
         if (e.digest !== 'p1') return e
         sold = 1n
-        // Aftermath fee receiver credit above the 100 bps verifyEffects cap: verification rejects a successful swap.
         return { ...e, digest: GATE_UNWIND, balanceChanges: [...e.balanceChanges,
             { owner: FEE_RECEIVER, coinType: sui, amount: e.balanceChanges.find(c => c.coinType === sui && c.amount > 0n)!.amount }] }
     }
@@ -79,12 +77,13 @@ test('Gate Path 1 unwind measures the swap from its own receipt despite fee reje
         // Concurrent trade drains the shared token balance view after the swap landed.
         return sold && coin !== sui ? 0n : v
     }
+    f.adapter.waitForTransaction = async d => { if (d === GATE_UNWIND) throw Error('wait_timeout') }
     const reads: string[] = []
     const deps = { ...f.deps, readTx: async (d: string) => {
         reads.push(d)
         return { status: 'SUCCESS', gasMist: 1n, balanceChanges: [
             { owner, coinType: first.target.coinType, amount: -1_900_000_000n },
-            { owner, coinType: sui, amount: 3_056_950_444n }] }
+            { owner, coinType: sui, amount: 3_056_950_443n }] }
     } }
     const result = await executePath1({ ...first, returnSuiToCex: true }, deps)
     assert.equal(result.state, 'settled', JSON.stringify(result))
@@ -147,7 +146,7 @@ test('Path 2 partial sells that never complete stop after the bounded resells an
     assert.ok(!f.events.includes('buy-sui'))
 })
 
-test('Path 1 gas-only FAILURE keeps the bought tokens in manual reconcile without booking -usd', async t => {
+test('Path 1 confirmed gas-only swap failure records the cost and preserves the bought inventory', async t => {
     const f = fixture(t)
     const sign = f.adapter.signAndExecute
     f.adapter.signAndExecute = async b => {
@@ -157,12 +156,27 @@ test('Path 1 gas-only FAILURE keeps the bought tokens in manual reconcile withou
     }
     const readTx = async () => ({ status: 'FAILURE', balanceChanges: [{ owner, coinType: sui, amount: -1_000n }] })
     const result = await executePath1(first, { ...f.deps, readTx })
-    assert.equal(result.state, 'manual_reconcile_required', JSON.stringify(result))
-    assert.equal(result.outcome, 'manual')
+    assert.equal(result.state, 'aborted', JSON.stringify(result))
+    assert.equal(result.outcome, 'gas_only')
     assert.equal(result.reference, FAILED)
-    assert.equal(result.realizedUsd, undefined)
-    assert.equal(result.realizedBps, undefined)
+    assert.equal(result.realizedUsd, -1_000 * 2 / 1e9)
+    assert.equal(result.suiDeltaRaw, '-1000')
     assert.ok(Number(result.knownMovements?.spentUsdt) > 0)
     assert.equal(result.knownMovements?.failedTxGasDeltaMist, '-1000')
     assert.ok(Number(result.remainingSize) > 0)
+})
+
+test('Path 1 gas-only deposit failure keeps the completed swap in manual reconciliation', async t => {
+    const f = fixture(t, 3_056_950_444n, '3.05695044', 0.7)
+    const sign = f.adapter.signAndExecute
+    f.adapter.signAndExecute = async bytes => {
+        const e = await sign(bytes)
+        return e.digest === 'transfer' ? { ...e, success: false, balanceChanges: [{ owner, coinType: sui, amount: -1n }] } : e
+    }
+    const result = await executePath1({ ...first, returnSuiToCex: true }, f.deps)
+    assert.equal(result.state, 'manual_reconcile_required')
+    assert.equal(result.reference, 'transfer')
+    assert.equal(result.knownMovements?.suiReceivedRaw, '3056950444')
+    assert.equal(result.knownMovements?.failedTxGasDeltaMist, '-1')
+    assert.equal(result.realizedUsd, undefined)
 })

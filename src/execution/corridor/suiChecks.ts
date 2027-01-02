@@ -61,8 +61,6 @@ export const pollReceipt = withRedactedErrors(async function pollReceipt(read: (
 });
 
 import {normalizeCoinType,normalizeSuiId} from './suiPtbBuilder.ts'
-import { describeIntermediate, fraction, FRACTION_SCALE, INTERMEDIATE_DUST_CAP_BPS, intermediateFraction,
-    intermediateValues, type IntermediateCredit } from './suiIntermediate.ts';
 export const MAX_GAS_MIST = 100_000_000n;
 export function selectSuiFunding(b: BalanceBreakdown, amountRaw: bigint): 'addressBalance' | 'gas' {
     if (b.addressBalance >= amountRaw) return 'addressBalance';
@@ -70,98 +68,34 @@ export function selectSuiFunding(b: BalanceBreakdown, amountRaw: bigint): 'addre
     throw Error('insufficient_balance');
 }
 
-const aftermathFeeReceiver = normalizeSuiId('0x1fb0c0a6790860fc83c8f26f6fa089868ad94de9468348f98dfb4cdf89a53777');
-
-/** Max Aftermath protocol fee per swap, in bps of the coinIn amount or coinOut output; owner proceeds stay guarded by minOut. */
-export const AFTERMATH_FEE_CAP_BPS = 100;
-
-export function verifyEffects(intent: Swap, e: Effects, feeCapBps = AFTERMATH_FEE_CAP_BPS) {
-    if (!Number.isInteger(feeCapBps) || feeCapBps < 0 || feeCapBps > 10_000) throw Error('invalid fee cap bps');
-    const gas = e.gasEffects?.netRaw;
-    if (!e.success || typeof gas !== 'bigint' || gas > MAX_GAS_MIST || gas < -MAX_GAS_MIST)
-        throw Error('invalid effects: tx_failed_or_gas');
+export function verifyEffects(intent: Swap, e: Effects) {
+    if (!e.success) throw Error('invalid effects: tx_failed');
+    const gas = e.gasEffects.netRaw;
     const owner = normalizeSuiId(intent.owner), recipient = normalizeSuiId(intent.recipient);
-    const balances = new Map<string, Map<string, bigint>>();
-    for (const change of e.balanceChanges) {
-        const address = normalizeSuiId(change.owner);
-        const coin = normalizeCoinType(change.coinType);
-        const coins = balances.get(address) ?? new Map<string, bigint>();
-        coins.set(coin, (coins.get(coin) ?? 0n) + change.amount);
-        balances.set(address, coins);
-    }
-    const delta = (address: string, type: string) => balances.get(address)?.get(normalizeCoinType(type)) ?? 0n;
     const isInSui = canonicalCoinTypeMatches(intent.coinIn, SUI_TOKEN.coinType);
-    if (!isInSui && !canonicalCoinTypeMatches(intent.coinOut, SUI_TOKEN.coinType)) {
-        const ownerSui = delta(owner, SUI_TOKEN.coinType);
-        if (ownerSui < -MAX_GAS_MIST || ownerSui !== -gas) throw Error('invalid effects: owner_sui_gas_mismatch');
-    }
-    // DeepBook CLOB routes can refund unspent input dust to the owner. Transfers must still move the exact amount.
-    const spentIn = -(delta(owner, intent.coinIn) + (isInSui ? gas : 0n));
-    if (intent.kind === 'transfer' ? spentIn !== intent.amountRaw : spentIn <= 0n || spentIn > intent.amountRaw)
-        throw Error('invalid effects: spent_input_mismatch');
-    let output = delta(recipient, intent.coinOut);
-    if (intent.kind === 'transfer') {
+    // The owner's SUI delta includes signed gas. Remove it once from the relevant swap leg.
+    const spent = -ownerDelta(e, owner, intent.coinIn) - (isInSui ? gas : 0n);
+    let output = ownerDelta(e, recipient, intent.coinOut);
+    if (intent.kind === 'swap') {
+        if (owner === recipient && canonicalCoinTypeMatches(intent.coinOut, SUI_TOKEN.coinType)) output += gas;
+        if (spent <= 0n || spent > intent.amountRaw) throw Error('invalid effects: spent_input_mismatch');
+        if (output < intent.minOutRaw) throw Error('swap_output_below_minimum');
+    } else {
+        if (spent !== intent.amountRaw) throw Error('invalid effects: spent_input_mismatch');
         if (owner === recipient || !canonicalCoinTypeMatches(intent.coinIn, intent.coinOut)
-            || output !== intent.amountRaw || (!isInSui && delta(owner, SUI_TOKEN.coinType) !== -gas))
+            || output !== intent.amountRaw || output < intent.minOutRaw
+            || (!isInSui && ownerDelta(e, owner, SUI_TOKEN.coinType) !== -gas))
             throw Error('invalid effects: transfer_mismatch');
-    } else if (owner === recipient && canonicalCoinTypeMatches(intent.coinOut, SUI_TOKEN.coinType)) {
-        output += gas;
-    }
-    if (intent.kind === 'swap' && owner !== recipient) {
-        const sui = canonicalCoinTypeMatches(intent.coinOut, SUI_TOKEN.coinType);
-        if ((!sui || !isInSui) && delta(owner, intent.coinOut) !== (sui ? -gas : 0n))
-            throw Error('invalid effects: owner_output_mismatch');
-    }
-    if (output < intent.minOutRaw)
-        throw Error(intent.kind === 'swap' ? 'swap_output_below_minimum' : 'invalid effects: output_below_min');
-
-    // The minimum check above makes output the larger fee basis.
-    let route: ReturnType<typeof intermediateValues> | undefined;
-    const routed = () => route ??= intermediateValues(intent);
-    const intermediateDust: IntermediateCredit[] = [];
-    const intermediateFees: IntermediateCredit[] = [];
-    let dustTotal = 0n, feeTotal = 0n;
-    const feeLimit = BigInt(feeCapBps) * FRACTION_SCALE / 10_000n;
-    for (const [address, coins] of balances) {
-        for (const [coin, amount] of coins) {
-            const isInput = canonicalCoinTypeMatches(coin, intent.coinIn);
-            const isOutput = canonicalCoinTypeMatches(coin, intent.coinOut);
-            const isSui = canonicalCoinTypeMatches(coin, SUI_TOKEN.coinType);
-            if (address === owner) {
-                if (amount < 0n && !isOutput && !isSui && !isInput)
-                    throw Error('invalid effects: unexpected_owner_debit');
-                if (amount > 0n && !isOutput && !isSui && !isInput) {
-                    const f = intermediateFraction(routed(), coin, amount);
-                    if (f === undefined) throw Error('invalid effects: unexpected_owner_credit');
-                    dustTotal += f;
-                    if (dustTotal * 10_000n > BigInt(INTERMEDIATE_DUST_CAP_BPS) * FRACTION_SCALE)
-                        throw Error('invalid effects: unexpected_owner_credit');
-                    intermediateDust.push(describeIntermediate(routed(), coin, amount, f));
-                }
-            } else if (amount > 0n) {
-                if (address === recipient) {
-                    if (!isOutput) throw Error('invalid effects: unexpected_recipient_coin');
-                    continue;
-                }
-                const basis = isInput ? intent.amountRaw : output;
-                if (intent.kind === 'swap' && address === aftermathFeeReceiver && !isInput && !isOutput) {
-                    const f = intermediateFraction(routed(), coin, amount);
-                    if (f === undefined || f > feeLimit) throw Error('invalid effects: unexpected_credit');
-                    feeTotal += f;
-                    intermediateFees.push(describeIntermediate(routed(), coin, amount, f));
-                    continue;
-                }
-                if (intent.kind !== 'swap' || address !== aftermathFeeReceiver || !(isOutput || isInput) || amount * 10_000n > basis * BigInt(feeCapBps))
-                    throw Error('invalid effects: unexpected_credit');
-                feeTotal += fraction(amount, basis);
-            }
+        for (const change of e.balanceChanges) {
+            if (change.amount === 0n) continue;
+            const address = normalizeSuiId(change.owner);
+            const transferCoin = canonicalCoinTypeMatches(change.coinType, intent.coinIn);
+            if (address === owner && (transferCoin || canonicalCoinTypeMatches(change.coinType, SUI_TOKEN.coinType))) continue;
+            if (address === recipient && transferCoin && change.amount > 0n) continue;
+            throw Error('invalid effects: unexpected_credit');
         }
     }
-    // When fees include intermediate coins, all Aftermath fees together must stay within the same cap.
-    if (intermediateFees.length && feeTotal > feeLimit) throw Error('invalid effects: unexpected_credit');
-    return { output, gas, digest: e.digest, gasEffects: e.gasEffects, balanceChanges: e.balanceChanges,
-        ...(intermediateDust.length ? { intermediateDust } : {}),
-        ...(intermediateFees.length ? { intermediateFees } : {}) };
+    return { spent, output, gas, digest: e.digest, gasEffects: e.gasEffects, balanceChanges: e.balanceChanges };
 }
 
 export type TxReceipt = {
@@ -178,14 +112,7 @@ export function normalizeSuiTxDigest(value: unknown): string | undefined {
 
 export function receivedFromTxReceipt(receipt: TxReceipt, owner: string, coinType: string): bigint {
     if (receipt.status !== 'SUCCESS') throw Error('withdrawal_tx_failed');
-    const target = normalizeSuiId(owner);
-    let received = 0n;
-    for (const change of receipt.balanceChanges) {
-        if (normalizeSuiId(change.owner) === target && canonicalCoinTypeMatches(change.coinType, coinType)) {
-            received += change.amount;
-        }
-    }
-    return received;
+    return ownerDelta(receipt, owner, coinType);
 }
 
 export const readTxReceipt = withRedactedErrors(async function readTxReceipt(digest: string, strict = false): Promise<TxReceipt | null> {
@@ -213,9 +140,9 @@ export const readTxReceipt = withRedactedErrors(async function readTxReceipt(dig
     const balanceChanges: TxReceipt['balanceChanges'] = [];
     for (const node of nodes) {
         const addr = node?.owner?.address, repr = node?.coinType?.repr, amount = node?.amount;
-        if (typeof addr === 'string' && typeof repr === 'string' && typeof amount === 'string' && /^-?\d+$/.test(amount)) {
-            balanceChanges.push({ owner: normalizeSuiId(addr), coinType: normalizeCoinType(repr), amount: BigInt(amount) });
-        }
+        if (typeof addr !== 'string' || typeof repr !== 'string' || typeof amount !== 'string' || !/^-?\d+$/.test(amount))
+            throw Error('incomplete_effects');
+        balanceChanges.push({ owner: normalizeSuiId(addr), coinType: normalizeCoinType(repr), amount: BigInt(amount) });
     }
     const g = effects.gasEffects?.gasSummary;
     const gas = [g?.computationCost, g?.storageCost, g?.storageRebate];
@@ -224,7 +151,7 @@ export const readTxReceipt = withRedactedErrors(async function readTxReceipt(dig
     return { status: effects.status, balanceChanges, ...(gasMist === undefined ? {} : { gasMist }) };
 });
 
-function ownerDelta(receipt: TxReceipt, owner: string, coinType: string) {
+function ownerDelta(receipt: Pick<TxReceipt, 'balanceChanges'>, owner: string, coinType: string) {
     const target = normalizeSuiId(owner);
     let sum = 0n;
     for (const change of receipt.balanceChanges) {
@@ -235,11 +162,11 @@ function ownerDelta(receipt: TxReceipt, owner: string, coinType: string) {
 
 // A swap measured from its own receipt: owner input debit and owner output credit (net of gas when the output is SUI).
 export function swapFillFromTxReceipt(receipt: TxReceipt, owner: string, coinIn: string, coinOut: string) {
-    if (receipt.status !== 'SUCCESS') return undefined;
+    if (receipt.status !== 'SUCCESS' || receipt.gasMist === undefined) return undefined;
     const soldRaw = -ownerDelta(receipt, owner, coinIn);
     const suiReceivedRaw = ownerDelta(receipt, owner, coinOut);
-    if (soldRaw <= 0n || suiReceivedRaw <= 0n) return undefined;
-    return { soldRaw, suiReceivedRaw, gasMist: receipt.gasMist ?? 0n };
+    if (soldRaw <= 0n || suiReceivedRaw + receipt.gasMist <= 0n) return undefined;
+    return { soldRaw, suiReceivedRaw, gasMist: receipt.gasMist };
 }
 
 // Definitive on-chain failure that moved nothing except the owner's SUI gas: returns the owner SUI gas delta (mist).

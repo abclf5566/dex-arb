@@ -12,11 +12,14 @@ export function settlementPnl(overlap:boolean,before:Snapshot,after:Snapshot,mid
 }
 
 export function settledRecord(path:1|2,usd:number,returnSuiToCex:boolean,before:Snapshot,after:Snapshot,pnl:number,reference:string,
-    loopSuiDelta?:bigint){
+    gasPaid: bigint, known: Record<string, string>, loopSuiDelta?:bigint){
     if(!Number.isFinite(pnl)||after.target<before.target||after.token<before.token) throw Error('settlement_invariant_failed')
+    const { soldRaw, suiReceivedRaw, spentSuiMist, receivedRaw, swapDigest, depositTransferDigest } = known
+    const knownMovements: Record<string, string> | undefined = path === 1 ? { soldRaw, suiReceivedRaw }
+        : swapDigest ? { spentSuiMist, receivedRaw, swapDigest, depositTransferDigest, gasPaidMist: String(gasPaid) } : undefined
     return outcomeRecord({kind:'settled',realizedUsd:pnl,
         fields:{disposition: path === 2 ? 'replenish_native' : returnSuiToCex ? 'return_to_cex' : 'retain_native',
-        before:serialize(before),after:serialize(after),reference,
+        before:serialize(before),after:serialize(after),reference, knownMovements,
         ...(loopSuiDelta!==undefined?{suiDeltaRaw:String(loopSuiDelta)}:{})}},usd)
 
 }

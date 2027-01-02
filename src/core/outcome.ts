@@ -5,7 +5,7 @@ type Info = { reason?: string; detail?: string; reference?: string }
 export type Outcome =
     | { kind: 'settled'; realizedUsd: number; fields: Partial<LedgerRecord> }
     | { kind: 'aborted'; info: Info }
-    | { kind: 'gasOnly'; info: Info; digest: string; gasDeltaMist: bigint; realizedUsd: number }
+    | { kind: 'gasOnly'; info: Info; digest: string; gasDeltaMist: bigint; realizedUsd: number; known?: Movements; remainingSize?: string }
     | { kind: 'partial'; info: Info; proceedsUsdt: string; remainingSize: string; realizedUsd: number }
     | { kind: 'manualReconcile'; info: Info; known: Movements; remainingSize?: string }
 
@@ -17,6 +17,7 @@ export function outcomeRecord(o: Outcome, usd: number): [LedgerRecord['state'], 
         case 'settled': return ['settled', { ...o.fields, outcome: 'settled', ...pnl(o.realizedUsd, usd) }]
         case 'aborted': return ['aborted', { ...o.info, outcome: 'aborted' }]
         case 'gasOnly': return ['aborted', { ...o.info, outcome: 'gas_only', reason: 'onchain_tx_failed_gas_only',
+            ...(o.known ? { knownMovements: o.known, remainingSize: o.remainingSize } : {}),
             reference: o.digest, suiDeltaRaw: String(o.gasDeltaMist), ...pnl(o.realizedUsd, usd) }]
         case 'partial': return ['manual_reconcile_required', { ...o.info, outcome: 'partial', ...pnl(o.realizedUsd, usd),
             netUsdt: o.proceedsUsdt, remainingSize: o.remainingSize }]

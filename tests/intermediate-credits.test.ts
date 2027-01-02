@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { executeSui, verifyEffects } from '../src/execution/corridor/suiSwapAdapter.ts'
+import { verifyEffects } from '../src/execution/corridor/suiSwapAdapter.ts'
 import { SUI_TOKEN, USDC_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
-import type { Effects, SuiAdapter, Swap } from '../src/execution/corridor/types.ts'
+import type { Effects, Swap } from '../src/execution/corridor/types.ts'
 
 // Mainnet read-only simulation of the CETUS exit on 2026-12-30.
 const fixture = JSON.parse(readFileSync(new URL('./fixtures-intermediate-credits.json', import.meta.url), 'utf8'))
@@ -30,62 +30,34 @@ const check = (extra: Effects['balanceChanges']) => {
     return verifyEffects(intent, effects)
 }
 
-test('actual CETUS exit accepts the small Aftermath fee paid in intermediate NS', () => {
+test('CETUS exit books the same fill with intermediate fees, owner dust and third-party credits', () => {
     const { intent, effects } = load()
-    const result = verifyEffects(intent, effects)
+    const result = verifyEffects({ ...intent, completeRoute: undefined }, effects)
     assert.equal(result.output, 139_711_995_663n)
-    assert.deepEqual(result.intermediateFees?.map(c => [c.coinType, c.amountRaw]), [[ns, '122794']])
-    assert.equal(result.intermediateDust, undefined)
-    assert.throws(() => verifyEffects({ ...intent, completeRoute: undefined }, effects), /unexpected_credit/)
-})
-
-test('owner USDC dust from an intermediate route passes and is recorded with its USD value', () => {
     const dust = fixture.observedMmtOwnerDust
-    const result = check([{ owner, coinType: dust.coinType, amount: BigInt(dust.amount) }])
-    assert.equal(result.intermediateDust?.length, 1)
-    const credit = result.intermediateDust![0]!
-    assert.equal(credit.coinType, usdc)
-    assert.equal(credit.amountRaw, '3021')
-    assert.ok(Math.abs((credit.estimatedUsd ?? 0) - 0.003021) < 1e-12)
+    for (const extra of [
+        [{ owner, coinType: dust.coinType, amount: BigInt(dust.amount) }],
+        [{ owner, coinType: usdc, amount: 100_000n }, { owner, coinType: ns, amount: 150_000_000n }],
+        [{ owner, coinType: '0x' + 'd'.repeat(64) + '::usdc::USDC', amount: 1n }],
+        [{ owner: feeReceiver, coinType: ns, amount: 400_000_000n },
+            { owner: feeReceiver, coinType: usdc, amount: 790_000n },
+            { owner: feeReceiver, coinType: cetus, amount: 22_060_146_400n }],
+        [usdc, ns, cetus, SUI_TOKEN.coinType].map(coinType => ({ owner: third, coinType, amount: 1n })),
+    ]) {
+        const actual = check(extra)
+        assert.equal(actual.spent, result.spent)
+        assert.equal(actual.output, result.output)
+    }
 })
 
-test('owner dust above the aggregate 10 bps cap or in a coin outside the route is blocked', () => {
-    // About 0.0786 USD is 10 bps of this ~78.6 USD trade.
-    assert.doesNotThrow(() => check([{ owner, coinType: usdc, amount: 70_000n }]))
-    assert.throws(() => check([{ owner, coinType: usdc, amount: 100_000n }]), /unexpected_owner_credit/)
-    assert.throws(() => check([
-        { owner, coinType: usdc, amount: 50_000n },
-        { owner, coinType: ns, amount: 150_000_000n },
-    ]), /unexpected_owner_credit/)
-    assert.throws(() => check([{ owner, coinType: '0x' + 'd'.repeat(64) + '::usdc::USDC', amount: 1n }]),
-        /unexpected_owner_credit/)
-})
-
-test('third-party addresses cannot receive any coin', () => {
-    for (const coinType of [usdc, ns, cetus, SUI_TOKEN.coinType])
-        assert.throws(() => check([{ owner: third, coinType, amount: 1n }]), /unexpected_credit/)
-    const { intent, effects } = load()
-    const sui = effects.balanceChanges.find(c => c.owner === owner && c.coinType === SUI_TOKEN.coinType)!
-    const delivered = sui.amount + effects.gasEffects.netRaw
-    sui.amount = -effects.gasEffects.netRaw
-    effects.balanceChanges.push({ owner: third, coinType: SUI_TOKEN.coinType, amount: delivered })
-    assert.doesNotThrow(() => verifyEffects({ ...intent, recipient: third }, effects))
-    effects.balanceChanges.push({ owner: third, coinType: usdc, amount: 1n })
-    assert.throws(() => verifyEffects({ ...intent, recipient: third }, effects), /unexpected_recipient_coin/)
-})
-
-test('Aftermath intermediate fees and combined fees above the cap are blocked', () => {
-    assert.throws(() => check([{ owner: feeReceiver, coinType: ns, amount: 400_000_000n }]), /unexpected_credit/)
-    assert.throws(() => check([{ owner: feeReceiver, coinType: usdc, amount: 790_000n }]), /unexpected_credit/)
-    assert.throws(() => check([
-        { owner: feeReceiver, coinType: usdc, amount: 450_000n },
-        { owner: feeReceiver, coinType: cetus, amount: 22_060_146_400n },
-    ]), /unexpected_credit/)
-    assert.throws(() => check([
-        { owner: feeReceiver, coinType: '0x' + 'd'.repeat(64) + '::usdc::USDC', amount: 1n },
-    ]), /unexpected_credit/)
-    const { intent, effects } = load()
-    assert.throws(() => verifyEffects(intent, effects, 0), /unexpected_credit/)
+test('only the specified recipient’s coinOut counts toward the minimum', () => {
+    const { intent, effects } = load([{ owner: third, coinType: usdc, amount: 1n }])
+    const remote = { ...intent, recipient: third }
+    const credit = { owner: third, coinType: intent.coinOut, amount: intent.minOutRaw }
+    effects.balanceChanges.push(credit)
+    assert.equal(verifyEffects(remote, effects).output, intent.minOutRaw)
+    credit.amount--
+    assert.throws(() => verifyEffects(remote, effects), /swap_output_below_minimum/)
 })
 
 test('transfers still cannot pay the fee receiver and swaps still enforce minimum output', () => {
@@ -108,45 +80,18 @@ test('transfers still cannot pay the fee receiver and swaps still enforce minimu
     assert.throws(() => verifyEffects({ ...intent, minOutRaw: 139_711_995_664n }, effects), /swap_output_below_minimum/)
 })
 
-test('entry swaps apply the same intermediate dust and fee rules', () => {
-    const hop = (type: string, amount: bigint) => ({ type, amount: String(amount) + 'n' })
-    const a = hop(SUI_TOKEN.coinType, 100_000_000_000n), b = hop(usdc, 50_000_000n), c = hop(cetus, 3_000_000_000_000n)
+test('entry swap ignores intermediate fees and dust without route metadata', () => {
     const intent: Swap = {
         kind: 'swap', owner, recipient: owner, coinIn: SUI_TOKEN.coinType, coinOut: cetus,
         amountRaw: 100_000_000_000n, minOutRaw: 2_900_000_000_000n, funding: 'addressBalance', protocols: [],
-        completeRoute: { coinIn: a, coinOut: c, routes: [{ coinIn: a, coinOut: c,
-            paths: [{ coinIn: a, coinOut: b }, { coinIn: b, coinOut: c }] }] },
     }
-    const e = (extra: Effects['balanceChanges']): Effects => ({
+    const result = verifyEffects(intent, {
         success: true, gasEffects: { netRaw: 1n },
         balanceChanges: [{ owner, coinType: SUI_TOKEN.coinType, amount: -100_000_000_001n },
-            { owner, coinType: cetus, amount: 3_000_000_000_000n }, ...extra],
+            { owner, coinType: cetus, amount: 3_000_000_000_000n },
+            { owner: feeReceiver, coinType: usdc, amount: 500_001n },
+            { owner, coinType: usdc, amount: 50_001n }],
     })
-    assert.equal(verifyEffects(intent, e([{ owner, coinType: usdc, amount: 10n }])).intermediateDust?.[0]?.amountRaw, '10')
-    assert.doesNotThrow(() => verifyEffects(intent, e([{ owner: feeReceiver, coinType: usdc, amount: 500_000n }])))
-    assert.throws(() => verifyEffects(intent, e([{ owner: feeReceiver, coinType: usdc, amount: 500_001n }])),
-        /unexpected_credit/)
-    assert.throws(() => verifyEffects(intent, e([{ owner, coinType: usdc, amount: 50_001n }])), /unexpected_owner_credit/)
-})
-
-test('execution verifies the builder fallback route and logs dust before and after execution', async t => {
-    const { intent, effects } = load([{ owner, coinType: usdc, amount: 3021n }])
-    const logs: string[] = []
-    t.mock.method(console, 'error', (line: string) => { logs.push(line) })
-    const adapter: SuiAdapter = {
-        build: async () => ({ bytes: new Uint8Array([1]), onChainMinOutRaw: intent.minOutRaw,
-            funding: 'addressBalance', completeRoute: intent.completeRoute }),
-        simulateTransaction: async () => effects,
-        // In-memory mock only.
-        signAndExecute: async () => effects,
-    }
-    const result = await executeSui({ ...intent, completeRoute: undefined }, adapter, true)
-    assert.equal(result.intermediateDust?.[0]?.amountRaw, '3021')
-    const events = logs.map(l => JSON.parse(l)).filter(x => x.event === 'sui_intermediate_credits')
-    assert.deepEqual(events.map(x => x.phase), ['simulation', 'executed'])
-    for (const event of events) {
-        assert.equal(event.intermediateDust[0].coinType, usdc)
-        assert.equal(event.intermediateDust[0].amountRaw, '3021')
-        assert.equal(event.intermediateDust[0].estimatedUsd, 0.003021)
-    }
+    assert.equal(result.output, 3_000_000_000_000n)
+    assert.equal(result.spent, intent.amountRaw)
 })

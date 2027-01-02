@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { executePath1, executePath2, loadRecords } from '../src/execution/corridor/index.ts'
+import { fixture, first, second } from './closedLoopFixture.ts'
+import { raw } from '../src/execution/corridor/amounts.ts'
 import { verifyEffects } from '../src/execution/corridor/suiChecks.ts'
 import { SUI_TOKEN } from '../src/strategies/kucoin-sui-arb/tokens.ts'
 import type { Swap } from '../src/execution/corridor/types.ts'
@@ -28,7 +31,9 @@ function effects(intent: Swap, spentIn: bigint, output = 213_000_000n) {
 test('swap accepts an unspent SUI input dust refund from a DeepBook route', () => {
     for (const recipient of [owner, remote]) {
         const intent = swap(recipient)
-        assert.equal(verifyEffects(intent, effects(intent, amountRaw - dust)).output, 213_000_000n)
+        const actual = verifyEffects(intent, effects(intent, amountRaw - dust))
+        assert.equal(actual.output, 213_000_000n)
+        assert.equal(actual.spent, amountRaw - dust)
         assert.equal(verifyEffects(intent, effects(intent, amountRaw)).output, 213_000_000n)
     }
 })
@@ -55,4 +60,37 @@ test('transfer still requires the exact input amount', () => {
     assert.equal(verifyEffects(intent, make(amountRaw)).output, amountRaw)
     for (const spentIn of [amountRaw - dust, amountRaw + 1n])
         assert.throws(() => verifyEffects(intent, make(spentIn)), /invalid effects/)
+})
+
+test('Path 2 uses the signed SUI spend after refund in the swap record and settlement', async t => {
+    const f = fixture(t)
+    const sign = f.adapter.signAndExecute
+    f.adapter.signAndExecute = async bytes => {
+        const e = await sign(bytes)
+        if (e.digest === 'p2') e.balanceChanges[0].amount += dust
+        return e
+    }
+    const result = await executePath2(second, f.deps)
+    assert.equal(result.state, 'settled', result.detail)
+    const rows = loadRecords(f.ledgerPath)
+    const swap = rows.find(r => r.state === 'sui_swap_confirmed')!
+    const spent = 1_000_000_000n - dust
+    assert.equal(swap.knownMovements?.spentSuiMist, String(spent))
+    assert.equal(swap.knownMovements?.receivedRaw, '2200000')
+    const received = raw(rows.find(r => r.state === 'kucoin_sui_bought')!.reference!, 9)
+    assert.equal(result.suiDeltaRaw, String(received - spent - 2n))
+})
+
+test('Path 1 books the signed token debit after refund without a second receipt lookup', async t => {
+    const f = fixture(t)
+    const sign = f.adapter.signAndExecute
+    f.adapter.signAndExecute = async bytes => {
+        const e = await sign(bytes)
+        if (e.digest === 'p1') e.balanceChanges[0].amount += dust
+        return e
+    }
+    const result = await executePath1(first, f.deps)
+    assert.equal(result.state, 'settled', result.detail)
+    assert.equal(result.knownMovements?.soldRaw, String(1_900_000_000n - dust))
+    assert.equal(result.knownMovements?.suiReceivedRaw, '1100000000')
 })
