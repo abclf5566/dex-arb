@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "batchZNote": "Z：移除選額比較日誌，保留報價排名。延遲明細每十輪取一輪，慢輪、異常與復原事件保留。",
   "deadCodeDefenseNote": "K：Knip 檢查死碼，COMPAT 標記綁定保留版本，檢查未讀設定鍵，部署與手動 CLI 以 cli_invoked 記錄啟動。",
   "updatedAt": "2027-01-02",
   "rules": {

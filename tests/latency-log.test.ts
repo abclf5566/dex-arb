@@ -179,3 +179,36 @@ test('tick deadline emits timeout even without a completed scan',async()=>{
         assert.equal(tick.timedOut,true)
     } finally { rmSync(dir,{recursive:true,force:true}) }
 })
+
+test('unsampled ticks retain slow, failed, timeout and service error details',()=>{
+    const recent=Array<number>(90).fill(10).concat(Array<number>(10).fill(100))
+    const timing={tickStartedAt:1,durationMs:10,timeoutMs:1000,timedOut:false}
+    for (const reason of ['normal','slow','failed','timeout','counter']) {
+        const events:string[]=[]
+        const tick=latencyTick('test','venue',2,event=>events.push(event))
+        tick.quote('asset','symbol',1,5,100)
+        assert.deepEqual(events,[])
+        if (reason==='counter') tick.counters.graphql5xx++
+        const history=recent.slice()
+        tick.finish(history,reason==='failed',{...timing,durationMs:reason==='slow'?11:10,timedOut:reason==='timeout'})
+        assert.equal(history.length,100)
+        assert.deepEqual(events,reason==='normal'?[]:['latency_quote','latency_tick'])
+    }
+})
+
+test('unsampled ticks keep safety and recovery events immediately and allow late callbacks',async()=>{
+    const events:string[]=[]
+    const tick=latencyTick('test','venue',2,event=>events.push(event))
+    const diagnostics=['latency_presign_retry','latency_presign_exhausted','latency_presign_recovered',
+        'latency_scan_quote_timeout','latency_service_backoff','latency_dropped']
+    tick.quote('asset','symbol',1,5,100)
+    for (const event of diagnostics) tick.emit(event,{})
+    assert.deepEqual(events,diagnostics)
+    const late=tick.run(async()=>{
+        await nextBatch()
+        tick.execQueue(1,'requote')
+    })
+    tick.finish([10],false,{tickStartedAt:1,durationMs:5,timeoutMs:1000,timedOut:false})
+    await late
+    assert.deepEqual(events,[...diagnostics,'latency_exec_queue'])
+})

@@ -62,6 +62,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const slots:Slot[]=[1,2].map(()=>({reservedUsd:0,cooldownUntil:0}))
     let haltReason:string|undefined,lastResult:Awaited<ReturnType<typeof executePath1>>|Awaited<ReturnType<typeof executePath2>>|undefined
     function halt(reason:string){haltReason??=reason;stop()}
+    const recentDurations:number[]=[]
     const suspended = new Set<string>()
     const transferBlocks = new Set<string>()
     let blocked = new Set<string>(), remaining = limit
@@ -181,7 +182,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     }
                 }
                 if (report) {
-                    reportStatus(report,suspended,log,usd)
+                    reportStatus(report,suspended,log)
                     if (snapshot && (transferBlocks.size || report.transferBlocks.length)) {
                         for (const symbol of [...report.suspended, ...report.reopened]) {
                             transferBlocks.delete(symbol + ':deposit')
@@ -258,8 +259,8 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                 timeout.abort()
                 const tick = tickReport({mode:startup.mode,ready:!errors&&!haltReason&&!signal.aborted,
                     ticks,now,tickStart,scanned,report,slots,latency})
-                latency.emit('latency_tick',{tickStartedAt,durationMs:Date.now()-tickStartedAt,timeoutMs:tickTimeoutMs,
-                    timedOut:abort.reason?.message==='tick_timeout',...latency.counters})
+                latency.finish(recentDurations,!tick.ready,{tickStartedAt,durationMs:Date.now()-tickStartedAt,timeoutMs:tickTimeoutMs,
+                    timedOut:abort.reason?.message==='tick_timeout'})
                 log('watch_tick', tick)
                 if (snapshot && !signal.aborted) void snapshot({ ...tick, started:tickStart,
                     deferred: !errors && (deferredByTrade || !report),

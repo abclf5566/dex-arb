@@ -60,7 +60,7 @@ test('parallel paths overlap, share market reads and preserve sequential results
         assert.deepEqual(book.mock.calls.map(c => c.arguments[0]), pairs)
         assert.deepEqual(mid.mock.calls.map(c => c.arguments[0]), ['SUI-USDT'])
         const status: object[] = []
-        reportStatus(result, new Set([first.symbol]), (event, data) => status.push({ event, ...data }), 50)
+        reportStatus(result, new Set([first.symbol]), (event, data) => status.push({ event, ...data }))
         assert.deepEqual(status, [{ event: 'transfer_resumed', symbol: first.symbol }])
         assert.deepEqual(events.map(e => e.event), Array(4).fill('latency_quote'))
         assert.ok(result.best && result.winnerByPath[1] && result.winnerByPath[2])

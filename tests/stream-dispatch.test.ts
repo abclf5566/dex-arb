@@ -141,7 +141,7 @@ async function summary(t: TestContext, streamDispatch: boolean) {
     }
     const report = await collect()
     const status: object[] = []
-    reportStatus(report, new Set([first.symbol]), (event, data) => status.push({ event, ...data }), 50)
+    reportStatus(report, new Set([first.symbol]), (event, data) => status.push({ event, ...data }))
     const tick = tickReport({ mode: 'dry-run', ready: true, ticks: 1, now: () => 0, tickStart: 0, scanned: 2, report, slots: [] })
     const { suspended, reopened, transferBlocks } = report
     const logged = events.filter(e => e.event === 'watch_tick' || e.event.startsWith('transfer_'))
@@ -222,5 +222,17 @@ test('both CLI parsers accept stream dispatch at 300–500 ms and reject waits o
         const row = JSON.parse(stderr.split('\n').find(line => line.startsWith('{'))!)
         assert.equal(row.event, valid ? 'corridor_paused' : 'watch_rejected')
         assert.equal(row.reason, valid ? 'invalid_interval' : 'invalid_coordinator_wait')
+    }
+})
+
+test('watch keeps every aggregate and samples ordinary quotes once per ten ticks', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: 10000 })
+    const { options, deps, events } = fixture(t)
+    deps.sleep = async () => {}
+    await runWatchLoop({ ...options, streamDispatch: false, maxTicks: 20, minEdgeBps: 4000 }, deps)
+    assert.equal(events.filter(e => e.event === 'watch_tick').length, 20)
+    for (const event of ['latency_tick', 'latency_quote']) {
+        const ids = events.filter(e => e.event === event).map(e => e.tickId)
+        assert.deepEqual([...new Set(ids)], [primary.id + ':1', primary.id + ':11'])
     }
 })

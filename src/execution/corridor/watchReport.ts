@@ -1,6 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { latencyTick } from '../../core/latencyLog.ts'
-import { summary } from '../../core/routing.ts'
 import type { ScanReport } from './watchScanner.ts'
 import type { Slot, WatchDeps } from './watchTypes.ts'
 
@@ -21,7 +20,7 @@ export function tickReport({mode,ready,ticks,now,tickStart,scanned,report,slots,
         failedAssets:report?.failedAssets??0,cacheHits:report?.cacheHits??0,cacheMisses:report?.cacheMisses??0}
 }
 
-export function reportStatus(report:ScanReport, suspended:Set<string>, log:(name:string,data:object)=>void, usd:number) {
+export function reportStatus(report:ScanReport, suspended:Set<string>, log:(name:string,data:object)=>void) {
     for (const symbol of report.suspended) {
         if (!suspended.has(symbol)) log('transfer_paused',{symbol})
         suspended.add(symbol)
@@ -29,10 +28,6 @@ export function reportStatus(report:ScanReport, suspended:Set<string>, log:(name
     for (const symbol of report.reopened) if (suspended.delete(symbol)) log('transfer_resumed',{symbol})
     if (report.nativeBlocked.length) log('native_route_unavailable',{checks:report.nativeBlocked})
     if (report.missingFees.length) log('withdrawal_fee_unavailable',{symbols:report.missingFees})
-    if (usd===100 && report.trials.some(x=>x.usd>100)) {
-        const trials=report.trials.map(summary)
-        log('size_comparison',{trials,best:trials.reduce((a,b)=>a.netUsd>=b.netUsd?a:b)})
-    }
 }
 
 export function watchSleep(d:WatchDeps,signal:AbortSignal){

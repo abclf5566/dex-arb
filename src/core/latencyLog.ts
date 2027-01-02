@@ -87,16 +87,44 @@ export function countRequest(service:'aftermath'|'graphql',status:number,error?:
     } catch {}
 }
 
+const alwaysKeep=new Set([
+    'latency_presign_retry','latency_presign_exhausted','latency_presign_recovered',
+    'latency_scan_quote_timeout','latency_service_backoff','latency_dropped'
+])
+
 export function latencyTick(corridor:string,venue:string,index:number,sink:false|ReturnType<typeof latencyLogger>=stdout) {
     if (sink) observeGraphql()
     const tickId=corridor+':'+index
     const quotes=new Map<string,number>()
     const counters={aftermath429:0,aftermath5xx:0,aftermathTimeout:0,graphql429:0,graphql5xx:0,graphqlTimeout:0}
-    function emit(event:string,data:object) {
+    // The first tick and every tenth thereafter can stream immediately. Late execution
+    // callbacks retain this context after finish, so switch back to direct writes then.
+    let buffering=index%10!==1
+    const pending:[string,object][]=[]
+    function write(event:string,data:object) {
         if (sink) try { sink(event,{tickId,venue,corridor,...data}) } catch {}
+    }
+    function emit(event:string,data:object) {
+        if (!sink) return
+        if (buffering && !alwaysKeep.has(event)) pending.push([event,{timestamp:Date.now(),...data}])
+        else write(event,data)
     }
     const context={
         counters,emit,
+        finish(recent:number[],failed:boolean,timing:{tickStartedAt:number;durationMs:number;timeoutMs:number;timedOut:boolean}) {
+            if (!sink) return
+            const sorted=recent.slice().sort((a,b)=>a-b)
+            const slow=sorted.length>0 && timing.durationMs>sorted[Math.floor(.9*(sorted.length-1))]
+            recent.push(timing.durationMs)
+            if (recent.length>100) recent.shift()
+            const keep=!buffering || slow || failed || timing.timedOut || Object.values(counters).some(Boolean)
+            buffering=false
+            if (keep) {
+                for (const [event,data] of pending) write(event,data)
+                write('latency_tick',{...timing,...counters})
+            }
+            pending.length=0
+        },
         aftermath: { httpCalls: 0, scanWaits: [] as number[] },
         run<T>(fn:()=>T):T { return storage.run(sink?context:null,fn) },
         execQueue(waitMs:number,kind:string) {
