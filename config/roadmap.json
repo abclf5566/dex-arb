@@ -27,6 +27,7 @@
     "fullSecurityAudit": "deferred_until_requested"
   },
   "scanPerformanceNote": "進行中：掃描快取幣種與充提狀態 30 秒，由最小額估算獲利上限，同輪跨所共用進行中的 Aftermath 報價，減少 CCXT 市場清單重複載入。掃描依各檔預估數量套用實盤 gas 保留額與兩路提幣下限檢查，watch_tick.preSkipped 分類計數。",
+  "corridorMergeNote": "合併六個走廊模組，僅調整檔案結構，交易行為不變。",
   "inProgress": [
     {
       "id": "RM-046",

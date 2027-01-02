@@ -1,10 +1,8 @@
 import { TransactionDataBuilder } from '@mysten/sui/transactions'
 import { transferRecheck } from './transferRecheck.ts'
 import { depositSale } from './depositSale.ts'
-import { settledRecord, settlementPnl } from './settlement.ts'
-import { engineSetup, type Dependencies } from './engineSetup.ts'
+import { engineSetup, type Dependencies, session } from './engineSetup.ts'
 import { serialize as serializeResource } from '../../core/concurrency.ts'
-import { session } from './session.ts'
 import { lifecycle } from '../../core/engine.ts'
 import { outcomeRecord } from '../../core/outcome.ts'
 import { failureOutcome } from './failureOutcome.ts'
@@ -19,7 +17,7 @@ import { confirmSuiReturn, submitSuiReplenishment } from './path2Replenish.ts'
 import { acquireAssetLock, requiredSuiMist, reserveSuiCapacity } from './concurrencyGuards.ts'
 import { assertClosedLoopPlan } from './closedLoopCapability.ts'
 import { withRedactedErrors } from '../../cex/errors.ts'
-import { fundUsdtTrade, matchesWithdrawal, readWithdrawal, pollUntil, takeSnapshot,
+import { fundUsdtTrade, matchesWithdrawal, readWithdrawal, pollUntil, takeSnapshot, settledRecord, settlementPnl,
     executionFailureInfo, moveFunds, matchesDepositDigest, DEFAULT_POLL_TIMEOUT_MS } from './engineHelpers.ts'
 import { SUI_TOKEN } from "../../strategies/kucoin-sui-arb/tokens.ts";
 import { SUI_GAS_BUFFER_MIST, swapMinOut, assertGasReserve, guard, verify } from './riskGuard.ts';

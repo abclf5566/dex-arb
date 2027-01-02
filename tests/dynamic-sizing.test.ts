@@ -12,7 +12,7 @@ import {
   validateSizingConfig,
 } from '../src/core/dynamicSizing.ts'
 import { streamCoordinator } from '../src/execution/corridor/streamCoordinator.ts'
-import { assertTransfers } from '../src/execution/corridor/transferGate.ts'
+import { assertTransfers } from '../src/execution/corridor/transferRecheck.ts'
 import { scan } from '../src/execution/corridor/watchScanner.ts'
 import { runWatchLoop, type WatchDeps, type WatchOptions } from '../src/execution/corridor/index.ts'
 import * as clients from '../src/strategies/kucoin-sui-arb/clients.ts'

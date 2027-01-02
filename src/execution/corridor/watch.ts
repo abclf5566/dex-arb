@@ -22,10 +22,8 @@ import { tradeId, loadRecords, riskStats } from '../../core/ledger.ts'
 import { redactErrorMessage, withRedactedErrors } from '../../cex/errors.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
 import type { Slot, WatchDeps, WatchOptions } from './watchTypes.ts'
-import { watchSetup } from './watchSetup.ts'
-import { tickDeadline, watchSleep } from './watchTiming.ts'
-import { watchLevels } from './watchFunding.ts'
-import { tickReport } from './watchReport.ts'
+import { watchSetup, watchLevels } from './watchSetup.ts'
+import { tickDeadline, watchSleep, tickReport } from './watchReport.ts'
 export type { WatchDeps, WatchOptions }
 
 export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions,d:WatchDeps={}){

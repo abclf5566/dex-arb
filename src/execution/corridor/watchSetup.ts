@@ -1,10 +1,11 @@
-import { primary, validateAdapters } from '../../adapters/index.ts'
-import { ledgerFor } from '../../core/corridors.ts'
-import { liveLimits } from './liveLimits.ts'
+import { reservedSui } from './concurrencyGuards.ts'
+import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
+import { primary, validateAdapters, type bind } from '../../adapters/index.ts'
+import { ledgerFor, inventory, type Corridor } from '../../core/corridors.ts'
 import {validateSizingConfig} from '../../core/dynamicSizing.ts'
 import {validate} from './discovery.ts'
 import { proxyFor } from '../../cex/ccxtFactory.ts'
-import { corridorConfig, loadPolicy } from './riskGuard.ts'
+import { corridorConfig, loadPolicy, liveLimits, availableSuiSwapMist } from './riskGuard.ts'
 import type { WatchDeps, WatchOptions } from './watchTypes.ts'
 
 export function watchSetup(o:WatchOptions,d:WatchDeps){
@@ -28,4 +29,19 @@ export function watchSetup(o:WatchOptions,d:WatchDeps){
         minEdgeBps,maxSlippageBps,...sizing,ledgerPath,disableCircuitBreaker}
     return {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
         profile,adapter,funding,limits,limit,proxyUrl,sizing,config}
+}
+
+type Bound = ReturnType<typeof bind>
+export function watchLevels(d:WatchDeps,profile:Corridor,funding:ReturnType<typeof loadPolicy>|undefined,
+    {exchange,chain}:Bound,log:(event:string,data:object)=>void){
+    async function levels() {
+        if (!funding || d.getPoolAvailableUsd) return
+        const [balance, accounts] = await Promise.all([chain.balance(funding.owner, SUI_TOKEN.coinType), exchange.getAccounts('USDT')])
+        const native = inventory(profile, balance, funding.reserve, reservedSui(funding.owner))
+        const cash = accounts.filter(a=>a.currency==='USDT'&&['main','trade'].includes(a.type))
+            .reduce((n,a)=>n+Number(a.available),0)
+        if (cash <= 0 || native.retain) log('low_inventory', {cashLow:cash <= 0, nativeLow:native.low, retainNative:native.retain})
+        return {cash, native, accounts, balance, owner: funding.owner, swap: availableSuiSwapMist(native.free,native.floor)}
+    }
+    return levels
 }

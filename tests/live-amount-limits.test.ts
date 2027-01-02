@@ -8,8 +8,7 @@ import { dryPaths } from './dryPaths.ts'
 import { isolatedRollout } from './rolloutFixture.ts'
 import { runCli } from '../scripts/exec-kucoin-sui.ts'
 import { executePath1, executePath2 } from '../src/execution/corridor/engine.ts'
-import { loadPolicy } from '../src/execution/corridor/riskGuard.ts'
-import { liveLimits } from '../src/execution/corridor/liveLimits.ts'
+import { loadPolicy, liveLimits } from '../src/execution/corridor/riskGuard.ts'
 import { primary } from '../src/adapters/index.ts'
 
 function setup(t: TestContext, path: 1 | 2, legacy = false) {

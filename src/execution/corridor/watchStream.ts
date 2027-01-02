@@ -9,7 +9,7 @@ import { wrapAftermathQuote, type createRoleSuiGraphql } from './suiClients.ts'
 import type { ResolvedSuiTarget as Target } from './types.ts'
 import { scanStream, type ScanAssetEvent, type ScanReport } from './watchScanner.ts'
 import type { watchSetup } from './watchSetup.ts'
-import type { tickDeadline } from './watchTiming.ts'
+import type { tickDeadline } from './watchReport.ts'
 import type { Slot, WatchDeps } from './watchTypes.ts'
 
 type Result = Awaited<ReturnType<typeof executePath1 | typeof executePath2>>

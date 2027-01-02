@@ -1,12 +1,13 @@
+import { assertStage } from '../../core/rollout.ts'
 import { corridorOwner, loadWalletsConfig, normalizeSuiHexAddress, registeredWallet } from '../../core/walletAddress.ts'
-import { primary, type Corridor } from '../../core/corridors.ts'
+import { primary, budget, type Corridor } from '../../core/corridors.ts'
 import { LOCAL_SOCKS } from '../../cex/ccxtFactory.ts'
 import { fetchSuiMarket, marketRules, planMarketQuote } from './marketPlan.ts'
 import { fetchSuiReplenishMarket } from './suiReplenishPlan.ts'
 import { unwindSlippageBps } from './unwindSlippage.ts'
 import { withRedactedErrors } from '../../cex/errors.ts';
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
-import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches } from '../../strategies/kucoin-sui-arb/tokens.ts';
+import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
 import { defaultLedger, hasManualReconcile,riskStats } from '../../core/ledger.ts';
 import { DEFAULT_SIZING_CONFIG } from '../../core/dynamicSizing.ts';
@@ -140,4 +141,16 @@ export function path2GasBuffer() {
 export function availableSuiSwapMist(balanceMist: bigint, reserveMist: bigint): bigint {
     const available = balanceMist - reserveMist - path2GasBuffer()
     return available > 0n ? available : 0n
+}
+
+export function liveLimits(c: Corridor, policy: ReturnType<typeof loadPolicy>, usd: number, closedLoop = false) {
+    if (policy?.enabled !== true || policy.owner !== corridorOwner(c))
+        throw Error('live_switches_disabled')
+    const rollout = closedLoop ? 'contract' : 'loop'
+    assertStage(c,rollout,policy.owner)
+    if (process.env.ARB_TOTAL_USD_CENTS !== undefined)
+        return { limit: budget(c), source: 'allocation', rollout }
+    const limit = Number(toRawUnits(usd, 2))
+    if (usd > defaults.maxTradeUsd || limit < 1 || usd !== limit / 100) throw Error('invalid_watch_budget')
+    return { limit, source: 'watch_usd', rollout }
 }

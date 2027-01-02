@@ -10,9 +10,8 @@ import { runCli } from '../scripts/exec-kucoin-sui.ts'
 import { primary, corridorFor } from '../src/adapters/index.ts'
 import { ledgerFor } from '../src/core/corridors.ts'
 import { advance } from '../src/core/rollout.ts'
-import { liveLimits } from '../src/execution/corridor/liveLimits.ts'
-import { session } from '../src/execution/corridor/session.ts'
-import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/corridor/riskGuard.ts'
+import { liveLimits, DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from '../src/execution/corridor/riskGuard.ts'
+import { session } from '../src/execution/corridor/engineSetup.ts'
 
 const ledger = ledgerFor(primary)
 const args = ['--usd','10','--live','--confirm-live','--paths','1,2','--proxy','direct','--return-sui-to-cex']

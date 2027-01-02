@@ -1,3 +1,4 @@
+import { outcomeRecord } from '../../core/outcome.ts'
 import { accountTotal } from '../../cex/baseExchange.ts'
 import type { ExchangePort } from '../../core/ports.ts'
 import { normalizeSuiHexAddress } from '../sui/walletKey.ts'
@@ -58,7 +59,7 @@ export async function takeSnapshot(k: ExchangePort, balance: typeof readBalance,
 
 type Snapshot = Awaited<ReturnType<typeof takeSnapshot>>
 
-export function serializeSnapshot(snapshot: Snapshot) {
+function serializeSnapshot(snapshot: Snapshot) {
     return Object.fromEntries(Object.entries(snapshot).map(([key, value]) => [key, String(value)]))
 }
 
@@ -147,4 +148,26 @@ export async function fundUsdtTrade(k: ExchangePort, usd: number, id: string, in
         clientOid: clientOid(id, 'in-usdt'), currency: 'USDT', from: 'main', to: 'trade', amount: decimal(deficit, 18)
     })
     return true
+}
+
+export function settlementPnl(overlap:boolean,before:Snapshot,after:Snapshot,mid:number,gasPaid:bigint,usdtDelta:number,suiDelta:bigint,
+    loopSuiDelta?:bigint){
+    let pnl=overlap?usdtDelta+Number(suiDelta-gasPaid)*mid/1e9:
+        Number(after.usdt-before.usdt)/1e18+Number(after.sui-before.sui)*mid/1e9+Number((after.kucoinSui??0n)-(before.kucoinSui??0n))/1e18*mid
+    // Path 2 closes SUI -> SUI: profit is the confirmed on-chain SUI receipt minus the SUI spent and gas.
+    if(loopSuiDelta!==undefined)pnl=Number(loopSuiDelta)*mid/1e9
+    return pnl
+}
+
+export function settledRecord(path:1|2,usd:number,returnSuiToCex:boolean,before:Snapshot,after:Snapshot,pnl:number,reference:string,
+    gasPaid: bigint, known: Record<string, string>, loopSuiDelta?:bigint){
+    if(!Number.isFinite(pnl)||after.target<before.target||after.token<before.token) throw Error('settlement_invariant_failed')
+    const { soldRaw, suiReceivedRaw, spentSuiMist, receivedRaw, swapDigest, depositTransferDigest } = known
+    const knownMovements: Record<string, string> | undefined = path === 1 ? { soldRaw, suiReceivedRaw }
+        : swapDigest ? { spentSuiMist, receivedRaw, swapDigest, depositTransferDigest, gasPaidMist: String(gasPaid) } : undefined
+    return outcomeRecord({kind:'settled',realizedUsd:pnl,
+        fields:{disposition: path === 2 ? 'replenish_native' : returnSuiToCex ? 'return_to_cex' : 'retain_native',
+        before:serializeSnapshot(before),after:serializeSnapshot(after),reference, knownMovements,
+        ...(loopSuiDelta!==undefined?{suiDeltaRaw:String(loopSuiDelta)}:{})}},usd)
+
 }
