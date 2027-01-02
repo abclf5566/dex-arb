@@ -169,10 +169,10 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
                     if (size >= Math.min(5, usd) && scanned) {
                         const args:Parameters<typeof scan>=[candidates,paths,size,minEdgeBps,publicApi,abort,cache,workers,
                             config.returnSuiToCex && !funds?.native.retain,
-                            {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,...sizing}]
+                            {venue:profile.exchange,cash:funds?.cash,nativeMist:funds?.swap,compare:size===100,now,...sizing}]
                         if (streamRouter && limiter && execGql) {
                             report=await latency.run(()=>runStreamTick({
-                                args,d,profile,config,streamRouter,limiter,execGql,signal,bounded,tickId:profile.id+':'+ticks,latency,log,now,slots,
+                                args,d,profile,config,streamRouter,limiter,execGql,signal,bounded,round:ticks,tickId:profile.id+':'+ticks,latency,log,now,slots,
                                 get blocked(){return blocked},get remaining(){return remaining},getRemaining(){check();return remaining},
                                 pulse:lock.pulse,onResult,onError,scanQuoteTimeoutMs,execQuoteTimeoutMs
                             }))

@@ -1,5 +1,6 @@
 import { DIRECT, credentialEnv, supportedVenue, venues, policyFor, type RawResponse, type Venue } from './registry.ts'
 import { ExchangeError, OrderNotFoundError } from './errors.ts'
+import { cachedRead } from './feeManager.ts'
 import { runRequest, retryAfterMs, type RetryOptions } from './rateLimiter.ts'
 
 type Clients = { [V in Venue]: InstanceType<typeof import('ccxt')[V]> }
@@ -61,6 +62,11 @@ async function useIPv4(api: Clients[Venue]) {
     }
 }
 
+function spotClient(api: Clients[Venue]) {
+    if (!('fetchSpotMarkets' in api)) throw Error('unsupported_spot_markets')
+    return api
+}
+
 async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:typeof fetch) {
     const ccxt=await import('ccxt')
     const opts = { ...venues[venue].options, maxRetriesOnFailure: 0 }
@@ -71,7 +77,10 @@ async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:
     })
     api.options.partner={}
     if (policyFor(venue).useFetchSpotMarkets) {
-        const spot = api as unknown as { fetchSpotMarkets: (p?: object) => ReturnType<typeof api.fetchMarkets> }
+        const spot = spotClient(api)
+        const fetchSpot = spot.fetchSpotMarkets.bind(spot)
+        const all = cachedRead(10 * 60_000, () => fetchSpot())
+        spot.fetchSpotMarkets = (params?: Record<string, unknown>) => params && Object.keys(params).length ? fetchSpot(params) : all('spot')
         api.fetchMarkets = (params = {}) => spot.fetchSpotMarkets(params)
     }
     if (policyFor(venue).spotMarketsOnly) {
@@ -94,9 +103,24 @@ async function create<V extends Venue>(venue:V,proxy:string,auth?:Auth,request?:
     }
     return api as Clients[V]
 }
-function cached<V extends Venue>(venue:V, proxy:string,auth?:Auth) {
+function cached<V extends Venue>(venue:V, proxy:string,auth?:Auth): Promise<Clients[V]> {
     const key=[venue,auth?'private':'public',proxy].join('|')
-    if(!pool.has(key))pool.set(key,create(venue,proxy,auth).catch(error=>{pool.delete(key);throw error}))
+    if(!pool.has(key))pool.set(key,create(venue,proxy,auth).then(async api => {
+        const sharing = policyFor(venue).marketSharing
+        if (!auth || !sharing) return api
+        const source = await cached(venue, DIRECT)
+        if (sharing === 'loadMarkets') {
+            api.loadMarkets = async (reload, params) => {
+                const loaded = await source.loadMarkets(reload, params)
+                api.setMarketsFromExchange(source)
+                return loaded
+            }
+        } else {
+            const spot = spotClient(source)
+            spotClient(api).fetchSpotMarkets = (params?: Record<string, unknown>) => spot.fetchSpotMarkets(params)
+        }
+        return api
+    }).catch(error=>{pool.delete(key);throw error}))
     return pool.get(key)! as Promise<Clients[V]>
 }
 export function publicClient<V extends Venue>(venue:V,request?:typeof fetch) {
@@ -123,6 +147,11 @@ export async function privateApi<V extends Venue>(venue:V,proxyUrl?:string,env:E
     const api=await (transport || options.credentials ? create(venue,proxy,auth,request) : cached(venue,proxy,auth))
     if(api.apiKey!==auth.apiKey || api.secret!==auth.secret || auth.password!==undefined && api.password!==auth.password)
         throw Error(venue+'_restart_required')
+    if (policyFor(venue).marketSharing === 'loadMarkets' && !transport && !options.credentials) {
+        // Pick up a public TTL refresh even when a private method skips loadMarkets().
+        const source = await cached(venue, DIRECT)
+        if (source.markets && source.markets !== api.markets) api.setMarketsFromExchange(source)
+    }
     return api
 }
 

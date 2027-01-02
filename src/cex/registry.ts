@@ -23,6 +23,7 @@ type Policy = {
     returnSuiToCex: boolean
     preview: { trade: 'public' | 'category'; withdrawal: 'public' | 'missing_or_estimated' }
     useFetchSpotMarkets?: boolean
+    marketSharing?: 'loadMarkets' | 'fetchSpotMarkets'
     spotMarketsOnly?: boolean
     classicUnsupportedCode?: string
 }
@@ -71,7 +72,8 @@ export const venues = Object.freeze({
         code: d => d?.code, msg: d => d?.msg,
         failure: (code, reason) => 'mexc_' + code + ' (' + reason + ')',
         missCodes: ['-2013'], numericCode: true, // Stage 2 confirmed HTTP 400 for both orderId and origClientOrderId.
-        useFetchSpotMarkets: true, addressProof: 'addressVerified', requiresCredentials: true, returnSuiToCex: true,
+        useFetchSpotMarkets: true, marketSharing: 'fetchSpotMarkets', // Currency configuration is account-specific.
+        addressProof: 'addressVerified', requiresCredentials: true, returnSuiToCex: true,
         preview: publicFees,
     },
     bitget: {
@@ -79,7 +81,8 @@ export const venues = Object.freeze({
         success: (s, d) => s === 200 && d?.code === '00000',
         code: d => d?.code, msg: d => d?.msg,
         failure: (code, reason) => 'bitget_' + code + ' (' + reason + ')',
-        missCodes: ['25204'], emptyLookup: '00000', spotMarketsOnly: true, classicUnsupportedCode: '40085',
+        missCodes: ['25204'], emptyLookup: '00000', classicUnsupportedCode: '40085',
+        spotMarketsOnly: true, marketSharing: 'loadMarkets',
         addressProof: 'addressVerified', requiresCredentials: true, returnSuiToCex: true,
         preview: publicFees,
     },

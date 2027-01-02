@@ -7,11 +7,16 @@ import { raw } from '../core/amounts.ts'
 type Spot = InstanceType<typeof import('ccxt')[Venue]>
 export type Steps = Pick<MarketRules, 'baseIncrement' | 'quoteIncrement' | 'priceIncrement'>
 
-// Reuse the native pair and the execution plan's precision. Avoid a second, account-wide loadMarkets snapshot.
-function register(api: Spot, id: string, steps?: Steps) {
+function spotBase(api: Spot, id: string) {
     const sep = policyFor(api.id).separator
     const base = sep ? id?.split(sep)[0] : id?.endsWith('USDT') ? id.slice(0, -4) : ''
     if (!/^[A-Z0-9]+$/.test(base) || id !== base + sep + 'USDT') throw Error('invalid_spot_pair')
+    return base
+}
+
+// Reuse the native pair and the execution plan's precision.
+function register(api: Spot, id: string, steps?: Steps) {
+    const base = spotBase(api, id)
     const symbol = base + '/USDT'
     const existing = api.markets?.[symbol]
     const { baseIncrement: amount, quoteIncrement: cost, priceIncrement: price } = steps ?? {}
@@ -30,8 +35,31 @@ export const pairFor = (venue: Venue) => (symbol: string) => {
 
 export const spotSymbol = (api: Spot, id: string) => register(api, id)
 
+// Use the same spot requests and parsers as CCXT without registering a market
+// (setMarkets rebuilds the client's entire symbol and currency indexes).
+async function spotBook(api: Spot, id: string, limit: number): ReturnType<Spot['fetchOrderBook']> {
+    const symbol = spotBase(api, id) + '/USDT'
+    if ('publicGetMarketOrderbookLevelLevelLimit' in api) {
+        const response = await api.publicGetMarketOrderbookLevelLevelLimit({ symbol: id, level: 2, limit })
+        return api.parseKucoinOrderBook(response, symbol, 2)
+    }
+    if ('publicSpotGetOrderBook' in api) {
+        const response = await api.publicSpotGetOrderBook({ currency_pair: id, limit, with_id: true })
+        const timestamp = api.safeInteger(response, 'current')
+        if (timestamp === undefined) throw Error('missing_orderbook_timestamp')
+        return api.parseOrderBook(response, symbol, timestamp)
+    }
+    if ('publicGetV5MarketOrderbook' in api) {
+        const response = await api.publicGetV5MarketOrderbook({ symbol: id, category: 'spot', limit })
+        return api.parseOrderBook(response.result, symbol, undefined, 'b', 'a')
+    }
+    if ('spotPublicGetDepth' in api) return api.parseOrderBook(await api.spotPublicGetDepth({ symbol: id, limit }), symbol)
+    const response = await api.publicSpotGetV2SpotMarketOrderbook({ symbol: id, limit })
+    return api.parseOrderBookResponse(response, symbol, 'bids', 'asks')
+}
+
 export async function depth(api: Spot, id: string, limit: number): Promise<L2Orderbook> {
-    const { bids, asks } = await api.fetchOrderBook(spotSymbol(api, id), limit)
+    const { bids, asks } = await spotBook(api, id, limit)
     const rows = (levels: typeof bids) => levels.map(([p, q]) => [Number(p), Number(q)])
     return { bids: rows(bids), asks: rows(asks) }
 }

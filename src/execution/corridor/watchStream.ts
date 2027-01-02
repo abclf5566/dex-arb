@@ -25,6 +25,7 @@ type StreamTick = {
     execGql: ReturnType<typeof createRoleSuiGraphql>
     signal: AbortSignal
     bounded: ReturnType<typeof tickDeadline>['bounded']
+    round: number
     tickId: string
     latency: ReturnType<typeof latencyTick>
     log: StreamAssetSubmission['log']
@@ -144,9 +145,9 @@ export async function runStreamTick(ctx: StreamTick): Promise<ScanReport> {
         selections.push(streamRouter.submitAsset(item))
     }
 
-    streamRouter.registerTick(venue, tickId, targets.map(t => t.coinType))
+    const roundQuotes = streamRouter.registerTick(venue, tickId, targets.map(t => t.coinType), ctx.round)
     const stream = scanStream(targets, paths, size, threshold, api, abort, cache, workers, returnSuiToCex, {
-        ...options, limiter, now, parallelPaths: true, scanQuoteTimeoutMs: ctx.scanQuoteTimeoutMs
+        ...options, roundQuotes, limiter, now, parallelPaths: true, scanQuoteTimeoutMs: ctx.scanQuoteTimeoutMs
     })
     let report: ScanReport
     try {

@@ -1,5 +1,6 @@
 import type { PriorityLimiter } from '../../core/priorityLimiter.ts'
 import { observation } from '../../core/latencyLog.ts'
+import { feeTTL } from '../../cex/feeManager.ts'
 import { primary } from '../../adapters/index.ts'
 import { betterProfit, validateSizingConfig, type SizingConfig } from '../../core/dynamicSizing.ts'
 import { summary, type Choice, type Curve } from '../../core/routing.ts'
@@ -12,11 +13,16 @@ import { verifyTokenIdentity } from '../../rules/validation.ts'
 import { SUI_TOKEN } from '../../strategies/kucoin-sui-arb/tokens.ts'
 import type {ResolvedSuiTarget as Target} from './types.ts'
 type Path=1|2
-type MetadataCache=Map<string,Awaited<ReturnType<typeof clients.fetchKucoinSymbol>>>
+type NetworkRead = typeof clients.fetchKucoinCurrencySui
+type MetadataCache = Map<string, {
+    info?: Awaited<ReturnType<typeof clients.fetchKucoinSymbol>>
+    network?: { chain: NonNullable<Awaited<ReturnType<NetworkRead>>>; until: number; source: NetworkRead }
+}>
 type Candidate={target:Target;path:Path;edge:number;usd:number;profit:number}
 export type Route = Curve & {target:Target}
 type ScanOptions = Partial<SizingConfig> & {
     venue?:string; cash?:number; nativeMist?:bigint; compare?:boolean; limiter?:PriorityLimiter; now?:()=>number
+    roundQuotes?: ScanQuotes
     parallelPaths?:boolean; scanQuoteTimeoutMs?:number
 }
 export type ScanAssetEvent = {
@@ -56,6 +62,31 @@ function interruptible<T>(signal:AbortSignal,read:()=>Promise<T>){
     })
 }
 
+export type ScanQuotes = Map<string, { pending: Promise<bigint>; controller: AbortController; readers: number }>
+
+// Each corridor can time out independently. Cancel the shared limiter job only
+// when its last reader leaves, and never serve a settled quote to a new peer.
+async function sharedQuote(pool: ScanQuotes, key: string, signal: AbortSignal, load: (signal: AbortSignal) => Promise<bigint>) {
+    let entry = pool.get(key)
+    if (!entry) {
+        const controller = new AbortController()
+        const pending = load(controller.signal).finally(() => {
+            if (pool.get(key)?.pending === pending) pool.delete(key)
+        })
+        entry = { pending, controller, readers: 0 }
+        pool.set(key, entry)
+    }
+    entry.readers++
+    try {
+        return await interruptible(signal, () => entry.pending)
+    } finally {
+        if (--entry.readers === 0 && pool.get(key) === entry) {
+            pool.delete(key)
+            entry.controller.abort(signal.reason)
+        }
+    }
+}
+
 async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:number,api:typeof clients,
     signal:AbortSignal,cache:MetadataCache,concurrency:number,returnSuiToCex:boolean,options:ScanOptions,emit?:(event:ScanAssetEvent)=>void){
     const latency=observation()
@@ -66,10 +97,10 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
         if(pausedForExecution(error)) throw error
         return undefined
     }
-    function request<T>(kind:string,asset:string,read:(sig:AbortSignal)=>Promise<T>){
+    function request<T>(kind:string,asset:string,read:(sig:AbortSignal)=>Promise<T>,parent=signal){
         const service=kind==='scan_aftermath'?'aftermath':venue
-        if (!options.limiter) return read(signal)
-        return options.limiter.run({tier:'scan',kind,asset,service,signal},sig=>interruptible(sig,()=>read(sig)))
+        if (!options.limiter) return read(parent)
+        return options.limiter.run({tier:'scan',kind,asset,service,signal:parent},sig=>interruptible(sig,()=>read(sig)))
     }
     const sizing=validateSizingConfig(options)
     // Bound simultaneous CEX reads per tick to `concurrency`, including metadata pairs fetched together.
@@ -85,13 +116,29 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
             else active--
         }
     }
+    // Keep the network TTL independent of pair refreshes, including during long ticks.
+    const now = options.now ?? Date.now
+    function currency(key: string, symbol: string, asset: string) {
+        const saved = cache.get(key)?.network
+        const start = now()
+        if (saved && saved.source === api.fetchKucoinCurrencySui && start < saved.until && saved.until - start <= feeTTL.status)
+            return Promise.resolve(saved.chain)
+        return limited(() => api.fetchKucoinCurrencySui(symbol), asset, 'scan_currency').then(chain => {
+            if (chain && !signal.aborted && typeof chain.chainId === 'string' && chain.chainId.toLowerCase() === 'sui' &&
+                typeof chain.isDepositEnabled === 'boolean' && typeof chain.isWithdrawEnabled === 'boolean') {
+                cache.set(key, { ...cache.get(key), network: { chain, until: start + feeTTL.status, source: api.fetchKucoinCurrencySui } })
+            }
+            return chain
+        })
+    }
     // Coalesce the two native-market reads for this tick only, including their failures.
     function once<T>(read: (symbol: string) => Promise<T>) {
         let result: Promise<T> | undefined
-        return (symbol: string) => result ??= limited(() => read(symbol))
+        return (symbol: string) => result ??= read(symbol)
     }
-    const native = { ...api, fetchKucoinCurrencySui: once(api.fetchKucoinCurrencySui),
-        fetchKucoinSymbol: once(api.fetchKucoinSymbol), fetchKucoinOrderbook: once(api.fetchKucoinOrderbook) }
+    const native = { ...api, fetchKucoinCurrencySui: once(s => currency(venue + ':' + SUI_TOKEN.coinType, s, SUI_TOKEN.coinType)),
+        fetchKucoinSymbol: once(s => limited(() => api.fetchKucoinSymbol(s))),
+        fetchKucoinOrderbook: once(s => limited(() => api.fetchKucoinOrderbook(s))) }
     const [suiPriceUsd, sui, replenish] = await Promise.all([
         limited(()=>api.fetchKucoinMidPrice('SUI-USDT')).catch(error=>{
             if(options.limiter && signal.aborted) return 0
@@ -110,7 +157,7 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
         const key=[from,to,amount].join('/')
         let read=quotes.get(key)
         if (!read) {
-            const requestQuote=()=>request('scan_aftermath',asset,sig=>{
+            const requestQuote=(parent:AbortSignal)=>request('scan_aftermath',asset,sig=>{
                 const pending = !options.limiter && options.scanQuoteTimeoutMs === undefined
                     ? api.fetchAftermathQuote(from,to,amount) : api.fetchAftermathQuote(from,to,amount,{
                     timeoutMs: options.scanQuoteTimeoutMs, signal: sig,
@@ -126,11 +173,13 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
                     } catch {}
                 })
                 return pending
-            })
-            read=(latency?latency.run(requestQuote):requestQuote()).then(q=>{
+            },parent)
+            const load=async (parent:AbortSignal)=>{
+                const q=await (latency?latency.run(()=>requestQuote(parent)):requestQuote(parent))
                 if (!q || q.coinOutRaw<=0n || !q.protocols.length) throw Error('no_route')
                 return q.coinOutRaw
-            })
+            }
+            read=options.roundQuotes ? sharedQuote(options.roundQuotes,key,signal,load) : load(signal)
             quotes.set(key,read)
         }
         return read
@@ -149,16 +198,18 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
         let completed=true
         const pending=latency && new Set(paths)
         try {
-            const entry=cache.get(target.coinType + ':' + symbol)
+            const key=venue + ':' + asset + ':' + symbol
+            const entry=cache.get(key)?.info
             const cached=entry?.tradeExpiresAt!==undefined && entry.tradeExpiresAt<=Date.now() ? undefined : entry
             if(cached) cacheHits++
             else cacheMisses++
             const data=await Promise.all([
-                limited(()=>api.fetchKucoinCurrencySui(symbol),asset,'scan_currency'),
+                currency(key,symbol,asset),
                 cached??limited(()=>api.fetchKucoinSymbol(kucoinSymbol),asset,'scan_symbol')]).catch(unavailable)
             if (options.limiter && signal.aborted) return
             if (!data) { failedAssets++; continue }
             const [chain,info] = data
+            if (!info) cache.delete(key)
             if(signal.aborted)return
             if (!chain || chain.isDepositEnabled !== true || chain.isWithdrawEnabled !== true) {
                 suspended.push(symbol)
@@ -182,7 +233,7 @@ async function evaluate(targets:Target[],paths:Path[],usd:number,threshold:numbe
             const evaluatePath = createPathEvaluator({
                 chain, info, sui, replenish, input, target, venue, returnSuiToCex, threshold, sizing, signal, unavailable,
                 cash: options.cash, nativeMist: options.nativeMist, compare: options.compare, limited: !!options.limiter,
-                cacheInfo: () => { if (!cached) cache.set(asset + ':' + symbol, info) },
+                cacheInfo: () => { if (!cached) cache.set(key, {...cache.get(key), info}) },
                 swap: (path, amount) => swap(asset, path, amount)
             }, parallel ? undefined : publish)
             function merge(path:Path, result?:Awaited<ReturnType<typeof evaluatePath>>) {

@@ -24,7 +24,7 @@ type Pair = {
     makerCommission?: string; takerCommission?: string
 }
 
-// Cache full lists on the client, including the implicit reads made by CCXT loadMarkets().
+// Keep account currency data local to the private client.
 const configured = new WeakSet<Client>()
 function cachedList<P extends object, T>(fetchList: (params?: P) => Promise<T>) {
     const all = cachedRead(10 * 60_000, () => fetchList())
@@ -35,7 +35,6 @@ export function mexcApi(live: boolean, request?: typeof fetch, options: ClientOp
     const invoke = endpoint('mexc', live, request, options) as MexcInvoke
     return (mode, send) => invoke(mode, api => {
         if (!configured.has(api)) {
-            api.fetchSpotMarkets = cachedList(api.fetchSpotMarkets.bind(api))
             // raw-endpoint: share the private coin configuration snapshot with CCXT's currency loader.
             api.spotPrivateGetCapitalConfigGetall = cachedList(api.spotPrivateGetCapitalConfigGetall.bind(api))
             configured.add(api)
@@ -45,8 +44,7 @@ export function mexcApi(live: boolean, request?: typeof fetch, options: ClientOp
 }
 
 async function pairs(invoke: MexcInvoke) {
-    const markets = await invoke('public', api => api.fetchSpotMarkets())
-    return markets.filter(m => m && m.spot !== false).map(m => m!.info as Pair)
+    return invoke('public', api => api.fetchSpotMarkets())
 }
 
 async function coins(invoke: MexcInvoke): Promise<Coin[]> {
@@ -71,7 +69,10 @@ export async function mexcCurrencies(invoke: MexcInvoke): Promise<CurrencyNetwor
 }
 
 export async function mexcSpotPairs(invoke: MexcInvoke) {
-    return (await pairs(invoke)).filter(p => active(p) && p.quoteAsset === 'USDT').map(p => p.baseAsset + '-USDT')
+    return (await pairs(invoke)).flatMap(m => {
+        const p = m?.info as Pair
+        return m && m.spot !== false && active(p) && p.quoteAsset === 'USDT' ? [p.baseAsset + '-USDT'] : []
+    })
 }
 
 function increment(places: number | string) {
@@ -92,7 +93,8 @@ export function mexcMarkets(invoke: MexcInvoke, _authenticated: boolean) {
     }
 
     async function market(symbol: string): Promise<MarketRules> {
-        const item = (await pairs(invoke)).find(p => p.symbol === mexcPair(symbol) && p.quoteAsset === 'USDT')
+        const id = mexcPair(symbol)
+        const item = (await pairs(invoke)).find(m => m && m.spot !== false && m.info.symbol === id && m.info.quoteAsset === 'USDT')?.info as Pair | undefined
         if (!item) throw Error('mexc_invalid_pair')
         const priceIncrement = increment(item.quoteAssetPrecision)
         const baseMinSize = String(item.baseSizePrecision ?? '')

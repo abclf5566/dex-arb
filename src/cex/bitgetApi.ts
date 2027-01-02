@@ -1,4 +1,4 @@
-import { depth, midpoint, pairFor, spotSymbol, tradingFee } from './unified.ts'
+import { depth, midpoint, pairFor, tradingFee } from './unified.ts'
 import { tradeRate, type CurrencyNetwork } from './feeManager.ts'
 import { endpoint, type ClientOptions } from './ccxtFactory.ts'
 import type { NetworkStatus, MarketRules } from './baseExchange.ts'
@@ -11,7 +11,7 @@ type BitgetMode = 'public' | 'read' | 'lookup' | 'write'
 type BitgetClient = InstanceType<typeof import('ccxt').bitget>
 export type BitgetInvoke = <T>(mode: BitgetMode, send: (api: BitgetClient) => Promise<T>) => Promise<T>
 
-// Unified CCXT methods only. CCXT probes /api/v3/account/settings and routes a unified account to the v3 API.
+// CCXT probes /api/v3/account/settings and routes a unified account to the v3 API.
 // The account mode is deliberately not pinned here, so the routing stays CCXT's decision.
 export function bitgetApi(live: boolean, request?: typeof fetch, options: ClientOptions = {}): BitgetInvoke {
     return endpoint('bitget', live, request, options) as BitgetInvoke
@@ -38,7 +38,7 @@ type BitgetChain = {
 type BitgetCoin = { coin: string; chains?: BitgetChain[] }
 
 const MARKET_TTL_MS = 10 * 60_000
-type MarketCache = { at: number; reload: boolean; markets?: Awaited<ReturnType<BitgetClient['fetchMarkets']>>; currencies?: BitgetCoin[] }
+type MarketCache = { at: number; reload: boolean; markets?: ReturnType<BitgetClient['loadMarkets']>; currencies?: BitgetCoin[] }
 const caches = new WeakMap<object, MarketCache>()
 
 function cacheOf(api: BitgetClient) {
@@ -94,24 +94,31 @@ async function markets(invoke: BitgetInvoke) {
     return invoke('public', async api => {
         const cache = cacheOf(api)
         if (!cache.markets) {
-            // loadMarkets reuses CCXT's per-client snapshot. Reload when this TTL window starts over a previous snapshot.
-            const loaded = await api.loadMarkets(cache.reload)
-            cache.reload = false
-            cache.markets = Object.values(loaded ?? {}).filter(Boolean)
+            cache.markets = api.loadMarkets(cache.reload).catch(error => {
+                cache.reload = true
+                delete cache.markets
+                throw error
+            })
         }
-        return cache.markets
+        await cache.markets
+        return api
     })
 }
 
 export async function bitgetSpotPairs(invoke: BitgetInvoke) {
-    const rows = await markets(invoke)
-    return rows.filter(m => m && m.spot && m.info?.quoteCoin === 'USDT' && m.info?.status === 'online')
-        .map(m => String(m!.info.baseCoin) + '-USDT')
+    const api = await markets(invoke)
+    const pairs: string[] = []
+    for (const symbol of api.symbols) {
+        const m = api.markets![symbol]
+        if (m?.spot && m.info?.quoteCoin === 'USDT' && m.info?.status === 'online') pairs.push(m.info.baseCoin + '-USDT')
+    }
+    return pairs
 }
 
 async function symbolInfo(invoke: BitgetInvoke, symbol: string) {
     const id = bitgetPair(symbol)
-    const item = (await markets(invoke)).find(m => m && m.id === id && m.spot)?.info as BitgetSymbol | undefined
+    const api = await markets(invoke)
+    const item = api.markets_by_id?.[id]?.find(m => m?.spot)?.info as BitgetSymbol | undefined
     const min = item?.minOrderAmount ?? item?.minTradeUSDT
     if (!item || item.quoteCoin !== 'USDT' || !isDecimal(min)) throw Error('bitget_invalid_pair')
     return { item, min: min! }
@@ -143,37 +150,29 @@ export function bitgetPlace(invoke: BitgetInvoke, order: OrderRequest, quoteIncr
     return invoke('write', api => serialize('spot:bitget:' + order.symbol, async () => {
         const id = bitgetPair(order.symbol)
         const symbol = id.slice(0, -4) + '/USDT'
-        // The private client does not share the public market cache. Load real spot precision before formatting.
-        if (api.markets?.[symbol]?.precision?.amount === undefined || api.markets?.[symbol]?.precision?.price === undefined) {
-            const cache = cacheOf(api)
-            await api.loadMarkets(cache.reload || api.markets !== undefined)
-            cache.reload = false
-            cache.markets = Object.values(api.markets ?? {}).filter(Boolean)
-        }
-        spotSymbol(api, id)
+        // A lookup may have registered a symbol without precision before discovery.
+        if (api.markets?.[symbol]?.precision?.amount === undefined || api.markets?.[symbol]?.precision?.price === undefined)
+            await api.loadMarkets(api.markets !== undefined)
+        const market = api.markets?.[symbol]
+        if (market?.id !== id || !market.spot || market.precision?.amount === undefined || market.precision.price === undefined)
+            throw Error('bitget_invalid_pair')
         const byFunds = order.type === 'market' && order.side === 'buy'
-        // CCXT reads this option itself. Passing it in params copies it into the UTA request body.
-        const createOrderOptions = (api.options.createOrder ??= {}) as Record<string, unknown>
-        const savedFlag = createOrderOptions.createMarketBuyOrderRequiresPrice
-        if (byFunds) createOrderOptions.createMarketBuyOrderRequiresPrice = false
-        const market = api.markets![symbol]
-        const saved = market.precision.amount
-        if (byFunds) market.precision.amount = quoteIncrement
-        try {
-            const params = {
-                clientOid: order.clientOid,
-                ...(order.type === 'limit' ? { timeInForce: 'IOC' } : {}),
-            }
-            const amount = Number(byFunds ? order.funds : order.size)
-            const placed = await api.createOrder(symbol, order.type, order.side, amount,
-                order.type === 'limit' ? Number(order.price) : undefined, params)
-            return placed.id
-        } finally {
-            market.precision.amount = saved
-            if (byFunds) {
-                if (savedFlag === undefined) delete createOrderOptions.createMarketBuyOrderRequiresPrice
-                else createOrderOptions.createMarketBuyOrderRequiresPrice = savedFlag
-            }
+        // Give this buy a private view of just its symbol. Never patch shared precision or limits.
+        const client: BitgetClient = byFunds ? Object.create(api) : api
+        if (byFunds) {
+            client.markets = Object.create(api.markets!)
+            client.markets![symbol] = { ...market, precision: { ...market.precision, amount: quoteIncrement } }
+            // Passing the flag in params would copy it into the UTA request body.
+            client.options = Object.create(api.options)
+            client.options.createOrder = { ...api.options.createOrder, createMarketBuyOrderRequiresPrice: false }
         }
+        const params = {
+            clientOid: order.clientOid,
+            ...(order.type === 'limit' ? { timeInForce: 'IOC' } : {}),
+        }
+        const amount = Number(byFunds ? order.funds : order.size)
+        const placed = await client.createOrder(symbol, order.type, order.side, amount,
+            order.type === 'limit' ? Number(order.price) : undefined, params)
+        return placed.id
     }))
 }
