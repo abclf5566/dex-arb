@@ -4,7 +4,9 @@ import { latestStates, loadRecords, openTrades, isTerminal } from '../core/ledge
 import { path2ResumableSwap } from '../execution/corridor/path2Deposit.ts'
 import { advance, mergeLoopPaths, verifyLoop, verifyLoopPath } from '../core/rollout.ts'
 import { loopPolicy, MIN_LIVE_LOOP_USD, DEFAULT_LOOP_USD } from '../core/closedLoopCaps.ts'
-import { corridorFor, primary, validateAdapters } from '../adapters/index.ts'
+import * as clients from '../strategies/kucoin-sui-arb/clients.ts'
+import type { SpotExchange } from '../cex/baseExchange.ts'
+import { bindWithMocks, corridorFor, primary, validateAdapters } from '../adapters/index.ts'
 import { corridorOwner } from '../core/walletAddress.ts'
 import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
@@ -75,11 +77,27 @@ export function assertLoopClear(c: Corridor, path: string, root?: string, read =
     }
 }
 
+async function marketFloor(exchange: SpotExchange, pair: string, withdraw?: string) {
+    const [info, book, chain] = await Promise.all([
+        exchange.market(pair), exchange.orderbook(pair), withdraw ? exchange.network(withdraw) : null
+    ])
+    const price = Number((withdraw ? book.asks : book.bids)[0]?.[0])
+    const minimum = (value: unknown) => {
+        if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim()) ||
+            !Number.isFinite(Number(value)) || Number(value) < 0) throw Error('invalid_venue_minimum')
+        return Number(value)
+    }
+    if (!Number.isFinite(price) || price <= 0) throw Error('invalid_minimum_price')
+    if (withdraw && chain?.chainId?.toLowerCase() !== 'sui') throw Error('withdraw_minimum_unavailable')
+    return Math.max(minimum(info.minFunds ?? 0), minimum(info.quoteMinSize ?? 0),
+        minimum(info.baseMinSize ?? 0) * price, withdraw ? minimum(chain?.withdrawalMinSize) * price : 0)
+}
+
 export async function runClosedLoopTest(argv: string[], deps: TestDependencies = {}) {
     const options = parseClosedLoopArgs(argv, deps.repoRoot)
     const {corridor,sequential} = options
     const {discoverTargets = validateAdapters(corridor).discover,repoRoot,...engine} = deps
-    const { mode, legs, totalUsd, ledgerPath, proxyUrl, execute, allowLossTest, returnSuiToCex, resumeTradeId } = options
+    const { mode, legs, ledgerPath, proxyUrl, execute, allowLossTest, returnSuiToCex, resumeTradeId } = options
     const dryRun = !execute
     if (resumeTradeId !== undefined && (mode !== 'path2' || !execute || !/^cl2-[0-9a-f]{20}$/.test(resumeTradeId)))
         throw Error('invalid_resume')
@@ -107,13 +125,30 @@ export async function runClosedLoopTest(argv: string[], deps: TestDependencies =
     const config = { ...engine.config, whitelistedSuiAddress: owner, ledgerPath, proxyUrl, returnSuiToCex, liveTradingEnabled: execute }
     const targets = await discoverTargets({ symbols: legs.map(leg => leg.symbol), live: execute && !deps.testPolicy, proxyUrl })
     // Resolve the whole run before dispatching either leg.
-    const requests = legs.map(({ path, symbol, usd }) => {
-        const matches = targets.filter(t => t.symbol === symbol)
+    const resolved = legs.map(leg => {
+        const matches = targets.filter(t => t.symbol === leg.symbol)
         if (matches.length !== 1) throw Error('target_unavailable')
+        return { ...leg, target: matches[0] }
+    })
+    const caps = loopPolicy(corridor.id)
+    if (resumeTradeId === undefined) {
+        const { exchange } = bindWithMocks(corridor, { owner, proxyUrl, live: execute && !deps.testPolicy },
+            engine, { ...clients, ...engine.publicClients })
+        for (const leg of resolved) {
+            const { kucoinSymbol, kucoinCurrency } = leg.target
+            const token = await marketFloor(exchange, kucoinSymbol, leg.path === 1 ? kucoinCurrency : undefined)
+            const sui = await marketFloor(exchange, 'SUI-USDT', leg.path === 2 ? 'SUI' : undefined)
+            leg.usd = Math.max(leg.usd, token, sui)
+            if (leg.usd > caps.legUsd) throw Error('venue_minimum_exceeds_closed_loop_cap')
+        }
+    }
+    const totalUsd = resolved.reduce((sum, leg) => sum + leg.usd, 0)
+    if (!sequential && totalUsd > caps.totalUsd) throw Error('venue_minimum_exceeds_closed_loop_total_cap')
+    const requests = resolved.map(({ path, symbol, usd, target }) => {
         const tradeId = resumeTradeId ?? 'cl' + path + '-' + randomBytes(10).toString('hex')
         const closedLoop = createClosedLoopCapability({ corridorId:corridor.id,tradeId, path, symbol, allowLossTest, ledgerPath,
             legUsd: usd, totalUsd: sequential ? usd : totalUsd, repoRoot })
-        return { path, request: { symbol, usd, target: matches[0], dryRun, tradeId }, closedLoop }
+        return { path, request: { symbol, usd, target, dryRun, tradeId }, closedLoop }
     })
     const dispatch = async ({path,request,closedLoop}:typeof requests[number]) => {
         try {

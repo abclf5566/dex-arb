@@ -14,15 +14,7 @@ WATCH_ARGS="--venue=all --interval-sec 5 --concurrency 6 --symbols ALL --paths 1
 
 多走廊隔 3 秒啟動，逾時 60 秒（單所 30 秒），可設 `--tick-timeout-sec 90`。KuCoin 回充用 `--return-sui-to-cex`。
 
-
-```sh
-scripts/deploy-vps.sh --dry-run
-scripts/deploy-vps.sh --dry-run-local
-scripts/deploy-vps.sh [<sha>]
-scripts/deploy-vps.sh --status
-scripts/deploy-vps.sh --rollback [<sha>] [--force]
-```
-
+`scripts/deploy-vps.sh` 支援 `[<sha>]`、`--dry-run`、`--dry-run-local`、`--status`、`--rollback [<sha>] [--force]`。
 `--dry-run` 回 0 仍須看報告。
 
 | 變數 | 預設 |
@@ -42,15 +34,15 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]
 ## 上線
 
 1. 本機乾淨且 `HEAD=origin/master`，跑 `npm run rollout -- local-checks`。
-2. 解開 `git archive <sha>`，逐檔驗 SHA256 後移入 `releases/<短sha>`，寫 `RELEASE_SHA`、`CHECK_PROOF.json`。重用先驗 SHA、`manifest.sha256`、連結與 `node_modules` 再更新證明。缺證或不符即停。同版不重啟。
-3. 依賴（含開發）與 `package-lock.json` 相同才共用 `node_modules`，否則跑 `npm ci --omit=dev`。
-4. 移除同名版控檔，依表連結。
+2. 解開 `git archive <sha>`，逐檔驗 SHA256 後移入 `releases/<短sha>`，寫 `RELEASE_SHA`、`CHECK_PROOF.json`。重用先驗 SHA、`manifest.sha256`、連結與依賴再更新證明。缺證或不符即停。同版不重啟。
+3. 依 `package-lock.json` 原檔 SHA256 選快取。未命中時在暫存目錄跑 `npm ci --omit=dev --no-audit --no-fund`，成功才移入。
+4. 依表以連結取代同名版控檔。重用時更新依賴連結，驗證或補建執行官設定連結。缺共用設定即停。
 5. `ledger/*-sui-exec.jsonl` 須無未決交易。必過走廊須無延後掃描、`tick` 有效且 `activeSlots=0`（多所恆為零）。近期跳過或暫停者免查後兩項。逾時中止。
 6. `previous` 指向原版。`ln -sfn` 建暫存連結，`mv -T` 原子替換 `current`，再跑 `sudo systemctl restart dex-arb-watch.service`。
 7. `current`、`cwd` 須指新版，`MainPID` 已換、`ActiveState=active`、`NRestarts=0`。必過走廊每輪須 `ready`、模式正確且 `scanned` 達標。跳過、暫停或 `watch_rejected` 即失敗。
 8. `sudo systemctl start dex-arb-dashboard.service`，`Result=success`。每 15 秒查公開版本，逾時告警並複查。
 
-根目錄 `/opt/dex-arb/`，須保留 `9cdead7`。
+根目錄 `/opt/dex-arb/`，部署成功（含同版）按 `RELEASE_SHA` 修改時間（缺時用目錄）保留最新 N 版，N 為 `config/retained-releases.json` 筆數。另保留 `current`、`previous` 及依賴的舊版，不刪共用快取。清理後列出僅倉庫、僅東京有的版本，不改清單。
 
 | 版本內路徑 | 連結目標 |
 | --- | --- |
@@ -59,12 +51,19 @@ scripts/deploy-vps.sh --rollback [<sha>] [--force]
 | `config/rules.json` | `shared/config/rules.json` |
 | `src/bots/executor/bot.config.json` | `shared/config/bot.config.json` |
 | `ledger` | `shared/ledger` |
-| `node_modules` | `/opt/dex-arb/releases/9cdead7/node_modules` |
+| `node_modules` | `shared/node_modules/<package-lock sha256>/` |
+
+快取內用 `node_modules -> .` 解析間接依賴。
+
+本機從 Git 產生 `REPLAY_HISTORY.json`（完整 SHA、各走廊 revision 最新 commit 至部署版的檔案差異），新建、重用皆寫入。無 `.git` 時 `rollout replay` 核對 `RELEASE_SHA` 後用此檔。無法解析報 `cannot_resolve_receipt_revision`。
+
+`rollout` 讀版本 `.env`，缺時讀 `shared/.env`，皆缺仍繼續。不覆寫或輸出環境值。缺帳戶綁定報 `missing_account_binding`。
 
 `liveHealth` 列目標版 `stage`（含回滾、`--dry-run`）。KuCoin、Gate、Bybit 或 `shared/ledger/rollout/<corridor>.json` 為 `stage=loop` 者必過（`required`）。`optional` 列 `status=`、`idle.optional`，允許 `corridor_skipped`、`corridor_paused`，免查 `tick`、`scanned`。缺走廊列 `status=absent`。
 
 各所首筆 Path 2 記兩筆 `digest`、gas、入帳時間（UTC+8）。第二筆須符 `walletTxId`／`recordId`，異常停該所 Path 2 並回報。
 
+新閉環按兩市場下單下限與提幣下限（Path 1 目標幣、Path 2 SUI，按賣一價）調高金額，超限中止，續跑維持原額。
 閉環預設 `ledger/closed-loop/<venue>.jsonl`，禁進 git。`--ledger` 優先於 `CLOSED_LOOP_LEDGER_DIR`（限絕對路徑）。`--include-closed-loops` 合併各所共用閉環帳本並去重。自訂用 `scripts/export-dashboard.ts --closed-loop-ledger <檔案>`。
 
 ## 回滾
@@ -91,18 +90,17 @@ scp /tmp/CHECK_PROOF.json /tmp/RELEASE_SHA grok-arb-2gb:/opt/dex-arb/releases/<�
 ```sh
 sudo install -m 0644 deploy/dex-arb-dashboard.service /etc/systemd/system/ && sudo systemctl daemon-reload
 sudo systemctl restart dex-arb-watch.service
-sudo systemctl restart dex-arb-dashboard.path dex-arb-dashboard.timer
-systemctl status --no-pager dex-arb-dashboard.path dex-arb-dashboard.timer
+sudo systemctl restart dex-arb-dashboard.{path,timer}
+systemctl status --no-pager dex-arb-dashboard.{path,timer}
 ```
 
 `.path` 閒置為 `waiting`。`PathExists` 須符 `LEDGER_DIR`。回滾至無標記版前執行 `sudo systemctl disable --now dex-arb-dashboard.path`，保留 `timer`。
 
-- `watch` 持鎖每 60 秒刷新 `ledger/.dashboard/`。餘額、掃描、幣數、充提或價格（累計 0.5%）變動即更新。USDT 含凍結額。閒置且掃描成功才查所內 SUI，每走廊限一筆，隔 5 分鐘，失敗等至少 60 秒。交易保留原樣本與時間，捨棄舊查詢。延後掃描只改心跳及在途標記。失敗記 `dashboard_snapshot_unavailable`。
-- `--watch-snapshot` 和 `--live-balances` 只讀本機。所內 SUI 有效 600 秒，其餘 120 秒。必過走廊缺值、過期或交易中則 `capital.totalUsd` 為 `null`。
-- 正式及預設閉環實盤 `fsync` 關檔後，僅 `settled`、`aborted`、`manual_reconcile_required`、`outcome=gas_only` 或 `realizedUsd` 有限的 `failed` 建立 `ledger/dashboard.pending`。首份快照、充提或 `ready` 改變也通知。通知失敗不重試交易。
-- `shared/dashboard.env` 的 `DASHBOARD_COALESCE_SEC` 預設 30。`scripts/publish-dashboard.sh` 持鎖先清標記再讀，新事件留至下輪。`timer` 每 5 分鐘補查。時間、心跳、記憶體、耗時不觸發發布。末行不全保留舊版，下輪重試。
+- 看板只讀本機快照。所內 SUI 有效 600 秒，其餘 120 秒。必過走廊缺值、過期或交易中則 `capital.totalUsd` 為 `null`。
+- 交易結果、首份快照、充提或掃描狀態改變寫 `ledger/dashboard.pending`。心跳不觸發發布。共用 `dashboard.env` 的 `DASHBOARD_COALESCE_SEC` 預設 30，timer 每 5 分鐘補查。
 - 匯出、抓取、推送限 40、20、25 秒，含等待限 180 秒。只推三個公開檔與遠端原有 `.github/`，禁止洩密。`main` 未變才推單一提交，失敗下輪重抓，禁止強推。相同略過，遠端確認才記 `DASHBOARD_DIR/.published`，重同步先移走再啟動。遠端已有提交但缺少紀錄時也會拒絕發布。遇 `dashboard_remote_unknown` 須核對來源與內容，確認可覆蓋才將完整 SHA 獨行追加至 `DASHBOARD_DIR/.published-commits`。
-- `journalctl -u dex-arb-dashboard.service` 查 `dashboard_export_seconds`、`total_seconds`。核對 `status.json` 版本、`watch.complete`、`oldest`、`missing` 與 `watch.scans`。`operations.corridors[]` 的 `state`／`reason` 為 `skipped`／`bitget_credentials_missing`、`paused`／`rollout_required_loop` 或 `active`。異常只停看板 `path`、`timer`。
+- `journalctl -u dex-arb-dashboard.service` 查 `dashboard_export_seconds`、`total_seconds`。核對 `status.json` 版本、`watch.complete`、`oldest`、`missing` 與 `watch.scans`。查 `operations.corridors[].state` 和 `reason`。
+異常只停看板 `path`、`timer`。
 
 金鑰為 `/opt/dex-arb/shared/dashboard_deploy_key`。複製 `deploy/dashboard-pages.yml` 至看板庫 `.github/workflows/pages.yml`，在 `main` 觸發 Pages 的 `workflow_dispatch`。
 

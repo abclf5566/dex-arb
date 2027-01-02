@@ -46,3 +46,25 @@ test('the checks stage never runs the full suite', t => {
     assert.match(r.stderr, /run_from_release_root/)
     assert.ok(!existsSync(join(dir, 'ran')))
 })
+
+test('rollout loads shared env directly or via the release link without overriding or logging', t => {
+    const dir = withTempDir('rollout-env-', t)
+    const root = join(dir, 'releases/abcdef1')
+    mkdirSync(join(root, 'scripts'), { recursive: true })
+    mkdirSync(join(dir, 'shared'))
+    writeFileSync(join(root, 'scripts/rolloutEnv.ts'), readFileSync('scripts/rolloutEnv.ts'))
+    const check = (present: boolean) => {
+        const r = runLocal(process.execPath, ['--input-type=module', '-e', `
+            import './scripts/rolloutEnv.ts'
+            if (process.env.KEEP !== 'original' || process.env.ADDED !== ${present ? "'sample'" : 'undefined'}) process.exit(1)
+        `], { cwd: root, env: { KEEP: 'original' } })
+        assert.equal(r.status, 0)
+        assert.equal(r.stdout + r.stderr, '')
+    }
+    check(false)
+    const shared = join(dir, 'shared/.env')
+    writeFileSync(shared, 'KEEP=other\nADDED=sample\n')
+    check(true)
+    symlinkSync(shared, join(root, '.env'))
+    check(true)
+})

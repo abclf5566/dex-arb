@@ -1,9 +1,9 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync,
     readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { corridorsOf, host, links, manifest, real, type Env, type Io } from './deployHost.ts'
-import { checkRelease, reuseNodeModules, rollbackGate } from './deployPlan.ts'
-import { verifyReusedRelease } from './deployReuse.ts'
+import { corridorsOf, host, links, real, type Env, type Io } from './deployHost.ts'
+import { checkRelease, rollbackGate } from './deployPlan.ts'
+import { linkModules, refreshMetadata, retentionPlan, verifyReusedRelease } from './deployReuse.ts'
 
 const smokeEntries = ['scripts/watch.ts', 'scripts/export-dashboard.ts', 'src/cli/closedLoopTest.ts']
 
@@ -25,41 +25,41 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
     try {
         let target = join(releases, ref)
         let reused = false
+        let retain: (() => void) | undefined
         if (mode === 'deploy') {
             const sha = file('sha').trim(), proof = file('CHECK_PROOF.json')
             checkRelease(sha, proof, ref)
+            const history = file('REPLAY_HISTORY.json')
+            if (history && JSON.parse(history).sha !== sha) throw Error('Replay history SHA mismatch')
             const existing = lstatSync(target, { throwIfNoEntry: false })
+            const app = existing ? target : join(stage, 'app')
             if (existing) {
                 const marker = join(target, 'RELEASE_SHA')
                 const markerStat = lstatSync(marker, { throwIfNoEntry: false })
                 const actual = existing.isDirectory() && markerStat?.isFile() ? readFileSync(marker, 'utf8').trim() : ''
                 if (actual !== sha) throw Error('Release exists with different or missing RELEASE_SHA: ' + ref)
-                verifyReusedRelease(target, bundle, shared, releases, stage, proof)
+                verifyReusedRelease(target, bundle, shared)
                 reused = true
                 io.log('Reusing existing release ' + target)
             } else {
-                const app = join(stage, 'app')
                 mkdirSync(app)
                 must('tar', ['-xzf', join(bundle, 'release.tgz'), '-C', app])
                 must('sha256sum', ['--quiet', '-c', join(bundle, 'manifest.sha256')], app)
                 for (const f of ['config/chains.json', 'config/roadmap.json']) if (!existsSync(join(app, f))) throw Error('Missing release file: ' + f)
-                const next = manifest(app)
-                if (!next) throw Error('Missing package manifest')
-                const modules = prev && real(join(prev, 'node_modules'))
-                if (modules && reuseNodeModules(manifest(prev), next)) {
-                    symlinkSync(modules, join(app, 'node_modules'))
-                    io.log('node_modules reused from ' + modules)
-                } else must('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], app)
+            }
+            retain = retentionPlan(app, releases, current, previous, io.log)
+            linkModules(app, shared, releases, stage, must)
+            refreshMetadata(app, stage, proof, history)
+            if (!existing) {
                 must(process.execPath, ['--check', 'scripts/rollout.ts'], app)
                 must(process.execPath, ['--input-type=module', '-e', smokeEntries.map(f => "await import('./" + f + "')").join(';') + ';process.exit(0)'], app)
                 mkdirSync(join(app, 'src/bots/executor'), { recursive: true })
                 for (const [from, to] of links) {
                     rmSync(join(app, from), { recursive: true, force: true })
                     symlinkSync(join(shared, to), join(app, from))
-            }
-            writeFileSync(join(app, 'RELEASE_SHA'), sha + '\n')
-            writeFileSync(join(app, 'CHECK_PROOF.json'), proof)
-            renameSync(app, target)
+                }
+                writeFileSync(join(app, 'RELEASE_SHA'), sha + '\n')
+                renameSync(app, target)
             }
         } else if (!ref) target = real(previous)
         else {
@@ -69,6 +69,7 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
         }
         if (reused && target && target.startsWith(releases + '/') && real(target) === prev) {
             io.log('Already active ' + target)
+            retain?.()
             return
         }
         if (!target || !existsSync(target) || lstatSync(target).isSymbolicLink() || !target.startsWith(releases + '/') || target === prev)
@@ -126,7 +127,7 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
         // previous always names the release just left, including after an automatic rollback.
         if (prev) swap(prev, previous)
         const problems = attempt(target)
-        if (!problems.length) { io.log('Active ' + target); followUp(target); return }
+        if (!problems.length) { io.log('Active ' + target); retain?.(); followUp(target); return }
         io.log('Verification failed: ' + problems.join(' '))
         if (!prev) {
             io.run('sudo', ['systemctl', 'stop', service])

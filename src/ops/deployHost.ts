@@ -24,10 +24,6 @@ const num = (v: string | undefined, d: number) => {
     if (!/^\d+$/.test(v)) throw Error('invalid_number:' + v)
     return Number(v)
 }
-export function manifest(dir: string) {
-    try { return { pkg: JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')), lock: readFileSync(join(dir, 'package-lock.json'), 'utf8') } }
-    catch { return undefined }
-}
 export const corridorsOf = (dir: string) => readdirSync(join(dir, 'config/corridors')).filter(n => n.endsWith('.json')).map(n => n.slice(0, -5))
 
 // Read-only view of the host, shared by deployment and the remote dry run.
@@ -50,7 +46,7 @@ export function host(env: Env, io: Io, defaults: Record<string, number>) {
             .trim().split('\n').map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
     const sharedProblems = () => links.flatMap(([, to]) => {
         const p = join(shared, to), st = lstatSync(p, { throwIfNoEntry: false })
-        if (!st) return ['Missing shared file: ' + p]
+        if (!st || (to === 'config/bot.config.json' && !st.isFile())) return ['Missing shared file: ' + p]
         if ((to === '.env' || to === 'config/wallets.json') && (!st.isFile() || (st.mode & 0o777) !== 0o600))
             return [p + ' must be a regular non-symlink file with mode 600']
         return []

@@ -1,4 +1,5 @@
-import { isDeepStrictEqual } from 'node:util'
+import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 import { openTrades, type LedgerRecord } from '../core/ledger.ts'
 
 type WatchEvent = { event?: string; corridor?: string; timestamp?: number; ready?: boolean; mode?: string
@@ -13,12 +14,8 @@ export function parseEvents(text: string): WatchEvent[] {
     })
 }
 
-type Manifest = { pkg: { dependencies?: object; devDependencies?: object }; lock: string }
-// Description and script edits do not affect installed modules.
-export function reuseNodeModules(live: Manifest | undefined, next: Manifest) {
-    if (!live) return false
-    return live.lock === next.lock && isDeepStrictEqual(live.pkg.dependencies ?? {}, next.pkg.dependencies ?? {}) &&
-        isDeepStrictEqual(live.pkg.devDependencies ?? {}, next.pkg.devDependencies ?? {})
+export function sharedModules(shared: string, lock: string | Buffer) {
+    return join(shared, 'node_modules', createHash('sha256').update(lock).digest('hex'))
 }
 
 type IdleRule = { corridors: string[]; now: number; quietMs: number; tickMaxAgeMs: number; allowParked?: boolean }

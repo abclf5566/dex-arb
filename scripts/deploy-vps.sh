@@ -61,13 +61,14 @@ if [[ $mode == deploy ]]; then
         cat <<PLAN
 git archive --format=tar.gz $FULL_SHA | ssh $host
 Extract into $root/releases/$ref, verify every file against its sha256, write RELEASE_SHA and CHECK_PROOF.json
-Reuse the live node_modules unless dependencies, devDependencies or package-lock.json changed; otherwise npm ci --omit=dev
+Write REPLAY_HISTORY.json and link shared/node_modules/<package-lock.json sha256>, installing with npm ci --omit=dev on cache miss
 Smoke-import entry points (no full check on the VPS)
 Link $root/shared/config/{wallets.json,rules.json,bot.config.json}, $root/shared/ledger and $root/shared/.env into release
 Wait for idle (no open tradeId, no recent scan_deferred_active_trade, a fresh watch_tick with activeSlots 0 per corridor), abort on timeout
 Point $root/previous at the old release, atomically swap $root/current, restart $service
 Verify PID, ActiveState, NRestarts, cwd, 3+ healthy watch_tick rounds per corridor and the dashboard service
 On failure automatic rollback, leaving $root/previous on the failed release
+Keep newest N (config/retained-releases.json), current, previous and dependencies. Report Tokyo differences.
 Then check the public dashboard commit (warning only)
 Default EXPECTED_SCANNED: $(tr -d ' \n' <"$bundle/expected-scanned.json")
 Settings: $settings
@@ -79,6 +80,13 @@ PLAN
         exit 0
     fi
     echo "$FULL_SHA" >"$bundle/sha"
+    node --input-type=module - "$here" "$FULL_SHA" "$bundle/REPLAY_HISTORY.json" <<'JS'
+import { writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+const [, , here, sha, out] = process.argv
+const { replayHistory } = await import(pathToFileURL(here + '/src/core/replayHistory.ts'))
+writeFileSync(out, JSON.stringify(replayHistory(process.cwd()).stamp(sha)))
+JS
     git archive --format=tar.gz -o "$bundle/release.tgz" "$FULL_SHA"
     mkdir "$work/tree"
     tar -xzf "$bundle/release.tgz" -C "$work/tree"

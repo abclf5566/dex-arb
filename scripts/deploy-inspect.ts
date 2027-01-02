@@ -32,11 +32,10 @@ function inline(entry: string) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-    const git = (...a: string[]) => execFileSync('git', ['-C', root, 'rev-parse', ...a], { encoding: 'utf8' }).trim()
-    const pkg = JSON.parse(read('package.json'))
+    const git = (...a: string[]) => execFileSync('git', ['-C', root, 'rev-parse', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
     const c = { ref: git('--short=7', 'HEAD'), sha: git('HEAD'), corridors: corridorsOf(root),
         scanned: JSON.parse(read('deploy/expected-scanned.json')),
-        manifest: { pkg: { dependencies: pkg.dependencies, devDependencies: pkg.devDependencies }, lock: read('package-lock.json') } }
+        lock: read('package-lock.json') }
     process.stdout.write(inline(join(root, 'src/ops/deployInspect.ts')) +
         'console.log(JSON.stringify(inspect(' + JSON.stringify(c) + ', process.env, systemIo), null, 2))\n')
 }

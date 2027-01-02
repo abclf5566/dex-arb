@@ -8,6 +8,7 @@ import { credentialEnv } from '../src/cex/registry.ts'
 import { loopPolicy } from '../src/core/closedLoopCaps.ts'
 import type { Corridor } from '../src/core/corridors.ts'
 import type { LedgerRecord } from '../src/core/ledger.ts'
+import { replayHistory } from '../src/core/replayHistory.ts'
 import { replayRebindCorridor } from '../src/core/receiptReplay.ts'
 import { assertStage, corridorRevision } from '../src/core/rollout.ts'
 import { readTxReceipt, type TxReceipt } from '../src/execution/corridor/suiChecks.ts'
@@ -183,6 +184,41 @@ test('Git resolves the previous receipt revision and a refusal preserves the ori
     const error = await run({ ...options, readTx: async () => { throw Error('offline') } })
     assert.deepEqual(error, { ok: false, corridor: c.id, reason: 'offline' })
     assert.equal(readFileSync(file, 'utf8'), original)
+    const result = await run(options)
+    assert.ok(result.ok)
+    assert.equal(result.fromRef, fromRef)
+})
+
+test('archived replay resolves the historical revision and enforces its exact diff without git', async t => {
+    const { root, file, run } = fixture(t)
+    const options = { fromRef: undefined, changedFilesSince: undefined }
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@localhost', ...args],
+        { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
+    const profile = join(root, 'config/corridors', c.id + '.json')
+    const previous = { ...c, adapterRevision: 2 }
+    git('init', '-q')
+    writeFileSync(profile, JSON.stringify(previous))
+    git('add', 'config')
+    git('commit', '-qm', 'previous')
+    const fromRef = git('rev-parse', 'HEAD')
+    writeFileSync(profile, JSON.stringify(c))
+    git('commit', '-qam', 'verification')
+    const history = replayHistory(root)
+    const clean = history.stamp(git('rev-parse', 'HEAD'))
+    mkdirSync(join(root, 'src/core'), { recursive: true })
+    writeFileSync(join(root, 'src/core/amounts.ts'), 'change')
+    git('add', 'src')
+    git('commit', '-qm', 'amount change')
+    const blocked = history.stamp(git('rev-parse', 'HEAD'))
+    rmSync(join(root, '.git'), { recursive: true })
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify({ revision: corridorRevision(previous) }))
+    writeFileSync(join(root, 'RELEASE_SHA'), blocked.sha)
+    writeFileSync(join(root, 'REPLAY_HISTORY.json'), JSON.stringify(blocked))
+    assert.equal((await run(options)).reason, 'tx_affecting_diff:src/core/amounts.ts')
+    writeFileSync(join(root, 'REPLAY_HISTORY.json'), JSON.stringify(clean))
+    assert.equal((await run(options)).reason, 'cannot_resolve_receipt_revision')
+    writeFileSync(join(root, 'RELEASE_SHA'), clean.sha)
     const result = await run(options)
     assert.ok(result.ok)
     assert.equal(result.fromRef, fromRef)

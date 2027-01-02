@@ -2,20 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { checkRelease, dashboardProblem, evaluateService, idleBlockers, parseEvents,
-    parseScanned, reuseNodeModules, rollbackGate } from '../src/ops/deployPlan.ts'
+    parseScanned, sharedModules, rollbackGate } from '../src/ops/deployPlan.ts'
 import type { LedgerRecord } from '../src/core/ledger.ts'
 
 const row = (tradeId: string, state: string, extra: object = {}) => ({ tradeId, state, dryRun: false, ...extra }) as unknown as LedgerRecord
 
-test('node_modules reuse ignores description and scripts but not dependencies or the lockfile', () => {
-    const live = { pkg: { description: 'a', scripts: { x: '1' }, dependencies: { a: '1', b: '2' }, devDependencies: { t: '1' } }, lock: 'L' }
-    const edit = (pkg: object, lock = 'L') => reuseNodeModules(live, { pkg: { ...live.pkg, ...pkg }, lock })
-    assert.equal(edit({ description: 'b', scripts: {} }), true)
-    assert.equal(edit({ dependencies: { b: '2', a: '1' } }), true)
-    assert.equal(edit({ dependencies: { a: '2', b: '2' } }), false)
-    assert.equal(edit({ devDependencies: { t: '2' } }), false)
-    assert.equal(edit({}, 'M'), false)
-    assert.equal(reuseNodeModules(undefined, live), false)
+test('shared dependencies use the SHA256 of the exact lockfile bytes', () => {
+    assert.equal(sharedModules('/shared', '{}'), '/shared/node_modules/44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a')
+    assert.notEqual(sharedModules('/shared', '{}'), sharedModules('/shared', Buffer.from('{}\n')))
 })
 
 test('idle needs closed trades, no recent deferral and a fresh zero-slot tick per corridor', () => {

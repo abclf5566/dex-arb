@@ -1,11 +1,11 @@
-import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { replayHistory, type ReplayStamp } from './replayHistory.ts'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { verifyEffects, readTxReceipt, normalizeSuiTxDigest, type TxReceipt } from '../execution/corridor/suiChecks.ts'
 import { SUI_TOKEN, canonicalCoinTypeMatches } from '../strategies/kucoin-sui-arb/tokens.ts'
 import { latestStates, loadRecords, type LedgerRecord } from './ledger.ts'
 import { loopPolicy } from './closedLoopCaps.ts'
-import { corridorRevision, rebindLoop } from './rollout.ts'
+import { rebindLoop } from './rollout.ts'
 import { corridorOwner, normalizeSuiHexAddress } from './walletAddress.ts'
 import type { Corridor } from './corridors.ts'
 
@@ -18,24 +18,38 @@ const sui = SUI_TOKEN.coinType
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 
 function checkDiff(id: string, root: string, rolloutDir: string, options: Options) {
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-    const path = 'config/corridors/' + id + '.json'
-    let fromRef = options.fromRef
-    let changed: string[]
-    try {
+    const resolve = () => {
+        const marker = join(root, 'RELEASE_SHA')
+        const sha = existsSync(marker) ? readFileSync(marker, 'utf8').trim() : undefined
+        if (sha !== undefined && !/^[a-f0-9]{40}$/.test(sha)) throw Error()
+        const revision = options.fromRef ? undefined : json(join(rolloutDir, id + '.json')).revision
+        if (!options.fromRef && (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision))) throw Error()
+        const stampPath = join(root, 'REPLAY_HISTORY.json')
+        if (sha && existsSync(stampPath) && (!options.targetRef || ['HEAD', sha].includes(options.targetRef))) {
+            const stamp: ReplayStamp = json(stampPath)
+            if (stamp.sha !== sha) throw Error()
+            const entry = stamp.corridors[id]?.find(e => options.fromRef ? e.commit === options.fromRef : e.revision === revision)
+            if (entry) {
+                if (!/^[a-f0-9]{40}$/.test(entry.commit) || !Array.isArray(entry.changed) ||
+                    !entry.changed.every(f => typeof f === 'string')) throw Error()
+                return { fromRef: entry.commit, changed: entry.changed }
+            }
+        }
+        const git = replayHistory(root)
+        let fromRef = options.fromRef
+        if (fromRef && options.changedFilesSince) return { fromRef, changed: options.changedFilesSince(fromRef) }
+        const target = git.commit(options.targetRef ?? sha ?? 'HEAD')
         if (!fromRef) {
-            const { revision } = json(join(rolloutDir, id + '.json'))
-            const history = git('log', '--format=%H', '--', path).trim().split('\n')
-            fromRef = history.find(ref => {
-                try { return !!ref && corridorRevision(JSON.parse(git('show', ref + ':' + path))) === revision }
-                catch { return false } // The profile may have been deleted and later restored.
-            })
+            for (const entry of git.revisions(id, target)) {
+                if (entry.revision === revision) { fromRef = entry.commit; break }
+            }
         }
         if (!fromRef) throw Error()
-        const commit = (ref: string) => git('rev-parse', '--verify', '--end-of-options', ref + '^{commit}').trim()
-        changed = options.changedFilesSince ? options.changedFilesSince(fromRef)
-            : git('diff', '--name-only', '--no-renames', '-z', commit(fromRef), commit(options.targetRef ?? 'HEAD'), '--').split('\0')
-    } catch { throw Error('cannot_resolve_receipt_revision') }
+        return { fromRef, changed: options.changedFilesSince?.(fromRef) ?? git.diff(git.commit(fromRef), target) }
+    }
+    let result: ReturnType<typeof resolve>
+    try { result = resolve() } catch { throw Error('cannot_resolve_receipt_revision') }
+    const { fromRef, changed } = result
     const map: Record<string, { corridors: 'all' | string[] }> = json(join(root, 'config/tx-affecting-files.json'))
     const touched = changed.filter(file => {
         const scope = map[file]?.corridors

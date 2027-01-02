@@ -1,4 +1,5 @@
 import { cliInvoked } from '../src/cli/cliInvoked.ts'
+import './rolloutEnv.ts'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
