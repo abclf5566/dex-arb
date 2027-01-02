@@ -10,7 +10,6 @@ import type { ResolvedSuiTarget as Target } from './discovery.ts'
 export interface KucoinSuiExecConfig {
     watchUsd?: number // original watch amount before balance or exposure resizing
     returnSuiToCex?: boolean
-    disableCircuitBreaker?: boolean;
     liveTradingEnabled: boolean;
     maxTradeUsd: number;
     minEdgeBps: number;
@@ -18,8 +17,6 @@ export interface KucoinSuiExecConfig {
     unwindSlippageBps?: number;
     depthSafetyMultiplier?: number;
     depthBandBps?: number;
-    maxDailyLossUsd: number;
-    maxConsecutiveFailures: number;
     whitelistedSuiAddress: string;
     proxyUrl: string;
     ledgerPath: string;
@@ -49,7 +46,6 @@ export interface WatchOptions {
     depthSafetyMultiplier?: number
     depthBandBps?: number
     live: boolean
-    disableCircuitBreaker: boolean
     ledgerPath: string
 }
 export interface WatchDeps {

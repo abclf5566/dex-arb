@@ -78,7 +78,6 @@ export function fixture(t: TestContext, path: 1 | 2, swapOutput = path === 1 ? 1
         assert.equal(result.state, 'aborted');
         assert.equal(result.realizedUsd, undefined);
         assert.deepEqual(states(), ['planned', 'aborted']);
-        assert.deepEqual(exec.riskStats(exec.loadRecords(ledgerPath)), { dailyPnl: 0, failures: 0 });
         assert.equal(existsSync(accounting), false);
     }
     function assertManual(result: exec.LedgerRecord) {

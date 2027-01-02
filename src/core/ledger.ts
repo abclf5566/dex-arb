@@ -101,21 +101,8 @@ export const openTrades = (rows: LedgerRecord[]) => [...latestStates(rows).value
 export const hasTrade = (rows: LedgerRecord[], id: string) => latestStates(rows).has(id);
 export const inFlight = (rows: LedgerRecord[],path?:1|2) =>
     [...latestStates(rows).values()].filter(r => (!path||r.path===path) && !r.dryRun && !['settled', 'failed', 'aborted'].includes(r.state))
-const day = (at: number) => Math.floor((at + 28800000) / 86400000);
 export const hasManualReconcile=(rows:LedgerRecord[])=>[...latestStates(rows.filter(r=>!r.dryRun)).values()].some(r=>
     r.state==="manual_reconcile_required"||r.state==="failed"&&r.realizedUsd===undefined)
-export function riskStats(rows:LedgerRecord[],now=Date.now(),options?:{path?:1|2;ignoreActiveInFlight?:boolean}){
-    if (hasManualReconcile(rows) || !options?.ignoreActiveInFlight && inFlight(rows,options?.path).length)
-        throw Error("manual_reconcile_required")
-    let dailyPnl = 0, failures = 0;
-    for (const r of [...latestStates(rows).values()].sort((a, b) => a.at - b.at)) {
-        if (r.dryRun) continue;
-        if (day(r.at) === day(now)) dailyPnl += r.realizedUsd ?? 0;
-        if (r.state === 'settled') failures = 0;
-        if (['failed', 'manual_reconcile_required'].includes(r.state)) failures++;
-    }
-    return { dailyPnl, failures };
-}
 const states: Record<LedgerRecord['state'], true> = {
   planned: true, sui_swap_submitted: true, settled: true, aborted: true, failed: true, manual_reconcile_required: true,
   sell_slice_filled: true, sui_swap_confirmed: true, sui_swap_settled: true, deposit_transfer_pending: true,

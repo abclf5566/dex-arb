@@ -108,7 +108,7 @@ for (const failure of ['dispatch', 'throw', 'parse', 'budget']) {
         const body = readFileSync(requestFile, 'utf8')
         const logs: string[] = []
         await runWatchLoop({ ledgerPath: ledgerFor(primary), live: true, paths: [1], maxTicks: 1, usd: failure === 'budget' ? 2 : 5,
-            minEdgeBps: 50, maxSlippageBps: 50, disableCircuitBreaker: false }, {
+            minEdgeBps: 50, maxSlippageBps: 50 }, {
             loadPolicy: () => policy, getPoolAvailableUsd: async () => 5, discoverTargets: async () => [],
             log: line => logs.push(line), latency: false,
             publicClients: {

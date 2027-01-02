@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { main } from '../scripts/reconcile.ts'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { lintLedger, loadRecords, riskStats, type LedgerRecord } from '../src/core/ledger.ts'
+import { lintLedger, loadRecords, type LedgerRecord } from '../src/core/ledger.ts'
 import type { Order } from '../src/core/ports.ts'
 import { buildDashboardStatus } from '../src/dashboard/exportStatus.ts'
 import { readDashboardLedger } from '../src/dashboard/ledgerCache.ts'
@@ -48,7 +48,7 @@ function setup(t: TestContext, overrides: Partial<LedgerRecord> = {}) {
     return { file, dir, run, orders, ports }
 }
 
-test('CHIRP settlement correction appends once and replaces the prior P&L in risk and dashboard readers', async t => {
+test('CHIRP settlement correction appends once and replaces the prior P&L in dashboard readers', async t => {
     const { file, dir, run } = setup(t)
     const before = readFileSync(file)
     assert.equal(readDashboardLedger(dir, file)[0].realizedUsd, previous)
@@ -72,7 +72,6 @@ test('CHIRP settlement correction appends once and replaces the prior P&L in ris
         usdtDelta: '2.8018542198', netSellUsdt: '65.01277215', soldSui: '115.9', unsoldSuiDust: '0.0373',
         sellOrderId: sell.id, previousRealizedUsd: String(previous),
     })
-    checkPnl(riskStats(rows, last.at).dailyPnl)
     const cached = readDashboardLedger(dir, file)
     assert.equal(cached.length, 1)
     checkPnl(cached[0].realizedUsd)

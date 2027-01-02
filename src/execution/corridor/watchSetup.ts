@@ -10,7 +10,7 @@ import type { WatchDeps, WatchOptions } from './watchTypes.ts'
 
 export function watchSetup(o:WatchOptions,d:WatchDeps){
     const {intervalSec=10,cooldownSec=30,refreshTokensMin=20,paths=[1,2],symbols='ALL',
-        usd,minEdgeBps,maxSlippageBps,live,ledgerPath,maxTicks,disableCircuitBreaker}=o
+        usd,minEdgeBps,maxSlippageBps,live,ledgerPath,maxTicks}=o
     if(!Number.isFinite(intervalSec)||intervalSec<5) throw Error('invalid_interval')
     if(!Number.isFinite(cooldownSec)||cooldownSec<0) throw Error('invalid_cooldown')
     if(!Number.isFinite(refreshTokensMin)||refreshTokensMin<=0) throw Error('invalid_refresh_interval')
@@ -26,8 +26,8 @@ export function watchSetup(o:WatchOptions,d:WatchDeps){
     const proxyUrl = proxyFor(profile.exchange,o.proxyUrl)
     const sizing=validateSizingConfig({depthSafetyMultiplier:o.depthSafetyMultiplier,depthBandBps:o.depthBandBps})
     const config={...corridorConfig(profile),watchUsd:usd,proxyUrl,returnSuiToCex:o.returnSuiToCex===true,liveTradingEnabled:live,
-        minEdgeBps,maxSlippageBps,...sizing,ledgerPath,disableCircuitBreaker}
-    return {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
+        minEdgeBps,maxSlippageBps,...sizing,ledgerPath}
+    return {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,
         profile,adapter,funding,source,limit,proxyUrl,sizing,config}
 }
 

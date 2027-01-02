@@ -50,7 +50,7 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
                 'aftermath-concurrency':str, 'scan-quote-timeout-ms':str, 'exec-quote-timeout-ms':str,
                 preflight:flag, proxy:str, concurrency:str,'tick-timeout-sec':str,'depth-safety-multiplier':str,'depth-band-bps':str,
                 'return-sui-to-cex': flag, watch: flag, 'refresh-tokens-min': str, 'interval-sec': str,
-                'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str, 'disable-circuit-breaker': flag,
+                'cooldown-sec': str, 'max-ticks': str, symbols: str, paths: str,
                 'simulate-transfer': flag, 'simulate-roundtrip': flag, 'simulate-ptb': flag, 'resume-trade-id': str, venue: str, 'trade-id': str,
                 path: str, symbol: str, usd: str, 'min-edge-bps': str, 'max-slippage-bps': str, ledger: str, 'dry-run': flag,
                 live: flag, 'confirm-live': flag, 'exit-path1-trade-id': str, confirm: flag
@@ -79,7 +79,7 @@ export async function runCli(args:string[], deps: Parameters<typeof exitPath1Pro
         }
         const config = {
             ...corridorConfig(corridor), proxyUrl, returnSuiToCex:v['return-sui-to-cex']===true || deps.returnSuiToCex===true,
-            disableCircuitBreaker: v['disable-circuit-breaker'] === true, liveTradingEnabled: v.live === true,
+            liveTradingEnabled: v.live === true,
             minEdgeBps: Number(v['min-edge-bps'] ?? 50), maxSlippageBps: Number(v['max-slippage-bps'] ?? 50), ledgerPath: v.ledger ?? ledger
         };
         if(!Number.isFinite(config.minEdgeBps)||config.minEdgeBps < 10||config.minEdgeBps>10000||!Number.isInteger(config.maxSlippageBps)||

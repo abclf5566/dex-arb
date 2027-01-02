@@ -105,7 +105,7 @@ export function exposure(rows: LedgerRecord[], corridor: string, active = new Se
             isolated.add(r.tradeId)
         }
     }
-    // Exclude provisional losses only. Final losses are still counted by the corridor breaker.
+    // Exclude provisional losses on isolated trades. Keep finalized losses in the history.
     const riskRows = rows.filter(r => !isolated.has(r.tradeId))
     return { used, blocked, paused, riskRows }
 }

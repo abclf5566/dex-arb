@@ -140,7 +140,7 @@ test('later split trials share one timeout and preserve the original rejection o
 
 function stream(t:TestContext, limiter = createPriorityLimiter()) {
     const {ledgerPath,deps:{sui:backend}} = fixture(t)
-    const options:WatchOptions = {ledgerPath,live:false,disableCircuitBreaker:false,maxTicks:1,
+    const options:WatchOptions = {ledgerPath,live:false,maxTicks:1,
         paths:[1],usd:50,minEdgeBps:50,maxSlippageBps:50}
     const { sink, events } = capture()
     const slots:number[] = []

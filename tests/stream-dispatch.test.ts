@@ -38,7 +38,7 @@ function fixture(t: TestContext) {
     const dir = withTempDir('r1-watch-', t)
     const options: WatchOptions = {
         ledgerPath: dir + '/rows', maxTicks: 1, paths: [1], usd: 50, minEdgeBps: 50, maxSlippageBps: 50,
-        live: false, disableCircuitBreaker: false, tickTimeoutMs: 100
+        live: false, tickTimeoutMs: 100
     }
     const events: Row[] = [], trades: string[] = []
     const paused = new Set<string>()

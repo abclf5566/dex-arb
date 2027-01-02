@@ -133,7 +133,7 @@ test('CCXT distinguishes venue timeouts from other request failures', async () =
 test('permanent errors override transient text and service tags are idempotent', () => {
     const tagged = timeout()
     assert.equal(tagServiceError('sui-graphql', tagged), tagged)
-    for (const reason of ['lock_lost', 'invalid effects', 'insufficient_balance', 'unsafe transaction', 'sui_execution_failed', 'breaker'])
+    for (const reason of ['lock_lost', 'invalid effects', 'insufficient_balance', 'unsafe transaction', 'sui_execution_failed'])
         assert.equal(isTransientPreSignError(Error(reason + ' timeout')), false)
     for (const reason of ['ECONNRESET', 'gate_REQUEST_FAILED', 'HTTP 429', 'status=599', 'fetch failed', 'timed out'])
         assert.equal(isTransientPreSignError(Error(reason)), true)

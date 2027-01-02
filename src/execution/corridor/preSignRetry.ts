@@ -17,7 +17,7 @@ export function tagServiceError(service: string, error: unknown): Error {
 const permanent = [
     'lock_lost', 'insufficient_balance', 'insufficient_coins', 'slippage_exceeded', 'simulation_failed_before_sign',
     'invalid effects', 'unsafe transaction', 'sui_execution_failed', 'live_switches_disabled', 'wallet_mismatch',
-    'invalid_destination', 'sui_deposit_disabled', 'withdrawal_mismatch', 'identity', 'token_gate', 'breaker', 'manual_reconcile_required'
+    'invalid_destination', 'sui_deposit_disabled', 'withdrawal_mismatch', 'identity', 'token_gate', 'manual_reconcile_required'
 ]
 
 export function isTransientPreSignError(error: unknown): boolean {

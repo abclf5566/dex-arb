@@ -141,17 +141,19 @@ test('v2 signature, redaction and private destination enforcement', async () => 
     } });
     await assert.rejects(client.getAccounts(), { message: 'KuCoin request failed (' + '[redacted]'.repeat(3) + ')' });
 });
-test('limits, address, identity, Taipei daily loss and failure streak', () => {
+test('limits, address and identity', () => {
     for (const usd of [20, 100])
         exec.guard({ ...request, usd }, defaults, []);
     for (const usd of [0, NaN, Infinity, 100.01, 150])
         assert.throws(() => exec.guard({ ...request, usd }, defaults, []));
     for (const patch of [{ address: '0x1' }, { coinType: SUI_TOKEN.coinType }, { symbol: 'OTHER' }])
         assert.throws(() => exec.guard({ ...request, ...patch }, defaults, []));
-    const row = { ...request, path: 1, at: Date.now(), state: 'failed' } as const;
-    assert.throws(() => exec.guard(request, defaults, [row, { ...row, tradeId: 'two' }]));
-    assert.throws(() => exec.guard(request, defaults, [{ ...row, state: 'settled', realizedUsd: -5 }]));
-    assert.equal(exec.riskStats([{ ...row, at: 16 * 3600000 - 1, realizedUsd: -5 }], 16 * 3600000).dailyPnl, 0);
+});
+test('guard accepts settled losses and consecutive failures with known P&L', () => {
+    const row = { ...request, path: 1, at: Date.now(), state: 'failed', realizedUsd: 0 } as const;
+    assert.doesNotThrow(() => exec.guard(request, defaults, [{ ...row, state: 'settled', realizedUsd: -5 }]));
+    assert.doesNotThrow(() => exec.guard(request, defaults, [row, { ...row, tradeId: 'two' }]));
+    assert.throws(() => exec.guard(request, defaults, [{ ...row, state: 'manual_reconcile_required' }]), /manual_reconcile_required/);
 });
 test('chain, depth, withdrawal and edge gates', async () => {
     for (const patch of [{ isDepositEnabled: false }, { isWithdrawEnabled: false }, { contractAddress: SUI_TOKEN.coinType }]) {
@@ -262,7 +264,7 @@ test('missing internal credit records loss and blocks all later trades',async()=
     const result=await exec.executePath1(request,deps)
     assert.equal(result.reason,'inner_transfer_not_credited')
     assert.equal(result.realizedUsd,undefined)
-    assert.throws(()=>exec.riskStats(exec.loadRecords(ledgerPath)),/manual_reconcile/)
+    assert.throws(()=>exec.guard(request,defaults,exec.loadRecords(ledgerPath)),/manual_reconcile_required/)
     assert.equal(result.outcome,'manual')
 })
 test('CLI and config reject invalid bounds before network access',async()=>{
@@ -304,9 +306,6 @@ test('launch symbol restrictions',()=>{
         assert.throws(()=>exec.guard({...request,symbol},defaults,[]),/unsupported_live_symbol/)
     const dynamic = { ...target, symbol:'NEW', kucoinCurrency:'NEW', kucoinSymbol:'NEW-USDT' }
     exec.guard({...request,symbol:'NEW',target:dynamic},defaults,[])
-    const rows: exec.LedgerRecord[] = [{...request,path:1,state:'settled',at:Date.now(),realizedUsd:-5}]
-    assert.throws(()=>exec.guard(request,defaults,rows),/breaker/)
-    exec.guard(request,{...defaults,disableCircuitBreaker:true},rows)
 })
 test('withdrawal reuse requires exact identifier',async()=>{
     for(const clientOid of ['test','other']){
@@ -334,18 +333,13 @@ test('adapter errors are sanitized before propagation', async()=>{
         funding:'addressBalance',protocols:[]},deps.sui!,false),/^Error: \[redacted\]$/)
 })
 
-test('disabled circuit breaker still blocks inFlight and manual_reconcile_required orders', async () => {
+test('in-flight trades and manual reconciliation block new orders', async () => {
     for (const state of ['sui_swap_submitted', 'manual_reconcile_required'] as const) {
         const { deps, events, ledgerPath } = fixture();
-        deps.config = { ...deps.config, disableCircuitBreaker: true };
         exec.appendTransition({ ...request, tradeId: 'stuck', path: 1, state, at: Date.now() }, ledgerPath);
         await assert.rejects(exec.executePath1({ ...request, tradeId: 'fresh1' }, deps), state==='manual_reconcile_required'?/manual_reconcile_required/:/duplicate_or_inflight/);
         for (const caseValue of ['swap', 'withdraw'] as const) assert.ok(!events.includes(caseValue), 'case: ' + String(caseValue));
     }
-
-    const rows: exec.LedgerRecord[] = [{ ...request, path: 1, state: 'settled', at: Date.now(), realizedUsd: -5 }];
-    assert.throws(() => exec.guard(request, defaults, rows), /breaker/);
-    assert.doesNotThrow(() => exec.guard(request, { ...defaults, disableCircuitBreaker: true }, rows));
 });
 
 const remote='0x'+'1'.repeat(64)
@@ -469,8 +463,6 @@ test('identified other path may be active but an unattributable loss pauses the 
     assert.equal(settled.state,'settled')
     assert.ok(Math.abs(settled.realizedUsd!-2.08)<1e-7)
     exec.appendTransition({...row,state:'failed'},ledgerPath)
-    assert.throws(()=>exec.riskStats(exec.loadRecords(ledgerPath),Date.now(),{ignoreActiveInFlight:true}),/manual_reconcile_required/)
-    deps.config!.disableCircuitBreaker=true
     await assert.rejects(exec.executePath1({...request,tradeId:'fresh'},deps),/manual_reconcile_required/)
 })
 

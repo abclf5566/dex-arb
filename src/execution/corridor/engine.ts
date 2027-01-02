@@ -36,7 +36,7 @@ async function run(path: 1 | 2, r: Path1Request, deps: Dependencies): Promise<Le
     const action = lifecycle<Awaited<ReturnType<typeof verify>>>({
         corridor: profile, file, limit: ctx.limit, retry: !!r.tradeId, resumeDeposit: deps.resumeDeposit === true,
         trade: { path, tradeId: id, symbol: r.symbol, usd: r.usd, dryRun },
-        validate: rows => chain.canonical(guard(r, c, rows, path).target.coinType),
+        validate: rows => chain.canonical(guard(r, c, rows).target.coinType),
         acquireAsset: plan => acquireAssetLock(plan.owner, plan.t.coinType),
         quote: async (rows): ReturnType<typeof verify> => {
             if (!dryRun && path === 1 && returnSuiToCex && await retain()) returnSuiToCex = false

@@ -35,7 +35,6 @@ Path 2 首筆異常報 PM／老闆，停 `dex-arb-watch.service`，將 `shared/w
 |`invalid_watch_budget`,`capital_not_configured`|`--usd` 或 `ARB_TOTAL_USD_CENTS`|
 |`watch_daemon_already_running`|另有 `watch`|
 |`tick_timeout`|`--tick-timeout-sec`(單所30、多所60秒)|
-|`breaker`|虧損或連敗|
 |`corridor_cap_exceeded`,`duplicate_or_inflight`,`asset_inflight`|在途交易|
 |`asset_paused`,`manual_reconcile_required`|未決交易|
 |`ledger_corridor_mismatch`,`incomplete ledger`|走廊與末行|

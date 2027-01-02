@@ -74,7 +74,7 @@ async function run(blocked:boolean,enabled:boolean) {
             }
         }
         await runWatchLoop({usd:50,paths:[1],minEdgeBps:50,maxSlippageBps:50,live:false,
-            disableCircuitBreaker:false,ledgerPath,maxTicks:1},deps)
+            ledgerPath,maxTicks:1},deps)
         const records=loadRecords(ledgerPath).map(({state,reason})=>({state,reason}))
         await nextBatch()
         return {decisions:{calls,records},events:lines.map(line=>JSON.parse(line))}
@@ -153,7 +153,7 @@ test('tick deadline emits timeout even without a completed scan',async()=>{
     const dir=makeTempDir('deadline-')
     const lines:string[]=[]
     try {
-        await runWatchLoop({usd:50,minEdgeBps:50,maxSlippageBps:50,live:false,disableCircuitBreaker:false,
+        await runWatchLoop({usd:50,minEdgeBps:50,maxSlippageBps:50,live:false,
             ledgerPath:dir+'/rows',tickTimeoutMs:5,maxTicks:1},{
             latency:latencyLogger(line=>lines.push(line)),log:()=>{},discoverTargets:()=>new Promise(()=>{})
         })

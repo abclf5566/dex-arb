@@ -39,7 +39,7 @@ test('every enabled corridor needs healthy ticks at or above its scan floor', ()
     assert.deepEqual(evaluateCorridors([...live, skip], all).fatal, ['corridor_skipped:bitget-sui:bitget_credentials_missing'])
     assert.deepEqual(evaluateCorridors([...live, ...three('bitget-sui', { scanned: 5 })], all).pending, ['ticks:bitget-sui:0'])
     assert.ok(evaluateCorridors([...live, ...three('bitget-sui', { scanned: 6 })], all).ok)
-    assert.ok(!evaluateCorridors([...live, { event: 'corridor_paused', corridor: 'gate-sui', reason: 'breaker' }], want).ok)
+    assert.ok(!evaluateCorridors([...live, { event: 'corridor_paused', corridor: 'gate-sui', reason: 'manual_reconcile_required' }], want).ok)
 })
 
 test('disabled corridors and corridors absent from an older release are optional', () => {

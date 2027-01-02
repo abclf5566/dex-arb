@@ -14,7 +14,7 @@ const record={tradeId:'test',symbol:'NAVX',usd:100,dryRun:false,at:Date.now(),st
 function fixture(){
     const logs:string[]=[], calls:string[]=[], sleeps:number[]=[]
     const o:WatchOptions={ledgerPath:withTempDir('watch-')+'/ledger',maxTicks:1,paths:[1],usd:100,
-        minEdgeBps:50,maxSlippageBps:50,live:false,disableCircuitBreaker:false}
+        minEdgeBps:50,maxSlippageBps:50,live:false}
     const d:WatchDeps={
         discoverTargets:async()=>targets,
         publicClients:{
@@ -87,28 +87,34 @@ test('production launch forwards live options with an isolated ledger', async t 
     d.loadPolicy=()=>({...loadPolicy(dryPaths()),enabled:true})
     let forwarded:unknown
     d.executePath2=async(r,{config:c}={})=>{
-        forwarded=[Object.hasOwn(r,'confirmed'),r.usd,c?.minEdgeBps,c?.liveTradingEnabled,r.dryRun,c?.disableCircuitBreaker,c?.ledgerPath && resolve(c.ledgerPath)]
+        forwarded=[Object.hasOwn(r,'confirmed'),r.usd,c?.minEdgeBps,c?.liveTradingEnabled,r.dryRun,c?.ledgerPath && resolve(c.ledgerPath)]
         return {...record,path:2}
     }
     const args = '--watch --interval-sec 10 --symbols NAVX,LOFI --paths 1,2 --usd 100 --min-edge-bps 50 ' +
-        '--live --confirm-live --disable-circuit-breaker --max-ticks 1'
+        '--live --confirm-live --max-ticks 1'
     await assert.rejects(runCli([...args.split(' '), '--ledger', o.ledgerPath], d), /live_ledger_override_forbidden/)
     await runCli(args.split(' '),d)
-    assert.deepEqual(forwarded,[false,100,50,true,false,true,resolve(dir,'ledger/kucoin-sui-exec.jsonl')])
+    assert.deepEqual(forwarded,[false,100,50,true,false,resolve(dir,'ledger/kucoin-sui-exec.jsonl')])
 })
-test('historical and current breakers and explicit bypass',async()=>{
-    for(const states of [['settled'],['failed','failed'],['manual_reconcile_required'],['sui_swap_submitted']]){
+test('watch continues after settled losses, consecutive failures and a new failed trade',async()=>{
+    const row={...record,path:1,state:'failed',realizedUsd:0}
+    for(const rows of [[{...row,state:'settled',realizedUsd:-5}],[row,{...row,tradeId:'two'}]]){
         const {o,d,logs}=fixture()
-        writeFileSync(o.ledgerPath,states.map((state,i)=>JSON.stringify({...record,state,tradeId:String(i),realizedUsd:state==='settled'?-5:0})+'\n').join(''))
-        const halted=await runWatchLoop(o,d)
-        assert.equal(halted.exitCode,2)
-        assert.equal(halted.ticks,0)
-        d.executePath1=async()=>({...record,path:1,state:'failed'})
-        if(states[0]!=='settled'&&states[0]!=='failed'){assert.equal((await runWatchLoop({...o,disableCircuitBreaker:true},d)).exitCode,2);continue}
-        assert.equal((await runWatchLoop({...o,disableCircuitBreaker:true},d)).exitCode,0)
+        writeFileSync(o.ledgerPath,rows.map(r=>JSON.stringify(r)+'\n').join(''))
+        d.executePath1=async()=>({...record,path:1,state:'failed',realizedUsd:0})
+        const result=await runWatchLoop({...o,maxTicks:2,cooldownSec:0},d)
+        assert.deepEqual(result,{state:'stopped',exitCode:0,ticks:2,trades:2})
         assert.ok(logs.map(s=>JSON.parse(s)).some(e=>e.event==='watch_warning'&&e.state==='failed'))
-        writeFileSync(o.ledgerPath,'')
-        assert.equal((await runWatchLoop(o,d)).exitCode,2)
+    }
+})
+test('watch halts before scanning when an unresolved trade cannot be isolated',async()=>{
+    for(const state of ['manual_reconcile_required','sui_swap_submitted','failed']){
+        const {o,d}=fixture()
+        writeFileSync(o.ledgerPath,JSON.stringify({...record,path:1,state})+'\n')
+        const result=await runWatchLoop(o,d)
+        assert.equal(result.exitCode,2)
+        assert.equal(result.ticks,0)
+        assert.equal(result.reason,'manual_reconcile_required')
     }
 })
 test('discovery caches metadata and refresh replaces disabled markets',async()=>{
@@ -175,7 +181,7 @@ test('atomic watch forwards CLI options and always stops on execution conflicts'
             return {...record,path:1,state:'manual_reconcile_required',reason:'sell_fill_mismatch'}
         }
         const result=await runCli(['--watch','--paths','1','--usd','100','--max-ticks','1','--ledger',o.ledgerPath,
-            '--proxy','direct','--return-sui-to-cex','--disable-circuit-breaker'],d)
+            '--proxy','direct','--return-sui-to-cex'],d)
         assert.ok(forwarded)
         if(!throws)assert.equal(logs.map(s=>JSON.parse(s)).find(e=>e.event==='watch_warning')?.reason,'sell_fill_mismatch')
         assert.ok('exitCode' in result&&result.exitCode===2)

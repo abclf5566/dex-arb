@@ -27,7 +27,7 @@ test('CLI rejects invalid execution deadlines before doing any work with or with
     }
     await assert.rejects(executePath2(second, { execQuoteTimeoutMs: NaN }), invalid)
     await assert.rejects(runWatchLoop({
-        execQuoteTimeoutMs: 10001, usd: 5, live: false, minEdgeBps: 50, maxSlippageBps: 50, disableCircuitBreaker: false, ledgerPath: ''
+        execQuoteTimeoutMs: 10001, usd: 5, live: false, minEdgeBps: 50, maxSlippageBps: 50, ledgerPath: ''
     }), invalid)
 })
 
@@ -78,7 +78,7 @@ test('watchStream passes a 3500 ms scanStream deadline and a 5000 ms execution r
             return from === sui ? { ...result, coinOutRaw: amount } : result
         } finally { active-- }
     })
-    const result = await runWatchLoop({ ledgerPath: withTempDir('r2-watch-', t) + '/rows', live: false, disableCircuitBreaker: false,
+    const result = await runWatchLoop({ ledgerPath: withTempDir('r2-watch-', t) + '/rows', live: false,
         maxTicks: 1, paths: [1, 2], usd: 50, minEdgeBps: 50, maxSlippageBps: 50, scanQuoteTimeoutMs: 3500 }, {
         publicClients, discoverTargets: async () => [first], latency: false, log: () => {},
         executePath2: async () => { throw Error('unexpected Path 2 execution') },

@@ -16,9 +16,8 @@ import { valid, discoverKucoinSuiTargets, type ResolvedSuiTarget as Target } fro
 export {discoverKucoinSuiTargets}
 import { acquire, signals } from '../../core/watchLock.ts'
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts'
-import { DEFAULT_KUCOIN_SUI_EXEC_CONFIG as defaults } from './riskGuard.ts'
 import {scan, reportStatus} from './watchScanner.ts'
-import { loadRecords, riskStats } from '../../core/ledger.ts'
+import { loadRecords } from '../../core/ledger.ts'
 import { redactErrorMessage, withRedactedErrors } from '../../cex/errors.ts'
 import type { Slot, WatchDeps, WatchOptions } from './watchTypes.ts'
 import { watchSetup, watchLevels } from './watchSetup.ts'
@@ -29,7 +28,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
     const execQuoteTimeoutMs=execQuoteTimeout(o.execQuoteTimeoutMs)
     const aftermath=aftermathConcurrency(o.aftermathConcurrency)
     const scanQuoteTimeoutMs=clients.scanQuoteTimeout(o.scanQuoteTimeoutMs)
-    const {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,disableCircuitBreaker,
+    const {intervalSec,cooldownSec,refreshTokensMin,paths,symbols,usd,minEdgeBps,live,ledgerPath,maxTicks,
         profile,adapter,funding,source,limit,proxyUrl,sizing,config}=watchSetup(o,d)
     const now=d.now??Date.now
     const log=(event:string,data:object)=>(d.log??console.log)(JSON.stringify({timestamp:now(),corridor:profile.id,event,...data}))
@@ -70,10 +69,6 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         blocked = state.blocked
         const unposted = slots.filter(s => s.reservedUsd > 0 && !rows.some(r => r.tradeId === s.tradeId))
         remaining = limit - state.used - unposted.reduce((sum, s) => sum + cents(s.reservedUsd), 0)
-        if(!disableCircuitBreaker){
-            const stats=riskStats(state.riskRows,now(),{ignoreActiveInFlight:true})
-            if(stats.dailyPnl<=-defaults.maxDailyLossUsd||stats.failures>=defaults.maxConsecutiveFailures)halt('breaker')
-        }
     }
     function onResult(result:StreamResult,path:1|2,target:Target){
         const slot=slots[path-1],symbol=target.symbol
@@ -84,8 +79,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         if (state === 'manual_reconcile_required' && result.assetId === target.coinType && result.corridorId === profile.id) {
             blocked.add(target.coinType)
             log('asset_paused', {assetId:target.coinType})
-        } else if(state==='manual_reconcile_required'||/manual_reconcile_required|duplicate_or_inflight/.test(reason)
-            ||!disableCircuitBreaker&&(failed||/breaker/.test(reason))){
+        } else if(state==='manual_reconcile_required'||/manual_reconcile_required|duplicate_or_inflight/.test(reason)){
             lastResult=result.reason===undefined?result:{...result,reason}
             halt(state==='manual_reconcile_required'?state:reason)
         }
@@ -97,7 +91,7 @@ export const runWatchLoop=withRedactedErrors(async function watch(o:WatchOptions
         if (/manual_reconcile_required|duplicate_or_inflight|asset_inflight/.test(reason)) {
             try { check() } catch { halt('ledger_unavailable') }
             if (!blocked.has(target.coinType) && reason !== 'asset_inflight') halt(reason)
-        } else if (!disableCircuitBreaker && /breaker/.test(reason)) halt(reason)
+        }
         log('execution_error',{reason,path,symbol,venue:profile.exchange,
             tradeId:slots[path-1].tradeId,...parseExecutionDiagnostics(reason)})
     }

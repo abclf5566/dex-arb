@@ -79,7 +79,6 @@ for (const transfer of [false, true]) {
         assert.equal(result.realizedBps, undefined);
         assert.equal(exec.hasManualReconcile(rows), false);
         assert.deepEqual(exec.inFlight(rows, 1), []);
-        assert.deepEqual(exec.riskStats(rows), { dailyPnl: 0, failures: 0 });
         assert.equal(existsSync(accounting), false);
         assert.deepEqual(events, ['buy']);
         kucoin.getOrder = async () => order;

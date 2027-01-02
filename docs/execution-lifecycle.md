@@ -65,7 +65,7 @@ Path 2 到帳後若深度不足或均價低於計畫限價 `cexLimitPrice`，先
 |同上/`manual`|送後其他失敗記 `knownMovements`、已知 `remainingSize`|
 |`settled` 或 `aborted/reconciled`|依證據結案。|
 
-本金釋放、資產或走廊暫停及日虧與連敗熔斷依帳本判定（`tests/kucoin-sui-exec.test.ts`）。
+依帳本判定是否釋放本金、暫停資產或走廊（`tests/kucoin-sui-exec.test.ts`）。
 
 核實授權才追加一次終態與損益(出清 `disposition` 填 `manual_reconcile_liquidated`)。
 

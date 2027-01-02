@@ -18,7 +18,7 @@ function fixture(t: TestContext) {
     mockWallets(t, [{ walletId: primary.wallet, enabled: true, chain: 'sui', publicAddress: '0x1' }])
     const logs: string[] = [], counts = { book: 0, meta: 0, mid: 0 }
     const o: WatchOptions = { ledgerPath: withTempDir('watch-rl-') + '/ledger', maxTicks: 4, paths: [1], usd: 100,
-        minEdgeBps: 50, maxSlippageBps: 50, live: false, disableCircuitBreaker: true, cooldownSec: 0 }
+        minEdgeBps: 50, maxSlippageBps: 50, live: false, cooldownSec: 0 }
     const d: WatchDeps = {
         latency: false,
         discoverTargets: async () => targets,

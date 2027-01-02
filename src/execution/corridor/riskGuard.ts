@@ -9,15 +9,14 @@ import { withRedactedErrors } from '../../cex/errors.ts';
 import * as clients from '../../strategies/kucoin-sui-arb/clients.ts';
 import { normalizeSuiCoinType, KUCOIN_SUI_TARGETS, canonicalCoinTypeMatches, toRawUnits } from '../../strategies/kucoin-sui-arb/tokens.ts';
 import { validateTokenGate, prepareQuote } from '../../strategies/kucoin-sui-arb/calculator.ts'
-import { defaultLedger, hasManualReconcile,riskStats } from '../../core/ledger.ts';
+import { defaultLedger, hasManualReconcile } from '../../core/ledger.ts';
 import { DEFAULT_SIZING_CONFIG } from '../../core/dynamicSizing.ts';
 import type { KucoinSuiExecConfig } from './watchTypes.ts'
 import type { Path1Request } from './engineSetup.ts'
 import type { LedgerRecord } from '../../core/ledger.ts'
 const defaults = Object.freeze({
-    returnSuiToCex:false, disableCircuitBreaker: false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50,
-            maxSlippageBps: 50, maxDailyLossUsd: 5, maxConsecutiveFailures: 2,
-            depthSafetyMultiplier: DEFAULT_SIZING_CONFIG.depthSafetyMultiplier, depthBandBps: DEFAULT_SIZING_CONFIG.depthBandBps,
+    returnSuiToCex:false, liveTradingEnabled: false, maxTradeUsd: 100, minEdgeBps: 50, maxSlippageBps: 50,
+    depthSafetyMultiplier: DEFAULT_SIZING_CONFIG.depthSafetyMultiplier, depthBandBps: DEFAULT_SIZING_CONFIG.depthBandBps,
     proxyUrl: LOCAL_SOCKS, ledgerPath: defaultLedger
 });
 
@@ -30,18 +29,14 @@ export const DEFAULT_KUCOIN_SUI_EXEC_CONFIG: KucoinSuiExecConfig = Object.freeze
 })
 
 export const EXCLUDED_BASE_SYMBOLS = Object.freeze(['SUI', 'USDC'] as const);
-export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecord[],path?:1|2) {
+export function guard(r: Path1Request, c: KucoinSuiExecConfig, rows: LedgerRecord[]) {
     if(hasManualReconcile(rows))throw Error("manual_reconcile_required")
     if (EXCLUDED_BASE_SYMBOLS.some(symbol => symbol === r.symbol)) throw Error('unsupported_live_symbol');
-    if (![r.usd, c.maxTradeUsd, c.maxDailyLossUsd, c.maxConsecutiveFailures].every(x => Number.isFinite(x) &&
-            x > 0) || r.usd > Math.min(100, c.maxTradeUsd) || !Number.isFinite(c.minEdgeBps) || c.minEdgeBps < 10 ||
+    if (![r.usd, c.maxTradeUsd].every(x => Number.isFinite(x) && x > 0) ||
+            r.usd > Math.min(100, c.maxTradeUsd) || !Number.isFinite(c.minEdgeBps) || c.minEdgeBps < 10 ||
             !Number.isInteger(c.maxSlippageBps) || c.maxSlippageBps < 1 || c.maxSlippageBps > 200 || c.minEdgeBps > 10000)
         throw Error('invalid_limits');
     unwindSlippageBps(c)
-    if (c.disableCircuitBreaker !== true) {
-        const { dailyPnl, failures } = riskStats(rows,Date.now(),{path});
-        if (dailyPnl <= -c.maxDailyLossUsd || failures >= c.maxConsecutiveFailures) throw Error('breaker');
-    }
     const owner = normalizeSuiHexAddress(c.whitelistedSuiAddress);
     if (r.address !== undefined && normalizeSuiHexAddress(r.address) !== owner)
         throw Error('destination');
@@ -64,7 +59,7 @@ export function withdrawalUnit(decimals: number, withdrawPrecision?: number) {
 
 export const verify = withRedactedErrors(async function verify(path: 1 | 2, r: Path1Request, c: KucoinSuiExecConfig,
             rows: LedgerRecord[], overrides: Partial<typeof clients> = {}, allowNegativeEdge = false, skipEntryEdge = false) {
-    const { target: t, owner } = guard(r, c, rows,path);
+    const { target: t, owner } = guard(r, c, rows);
     const api = { ...clients, ...overrides };
     const depositSui = path === 1 && (r.returnSuiToCex ?? c.returnSuiToCex)
     const [chain, info, book, mid, sui, replenish] = await Promise.all([
