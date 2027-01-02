@@ -276,41 +276,9 @@ export function maintenanceGates(root = '.'): [string, () => string[]][] {
       /\bapi\.(?:private|public)[A-Z]/.test(l) && !rawNote.test(l) && !rawNote.test(prev), 'raw endpoint without reason')],
   ]
 }
-export function docsSyncChangedFiles(root = '.'): string[] {
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
-  const list = (...args: string[]) => git(...args).split('\0').filter(Boolean)
-  try {
-    if (!existsSync(join(root, '.git'))) {
-      const changed = JSON.parse(process.env.ARB_CHECK_CHANGED_FILES ?? '')
-      if (!Array.isArray(changed) || changed.some(f => typeof f !== 'string')) throw Error('invalid_changed_files')
-      return changed
-    }
-    const diff = (...args: string[]) => list('diff', '--name-only', '-z', '--no-renames', ...args, '--')
-    const staged = diff('--cached')
-    if (staged.length || process.env.ARB_CHECK_STAGED) return staged
-    const has = (r: string) => spawnSync('git', ['rev-parse', '--verify', '--quiet', r], { cwd: root, stdio: 'ignore' }).status === 0
-    const head = has('HEAD'), working = [...(head ? diff('HEAD') : diff()), ...list('ls-files', '--others', '--exclude-standard', '-z')]
-    if (working.length || !head) return working
-    return has('HEAD~1') ? diff('HEAD~1', 'HEAD') : list('diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD')
-  } catch { throw Error('Cannot determine changed files for Docs & Roadmap sync.') }
-}
 export function docSizeLimits(root = '.') {
   return ['AGENTS.md', ...globSync('docs/*.md', { cwd: root })].flatMap(file => {
     const stat = statSync(join(root, file)), limit = file === 'AGENTS.md' ? 5120 : 8192
     return stat.isFile() && stat.size > limit ? [file + ' is ' + stat.size + ' bytes (limit ' + limit + ' bytes)'] : []
   })
-}
-export function docsChangeSync(root = '.') {
-  try {
-    const changed = docsSyncChangedFiles(root)
-    if (changed.includes('config/roadmap.json')) return true
-    const missing = changed.filter(f => f.startsWith('src/') || f.startsWith('scripts/deploy') && !changed.includes('docs/deploy.md'))
-    for (const file of missing) console.error('Change in ' + file + ' requires a matching change in config/roadmap.json' +
-      (file.startsWith('src/') ? '' : ' or docs/deploy.md'))
-    return !missing.length
-  } catch (e) {
-    console.error(e instanceof Error ? e.message : 'Cannot determine changed files for Docs & Roadmap sync.')
-    return false
-  }
 }

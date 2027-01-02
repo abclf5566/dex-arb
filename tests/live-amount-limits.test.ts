@@ -10,13 +10,12 @@ import { executePath1, executePath2 } from '../src/execution/corridor/engine.ts'
 import { loadPolicy, liveLimits } from '../src/execution/corridor/riskGuard.ts'
 import { primary } from '../src/adapters/index.ts'
 
-function setup(t: TestContext, path: 1 | 2, legacy = false) {
+function setup(t: TestContext, path: 1 | 2) {
     const f = fixture(t, path)
     const paths = dryPaths()
     for (const file of [paths.wallets, paths.executor, paths.rules]) {
         const data = JSON.parse(readFileSync(file, 'utf8'))
         Object.assign(data, { mode: 'live', liveTradingEnabled: true })
-        if (legacy) Object.assign(data, { maxAutoExecuteUsdt: 20, overThresholdPolicy: 'require_explicit_user_confirmation' })
         writeFileSync(file, JSON.stringify(data))
     }
     f.deps.testPolicy = loadPolicy(paths)
@@ -44,7 +43,7 @@ function setup(t: TestContext, path: 1 | 2, legacy = false) {
 
 test('live CLI trades above 20 USDT through 100 USDT without an over-limit confirmation flag', async t => {
     for (const path of [1, 2] as const) for (const usd of [21, 50, 100]) {
-        const { f, quotes, execute } = setup(t, path, usd === 50)
+        const { f, quotes, execute } = setup(t, path)
         await assert.rejects(execute(usd), /fixture_market_reached/)
         assert.ok(quotes.length > 0, 'trade reached market evaluation')
         f.deps.testPolicy = { ...f.deps.testPolicy!, enabled: false }

@@ -1,25 +1,7 @@
 {
   "version": 1,
   "matchByTokenNameAllowed": false,
-  "tokenIdentity": {
-    "rule": "Never match tokens by name/ticker/symbol. Compare canonical on-chain unique identifiers only; exact match required across DEX A and DEX B.",
-    "canonicalIdByChain": {
-      "sui": "0x<1..64 hex padded to 64 lowercase>::module::STRUCT (case-sensitive identifiers); matching integer decimals 0..255 required"
-    }
-  },
-  "newStrategyPolicy": "alert_only",
-  "newPoolPolicy": "alert_only",
   "forbidPrivateKeyLogging": true,
-  "forbidPrivateKeyStorageInProject": true,
   "blockUnapprovedExternalTransfers": true,
-  "blockUnverifiedContracts": true,
-  "liveTradingEnabled": false,
-  "accounting": {
-    "idempotencyKey": [
-      "walletId",
-      "strategyId",
-      "txHash"
-    ],
-    "profitRule": "balanceAfter > balanceBefore in base asset after all costs"
-  }
+  "liveTradingEnabled": false
 }

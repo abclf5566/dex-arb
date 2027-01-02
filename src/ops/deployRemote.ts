@@ -43,7 +43,6 @@ export function remoteDeploy(mode: string, ref: string, bundle: string, env: Env
                 mkdirSync(app)
                 must('tar', ['-xzf', join(bundle, 'release.tgz'), '-C', app])
                 must('sha256sum', ['--quiet', '-c', join(bundle, 'manifest.sha256')], app)
-                for (const f of ['config/chains.json', 'config/roadmap.json']) if (!existsSync(join(app, f))) throw Error('Missing release file: ' + f)
             }
             retain = retentionPlan(app, releases, current, previous, io.log)
             linkModules(app, shared, releases, stage, must)

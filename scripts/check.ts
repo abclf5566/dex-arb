@@ -1,4 +1,4 @@
-import { docsSyncChangedFiles, srcBaseLines } from './maintenance-gates.ts'
+import { srcBaseLines } from './maintenance-gates.ts'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,7 +24,6 @@ function linuxCheck() {
             git('-c', 'core.safecrlf=false', 'add', '--', 'src/**/*.ts', 'scripts/*.ts', 'tests/*.ts', 'config/corridors/*.json')
             tree = git('write-tree').toString().trim()
         }
-        const changed = JSON.stringify(docsSyncChangedFiles())
         const protectedFiles = ['config/rules.json', 'src/bots/executor/bot.config.json']
         if (git('diff', '--name-only', 'HEAD', tree, '--', ...protectedFiles).length) throw Error('protected_config_changed')
         const baseEnv: string[] = []
@@ -36,7 +35,7 @@ function linuxCheck() {
         const tar = git('-c', 'core.autocrlf=false', 'archive', '--format=tar', tree, '--', '.',
             ':(exclude)ledger', ':(exclude).env*', ':(exclude)config/wallets.json')
         // Git-dependent tests need a HEAD and check-ignore. Build both from the sanitized archive only.
-        run('docker', ['run', '--rm', '-i', '-e', 'ARB_CHECK_CHANGED_FILES=' + changed, ...baseEnv, '-w', '/repo/' + tree, 'node:24-bookworm', 'bash', '-ec',
+        run('docker', ['run', '--rm', '-i', ...baseEnv, '-w', '/repo/' + tree, 'node:24-bookworm', 'bash', '-ec',
             'tar xf - && git init -qb master && touch .git/arb-sanitized-copy && git add -f -- . && git -c user.name=test -c user.email=test@localhost commit -qm fixture' +
             ' && npm ci --no-audit --no-fund && npm run check'], tar)
     } finally {

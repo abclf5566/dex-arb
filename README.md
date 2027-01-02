@@ -21,9 +21,8 @@ git config core.hooksPath .githooks
 npm run check
 ```
 
-`npm run check` 執行硬防線、型別檢查與單元測試。`src/` 或 `scripts/deploy*` 有變更時，
-同一組變更須包含相關文件或 `config/roadmap.json`（對照表在 `scripts/maintenance-gates.ts`）；必要文件與 roadmap 也必須有效。檢查依序採用 staged diff、
-未提交的工作區變更、`HEAD~1..HEAD`；pre-commit 只檢查 staged diff。
+`npm run check` 執行硬防線、型別檢查與單元測試。必要文件須存在且內容非空，README 不得含過時說明。
+`config/roadmap.json` 供工作交接使用。
 
 ```sh
 npm run watch -- --venue=all --dry-run --usd 10 --symbols CETUS,DEEP --max-ticks 1

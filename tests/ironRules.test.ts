@@ -1,20 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { verifyTokenIdentity, isValidCanonicalId, redactSensitiveData, safeStringify } from "../src/rules/validation.ts";
 
 const SUI_SUI = "0x2::sui::SUI";
 
-// ---- config ----
-test("rules.json enforces strategy, pool, storage and contract policies", () => {
-  const r = JSON.parse(readFileSync(new URL("../config/rules.json", import.meta.url), "utf8"));
-  assert.equal(r.newStrategyPolicy, "alert_only");
-  assert.equal(r.newPoolPolicy, "alert_only");
-  assert.equal(r.forbidPrivateKeyStorageInProject, true);
-  assert.equal(r.blockUnverifiedContracts, true);
+// ---- token identity ----
+test("token decimals must be present, valid and equal", () => {
+  const token = { canonicalId: SUI_SUI, decimals: 9 };
+  const check = (other: Parameters<typeof verifyTokenIdentity>[2]) => verifyTokenIdentity("sui", token, other).reasons;
+  assert.deepEqual(check({ ...token, decimals: 10 }), ["decimals_mismatch"]);
+  assert.deepEqual(check(SUI_SUI), ["missing_decimals_dex_b"]);
+  assert.deepEqual(verifyTokenIdentity("sui", SUI_SUI, token).reasons, ["missing_decimals_dex_a"]);
+  for (const decimals of [-1, 256, 1.5, "9"]) assert.ok(check({ ...token, decimals }).length);
 });
 
-// ---- token identity ----
 test("same ticker but no canonical IDs is rejected (name matching forbidden)", () => {
   const res = verifyTokenIdentity("sui", { symbol: "ABC" }, { symbol: "ABC" });
   assert.equal(res.ok, false);

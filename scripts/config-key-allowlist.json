@@ -1,27 +1,9 @@
 [
   {
-    "file": "chains.json",
-    "reason": "Chain audit context and staking contract inventory for manual verification.",
-    "keys": ["audit", "auditedAt", "timezone", "nativeAsset", "canonicalIdFormats", "networks", "notes", "stakingObjects",
-      "packageId", "stakingObjectId", "vaultObjectId", "safeObjectId", "stakePoolObjectId", "metadataObjectId"]
-  },
-  {
-    "file": "chains.json",
-    "reason": "Venue classification and point-in-time probe samples retained for audit.",
-    "keys": ["venueType", "interface", "classificationReason", "endpoints", "probedAt", "httpStatus", "latencyMs", "samplePools",
-      "feeBps", "depth1Quote", "usdcPerSui", "cetus", "bluefin", "feeRaw", "liquidityUsd", "weights", "directQuote", "dataEndpoints"]
-  },
-  {
     "file": "roadmap.json",
     "reason": "Human handoff instructions, historical decisions and release verification notes.",
     "keys": ["executionNote", "updatedAt", "writers", "notifyPmOnlyOn", "handoffGates", "fullSecurityAudit",
       "scanPerformanceNote", "inProgress", "title", "backlog"]
-  },
-  {
-    "file": "rules.json",
-    "reason": "Policy descriptions for identity, security review and accounting.",
-    "keys": ["tokenIdentity", "canonicalIdByChain", "newStrategyPolicy", "newPoolPolicy", "forbidPrivateKeyStorageInProject",
-      "blockUnverifiedContracts", "accounting", "idempotencyKey", "profitRule"]
   },
   {
     "file": "wallets.example.json",
